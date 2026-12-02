@@ -1,0 +1,55 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+name: Publish Container Branch
+
+"on":
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish Container
+    # Skip forks and Dependabot: their pull_request runs get a read-only token, so pushing the image to GHCR would fail.
+    # Dependabot PRs are still built and tested by the Build workflow.
+    if: ${{ github.event.pull_request.head.repo.fork == false && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5  # v5
+        with:
+          go-version-file: go.mod
+      - uses: ko-build/setup-ko@d006021bd0c28d1ce33a07e7943d48b079944c8d  # v0.9
+        with:
+          version: v0.18.0
+      - name: Prepare container tag
+        id: container_tag
+        env:
+          HEAD_REF: "${{ github.head_ref }}"
+          PR_NUMBER: "${{ github.event.pull_request.number }}"
+        run: |
+          sanitized_ref=$(echo "$HEAD_REF" | sed 's/[^_0-9a-zA-Z]/-/g' | cut -c -$((124 - ${#PR_NUMBER})))
+          container_tag="pr-${PR_NUMBER}-${sanitized_ref}"
+          echo tag="$container_tag" >> "$GITHUB_OUTPUT"
+      - name: Build event-api for PR
+        env:
+          VERSION: ${{ steps.container_tag.outputs.tag }}
+        run: |
+          BUILD_TIME=$(date -u '+%Y-%m-%d_%H:%M:%S')
+          GIT_COMMIT="${{ github.sha }}"
+          GIT_COMMIT="${GIT_COMMIT:0:7}"
+          export BUILD_TIME
+          export GIT_COMMIT
+          ko build github.com/linuxfoundation/lfx-v2-event-service/cmd/event-api \
+            --bare \
+            --platform linux/amd64,linux/arm64 \
+            -t ${{ github.sha }} \
+            -t ${{ steps.container_tag.outputs.tag }} \
+            --sbom spdx
