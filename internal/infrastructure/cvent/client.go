@@ -424,6 +424,12 @@ func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]js
 		}
 		var page listPage
 		if err := c.get(ctx, target, &page); err != nil {
+			if next != "" && IsReason(err, ReasonNotFound) {
+				// The list existed on the first page, so a missing later page
+				// means it is incomplete, not that nothing was found.
+				slog.WarnContext(ctx, "cvent list page vanished", "cvent_path", pathTemplate(path))
+				return nil, fail(ReasonBadResponse, http.StatusNotFound)
+			}
 			return nil, err
 		}
 		if page.Data == nil {

@@ -557,6 +557,8 @@ func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
 	require.Len(t, questions, 2)
 	assert.Equal(t, "required", questions[0].Tag)
 	assert.Empty(t, questions[0].Choices, "a question without choices is not a failed read")
+	assert.True(t, questions[0].ChoicesNotFound, "but the caller can tell it apart")
+	assert.False(t, questions[1].ChoicesNotFound)
 	assert.Empty(t, questions[1].Tag, "an unexpected tag shape is ignored, not fatal")
 	assert.Equal(t, []Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}, questions[1].Choices)
 }
@@ -714,4 +716,100 @@ func TestTokenIsRecheckedBeforeFetching(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, fake.tokenCalls.Load(), "the token stored meanwhile is used")
 	assert.Equal(t, []string{"Bearer tok-cached"}, fake.auth)
+}
+
+func TestChoicesPageVanishingFailsTheRead(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		switch {
+		case r.URL.Path == "/ea/event-questions":
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": questionID, "text": "Dietary", "type": "SingleChoice"},
+			}})
+		case r.URL.Query().Get("token") == "":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": "c-1", "text": "Vegan"}},
+				"paging": map[string]any{"nextToken": "page-2"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	questions, err := c.ListQuestions(context.Background(), eventID)
+
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "choices already read are not dropped as 'no choices'")
+	assert.Nil(t, questions)
+}
+
+func TestCreateContactSendsSourceIDOnlyWhenSet(t *testing.T) {
+	for name, sourceID := range map[string]string{"with source id": "lfid-user", "without source id": ""} {
+		t.Run(name, func(t *testing.T) {
+			var got []map[string]any
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+				body, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(body, &got)
+				writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": contactID}}})
+			})
+
+			id, err := c.CreateContact(context.Background(), NewContact{
+				Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: sourceID,
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, contactID, id)
+			assert.Equal(t, "POST /ea/contacts", fake.calls[0])
+			want := map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace"}
+			if sourceID != "" {
+				want["sourceId"] = sourceID
+			}
+			assert.Equal(t, []map[string]any{want}, got)
+		})
+	}
+}
+
+func TestGetAttendee(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		if n == 2 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": attendeeID, "confirmationNumber": "F7NXDLNVHF9", "referenceId": "utm_source=x",
+			"status": "Accepted", "contact": map[string]any{"id": contactID},
+		})
+	})
+
+	a, err := c.GetAttendee(context.Background(), attendeeID)
+	require.NoError(t, err)
+	assert.Equal(t, &Attendee{
+		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", ContactID: contactID, ReferenceID: "utm_source=x", Status: "Accepted",
+	}, a)
+
+	_, err = c.GetAttendee(context.Background(), attendeeID)
+	assert.Equal(t, ReasonNotFound, reason(t, err), "a fresh attendee may not be readable yet")
+	assert.Equal(t, 2, fake.callCount(), "a 404 is not retried here; the caller polls")
+}
+
+func TestListRegistrationTypes(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		types := []any{
+			map[string]any{"id": DefaultRegistrationTypeID, "name": "Default"},
+			map[string]any{"id": typeID, "name": "Attendee", "code": "ATT", "openForRegistration": true,
+				"registrationPath": map[string]any{"id": pathID}},
+		}
+		if n == 2 {
+			types = append(types, map[string]any{"name": "No id"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": types})
+	})
+
+	got, err := c.ListRegistrationTypes(context.Background(), eventID)
+	require.NoError(t, err)
+	assert.Equal(t, []RegistrationType{
+		{ID: DefaultRegistrationTypeID, Name: "Default"},
+		{ID: typeID, Name: "Attendee", Code: "ATT", PathID: pathID, OpenForRegistration: true},
+	}, got, "the default type is returned for the caller to skip")
+
+	_, err = c.ListRegistrationTypes(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a type without an id fails the read")
 }

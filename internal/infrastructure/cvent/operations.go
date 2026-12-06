@@ -123,8 +123,10 @@ func (c *Client) ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, e
 }
 
 // ListQuestions reads an event's registration questions and each question's
-// choices. A question type without choices may answer 404 for its choices,
-// which means no choices rather than a failed read.
+// choices. A question whose choices answer 404 on the first page is returned
+// with ChoicesNotFound set rather than failing the read, because a type
+// without choices may answer that way; which types that is has not been
+// verified, so the caller decides. A failure on a later page fails the read.
 func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -152,6 +154,7 @@ func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question,
 		}
 		choices, err := c.list(ctx, "/event-questions/"+url.PathEscape(questions[i].ID)+"/choices", nil)
 		if IsReason(err, ReasonNotFound) {
+			questions[i].ChoicesNotFound = true
 			continue
 		}
 		if err != nil {

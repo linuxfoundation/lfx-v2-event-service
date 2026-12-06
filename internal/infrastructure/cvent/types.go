@@ -61,6 +61,11 @@ type Question struct {
 	Text    string
 	Type    string
 	Choices []Choice
+	// ChoicesNotFound is set when Cvent answered 404 for the choices. That
+	// may mean the type has no choices, but no list of such types has been
+	// verified: a question of a choice type with ChoicesNotFound must not be
+	// offered as if it were complete.
+	ChoicesNotFound bool
 }
 
 // Choice is one choice of a choice question. The "Other" choice has no id.
