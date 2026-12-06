@@ -1,0 +1,1150 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package cvent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
+)
+
+const (
+	eventID    = "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"
+	contactID  = "1f6e0c2a-5b7d-4c8e-9a0b-3d2e1f4c5a6b"
+	itemID     = "b293b391-7fa0-46b9-bd66-01d3e0b2814d"
+	typeID     = "50221cf5-5496-4c34-9ec0-3b52b1bf1204"
+	pathID     = "896e8b55-7fee-49ee-9e75-5c50cf250074"
+	attendeeID = "6b741040-0000-4000-8000-000000000001"
+	questionID = "11111111-1111-1111-1111-111111111111"
+)
+
+// fakeCvent serves a token endpoint and API routes handled by api.
+type fakeCvent struct {
+	tokenCalls atomic.Int32
+	expiresIn  float64
+	tokenDelay time.Duration
+
+	mu    sync.Mutex
+	calls []string
+	auth  []string
+	sent  []time.Time // arrival of every request, token requests included
+	api   func(w http.ResponseWriter, r *http.Request, n int)
+}
+
+func (f *fakeCvent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.sent = append(f.sent, time.Now())
+	f.mu.Unlock()
+	if r.URL.Path == "/ea/oauth2/token" {
+		n := f.tokenCalls.Add(1)
+		time.Sleep(f.tokenDelay)
+		writeJSON(w, http.StatusOK, map[string]any{"access_token": "tok-" + string(rune('0'+n)), "expires_in": f.expiresIn})
+		return
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI())
+	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	n := len(f.calls)
+	f.mu.Unlock()
+	f.api(w, r, n)
+}
+
+func (f *fakeCvent) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func newTestClient(t *testing.T, api func(w http.ResponseWriter, r *http.Request, n int)) (*Client, *fakeCvent, *[]time.Duration) {
+	t.Helper()
+	fake := &fakeCvent{api: api, expiresIn: 3600}
+	srv := httptest.NewTLSServer(fake)
+	t.Cleanup(srv.Close)
+	c, err := New(Config{
+		ClientID:          "id",
+		ClientSecret:      "secret",
+		BaseURL:           srv.URL + "/ea/",
+		Timeout:           time.Second,
+		RequestsPerSecond: 1000,
+		HTTPClient:        srv.Client(),
+	})
+	require.NoError(t, err)
+	var mu sync.Mutex
+	slept := &[]time.Duration{}
+	c.sleep = func(_ context.Context, d time.Duration) error {
+		mu.Lock()
+		defer mu.Unlock()
+		*slept = append(*slept, d)
+		return nil
+	}
+	return c, fake, slept
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func event(w http.ResponseWriter, _ *http.Request, _ int) {
+	writeJSON(w, http.StatusOK, map[string]any{"id": eventID, "title": "Test"})
+}
+
+func newAttendee() NewAttendee {
+	return NewAttendee{
+		EventID:            eventID,
+		ContactID:          contactID,
+		AdmissionItemID:    itemID,
+		RegistrationTypeID: typeID,
+		RegistrationPathID: pathID,
+	}
+}
+
+// captureLogs sends the default logger to a buffer for the rest of the test.
+func captureLogs(t *testing.T) *strings.Builder {
+	t.Helper()
+	var logs strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &logs
+}
+
+func reason(t *testing.T, err error) Reason {
+	t.Helper()
+	var e *Error
+	require.ErrorAs(t, err, &e)
+	return e.Reason
+}
+
+func TestNewRequiresHTTPSAndCredentials(t *testing.T) {
+	valid := Config{BaseURL: "https://api-platform.cvent.com/ea", ClientID: "id", ClientSecret: "s", Timeout: time.Second, RequestsPerSecond: 5}
+	c, err := New(valid)
+	require.NoError(t, err)
+	assert.Equal(t, "https://api-platform.cvent.com/ea/oauth2/token", c.tokenURL, "the token URL follows the regional host")
+
+	for name, change := range map[string]func(*Config){
+		"http":         func(c *Config) { c.BaseURL = "http://api-platform.cvent.com/ea" },
+		"no secret":    func(c *Config) { c.ClientSecret = "" },
+		"no timeout":   func(c *Config) { c.Timeout = 0 },
+		"no rate":      func(c *Config) { c.RequestsPerSecond = 0 },
+		"query in URL": func(c *Config) { c.BaseURL += "?x=1" },
+	} {
+		cfg := valid
+		change(&cfg)
+		_, err := New(cfg)
+		assert.Error(t, err, name)
+	}
+}
+
+func TestTokenIsSharedAndReused(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.tokenDelay = 50 * time.Millisecond
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := c.GetEvent(context.Background(), eventID)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	_, err := c.GetEvent(context.Background(), eventID)
+	require.NoError(t, err)
+
+	assert.EqualValues(t, 1, fake.tokenCalls.Load(), "concurrent callers share one token fetch")
+}
+
+func TestTokenFetchSurvivesACallerGivingUp(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.tokenDelay = 100 * time.Millisecond
+
+	impatient, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		time.Sleep(5 * time.Millisecond)
+		_, err := c.GetEvent(context.Background(), eventID)
+		done <- err
+	}()
+	_, err := c.GetEvent(impatient, eventID)
+
+	assert.Error(t, err)
+	assert.NoError(t, <-done, "the shared fetch is not cancelled with the first caller")
+	assert.EqualValues(t, 1, fake.tokenCalls.Load())
+}
+
+func TestTokenIsRenewedBeforeItExpires(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.expiresIn = 150 // renewed 60s early, so it is good for 90s
+	now := time.Now()
+	c.now = func() time.Time { return now }
+
+	_, err := c.GetEvent(context.Background(), eventID)
+	require.NoError(t, err)
+	now = now.Add(91 * time.Second)
+	_, err = c.GetEvent(context.Background(), eventID)
+	require.NoError(t, err)
+
+	assert.EqualValues(t, 2, fake.tokenCalls.Load())
+}
+
+func TestReadRetriesOnceWithAFreshTokenAfter401(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		event(w, r, n)
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, fake.tokenCalls.Load())
+	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
+
+	always, alwaysFake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	_, err = always.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonUnauthorized, reason(t, err))
+	assert.Equal(t, 2, alwaysFake.callCount(), "only one refresh")
+}
+
+func TestInvalidateKeepsANewerToken(t *testing.T) {
+	cache := &MemoryTokenCache{}
+	ctx := context.Background()
+	require.NoError(t, cache.Put(ctx, Token{Value: "new"}))
+
+	require.NoError(t, cache.Invalidate(ctx, "old"))
+	tok, ok, _ := cache.Get(ctx)
+	assert.True(t, ok)
+	assert.Equal(t, "new", tok.Value)
+
+	require.NoError(t, cache.Invalidate(ctx, "new"))
+	_, ok, _ = cache.Get(ctx)
+	assert.False(t, ok)
+}
+
+func TestReadRateLimitFollowsCventBackoff(t *testing.T) {
+	c, fake, slept := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"message": "Too Many Requests"})
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	assert.Equal(t, ReasonRateLimited, reason(t, err))
+	assert.Equal(t, readMaxAttempts, fake.callCount(), "five attempts in all")
+	require.Len(t, *slept, readMaxAttempts-1)
+	for i, base := range []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second} {
+		d := (*slept)[i]
+		assert.True(t, d > base && d <= base+time.Second, "delay %d is %s, want %s plus 1-1000ms", i, d, base)
+	}
+}
+
+func TestReadRateLimitRecovers(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		event(w, r, n)
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, fake.callCount())
+}
+
+func TestDailyQuotaIsNotRetried(t *testing.T) {
+	c, fake, slept := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"message": "Limit Exceeded"})
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	assert.Equal(t, ReasonQuotaExhausted, reason(t, err))
+	assert.Equal(t, 1, fake.callCount())
+	assert.Empty(t, *slept)
+}
+
+func TestServerErrorIsRetriedForReadsOnly(t *testing.T) {
+	failing := func(w http.ResponseWriter, _ *http.Request, _ int) { w.WriteHeader(http.StatusBadGateway) }
+
+	reads, readFake, _ := newTestClient(t, failing)
+	_, err := reads.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonServerError, reason(t, err))
+	assert.Equal(t, transientMaxAttempts, readFake.callCount())
+
+	writes, writeFake, _ := newTestClient(t, failing)
+	_, err = writes.CreateAttendee(context.Background(), newAttendee())
+	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err), "a write that may have been processed is unknown")
+	assert.Equal(t, 1, writeFake.callCount(), "and never replayed")
+}
+
+func TestWritesAreSentOnce(t *testing.T) {
+	cases := map[string]struct {
+		handler func(w http.ResponseWriter, r *http.Request, n int)
+		want    Reason
+	}{
+		"per-second 429": {
+			handler: func(w http.ResponseWriter, _ *http.Request, _ int) { w.WriteHeader(http.StatusTooManyRequests) },
+			want:    ReasonRateLimited,
+		},
+		"401": {
+			handler: func(w http.ResponseWriter, _ *http.Request, _ int) { w.WriteHeader(http.StatusUnauthorized) },
+			want:    ReasonUnauthorized,
+		},
+		"400": {
+			handler: func(w http.ResponseWriter, _ *http.Request, _ int) { w.WriteHeader(http.StatusBadRequest) },
+			want:    ReasonRejected,
+		},
+		"unreadable 2xx": {
+			handler: func(w http.ResponseWriter, _ *http.Request, _ int) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("<html>"))
+			},
+			want: ReasonOutcomeUnknown,
+		},
+		"timeout": {
+			handler: func(_ http.ResponseWriter, r *http.Request, _ int) {
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
+			},
+			want: ReasonOutcomeUnknown,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, fake, slept := newTestClient(t, tc.handler)
+			c.http.Timeout = 200 * time.Millisecond
+
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+
+			assert.Equal(t, tc.want, reason(t, err))
+			assert.Equal(t, 1, fake.callCount())
+			assert.Empty(t, *slept)
+		})
+	}
+}
+
+func TestReadTimeoutIsRetriedThenReported(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(_ http.ResponseWriter, r *http.Request, _ int) {
+		<-r.Context().Done()
+	})
+	c.http.Timeout = 50 * time.Millisecond
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	assert.Equal(t, ReasonNetwork, reason(t, err))
+	assert.Equal(t, transientMaxAttempts, fake.callCount())
+}
+
+func TestCreateAttendeeSendsTheProvenShape(t *testing.T) {
+	var got []map[string]any
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+	})
+	a := newAttendee()
+	a.Answers = []Answer{{QuestionID: questionID, Values: []string{"Vegetarian"}}}
+	a.ReferenceID = "utm_source=sharekit"
+
+	id, err := c.CreateAttendee(context.Background(), a)
+
+	require.NoError(t, err)
+	assert.Equal(t, attendeeID, id)
+	require.Len(t, got, 1, "Cvent takes an array")
+	assert.Equal(t, "Accepted", got[0]["status"])
+	assert.Equal(t, false, got[0]["sendEmail"])
+	assert.Equal(t, "utm_source=sharekit", got[0]["referenceId"])
+	assert.Equal(t, []any{map[string]any{"question": map[string]any{"id": questionID}, "value": []any{"Vegetarian"}}}, got[0]["answers"])
+	assert.Equal(t, map[string]any{"id": pathID}, got[0]["registrationPath"])
+}
+
+func TestMultiStatusItemResults(t *testing.T) {
+	cases := map[string]struct {
+		items []any
+		want  Reason
+	}{
+		"item 400 is rejected": {
+			items: []any{map[string]any{"status": 400, "message": "Invalid answer 'Vegetarian' for a@b.org"}},
+			want:  ReasonItemRejected,
+		},
+		"item 500 may have been created": {
+			items: []any{map[string]any{"status": 500}},
+			want:  ReasonOutcomeUnknown,
+		},
+		"item 2xx without an id may have been created": {
+			items: []any{map[string]any{"status": 201}},
+			want:  ReasonOutcomeUnknown,
+		},
+		"no items": {
+			items: []any{},
+			want:  ReasonOutcomeUnknown,
+		},
+		"unexpected item count": {
+			items: []any{
+				map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}},
+				map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}},
+			},
+			want: ReasonOutcomeUnknown,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusMultiStatus, tc.items)
+			})
+			logs := captureLogs(t)
+			a := newAttendee()
+			a.Answers = []Answer{{QuestionID: questionID, Values: []string{"Vegetarian"}}}
+
+			_, err := c.CreateAttendee(context.Background(), a)
+
+			assert.Equal(t, tc.want, reason(t, err))
+			assert.NotContains(t, logs.String(), "Vegetarian", "upstream messages are not logged")
+			assert.NotContains(t, logs.String(), "a@b.org")
+		})
+	}
+}
+
+func TestFilterValuesAreQuotedAndKeptOutOfLogs(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": contactID, "email": "O'Brien@Example.org"},
+			map[string]any{"id": "other", "email": "someone-else@example.org"},
+		}})
+	})
+
+	contacts, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+
+	require.NoError(t, err)
+	assert.Equal(t, "GET /ea/contacts?filter=email%20eq%20%27o%27%27brien%40example.org%27", fake.calls[0])
+	require.Len(t, contacts, 1, "a contact with a different email is not returned")
+	assert.Equal(t, contactID, contacts[0].ID)
+
+	failing, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	logs := captureLogs(t)
+	_, err = failing.ListContactsByEmail(context.Background(), "o'brien@example.org")
+	assert.Equal(t, ReasonServerError, reason(t, err))
+	assert.Contains(t, logs.String(), "cvent_path=/contacts ")
+	assert.NotContains(t, strings.ToLower(logs.String()), "brien", "filter values are not logged")
+	assert.NotContains(t, logs.String(), "tok-", "tokens are not logged")
+}
+
+func TestListFollowsEveryPage(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		next := ""
+		if r.URL.Query().Get("token") == "" {
+			next = "page-2"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"data":   []any{map[string]any{"id": itemID, "name": "Admission " + r.URL.Query().Get("token")}},
+			"paging": map[string]any{"nextToken": next},
+		})
+	})
+
+	items, err := c.ListAdmissionItems(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Len(t, items, 2)
+	assert.Contains(t, fake.calls[1], "&token=page-2")
+}
+
+func TestIncompleteListsAreNeverReturned(t *testing.T) {
+	cases := map[string]func(w http.ResponseWriter, r *http.Request, n int){
+		"a later page fails": func(w http.ResponseWriter, _ *http.Request, n int) {
+			if n > 1 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": itemID, "name": "Admission"}},
+				"paging": map[string]any{"nextToken": "page-2"},
+			})
+		},
+		"a page has no data": func(w http.ResponseWriter, _ *http.Request, n int) {
+			if n > 1 {
+				writeJSON(w, http.StatusOK, map[string]any{})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": itemID, "name": "Admission"}},
+				"paging": map[string]any{"nextToken": "page-2"},
+			})
+		},
+		"a page token repeats": func(w http.ResponseWriter, _ *http.Request, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": itemID, "name": "Admission"}},
+				"paging": map[string]any{"nextToken": "same"},
+			})
+		},
+		"the list never ends": func(w http.ResponseWriter, _ *http.Request, n int) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": itemID, "name": "Admission"}},
+				"paging": map[string]any{"nextToken": "page-" + strings.Repeat("x", n)},
+			})
+		},
+	}
+	for name, handler := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, handler)
+
+			items, err := c.ListAdmissionItems(context.Background(), eventID)
+
+			assert.Error(t, err)
+			assert.Nil(t, items)
+		})
+	}
+}
+
+func TestFeeItemsAreNeverGuessed(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		fee := map[string]any{"id": "fee-1", "name": "Attendee", "product": map[string]any{"id": itemID}}
+		if n > 1 {
+			fee["amount"] = 0
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{fee}})
+	})
+
+	_, err := c.ListFeeItems(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a fee without an amount is not free")
+
+	fees, err := c.ListFeeItems(context.Background(), eventID)
+	require.NoError(t, err)
+	require.Len(t, fees, 1)
+	assert.Empty(t, fees[0].Currency, "a missing currency is not assumed")
+	assert.Nil(t, fees[0].Active, "a missing active flag is not assumed")
+}
+
+func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
+	const choiceQ = "22222222-2222-2222-2222-222222222222"
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		switch r.URL.Path {
+		case "/ea/event-questions":
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": questionID, "text": "Company size", "type": "OpenEndedTextOneLine", "tag": "required"},
+				map[string]any{"id": choiceQ, "text": "Dietary", "type": "SingleChoice", "tag": []any{"unexpected"}},
+			}})
+		case "/ea/event-questions/" + questionID + "/choices":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": "c-1", "text": "Vegan"}, map[string]any{"text": "Other"},
+			}})
+		}
+	})
+
+	questions, err := c.ListQuestions(context.Background(), eventID)
+
+	require.NoError(t, err)
+	require.Len(t, questions, 2)
+	assert.Equal(t, "required", questions[0].Tag)
+	assert.Empty(t, questions[0].Choices, "a question without choices is not a failed read")
+	assert.True(t, questions[0].ChoicesNotFound, "but the caller can tell it apart")
+	assert.False(t, questions[1].ChoicesNotFound)
+	assert.Empty(t, questions[1].Tag, "an unexpected tag shape is ignored, not fatal")
+	assert.Equal(t, []Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}, questions[1].Choices)
+}
+
+func TestAttendeesForAnotherContactOrEventAreIgnored(t *testing.T) {
+	const otherEvent = "99999999-9999-9999-9999-999999999999"
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": "a-1", "confirmationNumber": "F7NXDLNVHF9",
+				"event": map[string]any{"id": strings.ToUpper(eventID)}, "contact": map[string]any{"id": strings.ToUpper(contactID)}},
+			map[string]any{"id": "a-2", "confirmationNumber": "OTHER",
+				"event": map[string]any{"id": eventID}, "contact": map[string]any{"id": "someone-else"}},
+			map[string]any{"id": "a-3", "confirmationNumber": "OTHER-EVENT",
+				"event": map[string]any{"id": otherEvent}, "contact": map[string]any{"id": contactID}},
+		}})
+	})
+
+	attendees, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
+
+	require.NoError(t, err)
+	require.Len(t, attendees, 1, "matched case-insensitively; other contacts and events dropped")
+	assert.Equal(t, "F7NXDLNVHF9", attendees[0].ConfirmationNumber)
+}
+
+func TestOrdersWithoutReadableAmountsAreNeverAZeroBalance(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		order := map[string]any{"id": "o-1", "attendee": map[string]any{"id": attendeeID}, "amountOrdered": 0, "amountPaid": 0}
+		if n == 2 {
+			order["amountDue"] = 0
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			order,
+			map[string]any{"id": "o-2", "attendee": map[string]any{"id": "someone-else"}, "amountOrdered": 5, "amountPaid": 0, "amountDue": 5},
+		}})
+	})
+
+	_, err := c.ListOrdersForAttendee(context.Background(), eventID, attendeeID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a missing amountDue is not read as 0")
+
+	orders, err := c.ListOrdersForAttendee(context.Background(), eventID, attendeeID)
+	require.NoError(t, err)
+	require.Len(t, orders, 1, "another attendee's order is dropped")
+	assert.Equal(t, 0.0, orders[0].AmountDue)
+	assert.Contains(t, fake.calls[0], "/ea/events/"+eventID+"/orders?filter=attendee.id%20eq%20%27"+attendeeID+"%27")
+}
+
+func TestInvalidInputMakesNoCalls(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+
+	_, err := c.GetEvent(context.Background(), "../contacts")
+	assert.Equal(t, ReasonInvalidInput, reason(t, err))
+
+	a := newAttendee()
+	a.Answers = []Answer{{QuestionID: "not-an-id", Values: []string{"x"}}}
+	_, err = c.CreateAttendee(context.Background(), a)
+	assert.Equal(t, ReasonInvalidInput, reason(t, err))
+
+	a = newAttendee()
+	a.ReferenceID = strings.Repeat("u", MaxReferenceIDLength+1)
+	_, err = c.CreateAttendee(context.Background(), a)
+	assert.Equal(t, ReasonInvalidInput, reason(t, err))
+
+	assert.Zero(t, fake.callCount())
+	assert.Zero(t, fake.tokenCalls.Load())
+}
+
+func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
+	cases := map[string]struct {
+		item   map[string]any
+		lookup func(c *Client) error
+	}{
+		"contact without id": {
+			item: map[string]any{"email": "o'brien@example.org"},
+			lookup: func(c *Client) error {
+				_, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+				return err
+			},
+		},
+		"contact without email": {
+			item: map[string]any{"id": contactID},
+			lookup: func(c *Client) error {
+				_, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+				return err
+			},
+		},
+		"attendee without contact": {
+			item: map[string]any{"id": attendeeID, "event": map[string]any{"id": eventID}},
+			lookup: func(c *Client) error {
+				_, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
+				return err
+			},
+		},
+		"attendee without event": {
+			item: map[string]any{"id": attendeeID, "contact": map[string]any{"id": contactID}},
+			lookup: func(c *Client) error {
+				_, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
+				return err
+			},
+		},
+		"order without attendee id": {
+			item: map[string]any{"id": "o-1", "attendee": map[string]any{"id": ""}, "amountOrdered": 0, "amountPaid": 0, "amountDue": 0},
+			lookup: func(c *Client) error {
+				_, err := c.ListOrdersForAttendee(context.Background(), eventID, attendeeID)
+				return err
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{"data": []any{tc.item}})
+			})
+
+			assert.Equal(t, ReasonBadResponse, reason(t, tc.lookup(c)))
+		})
+	}
+}
+
+func TestReadCutOffAfterHeadersIsRetried(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			// Promise more than is sent: the server then closes the connection.
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":`))
+			return
+		}
+		event(w, r, n)
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, fake.callCount())
+
+	malformed, malformedFake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<html>"))
+	})
+	_, err = malformed.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a complete but malformed body is not retried")
+	assert.Equal(t, 1, malformedFake.callCount())
+}
+
+// lateCache misses on its first read, as for a caller that checked just
+// before another caller's fetch stored a token.
+type lateCache struct {
+	MemoryTokenCache
+	reads atomic.Int32
+}
+
+func (l *lateCache) Get(ctx context.Context) (Token, bool, error) {
+	if l.reads.Add(1) == 1 {
+		return Token{}, false, nil
+	}
+	return l.MemoryTokenCache.Get(ctx)
+}
+
+func TestTokenIsRecheckedBeforeFetching(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	cache := &lateCache{}
+	require.NoError(t, cache.Put(context.Background(), Token{Value: "tok-cached", ExpiresAt: time.Now().Add(time.Hour)}))
+	c.tokens = cache
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Zero(t, fake.tokenCalls.Load(), "the token stored meanwhile is used")
+	assert.Equal(t, []string{"Bearer tok-cached"}, fake.auth)
+}
+
+func TestChoicesPageVanishingFailsTheRead(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		switch {
+		case r.URL.Path == "/ea/event-questions":
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": questionID, "text": "Dietary", "type": "SingleChoice"},
+			}})
+		case r.URL.Query().Get("token") == "":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data":   []any{map[string]any{"id": "c-1", "text": "Vegan"}},
+				"paging": map[string]any{"nextToken": "page-2"},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	questions, err := c.ListQuestions(context.Background(), eventID)
+
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "choices already read are not dropped as 'no choices'")
+	assert.Nil(t, questions)
+}
+
+func TestCreateContactSendsSourceIDOnlyWhenSet(t *testing.T) {
+	for name, sourceID := range map[string]string{"with source id": "lfid-user", "without source id": ""} {
+		t.Run(name, func(t *testing.T) {
+			var got []map[string]any
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+				body, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(body, &got)
+				writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": contactID}}})
+			})
+
+			id, err := c.CreateContact(context.Background(), NewContact{
+				Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: sourceID,
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, contactID, id)
+			assert.Equal(t, "POST /ea/contacts", fake.calls[0])
+			want := map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace"}
+			if sourceID != "" {
+				want["sourceId"] = sourceID
+			}
+			assert.Equal(t, []map[string]any{want}, got)
+		})
+	}
+}
+
+func TestGetAttendee(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		if n == 2 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": attendeeID, "confirmationNumber": "F7NXDLNVHF9", "referenceId": "utm_source=x",
+			"status": "Accepted", "event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID},
+		})
+	})
+
+	a, err := c.GetAttendee(context.Background(), attendeeID)
+	require.NoError(t, err)
+	assert.Equal(t, &Attendee{
+		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", EventID: eventID, ContactID: contactID,
+		ReferenceID: "utm_source=x", Status: "Accepted",
+	}, a)
+
+	_, err = c.GetAttendee(context.Background(), attendeeID)
+	assert.Equal(t, ReasonNotFound, reason(t, err), "a fresh attendee may not be readable yet")
+	assert.Equal(t, 2, fake.callCount(), "a 404 is not retried here; the caller polls")
+}
+
+func TestListRegistrationTypes(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		types := []any{
+			map[string]any{"id": DefaultRegistrationTypeID, "name": "Default"},
+			map[string]any{"id": typeID, "name": "Attendee", "code": "ATT", "openForRegistration": true,
+				"registrationPath": map[string]any{"id": pathID}},
+		}
+		if n == 2 {
+			types = append(types, map[string]any{"name": "No id"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": types})
+	})
+
+	got, err := c.ListRegistrationTypes(context.Background(), eventID)
+	require.NoError(t, err)
+	assert.Equal(t, []RegistrationType{
+		{ID: DefaultRegistrationTypeID, Name: "Default"},
+		{ID: typeID, Name: "Attendee", Code: "ATT", PathID: pathID, OpenForRegistration: true},
+	}, got, "the default type is returned for the caller to skip")
+
+	_, err = c.ListRegistrationTypes(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a type without an id fails the read")
+}
+
+func TestRedirectsAreNeverFollowed(t *testing.T) {
+	redirect := func(w http.ResponseWriter, r *http.Request, _ int) {
+		http.Redirect(w, r, "/ea/elsewhere", http.StatusSeeOther)
+	}
+
+	// newTestClient supplies an http.Client that would follow redirects.
+	reads, readFake, _ := newTestClient(t, redirect)
+	_, err := reads.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err))
+	assert.Equal(t, 1, readFake.callCount(), "the redirect is not followed with the token")
+
+	writes, writeFake, _ := newTestClient(t, redirect)
+	_, err = writes.CreateAttendee(context.Background(), newAttendee())
+	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err), "a redirect after a POST may follow a committed write")
+	assert.Equal(t, 1, writeFake.callCount())
+}
+
+type countingLimiter struct{ waits atomic.Int32 }
+
+func (l *countingLimiter) Wait(context.Context) error {
+	l.waits.Add(1)
+	return nil
+}
+
+func TestTokenRequestsArePaced(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	limiter := &countingLimiter{}
+	c.limiter = limiter
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, fake.tokenCalls.Load())
+	assert.EqualValues(t, 2, limiter.waits.Load(), "the token request and the read are both paced")
+}
+
+func TestMixedFailuresShareOneReadBudget(t *testing.T) {
+	// 401, 429, 503, 429, 503, ... would allow 1+4+2 = 7+ requests with
+	// separate budgets; the read stops at readMaxAttempts.
+	statuses := []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable,
+		http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusTooManyRequests}
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		w.WriteHeader(statuses[min(n, len(statuses))-1])
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	assert.Error(t, err)
+	assert.Equal(t, readMaxAttempts, fake.callCount())
+}
+
+// clockLimiter moves the client's clock forward on one Wait, as a long
+// queue at the limiter would.
+type clockLimiter struct {
+	now     *time.Time
+	advance time.Duration
+	on      int32
+	waits   atomic.Int32
+}
+
+func (l *clockLimiter) Wait(context.Context) error {
+	if l.waits.Add(1) == l.on {
+		*l.now = l.now.Add(l.advance)
+	}
+	return nil
+}
+
+func TestTokenCannotExpireWhileWaitingOnTheLimiter(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				if r.Method == http.MethodPost {
+					writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+					return
+				}
+				event(w, r, n)
+			})
+			now := time.Now()
+			c.now = func() time.Time { return now }
+			_, err := c.GetEvent(context.Background(), eventID) // caches tok-1
+			require.NoError(t, err)
+			// The next request's limiter wait outlasts tok-1.
+			c.limiter = &clockLimiter{now: &now, advance: 2 * time.Hour, on: 1}
+
+			require.NoError(t, call(c))
+
+			assert.Equal(t, "Bearer tok-2", fake.auth[1], "the request carries a token taken after the wait")
+		})
+	}
+}
+
+// tokenAwareLimiter records, for each Wait, how many tokens Cvent had issued.
+type tokenAwareLimiter struct {
+	fake *fakeCvent
+	mu   sync.Mutex
+	seen []int32
+}
+
+func (l *tokenAwareLimiter) Wait(context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = append(l.seen, l.fake.tokenCalls.Load())
+	return nil
+}
+
+func TestCallersQueuedOnATokenFetchArePacedAfterIt(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.tokenDelay = 50 * time.Millisecond
+	limiter := &tokenAwareLimiter{fake: fake}
+	c.limiter = limiter
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := c.GetEvent(context.Background(), eventID)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, []int32{0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, limiter.seen,
+		"the token request is paced, then every read waits its own turn after the token arrives")
+}
+
+// expiringLimiter moves the client's clock past every token on each Wait.
+type expiringLimiter struct{ now *time.Time }
+
+func (l expiringLimiter) Wait(context.Context) error {
+	*l.now = l.now.Add(2 * time.Hour)
+	return nil
+}
+
+func TestTokenThatKeepsExpiringWhileWaitingIsNeverSent(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	c.limiter = expiringLimiter{now: &now}
+
+	_, err := c.CreateAttendee(context.Background(), newAttendee())
+
+	assert.Equal(t, ReasonNetwork, reason(t, err))
+	assert.Zero(t, fake.callCount(), "no request is sent with an expired token")
+	assert.EqualValues(t, authorizeRounds, fake.tokenCalls.Load())
+}
+
+func TestSendsStayPacedAcrossADelayedTokenFetch(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				if r.Method == http.MethodPost {
+					writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+					return
+				}
+				event(w, r, n)
+			})
+			const interval = 50 * time.Millisecond
+			c.limiter = rate.NewLimiter(rate.Every(interval), 1)
+			fake.tokenDelay = 4 * interval // longer than the queue needs to drain
+
+			var wg sync.WaitGroup
+			for range 5 {
+				wg.Go(func() { assert.NoError(t, call(c)) })
+			}
+			wg.Wait()
+
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			require.Len(t, fake.sent, 6, "one token request and five API requests")
+			for i := 1; i < len(fake.sent); i++ {
+				// A little slack for timer granularity; bunched sends are ~0 apart.
+				assert.GreaterOrEqual(t, fake.sent[i].Sub(fake.sent[i-1]), interval*8/10,
+					"request %d follows the previous one too closely", i)
+			}
+		})
+	}
+}
+
+// invalidatingLimiter runs hook on one Wait, as another request would while
+// this one queues.
+type invalidatingLimiter struct {
+	on    int32
+	waits atomic.Int32
+	hook  func()
+}
+
+func (l *invalidatingLimiter) Wait(context.Context) error {
+	if l.waits.Add(1) == l.on {
+		l.hook()
+	}
+	return nil
+}
+
+func TestTokenRejectedWhileWaitingIsNotSent(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		for hookName, hook := range map[string]func(c *Client){
+			"invalidated": func(c *Client) {
+				c.invalidate(context.Background(), Token{Value: "tok-1", ExpiresAt: time.Now().Add(time.Hour)})
+			},
+			"replaced": func(c *Client) {
+				require.NoError(t, c.tokens.Put(context.Background(), Token{Value: "tok-9", ExpiresAt: time.Now().Add(time.Hour)}))
+			},
+		} {
+			t.Run(name+"/"+hookName, func(t *testing.T) {
+				c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+					if r.Method == http.MethodPost {
+						writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+						return
+					}
+					event(w, r, n)
+				})
+				_, err := c.GetEvent(context.Background(), eventID) // caches tok-1
+				require.NoError(t, err)
+				c.limiter = &invalidatingLimiter{on: 1, hook: func() { hook(c) }}
+
+				require.NoError(t, call(c))
+
+				require.Len(t, fake.auth, 2)
+				assert.NotEqual(t, "Bearer tok-1", fake.auth[1], "the token rejected during the wait is not sent")
+			})
+		}
+	}
+}
+
+// brokenCache holds nothing and can neither store nor drop, as a shared
+// cache that is down.
+type brokenCache struct{}
+
+func (brokenCache) Get(context.Context) (Token, bool, error) { return Token{}, false, nil }
+func (brokenCache) Put(context.Context, Token) error         { return errors.New("down") }
+func (brokenCache) Invalidate(context.Context, string) error { return errors.New("down") }
+
+func TestTokensStillWorkWhenTheCacheCannotStoreThem(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		event(w, r, 0)
+	})
+	c.tokens = brokenCache{}
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err, "the fetched token is sent although it was never cached")
+	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
+	assert.EqualValues(t, 2, fake.tokenCalls.Load(), "one fetch per token, not one per authorize round")
+}
+
+// stickyCache cannot drop a token.
+type stickyCache struct{ MemoryTokenCache }
+
+func (*stickyCache) Invalidate(context.Context, string) error { return errors.New("down") }
+
+func TestRejectedTokenIsNotReusedWhenTheCacheCannotDropIt(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		event(w, r, 0)
+	})
+	c.tokens = &stickyCache{}
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
+}
+
+func TestShortLivedTokenIsStillUsed(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.expiresIn = 30 // shorter than the renewal buffer
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, fake.tokenCalls.Load())
+}
+
+func TestLateRejectionOfAnOlderTokenKeepsTheNewerOneRetired(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	ctx := context.Background()
+	older := Token{Value: "older", ExpiresAt: time.Now().Add(time.Hour)}
+	newer := Token{Value: "newer", ExpiresAt: time.Now().Add(time.Hour)}
+	require.NoError(t, c.tokens.Put(ctx, newer))
+	// While this request queues with newer, newer is rejected and then a
+	// delayed 401 for older arrives.
+	c.limiter = &invalidatingLimiter{on: 1, hook: func() {
+		c.invalidate(ctx, newer)
+		c.invalidate(ctx, older)
+	}}
+
+	_, err := c.GetEvent(ctx, eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bearer tok-1"}, fake.auth, "neither rejected token is sent")
+}

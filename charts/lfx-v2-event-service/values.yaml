@@ -188,7 +188,8 @@ app:
     JWT_AUTH_DISABLED_MOCK_LOCAL_EMAIL:
       value: ''
 
-    # CVENT_BASE_URL is the regional Cvent API host of LF's account (https).
+    # CVENT_BASE_URL is the regional Cvent API base of LF's account (https),
+    # including /ea, for example https://api-platform.cvent.com/ea.
     # Required when eventRegistration.enabled is true.
     CVENT_BASE_URL:
       value: ''
@@ -196,6 +197,11 @@ app:
     # CVENT_TIMEOUT bounds each Cvent API request (Go duration) - optional, defaults to 10s
     CVENT_TIMEOUT:
       value: 10s
+
+    # CVENT_REQUESTS_PER_SECOND paces each replica's Cvent calls - optional, defaults to 5.
+    # Cvent's limit is account-wide and shared by every replica and integration.
+    CVENT_REQUESTS_PER_SECOND:
+      value: '5'
 
     # CVENT_CLIENT_ID and CVENT_CLIENT_SECRET are the Cvent OAuth client credentials.
     # Required when eventRegistration.enabled is true. Never set them as plain values:

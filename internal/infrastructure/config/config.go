@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -57,6 +58,8 @@ type CventConfig struct {
 	ClientID     string
 	ClientSecret string
 	Timeout      time.Duration
+	// RequestsPerSecond paces the calls of this replica.
+	RequestsPerSecond float64
 }
 
 // LogValue keeps the client secret out of logs.
@@ -66,6 +69,7 @@ func (c CventConfig) LogValue() slog.Value {
 		slog.Bool("client_id_set", c.ClientID != ""),
 		slog.Bool("client_secret_set", c.ClientSecret != ""),
 		slog.Duration("timeout", c.Timeout),
+		slog.Float64("requests_per_second", c.RequestsPerSecond),
 	)
 }
 
@@ -123,6 +127,18 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 		}
 		return n
 	}
+	positiveFloat := func(key string, def float64) float64 {
+		v := getenv(key)
+		if v == "" {
+			return def
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || !(f > 0) || math.IsInf(f, 0) {
+			errs = append(errs, fmt.Errorf("%s must be a positive number", key))
+			return def
+		}
+		return f
+	}
 	boolean := func(key string) bool {
 		v := getenv(key)
 		if v == "" {
@@ -157,6 +173,8 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 			ClientID:     getenv(constants.EnvCventClientID),
 			ClientSecret: getenv(constants.EnvCventClientSecret),
 			Timeout:      duration(constants.EnvCventTimeout, constants.DefaultCventTimeout),
+			RequestsPerSecond: positiveFloat(constants.EnvCventRequestsPerSecond,
+				constants.DefaultCventRequestsPerSecond),
 		},
 	}
 	enabled := boolean(constants.EnvRegistrationEnabled)

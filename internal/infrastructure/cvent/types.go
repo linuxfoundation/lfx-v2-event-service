@@ -1,0 +1,139 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package cvent
+
+// The types below carry only the fields registration needs. Field names follow
+// the live responses recorded in linuxfoundation/lfx-self-serve#6525 and
+// linuxfoundation/lfx-self-serve#6565. Staff fields such as createdBy are never read.
+
+// Event is a Cvent event.
+type Event struct {
+	ID        string
+	Name      string
+	Code      string
+	StartDate string
+	EndDate   string
+	Status    string
+}
+
+// RegistrationType is a kind of registrant on an event. Every event has a
+// default type with the all-zero id, which is never offered.
+type RegistrationType struct {
+	ID                  string
+	Name                string
+	Code                string
+	PathID              string
+	OpenForRegistration bool
+}
+
+// DefaultRegistrationTypeID is the id Cvent gives every event's default type.
+const DefaultRegistrationTypeID = "00000000-0000-0000-0000-000000000000"
+
+// AdmissionItem is what a registrant is admitted with.
+type AdmissionItem struct {
+	ID   string
+	Name string
+}
+
+// FeeItem is the price of a product, such as an admission item. Fields Cvent
+// did not return stay unknown rather than defaulted.
+type FeeItem struct {
+	ID     string
+	Name   string
+	Amount float64
+	// Currency is empty when Cvent did not return one; it is never assumed.
+	Currency  string
+	ProductID string
+	// Active is nil when Cvent did not say whether the fee applies.
+	Active    *bool
+	IsDefault bool
+}
+
+// Question is a registration question with its choices.
+type Question struct {
+	ID string
+	// Code is optional in Cvent and inconsistent between events.
+	Code string
+	// Tag is the observed tag, if any. Tags are not an approved source of
+	// requiredness or applicability.
+	Tag     string
+	Text    string
+	Type    string
+	Choices []Choice
+	// ChoicesNotFound is set when Cvent answered 404 for the choices. That
+	// may mean the type has no choices, but no list of such types has been
+	// verified: a question of a choice type with ChoicesNotFound must not be
+	// offered as if it were complete.
+	ChoicesNotFound bool
+}
+
+// Choice is one choice of a choice question. The "Other" choice has no id.
+type Choice struct {
+	ID   string
+	Text string
+}
+
+// Contact is a Cvent person record. Several contacts can share one email.
+type Contact struct {
+	ID           string
+	Email        string
+	SourceID     string
+	LastModified string
+}
+
+// NewContact is a contact to create.
+type NewContact struct {
+	Email     string
+	FirstName string
+	LastName  string
+	// SourceID is the approved LFID reference. Setting it on create has not
+	// been proven on the test event yet.
+	SourceID string
+}
+
+// Attendee is a registration of one contact for one event.
+type Attendee struct {
+	ID                 string
+	ConfirmationNumber string
+	EventID            string
+	ContactID          string
+	ReferenceID        string
+	Status             string
+}
+
+// NewAttendee is an attendee to create, with status Accepted.
+type NewAttendee struct {
+	EventID            string
+	ContactID          string
+	AdmissionItemID    string
+	RegistrationTypeID string
+	RegistrationPathID string
+	Answers            []Answer
+	// SendEmail decides whether Cvent sends its confirmation email. The caller
+	// sets it; this client has no default.
+	SendEmail bool
+	// ReferenceID carries compact marketing attribution, at most
+	// MaxReferenceIDLength characters.
+	ReferenceID string
+}
+
+// MaxReferenceIDLength is Cvent's limit on an attendee's referenceId.
+const MaxReferenceIDLength = 100
+
+// Answer is the answer to one question. Choice answers carry the choice's
+// text, not its id: Cvent matches choices by text and rejects ids.
+type Answer struct {
+	QuestionID string
+	Values     []string
+}
+
+// Order is what an attendee was charged, and what is still owed.
+type Order struct {
+	ID            string
+	AttendeeID    string
+	AmountOrdered float64
+	AmountPaid    float64
+	AmountDue     float64
+	Cancelled     bool
+}

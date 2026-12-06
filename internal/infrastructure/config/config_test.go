@@ -86,6 +86,11 @@ func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
 			wantErr: "CVENT_TIMEOUT must be a positive duration",
 		},
 		{
+			name:    "invalid Cvent request rate",
+			change:  func(env map[string]string) { env["CVENT_REQUESTS_PER_SECOND"] = "NaN" },
+			wantErr: "CVENT_REQUESTS_PER_SECOND must be a positive number",
+		},
+		{
 			name:    "relative JWKS URL",
 			change:  func(env map[string]string) { env["JWKS_URL"] = "/jwks" },
 			wantErr: "JWKS_URL",
