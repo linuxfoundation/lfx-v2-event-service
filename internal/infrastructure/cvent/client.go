@@ -22,7 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -101,9 +101,11 @@ type Client struct {
 	tokens  TokenCache
 	limiter Limiter
 	flight  singleflight.Group
-	// rejected is the last token this process invalidated after a 401. It
-	// keeps that token unused even when the cache could not drop it.
-	rejected atomic.Pointer[string]
+	// rejected holds every unexpired token this process invalidated after a
+	// 401, by value with its expiry, so none is used again, even when the
+	// cache could not drop it or 401s arrive out of order.
+	rejectedMu sync.Mutex
+	rejected   map[string]time.Time
 
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -181,7 +183,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			return err
 		}
 
-		resp, err := c.send(ctx, http.MethodGet, path, token, nil)
+		resp, err := c.send(ctx, http.MethodGet, path, token.Value, nil)
 		if err != nil {
 			if retryTransient() {
 				continue
@@ -267,7 +269,7 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 		return err
 	}
 
-	resp, err := c.send(ctx, method, path, token, payload)
+	resp, err := c.send(ctx, method, path, token.Value, payload)
 	if err != nil {
 		log.ErrorContext(ctx, "cvent write outcome unknown", "reason", ReasonOutcomeUnknown)
 		return fail(ReasonOutcomeUnknown, 0)
@@ -336,21 +338,21 @@ func (c *Client) send(ctx context.Context, method, path, token string, payload [
 // when it lands. A token that expired, or was rejected and invalidated by
 // another request, during the wait is replaced, with any new fetch and the
 // request each paced again.
-func (c *Client) authorize(ctx context.Context) (string, error) {
+func (c *Client) authorize(ctx context.Context) (Token, error) {
 	for range authorizeRounds {
 		token, err := c.token(ctx)
 		if err != nil {
-			return "", err
+			return Token{}, err
 		}
 		if err := c.limiter.Wait(ctx); err != nil {
-			return "", fail(ReasonNetwork, 0)
+			return Token{}, fail(ReasonNetwork, 0)
 		}
 		if c.current(ctx, token) {
-			return token.Value, nil
+			return token, nil
 		}
 	}
 	slog.WarnContext(ctx, "cvent token kept changing while waiting on the rate limiter")
-	return "", fail(ReasonNetwork, 0)
+	return Token{}, fail(ReasonNetwork, 0)
 }
 
 // current reports whether the token can still be sent: it is unexpired, this
@@ -400,8 +402,13 @@ func (c *Client) cachedToken(ctx context.Context) (Token, bool) {
 
 // usable reports whether the token is unexpired and was not rejected here.
 func (c *Client) usable(t Token) bool {
-	r := c.rejected.Load()
-	return c.fresh(t) && (r == nil || *r != t.Value)
+	if !c.fresh(t) {
+		return false
+	}
+	c.rejectedMu.Lock()
+	defer c.rejectedMu.Unlock()
+	_, rejected := c.rejected[t.Value]
+	return !rejected
 }
 
 // fresh reports whether the token can still be sent. ExpiresAt already
@@ -471,9 +478,21 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	return token, nil
 }
 
-func (c *Client) invalidate(ctx context.Context, token string) {
-	c.rejected.Store(&token)
-	if err := c.tokens.Invalidate(ctx, token); err != nil {
+func (c *Client) invalidate(ctx context.Context, token Token) {
+	c.rejectedMu.Lock()
+	now := c.now()
+	for v, expires := range c.rejected {
+		if !now.Before(expires) {
+			delete(c.rejected, v)
+		}
+	}
+	if c.rejected == nil {
+		c.rejected = map[string]time.Time{}
+	}
+	c.rejected[token.Value] = token.ExpiresAt
+	c.rejectedMu.Unlock()
+
+	if err := c.tokens.Invalidate(ctx, token.Value); err != nil {
 		slog.WarnContext(ctx, "cvent token could not be invalidated")
 	}
 }

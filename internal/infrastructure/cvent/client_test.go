@@ -1046,7 +1046,9 @@ func TestTokenRejectedWhileWaitingIsNotSent(t *testing.T) {
 		},
 	} {
 		for hookName, hook := range map[string]func(c *Client){
-			"invalidated": func(c *Client) { c.invalidate(context.Background(), "tok-1") },
+			"invalidated": func(c *Client) {
+				c.invalidate(context.Background(), Token{Value: "tok-1", ExpiresAt: time.Now().Add(time.Hour)})
+			},
 			"replaced": func(c *Client) {
 				require.NoError(t, c.tokens.Put(context.Background(), Token{Value: "tok-9", ExpiresAt: time.Now().Add(time.Hour)}))
 			},
@@ -1126,4 +1128,23 @@ func TestShortLivedTokenIsStillUsed(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, fake.tokenCalls.Load())
+}
+
+func TestLateRejectionOfAnOlderTokenKeepsTheNewerOneRetired(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	ctx := context.Background()
+	older := Token{Value: "older", ExpiresAt: time.Now().Add(time.Hour)}
+	newer := Token{Value: "newer", ExpiresAt: time.Now().Add(time.Hour)}
+	require.NoError(t, c.tokens.Put(ctx, newer))
+	// While this request queues with newer, newer is rejected and then a
+	// delayed 401 for older arrives.
+	c.limiter = &invalidatingLimiter{on: 1, hook: func() {
+		c.invalidate(ctx, newer)
+		c.invalidate(ctx, older)
+	}}
+
+	_, err := c.GetEvent(ctx, eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bearer tok-1"}, fake.auth, "neither rejected token is sent")
 }
