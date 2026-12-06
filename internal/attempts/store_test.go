@@ -93,7 +93,7 @@ func newStore(t *testing.T, kv jetstream.KeyValue, c *clock) *Store {
 		stream = b.stream
 	case *racingReplicated:
 		stream = b.KeyValue.(*bucket).stream
-	case *scanHook:
+	case *eraseHooks:
 		stream = b.stream
 	}
 	s, err := New(kv, stream, testKey)
@@ -251,7 +251,7 @@ func TestConcurrentReplicasCannotClaimTwice(t *testing.T) {
 				if strings.HasPrefix(key, pointerPrefix) {
 					entry, err := kv.Get(context.Background(), key)
 					require.NoError(t, err)
-					if strings.HasPrefix(string(entry.Value()), recordKey+"#") {
+					if string(entry.Value()) == recordKey {
 						pointers++
 						assert.Equal(t, pointerPrefix+winner, key)
 					}
@@ -386,7 +386,7 @@ func TestPartialClaimIsInvisible(t *testing.T) {
 	s := newStore(t, kv, nil)
 	// The process died after writing the pointer, before the record claim.
 	orphan := uuid.NewString()
-	_, err := kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")+"#"+uuid.NewString()))
+	_, err := kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
 	require.NoError(t, err)
 
 	_, err = s.Get(ctx, orphan)
@@ -552,9 +552,7 @@ func TestExportAndErase(t *testing.T) {
 	require.NoError(t, err)
 	// A pointer left by an interrupted claim.
 	orphan := uuid.NewString()
-	rec, _, err := s.load(ctx, s.recordKey(principal, "lfx-event"))
-	require.NoError(t, err)
-	_, err = kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")+"#"+rec.Generation))
+	_, err = kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
 	require.NoError(t, err)
 
 	exported, err := s.Export(ctx, principal, "lfx-event")
@@ -664,16 +662,30 @@ func TestChurnLeavesNoMarkers(t *testing.T) {
 	assert.Equal(t, uint64(1+maxAttempts), kv.messages(t))
 }
 
-// scanHook runs a hook when an erase starts scanning for pointers, after the
-// record was replaced by a tombstone. A hook error ends the scan.
-type scanHook struct {
+// eraseHooks runs hooks inside an erase: onScan when it starts scanning for
+// pointers, onGet after the given read of the record key returns. A hook runs
+// once; an onScan error ends the scan.
+type eraseHooks struct {
 	*bucket
-	hook func() error
+	onScan func() error
+	key    string
+	reads  int
+	onGet  func()
+	// onUpdate runs before the next update of the record key.
+	onUpdate func()
 }
 
-func (h *scanHook) ListKeysFiltered(ctx context.Context, filters ...string) (jetstream.KeyLister, error) {
-	if hook := h.hook; hook != nil {
-		h.hook = nil
+func (h *eraseHooks) Update(ctx context.Context, key string, value []byte, rev uint64) (uint64, error) {
+	if hook := h.onUpdate; hook != nil && key == h.key {
+		h.onUpdate = nil
+		hook()
+	}
+	return h.bucket.Update(ctx, key, value, rev)
+}
+
+func (h *eraseHooks) ListKeysFiltered(ctx context.Context, filters ...string) (jetstream.KeyLister, error) {
+	if hook := h.onScan; hook != nil {
+		h.onScan = nil
 		if err := hook(); err != nil {
 			return nil, err
 		}
@@ -681,51 +693,136 @@ func (h *scanHook) ListKeysFiltered(ctx context.Context, filters ...string) (jet
 	return h.bucket.ListKeysFiltered(ctx, filters...)
 }
 
-func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
-	ctx := context.Background()
-	kv := &scanHook{bucket: newBucket(t)()}
-	s := newStore(t, kv, nil)
-	other := newStore(t, kv.bucket, nil)
-
-	old := claimNew(t, s, request("key-1"))
-	_, err := s.Reject(ctx, old.Attempt.UID, "form_changed")
-	require.NoError(t, err)
-
-	var fresh *Claim
-	kv.hook = func() error {
-		fresh = claimNew(t, other, request("key-1"))
-		return nil
+func (h *eraseHooks) Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+	entry, err := h.bucket.Get(ctx, key)
+	if key == h.key && h.onGet != nil {
+		if h.reads--; h.reads == 0 {
+			hook := h.onGet
+			h.onGet = nil
+			hook()
+		}
 	}
-	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
-
-	_, err = s.Get(ctx, old.Attempt.UID)
-	assert.ErrorIs(t, err, ErrNotFound)
-	require.NotNil(t, fresh)
-	assert.NotEqual(t, old.Attempt.UID, fresh.Attempt.UID, "the erased idempotency key is forgotten")
-	_, err = s.MarkCreating(ctx, fresh.Attempt.UID, fresh.LeaseToken)
-	require.NoError(t, err, "the new attempt can still record its progress")
-	assert.Equal(t, uint64(2), kv.messages(t), "the new record and its pointer")
+	return entry, err
 }
 
-func TestInterruptedEraseResumes(t *testing.T) {
+func rejectedAttempt(t *testing.T, s *Store, key string) *Claim {
+	t.Helper()
+	c := claimNew(t, s, request(key))
+	_, err := s.Reject(context.Background(), c.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	return c
+}
+
+func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
 	ctx := context.Background()
-	kv := &scanHook{bucket: newBucket(t)()}
+
+	check := func(t *testing.T, b *bucket, s *Store, old, fresh *Claim) {
+		t.Helper()
+		_, err := s.Get(ctx, old.Attempt.UID)
+		assert.ErrorIs(t, err, ErrNotFound)
+		require.NotNil(t, fresh)
+		assert.NotEqual(t, old.Attempt.UID, fresh.Attempt.UID, "the erased idempotency key is forgotten")
+		_, err = s.MarkCreating(ctx, fresh.Attempt.UID, fresh.LeaseToken)
+		require.NoError(t, err, "the new attempt can still record its progress")
+		assert.Equal(t, uint64(2), b.messages(t), "the new record and its pointer")
+	}
+
+	t.Run("saved before the scan", func(t *testing.T) {
+		b := newBucket(t)()
+		kv := &eraseHooks{bucket: b}
+		s := newStore(t, kv, nil)
+		old := rejectedAttempt(t, s, "key-1")
+
+		var fresh *Claim
+		kv.onScan = func() error { fresh = claimNew(t, newStore(t, b, nil), request("key-1")); return nil }
+		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+		check(t, b, s, old, fresh)
+	})
+
+	// The claim writes its pointer before the scan and saves just after the
+	// erase read which attempts are live: the erase removes the pointer as an
+	// orphan, then writes it back.
+	t.Run("saved after the live check", func(t *testing.T) {
+		b := newBucket(t)()
+		eraser := &eraseHooks{bucket: b}
+		s := newStore(t, eraser, nil)
+		eraser.key = s.recordKey(principal, "lfx-event")
+		old := rejectedAttempt(t, s, "key-1")
+
+		claimer := &eraseHooks{bucket: b, key: eraser.key}
+		paused, resume := make(chan struct{}), make(chan struct{})
+		claimer.onUpdate = func() { close(paused); <-resume }
+		var fresh *Claim
+		var claimErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fresh, claimErr = newStore(t, claimer, nil).Claim(ctx, request("key-2"))
+		}()
+		<-paused
+		eraser.onScan = func() error {
+			eraser.reads, eraser.onGet = 1, func() { close(resume); <-done }
+			return nil
+		}
+		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+		require.NoError(t, claimErr)
+		check(t, b, s, old, fresh)
+	})
+}
+
+func TestClaimRestoresAPointerRemovedBeforeItsSave(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	kv := &eraseHooks{bucket: b}
 	s := newStore(t, kv, nil)
+	kv.key = s.recordKey(principal, "lfx-event")
+	rejectedAttempt(t, s, "key-1")
 
-	c := claimNew(t, s, request("key-1"))
-	_, err := s.Reject(ctx, c.Attempt.UID, "form_changed")
+	// An erase that read no live attempt removes the new pointer as an
+	// orphan before the claim's save.
+	kv.onUpdate = func() {
+		keys, err := b.ListKeysFiltered(ctx, pointerPrefix+">")
+		require.NoError(t, err)
+		for k := range keys.Keys() {
+			require.NoError(t, s.forgetPointer(ctx, k))
+		}
+	}
+	c := claimNew(t, s, request("key-2"))
+	_, err := s.Get(ctx, c.Attempt.UID)
 	require.NoError(t, err)
+}
 
-	crash := errors.New("crash")
-	kv.hook = func() error { return crash }
-	require.ErrorIs(t, s.Erase(ctx, principal, "lfx-event"), crash)
+func TestInterruptedEraseIsCompleted(t *testing.T) {
+	ctx := context.Background()
 
-	exported, err := s.Export(ctx, principal, "lfx-event")
-	require.NoError(t, err)
-	assert.Empty(t, exported, "the tombstone holds no personal data")
+	t.Run("by a later erase after a new claim", func(t *testing.T) {
+		b := newBucket(t)()
+		kv := &eraseHooks{bucket: b}
+		s := newStore(t, kv, nil)
+		rejectedAttempt(t, s, "key-1")
 
-	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
-	assert.Equal(t, uint64(0), kv.messages(t))
+		crash := errors.New("crash")
+		kv.onScan = func() error { return crash }
+		require.ErrorIs(t, s.Erase(ctx, principal, "lfx-event"), crash)
+
+		rejectedAttempt(t, s, "key-2")
+		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+		assert.Equal(t, uint64(0), b.messages(t), "the first erase's pointer is gone too")
+	})
+
+	t.Run("by a retry after the record purge", func(t *testing.T) {
+		kv := newBucket(t)()
+		s := newStore(t, kv, nil)
+		// A claim died before saving, and an erase died after purging the
+		// record: an orphan pointer and a purge marker are left.
+		_, err := kv.Create(ctx, pointerPrefix+uuid.NewString(), []byte(s.recordKey(principal, "lfx-event")))
+		require.NoError(t, err)
+		rejectedAttempt(t, s, "key-1")
+		require.NoError(t, kv.Purge(ctx, s.recordKey(principal, "lfx-event")))
+
+		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+		assert.Equal(t, uint64(0), kv.messages(t))
+	})
 }
 
 func TestBucketWithTTLIsRefused(t *testing.T) {
