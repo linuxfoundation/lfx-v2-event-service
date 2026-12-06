@@ -143,6 +143,11 @@ func TestTicketDenials(t *testing.T) {
 		{"unknown active flag", func(f *fakeCvent) { f.fees[0].Active = nil }, ReasonFeeUnknown},
 		{"missing currency", func(f *fakeCvent) { f.fees[0].Currency = "" }, ReasonFeeUnknown},
 		{"malformed currency", func(f *fakeCvent) { f.fees[0].Currency = "usd" }, ReasonFeeUnknown},
+		{"unassigned currency", func(f *fakeCvent) { f.fees[0].Currency = "ZZZ" }, ReasonFeeUnknown},
+		{"no-currency code", func(f *fakeCvent) { f.fees[0].Currency = "XXX" }, ReasonFeeUnknown},
+		{"testing code", func(f *fakeCvent) { f.fees[0].Currency = "XTS" }, ReasonFeeUnknown},
+		{"precious metal", func(f *fakeCvent) { f.fees[0].Currency = "XAU" }, ReasonFeeUnknown},
+		{"historical currency", func(f *fakeCvent) { f.fees[0].Currency = "DEM" }, ReasonFeeUnknown},
 		{"mixed currencies", func(f *fakeCvent) {
 			eur := freeFeeItem()
 			eur.ID, eur.Currency = "f2", "EUR"
@@ -182,6 +187,16 @@ func TestTicketDenials(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRealCurrenciesStartingWithXAreAccepted(t *testing.T) {
+	fake := newFake()
+	fake.fees[0].Currency = "XOF"
+
+	sel, err := newTickets(t, true, fake).CheckSelection(context.Background(), eventUID, attendeeType, itemID)
+
+	require.NoError(t, err)
+	assert.Equal(t, Fee{AmountMinor: 0, Currency: "XOF"}, sel.Ticket.Fee)
 }
 
 func TestDefaultTypeIsNeverOffered(t *testing.T) {

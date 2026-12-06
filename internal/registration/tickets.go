@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/text/currency"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -328,17 +329,21 @@ func freeFee(fees []cvent.FeeItem, admissionItemID string) (Fee, Reason) {
 	return Fee{AmountMinor: 0, Currency: currency}, ""
 }
 
-// isCurrencyCode reports whether s has the form of an ISO 4217 code.
+// currencyCodes are the ISO 4217 codes of currencies in current use. They
+// exclude XXX (no currency), XTS (testing), precious metals, fund units and
+// historical currencies.
+var currencyCodes = func() map[string]bool {
+	codes := map[string]bool{}
+	for it := currency.Query(); it.Next(); {
+		codes[it.Unit().String()] = true
+	}
+	return codes
+}()
+
+// isCurrencyCode reports whether s is the ISO 4217 code, in upper case, of a
+// currency in current use.
 func isCurrencyCode(s string) bool {
-	if len(s) != 3 {
-		return false
-	}
-	for _, r := range s {
-		if r < 'A' || r > 'Z' {
-			return false
-		}
-	}
-	return true
+	return currencyCodes[s]
 }
 
 func logUnavailable(ctx context.Context, eventUID string, err error) {
