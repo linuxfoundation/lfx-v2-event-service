@@ -32,6 +32,8 @@ const (
 	EnvCventClientID     = "CVENT_CLIENT_ID"
 	EnvCventClientSecret = "CVENT_CLIENT_SECRET"
 	EnvCventTimeout      = "CVENT_TIMEOUT"
+	// EnvCventRequestsPerSecond paces the Cvent calls of each replica.
+	EnvCventRequestsPerSecond = "CVENT_REQUESTS_PER_SECOND"
 
 	// EnvRegistrationEnabled is the global switch for native registration.
 	EnvRegistrationEnabled = "REGISTRATION_ENABLED"
@@ -56,4 +58,8 @@ const (
 	DefaultNATSReconnectWait = 2 * time.Second
 
 	DefaultCventTimeout = 10 * time.Second
+	// DefaultCventRequestsPerSecond is per replica. Cvent's limit applies to
+	// the whole account (10/s on the Standard tier), shared with every replica
+	// and other integration on it.
+	DefaultCventRequestsPerSecond = 5.0
 )

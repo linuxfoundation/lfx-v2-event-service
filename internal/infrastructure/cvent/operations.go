@@ -1,0 +1,412 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package cvent
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/url"
+	"strings"
+)
+
+// The calls below are the ones proven against the Cvent test event in
+// linuxfoundation/lfx-self-serve#6525 and
+// linuxfoundation/lfx-self-serve#6565. A response missing a field a
+// call depends on is reported as ReasonBadResponse rather than guessed at;
+// in particular a price is never assumed to be free.
+
+// GetEvent reads an event.
+func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	var raw struct {
+		ID     string `json:"id"`
+		Title  string `json:"title"`
+		Code   string `json:"code"`
+		Start  string `json:"start"`
+		End    string `json:"end"`
+		Status string `json:"status"`
+	}
+	if err := c.get(ctx, "/events/"+url.PathEscape(eventID), &raw); err != nil {
+		return nil, err
+	}
+	if raw.ID == "" || raw.Title == "" {
+		return nil, fail(ReasonBadResponse, 0)
+	}
+	return &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status}, nil
+}
+
+// ListRegistrationTypes reads an event's registration types, including the
+// default type with the all-zero id, which callers skip.
+func (c *Client) ListRegistrationTypes(ctx context.Context, eventID string) ([]RegistrationType, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/events/"+url.PathEscape(eventID)+"/registration-types", [][2]string{{"limit", "100"}})
+	if err != nil {
+		return nil, err
+	}
+	return mapAll(items, func(raw struct {
+		ID                  string `json:"id"`
+		Name                string `json:"name"`
+		Code                string `json:"code"`
+		OpenForRegistration bool   `json:"openForRegistration"`
+		RegistrationPath    *struct {
+			ID string `json:"id"`
+		} `json:"registrationPath"`
+	}) (RegistrationType, bool) {
+		t := RegistrationType{ID: raw.ID, Name: raw.Name, Code: raw.Code, OpenForRegistration: raw.OpenForRegistration}
+		if raw.RegistrationPath != nil {
+			t.PathID = raw.RegistrationPath.ID
+		}
+		return t, raw.ID != ""
+	})
+}
+
+// ListAdmissionItems reads an event's admission items. Cvent refuses the
+// per-event path, so this filters the top-level list by event.
+func (c *Client) ListAdmissionItems(ctx context.Context, eventID string) ([]AdmissionItem, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/admission-items", [][2]string{{"filter", "event.id eq " + Quote(eventID)}})
+	if err != nil {
+		return nil, err
+	}
+	return mapAll(items, func(raw struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}) (AdmissionItem, bool) {
+		return AdmissionItem{ID: raw.ID, Name: raw.Name}, raw.ID != "" && raw.Name != ""
+	})
+}
+
+// ListFeeItems reads the prices of an event's products. There is no cache:
+// every call reads Cvent. A fee without a readable amount fails the read, so
+// a missing price is never taken for zero.
+func (c *Client) ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/events/"+url.PathEscape(eventID)+"/fee-items", nil)
+	if err != nil {
+		return nil, err
+	}
+	return mapAll(items, func(raw struct {
+		ID       string   `json:"id"`
+		Name     string   `json:"name"`
+		Amount   *float64 `json:"amount"`
+		Currency string   `json:"currency"`
+		Active   *bool    `json:"active"`
+		Default  bool     `json:"default"`
+		Product  *struct {
+			ID string `json:"id"`
+		} `json:"product"`
+	}) (FeeItem, bool) {
+		if raw.ID == "" || raw.Name == "" || raw.Product == nil || raw.Product.ID == "" ||
+			raw.Amount == nil || *raw.Amount < 0 || math.IsInf(*raw.Amount, 0) || math.IsNaN(*raw.Amount) {
+			return FeeItem{}, false
+		}
+		return FeeItem{
+			ID:        raw.ID,
+			Name:      raw.Name,
+			Amount:    *raw.Amount,
+			Currency:  raw.Currency,
+			ProductID: raw.Product.ID,
+			Active:    raw.Active,
+			IsDefault: raw.Default,
+		}, true
+	})
+}
+
+// ListQuestions reads an event's registration questions and each question's
+// choices. A question type without choices may answer 404 for its choices,
+// which means no choices rather than a failed read.
+func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/event-questions", [][2]string{{"filter", "event.id eq " + Quote(eventID)}})
+	if err != nil {
+		return nil, err
+	}
+	questions, err := mapAll(items, func(raw struct {
+		ID   string          `json:"id"`
+		Code string          `json:"code"`
+		Tag  json.RawMessage `json:"tag"`
+		Text string          `json:"text"`
+		Type string          `json:"type"`
+	}) (Question, bool) {
+		q := Question{ID: raw.ID, Code: raw.Code, Tag: stringOrEmpty(raw.Tag), Text: raw.Text, Type: raw.Type}
+		return q, raw.ID != "" && raw.Text != "" && raw.Type != ""
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range questions {
+		if !IsID(questions[i].ID) {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		choices, err := c.list(ctx, "/event-questions/"+url.PathEscape(questions[i].ID)+"/choices", nil)
+		if IsReason(err, ReasonNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		questions[i].Choices, err = mapAll(choices, func(raw struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		}) (Choice, bool) {
+			return Choice{ID: raw.ID, Text: raw.Text}, raw.Text != ""
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return questions, nil
+}
+
+// ListContactsByEmail returns every contact with this email. Several contacts
+// can share one email, so callers must not take the first.
+func (c *Client) ListContactsByEmail(ctx context.Context, email string) ([]Contact, error) {
+	if email == "" || hasControlCharacter(email) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/contacts", [][2]string{{"filter", "email eq " + Quote(email)}})
+	if err != nil {
+		return nil, err
+	}
+	var contacts []Contact
+	for _, item := range items {
+		var raw struct {
+			ID           string `json:"id"`
+			Email        string `json:"email"`
+			SourceID     string `json:"sourceId"`
+			LastModified string `json:"lastModified"`
+		}
+		if err := json.Unmarshal(item, &raw); err != nil {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		// Re-checked here, so a filter Cvent ignored cannot return someone else.
+		if raw.ID != "" && strings.EqualFold(raw.Email, email) {
+			contacts = append(contacts, Contact(raw))
+		}
+	}
+	return contacts, nil
+}
+
+// CreateContact creates a contact and returns its id.
+//
+// The create is sent once. On ReasonOutcomeUnknown Cvent may have created the
+// contact: callers list contacts by email again before any other write.
+func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string, error) {
+	if contact.Email == "" || hasControlCharacter(contact.Email) {
+		return "", fail(ReasonInvalidInput, 0)
+	}
+	body := map[string]string{"email": contact.Email, "firstName": contact.FirstName, "lastName": contact.LastName}
+	if contact.SourceID != "" {
+		body["sourceId"] = contact.SourceID
+	}
+	return c.createOne(ctx, "/contacts", body)
+}
+
+// CreateAttendee creates an attendee with status Accepted and returns its id.
+// The create answers with the id only; the confirmation number comes from
+// GetAttendee.
+//
+// The create is sent once. On ReasonOutcomeUnknown Cvent may have created the
+// attendee: callers look it up and never replay the create.
+func (c *Client) CreateAttendee(ctx context.Context, a NewAttendee) (string, error) {
+	for _, id := range []string{a.EventID, a.ContactID, a.AdmissionItemID, a.RegistrationTypeID, a.RegistrationPathID} {
+		if !IsID(id) {
+			return "", fail(ReasonInvalidInput, 0)
+		}
+	}
+	if len([]rune(a.ReferenceID)) > MaxReferenceIDLength || hasControlCharacter(a.ReferenceID) {
+		return "", fail(ReasonInvalidInput, 0)
+	}
+	for _, ans := range a.Answers {
+		if !IsID(ans.QuestionID) {
+			return "", fail(ReasonInvalidInput, 0)
+		}
+	}
+
+	type ref struct {
+		ID string `json:"id"`
+	}
+	type answer struct {
+		Question ref      `json:"question"`
+		Value    []string `json:"value"`
+	}
+	answers := make([]answer, 0, len(a.Answers))
+	for _, ans := range a.Answers {
+		answers = append(answers, answer{Question: ref{ID: ans.QuestionID}, Value: ans.Values})
+	}
+	body := struct {
+		Event            ref      `json:"event"`
+		Contact          ref      `json:"contact"`
+		Status           string   `json:"status"`
+		AdmissionItem    ref      `json:"admissionItem"`
+		RegistrationType ref      `json:"registrationType"`
+		RegistrationPath ref      `json:"registrationPath"`
+		Answers          []answer `json:"answers"`
+		SendEmail        bool     `json:"sendEmail"`
+		ReferenceID      string   `json:"referenceId,omitempty"`
+	}{
+		Event:            ref{a.EventID},
+		Contact:          ref{a.ContactID},
+		Status:           "Accepted",
+		AdmissionItem:    ref{a.AdmissionItemID},
+		RegistrationType: ref{a.RegistrationTypeID},
+		RegistrationPath: ref{a.RegistrationPathID},
+		Answers:          answers,
+		SendEmail:        a.SendEmail,
+		ReferenceID:      a.ReferenceID,
+	}
+	return c.createOne(ctx, "/attendees", body)
+}
+
+// GetAttendee reads an attendee. Right after a create it can answer
+// ReasonNotFound for a few seconds; callers poll, then fall back to
+// ListAttendeesForContact.
+func (c *Client) GetAttendee(ctx context.Context, attendeeID string) (*Attendee, error) {
+	if !IsID(attendeeID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	var raw json.RawMessage
+	if err := c.get(ctx, "/attendees/"+url.PathEscape(attendeeID), &raw); err != nil {
+		return nil, err
+	}
+	a, ok := mapAttendee(raw)
+	if !ok {
+		return nil, fail(ReasonBadResponse, 0)
+	}
+	return &a, nil
+}
+
+// ListAttendeesForContact returns the contact's attendees on the event. The
+// contact is compared again here, so a filter Cvent ignored cannot return
+// someone else's registration.
+func (c *Client) ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error) {
+	if !IsID(eventID) || !IsID(contactID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/attendees", [][2]string{
+		{"filter", "event.id eq " + Quote(eventID) + " and contact.id eq " + Quote(contactID)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var attendees []Attendee
+	for _, item := range items {
+		a, ok := mapAttendee(item)
+		if !ok {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		if SameID(a.ContactID, contactID) {
+			attendees = append(attendees, a)
+		}
+	}
+	return attendees, nil
+}
+
+// ListOrdersForAttendee returns the attendee's orders on the event. The
+// request is the one lfx-cvent-tools uses in production. The attendee is
+// compared again here, so a filter Cvent ignored cannot return someone else's
+// order, and an order without readable amounts is a bad response, never a $0
+// balance.
+func (c *Client) ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]Order, error) {
+	if !IsID(eventID) || !IsID(attendeeID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/events/"+url.PathEscape(eventID)+"/orders", [][2]string{
+		{"filter", "attendee.id eq " + Quote(attendeeID)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var orders []Order
+	for _, item := range items {
+		var raw struct {
+			ID            string   `json:"id"`
+			Cancelled     bool     `json:"cancelled"`
+			AmountOrdered *float64 `json:"amountOrdered"`
+			AmountPaid    *float64 `json:"amountPaid"`
+			AmountDue     *float64 `json:"amountDue"`
+			Attendee      *struct {
+				ID string `json:"id"`
+			} `json:"attendee"`
+		}
+		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" || raw.Attendee == nil ||
+			!finite(raw.AmountDue) || !finite(raw.AmountOrdered) || !finite(raw.AmountPaid) {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		if !SameID(raw.Attendee.ID, attendeeID) {
+			continue
+		}
+		orders = append(orders, Order{
+			ID:            raw.ID,
+			AttendeeID:    raw.Attendee.ID,
+			AmountOrdered: *raw.AmountOrdered,
+			AmountPaid:    *raw.AmountPaid,
+			AmountDue:     *raw.AmountDue,
+			Cancelled:     raw.Cancelled,
+		})
+	}
+	return orders, nil
+}
+
+// stringOrEmpty returns a JSON string value, or "" for any other shape.
+func stringOrEmpty(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
+func finite(v *float64) bool {
+	return v != nil && !math.IsInf(*v, 0) && !math.IsNaN(*v)
+}
+
+func mapAttendee(raw json.RawMessage) (Attendee, bool) {
+	var v struct {
+		ID                 string `json:"id"`
+		ConfirmationNumber string `json:"confirmationNumber"`
+		ReferenceID        string `json:"referenceId"`
+		Status             string `json:"status"`
+		Contact            *struct {
+			ID string `json:"id"`
+		} `json:"contact"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
+		return Attendee{}, false
+	}
+	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status}
+	if v.Contact != nil {
+		a.ContactID = v.Contact.ID
+	}
+	return a, true
+}
+
+// mapAll decodes each item into R and maps it, failing the whole list on the
+// first item that is unreadable or missing a required field.
+func mapAll[R, T any](items []json.RawMessage, convert func(R) (T, bool)) ([]T, error) {
+	out := make([]T, 0, len(items))
+	for _, item := range items {
+		var raw R
+		if err := json.Unmarshal(item, &raw); err != nil {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		v, ok := convert(raw)
+		if !ok {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}

@@ -1,0 +1,28 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package cvent
+
+import "context"
+
+// API is the Cvent adapter used by the registration service. Its types are
+// this package's models, not Cvent transport payloads and not the LFX API.
+//
+// Every method fails with an *Error. Reads are retried internally where safe.
+// Creates are sent exactly once: on ReasonOutcomeUnknown the caller must look
+// the record up before deciding anything, and never replays the create.
+type API interface {
+	GetEvent(ctx context.Context, eventID string) (*Event, error)
+	ListRegistrationTypes(ctx context.Context, eventID string) ([]RegistrationType, error)
+	ListAdmissionItems(ctx context.Context, eventID string) ([]AdmissionItem, error)
+	ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, error)
+	ListQuestions(ctx context.Context, eventID string) ([]Question, error)
+
+	ListContactsByEmail(ctx context.Context, email string) ([]Contact, error)
+	CreateContact(ctx context.Context, contact NewContact) (string, error)
+
+	CreateAttendee(ctx context.Context, attendee NewAttendee) (string, error)
+	GetAttendee(ctx context.Context, attendeeID string) (*Attendee, error)
+	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error)
+	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]Order, error)
+}

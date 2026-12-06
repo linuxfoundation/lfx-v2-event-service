@@ -1,0 +1,518 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+// Package cvent is the client for the Cvent REST API. This service is the only
+// part of LFX that calls Cvent.
+//
+// Logs carry only the method, the path template, the status and the reason:
+// never tokens, credentials, query values, response bodies, or contact or
+// attendee details.
+package cvent
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+	"golang.org/x/time/rate"
+)
+
+const (
+	// tokenExpiryBuffer renews a token this long before Cvent expires it.
+	tokenExpiryBuffer    = 60 * time.Second
+	defaultTokenLifetime = 300 * time.Second
+
+	// Cvent's documented backoff for the per-second rate limit: 2s plus
+	// 1-1000ms jitter, doubling up to 16s, at most five attempts in all.
+	rateLimitBaseDelay   = 2 * time.Second
+	rateLimitMaxDelay    = 16 * time.Second
+	rateLimitMaxAttempts = 5
+
+	// Reads that fail in transit or with a 5xx are retried briefly.
+	transientBaseDelay   = 500 * time.Millisecond
+	transientMaxAttempts = 3
+
+	// maxPages bounds a paginated read. A longer list fails rather than
+	// being returned short.
+	maxPages = 100
+
+	maxResponseBytes = 8 << 20
+	maxDrainBytes    = 64 << 10
+)
+
+// dailyQuotaMessage is how Cvent's 429 body says the daily quota is used up,
+// as opposed to "Too Many Requests" for the per-second rate.
+const dailyQuotaMessage = "limit exceeded"
+
+// Limiter paces outbound calls.
+type Limiter interface {
+	Wait(ctx context.Context) error
+}
+
+// Config configures a Client.
+type Config struct {
+	// BaseURL is the regional API base of LF's account, including the /ea
+	// path, for example https://api-platform.cvent.com/ea. It must be https.
+	BaseURL      string
+	ClientID     string
+	ClientSecret string
+	// Timeout bounds each HTTP request, including the token request.
+	Timeout time.Duration
+	// RequestsPerSecond paces this process. Cvent's limit applies to the
+	// whole account; sharing it between replicas and integrations is not
+	// decided yet (issue #15).
+	RequestsPerSecond float64
+
+	// HTTPClient, Tokens and Limiter override the defaults, for tests.
+	HTTPClient *http.Client
+	Tokens     TokenCache
+	Limiter    Limiter
+}
+
+// Client calls the Cvent REST API.
+type Client struct {
+	clientID     string
+	clientSecret string
+	baseURL      string
+	tokenURL     string
+
+	http    *http.Client
+	tokens  TokenCache
+	limiter Limiter
+	flight  singleflight.Group
+
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
+}
+
+var _ API = (*Client)(nil)
+
+// New builds a Client from a validated configuration.
+func New(cfg Config) (*Client, error) {
+	base := strings.TrimRight(cfg.BaseURL, "/")
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("cvent: base URL must be an https URL without query or fragment")
+	}
+	if cfg.ClientID == "" || cfg.ClientSecret == "" {
+		return nil, errors.New("cvent: client credentials are required")
+	}
+	if cfg.Timeout <= 0 {
+		return nil, errors.New("cvent: timeout must be positive")
+	}
+	if cfg.RequestsPerSecond <= 0 && cfg.Limiter == nil {
+		return nil, errors.New("cvent: requests per second must be positive")
+	}
+
+	c := &Client{
+		clientID:     cfg.ClientID,
+		clientSecret: cfg.ClientSecret,
+		baseURL:      base,
+		tokenURL:     base + "/oauth2/token",
+		http:         cfg.HTTPClient,
+		tokens:       cfg.Tokens,
+		limiter:      cfg.Limiter,
+		now:          time.Now,
+		sleep:        sleepContext,
+	}
+	if c.http == nil {
+		c.http = &http.Client{
+			Timeout: cfg.Timeout,
+			// Credentials and tokens must never follow a redirect elsewhere.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	if c.tokens == nil {
+		c.tokens = &MemoryTokenCache{}
+	}
+	if c.limiter == nil {
+		c.limiter = rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), 1)
+	}
+	return c, nil
+}
+
+// get reads one resource and decodes it into out.
+//
+// A read is safe to repeat, so it is retried after a network failure or a
+// 5xx, after a per-second 429 with Cvent's documented backoff, and once with
+// a fresh token after a 401. A 429 for the daily quota is not retried.
+func (c *Client) get(ctx context.Context, path string, out any) error {
+	log := slog.With("cvent_method", http.MethodGet, "cvent_path", pathTemplate(path))
+	transient, limited := 0, 0
+	refreshed := false
+
+	for {
+		token, err := c.token(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.limiter.Wait(ctx); err != nil {
+			return fail(ReasonNetwork, 0)
+		}
+
+		resp, err := c.send(ctx, http.MethodGet, path, token, nil)
+		if err != nil {
+			transient++
+			if ctx.Err() == nil && transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil {
+				continue
+			}
+			log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", transient)
+			return fail(ReasonNetwork, 0)
+		}
+
+		status := resp.StatusCode
+		switch {
+		case status >= 200 && status < 300:
+			if err := decode(resp, out); err != nil {
+				log.WarnContext(ctx, "cvent response is not readable", "status", status)
+				return fail(ReasonBadResponse, status)
+			}
+			return nil
+		case status == http.StatusUnauthorized:
+			drain(resp)
+			c.invalidate(ctx, token)
+			if !refreshed {
+				refreshed = true
+				continue
+			}
+			log.WarnContext(ctx, "cvent rejected a fresh token", "status", status)
+			return fail(ReasonUnauthorized, status)
+		case status == http.StatusTooManyRequests:
+			if isDailyQuota(resp) {
+				log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
+				return fail(ReasonQuotaExhausted, status)
+			}
+			limited++
+			if limited < rateLimitMaxAttempts && c.sleep(ctx, rateLimitDelay(limited)) == nil {
+				continue
+			}
+			log.WarnContext(ctx, "cvent rate limit retries exhausted", "status", status, "attempts", limited)
+			return fail(ReasonRateLimited, status)
+		case status >= 500:
+			drain(resp)
+			transient++
+			if transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil {
+				continue
+			}
+			log.WarnContext(ctx, "cvent server error", "status", status, "attempts", transient)
+			return fail(ReasonServerError, status)
+		default:
+			drain(resp)
+			reason := clientErrorReason(status)
+			if reason != ReasonNotFound {
+				log.WarnContext(ctx, "cvent refused a read", "status", status, "reason", reason)
+			}
+			return fail(reason, status)
+		}
+	}
+}
+
+// write sends one create or update and decodes a 2xx body into out.
+//
+// A write is sent once. A request that may have reached Cvent but has no
+// readable answer is ReasonOutcomeUnknown: the caller establishes what
+// happened by reading Cvent and never replays it. Statuses that mean Cvent
+// did not process the request (4xx, including 429) keep their own reasons.
+func (c *Client) write(ctx context.Context, method, path string, body any, out any) error {
+	log := slog.With("cvent_method", method, "cvent_path", pathTemplate(path))
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return fail(ReasonInvalidInput, 0)
+	}
+	token, err := c.token(ctx)
+	if err != nil {
+		return err
+	}
+	if err := c.limiter.Wait(ctx); err != nil {
+		return fail(ReasonNetwork, 0)
+	}
+
+	resp, err := c.send(ctx, method, path, token, payload)
+	if err != nil {
+		log.ErrorContext(ctx, "cvent write outcome unknown", "reason", ReasonOutcomeUnknown)
+		return fail(ReasonOutcomeUnknown, 0)
+	}
+
+	status := resp.StatusCode
+	switch {
+	case status >= 200 && status < 300:
+		if err := decode(resp, out); err != nil {
+			log.ErrorContext(ctx, "cvent write outcome unknown: response not readable", "status", status)
+			return fail(ReasonOutcomeUnknown, status)
+		}
+		return nil
+	case status == http.StatusUnauthorized:
+		drain(resp)
+		c.invalidate(ctx, token)
+		log.WarnContext(ctx, "cvent rejected the token", "status", status)
+		return fail(ReasonUnauthorized, status)
+	case status == http.StatusTooManyRequests:
+		if isDailyQuota(resp) {
+			log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
+			return fail(ReasonQuotaExhausted, status)
+		}
+		log.WarnContext(ctx, "cvent rate limited a write", "status", status)
+		return fail(ReasonRateLimited, status)
+	case status >= 500:
+		drain(resp)
+		log.ErrorContext(ctx, "cvent write outcome unknown", "status", status, "reason", ReasonOutcomeUnknown)
+		return fail(ReasonOutcomeUnknown, status)
+	default:
+		drain(resp)
+		reason := clientErrorReason(status)
+		log.WarnContext(ctx, "cvent refused a write", "status", status, "reason", reason)
+		return fail(reason, status)
+	}
+}
+
+func (c *Client) send(ctx context.Context, method, path, token string, payload []byte) (*http.Response, error) {
+	var reader io.Reader
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return c.http.Do(req)
+}
+
+// token returns the cached token, or fetches one. Concurrent callers in this
+// process share one fetch, which is not cancelled when one of them gives up.
+func (c *Client) token(ctx context.Context) (string, error) {
+	if t, ok, err := c.tokens.Get(ctx); err == nil && ok && t.Value != "" && c.now().Before(t.ExpiresAt) {
+		return t.Value, nil
+	}
+	ch := c.flight.DoChan("token", func() (any, error) {
+		return c.fetchToken(context.WithoutCancel(ctx))
+	})
+	select {
+	case <-ctx.Done():
+		return "", fail(ReasonNetwork, 0)
+	case r := <-ch:
+		if r.Err != nil {
+			return "", r.Err
+		}
+		return r.Val.(string), nil
+	}
+}
+
+// fetchToken uses OAuth2 client credentials, as proven on the test event.
+func (c *Client) fetchToken(ctx context.Context) (string, error) {
+	form := url.Values{"grant_type": {"client_credentials"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form))
+	if err != nil {
+		return "", fail(ReasonInvalidInput, 0)
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(c.clientID + ":" + c.clientSecret))
+	req.Header.Set("Authorization", "Basic "+basic)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		slog.WarnContext(ctx, "cvent token request failed", "reason", ReasonNetwork)
+		return "", fail(ReasonNetwork, 0)
+	}
+	status := resp.StatusCode
+	if status < 200 || status >= 300 {
+		reason := ReasonRejected
+		switch {
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			reason = ReasonUnauthorized
+		case status == http.StatusTooManyRequests && isDailyQuota(resp):
+			reason = ReasonQuotaExhausted
+		case status == http.StatusTooManyRequests:
+			reason = ReasonRateLimited
+		case status >= 500:
+			reason = ReasonServerError
+		}
+		drain(resp)
+		slog.WarnContext(ctx, "cvent token request refused", "status", status, "reason", reason)
+		return "", fail(reason, status)
+	}
+
+	var body struct {
+		AccessToken string   `json:"access_token"`
+		ExpiresIn   *float64 `json:"expires_in"`
+	}
+	if err := decode(resp, &body); err != nil || body.AccessToken == "" {
+		slog.WarnContext(ctx, "cvent token response is not readable", "status", status)
+		return "", fail(ReasonBadResponse, status)
+	}
+	lifetime := defaultTokenLifetime
+	if body.ExpiresIn != nil && *body.ExpiresIn > 0 {
+		lifetime = time.Duration(*body.ExpiresIn * float64(time.Second))
+	}
+	lifetime = max(0, lifetime-tokenExpiryBuffer)
+	token := Token{Value: body.AccessToken, ExpiresAt: c.now().Add(lifetime)}
+	if err := c.tokens.Put(ctx, token); err != nil {
+		slog.WarnContext(ctx, "cvent token could not be cached")
+	}
+	return token.Value, nil
+}
+
+func (c *Client) invalidate(ctx context.Context, token string) {
+	if err := c.tokens.Invalidate(ctx, token); err != nil {
+		slog.WarnContext(ctx, "cvent token could not be invalidated")
+	}
+}
+
+// listPage is Cvent's list response: data plus a token for the next page.
+type listPage struct {
+	Data   []json.RawMessage `json:"data"`
+	Paging *struct {
+		NextToken string `json:"nextToken"`
+	} `json:"paging"`
+}
+
+// list reads every page of a list. Any failed page fails the whole read, and
+// a list that does not end within maxPages, or repeats a page token, is a bad
+// response: a partial list is never returned as complete.
+func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]json.RawMessage, error) {
+	var items []json.RawMessage
+	seen := map[string]bool{}
+	next := ""
+	for range maxPages {
+		params := query
+		if next != "" {
+			params = append(append([][2]string{}, query...), [2]string{"token", next})
+		}
+		target := path
+		if len(params) > 0 {
+			target += "?" + encodeQuery(params)
+		}
+		var page listPage
+		if err := c.get(ctx, target, &page); err != nil {
+			return nil, err
+		}
+		if page.Data == nil {
+			slog.WarnContext(ctx, "cvent list page has no data", "cvent_path", pathTemplate(path))
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		items = append(items, page.Data...)
+		if page.Paging == nil || page.Paging.NextToken == "" {
+			return items, nil
+		}
+		next = page.Paging.NextToken
+		if seen[next] {
+			slog.WarnContext(ctx, "cvent list repeated a page token", "cvent_path", pathTemplate(path))
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		seen[next] = true
+	}
+	slog.WarnContext(ctx, "cvent list exceeded the page bound", "cvent_path", pathTemplate(path), "pages", maxPages)
+	return nil, fail(ReasonBadResponse, 0)
+}
+
+// itemResult is one item of a multi-status (207) write response.
+type itemResult struct {
+	Status int `json:"status"`
+	Data   *struct {
+		ID string `json:"id"`
+	} `json:"data"`
+}
+
+// createOne posts a one-item array and returns the created id. Cvent answers
+// with a list of per-item results, so an HTTP 2xx or 207 is not success: the
+// item's own status decides. Item messages are never logged, because Cvent
+// may repeat submitted values in them.
+func (c *Client) createOne(ctx context.Context, path string, item any) (string, error) {
+	var results []itemResult
+	if err := c.write(ctx, http.MethodPost, path, []any{item}, &results); err != nil {
+		return "", err
+	}
+	log := slog.With("cvent_path", pathTemplate(path))
+	if len(results) != 1 {
+		log.ErrorContext(ctx, "cvent write outcome unknown: unexpected item count", "items", len(results))
+		return "", fail(ReasonOutcomeUnknown, 0)
+	}
+	r := results[0]
+	switch {
+	case r.Status >= 200 && r.Status < 300 && r.Data != nil && IsID(r.Data.ID):
+		return r.Data.ID, nil
+	case r.Status >= 400 && r.Status < 500:
+		log.WarnContext(ctx, "cvent write item rejected", "item_status", r.Status)
+		return "", fail(ReasonItemRejected, r.Status)
+	default:
+		// A 2xx item without a usable id, a 5xx item or an unknown status
+		// may still have been created.
+		log.ErrorContext(ctx, "cvent write outcome unknown", "item_status", r.Status)
+		return "", fail(ReasonOutcomeUnknown, r.Status)
+	}
+}
+
+func clientErrorReason(status int) Reason {
+	switch status {
+	case http.StatusUnauthorized:
+		return ReasonUnauthorized
+	case http.StatusForbidden:
+		return ReasonForbidden
+	case http.StatusNotFound:
+		return ReasonNotFound
+	default:
+		return ReasonRejected
+	}
+}
+
+// isDailyQuota reads a 429 body to tell the daily quota from the per-second
+// rate, then discards it. The body is never logged or returned.
+func isDailyQuota(resp *http.Response) bool {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxDrainBytes))
+	drain(resp)
+	return strings.Contains(strings.ToLower(string(body)), dailyQuotaMessage)
+}
+
+func decode(resp *http.Response, out any) error {
+	defer drain(resp)
+	if out == nil {
+		return nil
+	}
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes))
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("decode: %w", err)
+	}
+	return nil
+}
+
+func rateLimitDelay(attempt int) time.Duration {
+	d := min(rateLimitBaseDelay<<(attempt-1), rateLimitMaxDelay)
+	return d + time.Duration(1+rand.Int64N(1000))*time.Millisecond
+}
+
+func transientDelay(attempt int) time.Duration {
+	return transientBaseDelay<<(attempt-1) + time.Duration(rand.Int64N(250))*time.Millisecond
+}
+
+// drain discards what is left of a response body without keeping it.
+func drain(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))
+	_ = resp.Body.Close()
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
