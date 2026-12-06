@@ -167,12 +167,13 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 
 	for {
 		attempts++
+		// Pace first, then take the token, so it cannot expire while waiting.
+		if err := c.limiter.Wait(ctx); err != nil {
+			return fail(ReasonNetwork, 0)
+		}
 		token, err := c.token(ctx)
 		if err != nil {
 			return err
-		}
-		if err := c.limiter.Wait(ctx); err != nil {
-			return fail(ReasonNetwork, 0)
 		}
 
 		resp, err := c.send(ctx, http.MethodGet, path, token, nil)
@@ -256,12 +257,13 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 	if err != nil {
 		return fail(ReasonInvalidInput, 0)
 	}
+	// Pace first, then take the token, so it cannot expire while waiting.
+	if err := c.limiter.Wait(ctx); err != nil {
+		return fail(ReasonNetwork, 0)
+	}
 	token, err := c.token(ctx)
 	if err != nil {
 		return err
-	}
-	if err := c.limiter.Wait(ctx); err != nil {
-		return fail(ReasonNetwork, 0)
 	}
 
 	resp, err := c.send(ctx, method, path, token, payload)

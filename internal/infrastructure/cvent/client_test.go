@@ -877,3 +877,49 @@ func TestMixedFailuresShareOneReadBudget(t *testing.T) {
 	assert.Error(t, err)
 	assert.Equal(t, readMaxAttempts, fake.callCount())
 }
+
+// clockLimiter moves the client's clock forward on one Wait, as a long
+// queue at the limiter would.
+type clockLimiter struct {
+	now     *time.Time
+	advance time.Duration
+	on      int32
+	waits   atomic.Int32
+}
+
+func (l *clockLimiter) Wait(context.Context) error {
+	if l.waits.Add(1) == l.on {
+		*l.now = l.now.Add(l.advance)
+	}
+	return nil
+}
+
+func TestTokenCannotExpireWhileWaitingOnTheLimiter(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				if r.Method == http.MethodPost {
+					writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+					return
+				}
+				event(w, r, n)
+			})
+			now := time.Now()
+			c.now = func() time.Time { return now }
+			_, err := c.GetEvent(context.Background(), eventID) // caches tok-1
+			require.NoError(t, err)
+			// The next request's limiter wait outlasts tok-1.
+			c.limiter = &clockLimiter{now: &now, advance: 2 * time.Hour, on: 1}
+
+			require.NoError(t, call(c))
+
+			assert.Equal(t, "Bearer tok-2", fake.auth[1], "the request carries a token taken after the wait")
+		})
+	}
+}
