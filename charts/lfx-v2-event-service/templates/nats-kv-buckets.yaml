@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: MIT
 ---
 {{- with .Values.nats.registrations_kv_bucket }}
+{{- if .ttl }}
+{{- fail "nats.registrations_kv_bucket.ttl is not supported: a bucket TTL expires attempt pointers separately from their records; retention is tracked in issue #27" }}
+{{- end }}
 {{- /* Only registration uses the bucket, so clusters without it need no NACK. */}}
 {{- if and .creation $.Values.eventRegistration.enabled }}
 apiVersion: jetstream.nats.io/v1beta2
@@ -23,8 +26,5 @@ spec:
   maxBytes: {{ .maxBytes | int64 }}
   compression: {{ .compression }}
   replicas: {{ .replicas }}
-  {{- if .ttl }}
-  ttl: {{ .ttl | quote }}
-  {{- end }}
 {{- end }}
 {{- end }}

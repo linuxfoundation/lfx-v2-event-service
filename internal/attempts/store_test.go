@@ -28,6 +28,7 @@ const principal = "jdoe"
 type bucket struct {
 	jetstream.KeyValue
 	stream jetstream.Stream
+	js     jetstream.JetStream
 }
 
 // messages counts the messages kept in the bucket, markers included.
@@ -61,7 +62,7 @@ func newBucket(t *testing.T) func() *bucket {
 		require.NoError(t, err)
 		stream, err := js.Stream(context.Background(), "KV_registrations")
 		require.NoError(t, err)
-		return &bucket{KeyValue: kv, stream: stream}
+		return &bucket{KeyValue: kv, stream: stream, js: js}
 	}
 	return connect
 }
@@ -725,4 +726,16 @@ func TestInterruptedEraseResumes(t *testing.T) {
 
 	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
 	assert.Equal(t, uint64(0), kv.messages(t))
+}
+
+func TestBucketWithTTLIsRefused(t *testing.T) {
+	ctx := context.Background()
+	js := newBucket(t)().js
+	_, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "expiring", TTL: time.Hour})
+	require.NoError(t, err)
+
+	_, err = Open(ctx, js, "expiring", testKey)
+	assert.ErrorContains(t, err, "TTL")
+	_, err = Open(ctx, js, "registrations", testKey)
+	assert.NoError(t, err)
 }

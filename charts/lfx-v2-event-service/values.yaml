@@ -126,9 +126,9 @@ nats:
     compression: true
     # replicas is the number of replicas for the KV bucket
     replicas: 1
-    # ttl expires records (Go duration). Empty keeps them: retention has not been
-    # approved by operations and privacy yet (issue #27). Expiring a record also
-    # releases its reservation.
+    # ttl must stay empty: a bucket TTL would expire attempt pointers separately
+    # from their records, and expiring a record releases its reservation.
+    # Retention has not been approved by operations and privacy yet (issue #27).
     ttl: ""
 
 # app is the configuration for the application

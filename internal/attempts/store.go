@@ -79,6 +79,11 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte
 
 // New returns a store on the given bucket and its stream.
 func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte) (*Store, error) {
+	// A TTL counts from each key's last write, so attempt pointers would
+	// expire while their records live on. Retention is not approved (#27).
+	if info := stream.CachedInfo(); info != nil && info.Config.MaxAge > 0 {
+		return nil, fmt.Errorf("registration state bucket %q has a TTL; it must have none", kv.Bucket())
+	}
 	p, err := newProtector(key)
 	if err != nil {
 		return nil, err
