@@ -167,8 +167,8 @@ const formResponseHeadroom = 10 * time.Second
 // NewTickets returns a Tickets reading the given configuration and Cvent.
 func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 	return &Tickets{
-		events: events,
-		cvent:  reader,
+		events:      events,
+		cvent:       reader,
 		readTimeout: formReadTimeout,
 		reads:       map[string]*sharedRead{},
 	}

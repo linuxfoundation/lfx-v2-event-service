@@ -1,0 +1,30 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+{{- with .Values.nats.registrations_kv_bucket }}
+{{- if .ttl }}
+{{- fail "nats.registrations_kv_bucket.ttl is not supported: a bucket TTL expires attempt pointers separately from their records; retention is tracked in issue #27" }}
+{{- end }}
+{{- /* Only registration uses the bucket, so clusters without it need no NACK. */}}
+{{- if and .creation $.Values.eventRegistration.enabled }}
+apiVersion: jetstream.nats.io/v1beta2
+kind: KeyValue
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  {{- if .keep }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  {{- end }}
+  labels:
+    {{- include "lfx-v2-event-service.labels" $ | nindent 4 }}
+spec:
+  bucket: {{ .name }}
+  history: {{ .history }}
+  storage: {{ .storage }}
+  maxValueSize: {{ .maxValueSize | int64 }}
+  maxBytes: {{ .maxBytes | int64 }}
+  compression: {{ .compression }}
+  replicas: {{ .replicas }}
+{{- end }}
+{{- end }}

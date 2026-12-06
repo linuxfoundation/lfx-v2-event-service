@@ -1,0 +1,3 @@
+# False positive: a hash-domain label ("idempotency/v1"), not a secret. The
+# constant was renamed in a later commit; this entry covers the history scan.
+0f74b38d9fd4cec875443d302e38e158f70d5cf8:internal/attempts/store.go:generic-api-key:58
