@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 )
 
 const (
@@ -39,10 +40,14 @@ type fakeCvent struct {
 	mu    sync.Mutex
 	calls []string
 	auth  []string
+	sent  []time.Time // arrival of every request, token requests included
 	api   func(w http.ResponseWriter, r *http.Request, n int)
 }
 
 func (f *fakeCvent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.sent = append(f.sent, time.Now())
+	f.mu.Unlock()
 	if r.URL.Path == "/ea/oauth2/token" {
 		n := f.tokenCalls.Add(1)
 		time.Sleep(f.tokenDelay)
@@ -976,4 +981,42 @@ func TestTokenThatKeepsExpiringWhileWaitingIsNeverSent(t *testing.T) {
 	assert.Equal(t, ReasonNetwork, reason(t, err))
 	assert.Zero(t, fake.callCount(), "no request is sent with an expired token")
 	assert.EqualValues(t, authorizeRounds, fake.tokenCalls.Load())
+}
+
+func TestSendsStayPacedAcrossADelayedTokenFetch(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+				if r.Method == http.MethodPost {
+					writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+					return
+				}
+				event(w, r, n)
+			})
+			const interval = 50 * time.Millisecond
+			c.limiter = rate.NewLimiter(rate.Every(interval), 1)
+			fake.tokenDelay = 4 * interval // longer than the queue needs to drain
+
+			var wg sync.WaitGroup
+			for range 5 {
+				wg.Go(func() { assert.NoError(t, call(c)) })
+			}
+			wg.Wait()
+
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			require.Len(t, fake.sent, 6, "one token request and five API requests")
+			for i := 1; i < len(fake.sent); i++ {
+				// A little slack for timer granularity; bunched sends are ~0 apart.
+				assert.GreaterOrEqual(t, fake.sent[i].Sub(fake.sent[i-1]), interval*8/10,
+					"request %d follows the previous one too closely", i)
+			}
+		})
+	}
 }
