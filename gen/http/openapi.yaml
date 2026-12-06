@@ -114,6 +114,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/LfxV2EventServiceCreateRegistrationRequestBody'
+                    required:
+                        - registration_type_id
+                        - admission_item_id
+                        - form_revision
+                        - answers
             responses:
                 "200":
                     description: A confirmed registration, on replay
@@ -495,6 +500,11 @@ definitions:
                 vkd: whq
             form_revision: x2
             registration_type_id: mv
+        required:
+            - registration_type_id
+            - admission_item_id
+            - form_revision
+            - answers
     NotFoundError:
         title: NotFoundError
         type: object

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -34,7 +35,7 @@ type Attempts interface {
 	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	CheckLease(ctx context.Context, uid, leaseToken string) error
-	LockContact(ctx context.Context, principal string) (release func(context.Context), err error)
+	LockContact(ctx context.Context, principal string) (*attempts.ContactLock, error)
 }
 
 // Safe error codes recorded on attempts. They are returned to the client.
@@ -58,6 +59,11 @@ const (
 	// effect. It is reconciled, never sent again.
 	CodeCreateOutcomeUnknown = "create_outcome_unknown"
 )
+
+// contactCreateMargin ends the contact create this long before the contact
+// lock expires, so no other attempt can take the lock while it may still be
+// processed.
+const contactCreateMargin = 10 * time.Second
 
 // cancelledStatus is the Cvent status of a cancelled attendee, which does not
 // stand in the way of a new registration.
@@ -273,11 +279,11 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return id, stop, err
 	}
 
-	release, err := c.r.store.LockContact(ctx, c.who.Principal)
+	lock, err := c.r.store.LockContact(ctx, c.who.Principal)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	defer release(context.WithoutCancel(ctx))
+	defer lock.Release(context.WithoutCancel(ctx))
 	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
@@ -291,7 +297,15 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return "", a, err
 	}
 
-	id, err := c.r.cvent.CreateContact(ctx, cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal})
+	// The lookups may have outlasted the lock. Renewing it fails if another
+	// attempt took it over, and the create must end while it is still held.
+	expires, err := lock.Renew(ctx)
+	if err != nil {
+		return c.stop(ctx, CodeUpstreamUnavailable, err)
+	}
+	createCtx, cancel := context.WithDeadline(ctx, expires.Add(-contactCreateMargin))
+	defer cancel()
+	id, err := c.r.cvent.CreateContact(createCtx, cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal})
 	switch {
 	case err == nil:
 		return id, nil, nil

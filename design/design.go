@@ -146,6 +146,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Attribute("form_revision")
 				dsl.Attribute("answers")
 				dsl.Attribute("attribution")
+				dsl.Required("registration_type_id", "admission_item_id", "form_revision", "answers")
 			})
 			dsl.Response(dsl.StatusOK, func() {
 				dsl.Description("A confirmed registration, on replay")

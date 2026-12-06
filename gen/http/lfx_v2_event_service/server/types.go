@@ -554,25 +554,18 @@ func NewGetRegistrationFormPayload(eventUID string, bearerToken *string) *lfxv2e
 // NewCreateRegistrationPayload builds a lfx_v2_event_service service
 // create-registration endpoint payload.
 func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.CreateRegistrationPayload {
-	v := &lfxv2eventservice.CreateRegistrationPayload{}
-	if body.RegistrationTypeID != nil {
-		v.RegistrationTypeID = *body.RegistrationTypeID
+	v := &lfxv2eventservice.CreateRegistrationPayload{
+		RegistrationTypeID: *body.RegistrationTypeID,
+		AdmissionItemID:    *body.AdmissionItemID,
+		FormRevision:       *body.FormRevision,
 	}
-	if body.AdmissionItemID != nil {
-		v.AdmissionItemID = *body.AdmissionItemID
-	}
-	if body.FormRevision != nil {
-		v.FormRevision = *body.FormRevision
-	}
-	if body.Answers != nil {
-		v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
-		for i, val := range body.Answers {
-			if val == nil {
-				v.Answers[i] = nil
-				continue
-			}
-			v.Answers[i] = unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
+	v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
+	for i, val := range body.Answers {
+		if val == nil {
+			v.Answers[i] = nil
+			continue
 		}
+		v.Answers[i] = unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
 	}
 	if body.Attribution != nil {
 		v.Attribution = make(map[string]string, len(body.Attribution))
@@ -592,6 +585,18 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 // ValidateCreateRegistrationRequestBody runs the validations defined on
 // CreateRegistrationRequestBody
 func ValidateCreateRegistrationRequestBody(body *CreateRegistrationRequestBody) (err error) {
+	if body.RegistrationTypeID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_type_id", "body"))
+	}
+	if body.AdmissionItemID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("admission_item_id", "body"))
+	}
+	if body.FormRevision == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("form_revision", "body"))
+	}
+	if body.Answers == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+	}
 	if body.RegistrationTypeID != nil {
 		if utf8.RuneCountInString(*body.RegistrationTypeID) < 1 {
 			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", *body.RegistrationTypeID, utf8.RuneCountInString(*body.RegistrationTypeID), 1, true))

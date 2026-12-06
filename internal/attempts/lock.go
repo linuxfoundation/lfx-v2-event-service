@@ -32,15 +32,24 @@ type contactLock struct {
 	Expires time.Time `json:"expires"`
 }
 
+// ErrLockLost means a contact lock expired and was taken over: its holder
+// must not create the contact.
+var ErrLockLost = errors.New("contact lock lost")
+
+// ContactLock is a held contact lock.
+type ContactLock struct {
+	s     *Store
+	key   string
+	token string
+	rev   uint64
+}
+
 // LockContact takes the person's contact lock, across events and replicas,
 // waiting while another holder has it. The caller holds it while it looks up
 // and creates the person's Cvent contact, so two attempts cannot both create
 // one. A lock left by a holder that died expires after ContactLockTTL. It
 // fails with ErrContention if the lock stays held longer than the wait.
-//
-// release removes the lock unless it expired and was taken over since. It
-// leaves no marker in the bucket.
-func (s *Store) LockContact(ctx context.Context, principal string) (release func(context.Context), err error) {
+func (s *Store) LockContact(ctx context.Context, principal string) (*ContactLock, error) {
 	if principal == "" {
 		return nil, ErrInvalidRequest
 	}
@@ -48,12 +57,9 @@ func (s *Store) LockContact(ctx context.Context, principal string) (release func
 	wait, cancel := context.WithTimeout(ctx, contactLockWait)
 	defer cancel()
 	for {
-		rev, err := s.tryLock(wait, key)
-		if err != nil {
-			return nil, err
-		}
-		if rev != 0 {
-			return func(ctx context.Context) { s.unlock(ctx, key, rev) }, nil
+		lock, err := s.tryLock(wait, key)
+		if err != nil || lock != nil {
+			return lock, err
 		}
 		select {
 		case <-wait.Done():
@@ -66,48 +72,76 @@ func (s *Store) LockContact(ctx context.Context, principal string) (release func
 	}
 }
 
-// tryLock takes the lock if it is free or expired, returning its revision, or
-// 0 while another holder has it.
-func (s *Store) tryLock(ctx context.Context, key string) (uint64, error) {
-	now := s.now().UTC()
-	value, err := json.Marshal(contactLock{Token: uuid.NewString(), Expires: now.Add(ContactLockTTL)})
+// tryLock takes the lock if it is free or expired, or returns nil while
+// another holder has it.
+func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
+	lock := &ContactLock{s: s, key: key, token: uuid.NewString()}
+	value, err := lock.value(s.now().UTC().Add(ContactLockTTL))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	rev, err := s.kv.Create(ctx, key, value)
+	lock.rev, err = s.kv.Create(ctx, key, value)
 	if err == nil {
-		return rev, nil
+		return lock, nil
 	}
 	if !conflict(err) {
-		return 0, err
+		return nil, err
 	}
 	entry, err := s.kv.Get(ctx, key)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
 		// Released in between.
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var held contactLock
-	if json.Unmarshal(entry.Value(), &held) == nil && now.Before(held.Expires) {
-		return 0, nil
+	if json.Unmarshal(entry.Value(), &held) == nil && s.now().Before(held.Expires) {
+		return nil, nil
 	}
 	// Expired, or unreadable: take it over, unless someone else just did.
-	rev, err = s.kv.Update(ctx, key, value, entry.Revision())
+	lock.rev, err = s.kv.Update(ctx, key, value, entry.Revision())
 	if conflict(err) {
-		return 0, nil
+		return nil, nil
 	}
-	return rev, err
+	if err != nil {
+		return nil, err
+	}
+	return lock, nil
 }
 
-func (s *Store) unlock(ctx context.Context, key string, rev uint64) {
-	// Only the revision this holder wrote is deleted, so a lock taken over
-	// after it expired is kept.
-	if err := s.kv.Delete(ctx, key, jetstream.LastRevision(rev)); err != nil {
+func (l *ContactLock) value(expires time.Time) ([]byte, error) {
+	return json.Marshal(contactLock{Token: l.token, Expires: expires})
+}
+
+// Renew extends the lock to ContactLockTTL from now and returns when it then
+// expires. It fails with ErrLockLost if the lock expired and was taken over.
+// The holder renews right before the contact create and finishes it before
+// the returned time.
+func (l *ContactLock) Renew(ctx context.Context) (time.Time, error) {
+	expires := l.s.now().UTC().Add(ContactLockTTL)
+	value, err := l.value(expires)
+	if err != nil {
+		return time.Time{}, err
+	}
+	rev, err := l.s.kv.Update(ctx, l.key, value, l.rev)
+	if conflict(err) || errors.Is(err, jetstream.ErrKeyNotFound) {
+		return time.Time{}, ErrLockLost
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	l.rev = rev
+	return expires, nil
+}
+
+// Release removes the lock unless it expired and was taken over since. It
+// leaves no marker in the bucket.
+func (l *ContactLock) Release(ctx context.Context) {
+	if err := l.s.kv.Delete(ctx, l.key, jetstream.LastRevision(l.rev)); err != nil {
 		return
 	}
-	_ = s.dropMarker(ctx, key)
+	_ = l.s.dropMarker(ctx, l.key)
 }
 
 // CheckLease fails with ErrLeaseLost unless the claimant still holds the

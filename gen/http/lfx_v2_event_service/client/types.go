@@ -18,14 +18,14 @@ import (
 // service "create-registration" endpoint HTTP request body.
 type CreateRegistrationRequestBody struct {
 	// Registration type ID of the chosen ticket
-	RegistrationTypeID *string `form:"registration_type_id,omitempty" json:"registration_type_id,omitempty" xml:"registration_type_id,omitempty"`
+	RegistrationTypeID string `form:"registration_type_id" json:"registration_type_id" xml:"registration_type_id"`
 	// Admission item ID of the chosen ticket
-	AdmissionItemID *string `form:"admission_item_id,omitempty" json:"admission_item_id,omitempty" xml:"admission_item_id,omitempty"`
+	AdmissionItemID string `form:"admission_item_id" json:"admission_item_id" xml:"admission_item_id"`
 	// form_revision of the form the answers were given on
-	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
+	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
 	// Answers; a question may be left out. They are sent to Cvent and never stored
 	// or logged.
-	Answers []*RegistrationAnswerRequestBody `form:"answers,omitempty" json:"answers,omitempty" xml:"answers,omitempty"`
+	Answers []*RegistrationAnswerRequestBody `form:"answers" json:"answers" xml:"answers"`
 	// Marketing attribution from the registration link: utm_* keys, ref and ad
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
@@ -305,9 +305,9 @@ type RegistrationAnswerRequestBody struct {
 // service.
 func NewCreateRegistrationRequestBody(p *lfxv2eventservice.CreateRegistrationPayload) *CreateRegistrationRequestBody {
 	body := &CreateRegistrationRequestBody{
-		RegistrationTypeID: &p.RegistrationTypeID,
-		AdmissionItemID:    &p.AdmissionItemID,
-		FormRevision:       &p.FormRevision,
+		RegistrationTypeID: p.RegistrationTypeID,
+		AdmissionItemID:    p.AdmissionItemID,
+		FormRevision:       p.FormRevision,
 	}
 	if p.Answers != nil {
 		body.Answers = make([]*RegistrationAnswerRequestBody, len(p.Answers))
@@ -1023,6 +1023,24 @@ func ValidateRegistrationAnswerRequestBody(body *RegistrationAnswerRequestBody) 
 	}
 	if len(body.Values) > 100 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError("body.values", body.Values, len(body.Values), 100, false))
+	}
+	return
+}
+
+// validateRegistrationAnswerRequestBody checks RegistrationAnswer and reports
+// errors using the path supplied by its caller
+func validateRegistrationAnswerRequestBody(body *RegistrationAnswerRequestBody, path string) (err error) {
+	if body.Values == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("values", path))
+	}
+	if utf8.RuneCountInString(body.QuestionID) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".question_id", body.QuestionID, utf8.RuneCountInString(body.QuestionID), 1, true))
+	}
+	if len(body.Values) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".values", body.Values, len(body.Values), 1, true))
+	}
+	if len(body.Values) > 100 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".values", body.Values, len(body.Values), 100, false))
 	}
 	return
 }

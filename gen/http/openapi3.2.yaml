@@ -429,6 +429,11 @@ components:
                     vkd: whq
                 form_revision: x2
                 registration_type_id: mv
+            required:
+                - registration_type_id
+                - admission_item_id
+                - form_revision
+                - answers
         ForbiddenError:
             type: object
             properties:

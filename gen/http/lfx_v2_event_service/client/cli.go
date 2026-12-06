@@ -59,6 +59,42 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 		if err != nil {
 			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }'")
 		}
+		if body.Answers == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+		}
+		if utf8.RuneCountInString(body.RegistrationTypeID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", body.RegistrationTypeID, utf8.RuneCountInString(body.RegistrationTypeID), 1, true))
+		}
+		if utf8.RuneCountInString(body.AdmissionItemID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_id", body.AdmissionItemID, utf8.RuneCountInString(body.AdmissionItemID), 1, true))
+		}
+		if utf8.RuneCountInString(body.FormRevision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.form_revision", body.FormRevision, utf8.RuneCountInString(body.FormRevision), 1, true))
+		}
+		if len(body.Answers) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 200, false))
+		}
+		for _, e := range body.Answers {
+			if e != nil {
+				if err2 := validateRegistrationAnswerRequestBody(e, "body.answers[*]"); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+		if len(body.Attribution) > 20 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution", body.Attribution, len(body.Attribution), 20, false))
+		}
+		for k, v := range body.Attribution {
+			if utf8.RuneCountInString(k) > 40 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution.key", k, utf8.RuneCountInString(k), 40, false))
+			}
+			if utf8.RuneCountInString(v) > 200 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	var eventUID string
 	{
@@ -95,15 +131,10 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 			return nil, err
 		}
 	}
-	v := &lfxv2eventservice.CreateRegistrationPayload{}
-	if body.RegistrationTypeID != nil {
-		v.RegistrationTypeID = *body.RegistrationTypeID
-	}
-	if body.AdmissionItemID != nil {
-		v.AdmissionItemID = *body.AdmissionItemID
-	}
-	if body.FormRevision != nil {
-		v.FormRevision = *body.FormRevision
+	v := &lfxv2eventservice.CreateRegistrationPayload{
+		RegistrationTypeID: body.RegistrationTypeID,
+		AdmissionItemID:    body.AdmissionItemID,
+		FormRevision:       body.FormRevision,
 	}
 	if body.Answers != nil {
 		v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
@@ -114,6 +145,8 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 			}
 			v.Answers[i] = marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
 		}
+	} else {
+		v.Answers = []*lfxv2eventservice.RegistrationAnswer{}
 	}
 	if body.Attribution != nil {
 		v.Attribution = make(map[string]string, len(body.Attribution))

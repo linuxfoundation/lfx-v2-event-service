@@ -37,6 +37,8 @@ type fakeWriter struct {
 	contacts  []cvent.Contact
 	attendees map[string][]cvent.Attendee
 	listErr   error
+	// onList runs before each contact list answers.
+	onList func()
 	// createContactErr fails the contact create; created, when set, is
 	// still added, as Cvent may do before a lost response.
 	createContactErr error
@@ -58,6 +60,9 @@ func newWriter() *fakeWriter {
 
 func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
 	f.calls.Add(1)
+	if f.onList != nil {
+		f.onList()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
@@ -112,8 +117,9 @@ func (f *fakeWriter) creates() int {
 	return len(f.attendeeCreates)
 }
 
-// newStore returns an attempt store on a fresh JetStream server.
-func newStore(t *testing.T) *attempts.Store {
+// newStore returns an attempt store on a fresh JetStream server, and its
+// bucket.
+func newStore(t *testing.T) (*attempts.Store, jetstream.KeyValue) {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
@@ -129,23 +135,25 @@ func newStore(t *testing.T) *attempts.Store {
 	js, err := jetstream.New(nc)
 	require.NoError(t, err)
 	ctx := context.Background()
-	_, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
+	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
 	require.NoError(t, err)
 	store, err := attempts.Open(ctx, js, "registrations", []byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
-	return store
+	return store, kv
 }
 
 type harness struct {
 	reader *fakeCvent
 	writer *fakeWriter
 	store  *attempts.Store
+	kv     jetstream.KeyValue
 	r      *Registrar
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{reader: newFormFake(), writer: newWriter(), store: newStore(t)}
+	h := &harness{reader: newFormFake(), writer: newWriter()}
+	h.store, h.kv = newStore(t)
 	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store)
 	return h
 }
@@ -506,4 +514,28 @@ func TestSupersededAttemptCreatesNoContact(t *testing.T) {
 	assert.Equal(t, attempts.StateStarted, a.State, "the attempt is reported as it now is")
 	assert.Empty(t, h.writer.contactCreates)
 	assert.Zero(t, h.writer.creates())
+}
+
+func TestContactLockLostDuringLookupCreatesNoContact(t *testing.T) {
+	h := newHarness(t)
+	lists := 0
+	// While the second lookup runs under the lock, the lock expires and
+	// another attempt takes it over.
+	h.writer.onList = func() {
+		if lists++; lists != 2 {
+			return
+		}
+		keys, err := h.kv.ListKeysFiltered(context.Background(), "contact-locks.>")
+		require.NoError(t, err)
+		for k := range keys.Keys() {
+			_, err := h.kv.Put(context.Background(), k, []byte(`{"token":"other"}`))
+			require.NoError(t, err)
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeUpstreamUnavailable, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
 }

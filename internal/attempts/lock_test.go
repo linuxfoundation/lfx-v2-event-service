@@ -17,9 +17,9 @@ func TestContactLockMakesOthersWait(t *testing.T) {
 	connect := newBucket(t)
 	s, other := newStore(t, connect(), nil), newStore(t, connect(), nil)
 
-	release, err := s.LockContact(ctx, principal)
+	lock, err := s.LockContact(ctx, principal)
 	require.NoError(t, err)
-	acquired := make(chan func(context.Context))
+	acquired := make(chan *ContactLock)
 	go func() {
 		r, err := other.LockContact(ctx, principal)
 		assert.NoError(t, err)
@@ -31,8 +31,8 @@ func TestContactLockMakesOthersWait(t *testing.T) {
 	case <-time.After(3 * contactLockPoll):
 	}
 
-	release(ctx)
-	(<-acquired)(ctx)
+	lock.Release(ctx)
+	(<-acquired).Release(ctx)
 
 	_, err = s.LockContact(ctx, "someone-else")
 	assert.NoError(t, err, "another person's lock is independent")
@@ -47,17 +47,38 @@ func TestExpiredContactLockIsTakenOver(t *testing.T) {
 	stale, err := s.LockContact(ctx, principal)
 	require.NoError(t, err)
 	c.Advance(ContactLockTTL + time.Second)
-	release, err := s.LockContact(ctx, principal)
+	lock, err := s.LockContact(ctx, principal)
 	require.NoError(t, err, "a holder that died does not block forever")
 
-	stale(ctx)
+	_, err = stale.Renew(ctx)
+	assert.ErrorIs(t, err, ErrLockLost, "a holder whose lock was taken over must not create the contact")
+	stale.Release(ctx)
 	waitCtx, cancel := context.WithTimeout(ctx, 2*contactLockPoll)
 	defer cancel()
 	_, err = s.LockContact(waitCtx, principal)
 	assert.ErrorIs(t, err, context.DeadlineExceeded, "the stale holder's release keeps the new lock")
 
-	release(ctx)
+	lock.Release(ctx)
 	assert.Equal(t, uint64(0), kv.messages(t), "a released lock leaves no marker")
+}
+
+func TestRenewedContactLockIsNotTakenOver(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	lock, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+
+	c.Advance(ContactLockTTL - time.Second)
+	expires, err := lock.Renew(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, c.Now().Add(ContactLockTTL), expires)
+	c.Advance(2 * time.Second)
+
+	waitCtx, cancel := context.WithTimeout(ctx, 2*contactLockPoll)
+	defer cancel()
+	_, err = s.LockContact(waitCtx, principal)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the renewed lock is still held")
 }
 
 func TestCheckLease(t *testing.T) {

@@ -187,6 +187,9 @@ func TestCreateRequiresAuthKeyAndRegistration(t *testing.T) {
 	rec, _ = post(t, createHandler(r), "good", "", createBody)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "the Idempotency-Key is required")
 
+	rec, _ = post(t, createHandler(r), "good", "key-1", `{"registration_type_id": "type-1", "admission_item_id": "item-1", "form_revision": "rev-1"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "answers are required, even if empty")
+
 	rec, body := post(t, createHandler(nil), "good", "key-1", createBody)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "native registration is off")
 	assert.Equal(t, "not_found", body["code"])
