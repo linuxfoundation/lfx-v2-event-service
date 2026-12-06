@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 // Writer is the part of the Cvent client that creating a registration uses.
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
+	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
@@ -36,6 +38,7 @@ type Attempts interface {
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	CheckLease(ctx context.Context, uid, leaseToken string) error
 	LockContact(ctx context.Context, principal string) (*attempts.ContactLock, error)
+	UnresolvedContactCreates(ctx context.Context) ([]string, error)
 }
 
 // Safe error codes recorded on attempts. They are returned to the client.
@@ -256,19 +259,21 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 //
 // Only a contact whose sourceId is the person's LFID is used: an email match
 // alone is not proof of identity, so a contact found by email alone is never
-// reused, and a new one with the LFID is created instead. Every contact with
-// the email, in every lookup, is checked for a registration on the event,
-// which is reported, not linked or duplicated.
+// reused, and a new one with the LFID is created instead. Each lookup lists
+// the contacts with the email and those with the LFID, whatever their email,
+// and checks every one for a registration on the event, which is reported,
+// not linked or duplicated.
 //
 // The contact is created under the person's contact lock, after listing the
 // contacts again, so two attempts, for this event or another, cannot both
 // create one; that would make every later registration ambiguous. The lock
 // records the create before it is sent and keeps that record while its
 // outcome is unknown, so no other contact is created for the person until the
-// contact turns up, or the person's later attempts have not found it in
-// attempts.ContactAbsentLookups lookups spread over time.
+// contact turns up or an operator, having checked Cvent, deletes the lock.
+// Lookups by these attempts and by CheckContactCreates look for it; after
+// attempts.ContactAbsentLookups spaced lookups miss it, an operator is asked.
 func (c *create) contact(ctx context.Context, cventEventID string) (string, *attempts.Attempt, error) {
-	contacts, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	contacts, err := c.lookup(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -281,7 +286,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	contacts, err = c.lookup(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -291,8 +296,9 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		}
 		return id, stop, err
 	}
-	lock.RecordEmptyLookup()
 	if lock.CreateBlocked() {
+		lock.RecordEmptyLookup()
+		escalate(ctx, lock)
 		return c.blocked(ctx, lock, nil)
 	}
 	// The attempt may have been superseded while it waited.
@@ -319,7 +325,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	}
 	// The contact may exist: look for it before deciding anything.
 	slog.WarnContext(ctx, "cvent contact create outcome unknown", "registration_uid", c.uid, log.ErrKey, err)
-	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	contacts, err = c.lookup(ctx)
 	if err != nil {
 		return c.blocked(ctx, lock, err)
 	}
@@ -332,9 +338,28 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	return c.blocked(ctx, lock, nil)
 }
 
+// lookup lists the contacts with the person's email and those carrying the
+// LFID, so a contact created before the person changed email is found too.
+func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	if err != nil {
+		return nil, err
+	}
+	byLFID, err := c.r.cvent.ListContactsBySourceID(ctx, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	contacts := byEmail
+	for _, contact := range byLFID {
+		if !slices.ContainsFunc(byEmail, func(e cvent.Contact) bool { return strings.EqualFold(e.ID, contact.ID) }) {
+			contacts = append(contacts, contact)
+		}
+	}
+	return contacts, nil
+}
+
 // blocked rejects the attempt while a contact create whose outcome is unknown
-// blocks another. It logs the lock's key, which names no person, for an
-// operator who wants to resolve it sooner.
+// blocks another. It logs the lock's key, which names no person.
 func (c *create) blocked(ctx context.Context, lock *attempts.ContactLock, cause error) (string, *attempts.Attempt, error) {
 	slog.ErrorContext(ctx, "contact creation blocked while a contact create outcome is unknown",
 		"registration_uid", c.uid, "contact_lock", lock.Key(), log.ErrKey, cause)

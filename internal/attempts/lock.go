@@ -23,10 +23,10 @@ const (
 	// contactLockWait bounds how long LockContact waits for another holder.
 	contactLockWait = time.Minute
 	contactLockPoll = 200 * time.Millisecond
-	// ContactAbsentLookups empty contact lookups, each at least
-	// ContactLookupSpacing after the unknown create or the previous one,
-	// establish that the create did not take effect. A single empty lookup
-	// proves nothing: Cvent may still be processing the create.
+	// After ContactAbsentLookups empty contact lookups, each at least
+	// ContactLookupSpacing after the unknown create or the previous one, the
+	// create needs an operator. Even then it is not taken as failed: Cvent may
+	// still be processing it, so no other contact is created meanwhile.
 	ContactAbsentLookups = 3
 	ContactLookupSpacing = 20 * time.Minute
 )
@@ -42,6 +42,11 @@ type contactLock struct {
 	// EmptyLookups are the counted contact lookups since CreatingSince that
 	// did not find the contact.
 	EmptyLookups []time.Time `json:"empty_lookups,omitempty"`
+	// Escalated is set once the create was handed to an operator.
+	Escalated bool `json:"escalated,omitempty"`
+	// Principal is sealed, and kept only while CreatingSince is set, so the
+	// contact can be looked for without waiting for the person to come back.
+	Principal string `json:"principal,omitempty"`
 }
 
 // ErrLockLost means a contact lock expired and was taken over: its holder
@@ -50,14 +55,16 @@ var ErrLockLost = errors.New("contact lock lost")
 
 // ContactLock is a held contact lock.
 type ContactLock struct {
-	s     *Store
-	key   string
-	token string
-	rev   uint64
+	s         *Store
+	key       string
+	token     string
+	principal string
+	rev       uint64
 	// creatingSince is when a contact create whose outcome is not known was
 	// sent, by this holder or an earlier one.
 	creatingSince time.Time
 	emptyLookups  []time.Time
+	escalated     bool
 }
 
 // LockContact takes the person's contact lock, across events and replicas,
@@ -73,7 +80,7 @@ func (s *Store) LockContact(ctx context.Context, principal string) (*ContactLock
 	wait, cancel := context.WithTimeout(ctx, contactLockWait)
 	defer cancel()
 	for {
-		lock, err := s.tryLock(wait, key)
+		lock, err := s.tryLock(wait, key, principal)
 		if err != nil || lock != nil {
 			return lock, err
 		}
@@ -91,9 +98,9 @@ func (s *Store) LockContact(ctx context.Context, principal string) (*ContactLock
 // tryLock takes the lock if it is free or expired, or returns nil while
 // another holder has it. Taking over an expired lock keeps its record of a
 // contact create whose outcome is unknown.
-func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
+func (s *Store) tryLock(ctx context.Context, key, principal string) (*ContactLock, error) {
 	now := s.now().UTC()
-	lock := &ContactLock{s: s, key: key, token: uuid.NewString()}
+	lock := &ContactLock{s: s, key: key, token: uuid.NewString(), principal: principal}
 	value, err := lock.value(now.Add(ContactLockTTL))
 	if err != nil {
 		return nil, err
@@ -122,6 +129,7 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 	}
 	lock.creatingSince = held.CreatingSince
 	lock.emptyLookups = held.EmptyLookups
+	lock.escalated = held.Escalated
 	if value, err = lock.value(now.Add(ContactLockTTL)); err != nil {
 		return nil, err
 	}
@@ -137,8 +145,15 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 }
 
 func (l *ContactLock) value(expires time.Time) ([]byte, error) {
-	return json.Marshal(contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince,
-		EmptyLookups: l.emptyLookups})
+	v := contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince,
+		EmptyLookups: l.emptyLookups, Escalated: l.escalated}
+	if !l.creatingSince.IsZero() {
+		var err error
+		if v.Principal, err = l.s.p.seal(l.principal, l.key); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(v)
 }
 
 // RecordEmptyLookup records that a contact lookup made under the lock did not
@@ -159,13 +174,22 @@ func (l *ContactLock) RecordEmptyLookup() {
 }
 
 // CreateBlocked reports whether a contact create whose outcome is unknown may
-// still take effect: until the contact turns up, or ContactAbsentLookups
-// spaced lookups have not found it. The holder must not create another
-// contact meanwhile. An operator who has checked Cvent can also delete the
-// lock's Key to allow a create.
+// still take effect. The holder must not create another contact until the
+// contact turns up, or an operator who has checked Cvent deletes the lock's
+// Key.
 func (l *ContactLock) CreateBlocked() bool {
-	return !l.creatingSince.IsZero() && len(l.emptyLookups) < ContactAbsentLookups
+	return !l.creatingSince.IsZero()
 }
+
+// NeedsAttention reports whether ContactAbsentLookups spaced lookups have not
+// found the contact and no operator has been asked yet. The caller asks one,
+// then calls Escalated.
+func (l *ContactLock) NeedsAttention() bool {
+	return !l.creatingSince.IsZero() && !l.escalated && len(l.emptyLookups) >= ContactAbsentLookups
+}
+
+// Escalated records that an operator was asked to resolve the create.
+func (l *ContactLock) Escalated() { l.escalated = true }
 
 // Key is the lock's key in the state bucket. It names no person.
 func (l *ContactLock) Key() string { return l.key }
@@ -178,6 +202,7 @@ func (l *ContactLock) MarkCreating(ctx context.Context) (time.Time, error) {
 	now := l.s.now().UTC()
 	l.creatingSince = now
 	l.emptyLookups = nil
+	l.escalated = false
 	expires := now.Add(ContactLockTTL)
 	if err := l.update(ctx, expires); err != nil {
 		return time.Time{}, err
@@ -190,6 +215,7 @@ func (l *ContactLock) MarkCreating(ctx context.Context) (time.Time, error) {
 func (l *ContactLock) Resolve() {
 	l.creatingSince = time.Time{}
 	l.emptyLookups = nil
+	l.escalated = false
 }
 
 // Release frees the lock unless it expired and was taken over since. It
@@ -205,6 +231,48 @@ func (l *ContactLock) Release(ctx context.Context) {
 		return
 	}
 	_ = l.s.dropMarker(ctx, l.key)
+}
+
+// UnresolvedContactCreates returns the principals whose contact create has an
+// unknown outcome, no operator yet, and is due another lookup: no one holds
+// the lock and ContactLookupSpacing has passed since the create or the last
+// counted lookup. An unreadable entry is skipped; LockContact still honours
+// it.
+func (s *Store) UnresolvedContactCreates(ctx context.Context) ([]string, error) {
+	lister, err := s.kv.ListKeysFiltered(ctx, contactLockPrefix+">")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lister.Stop() }()
+	now := s.now().UTC()
+	var principals []string
+	for key := range lister.Keys() {
+		entry, err := s.kv.Get(ctx, key)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var held contactLock
+		if json.Unmarshal(entry.Value(), &held) != nil || held.CreatingSince.IsZero() || held.Escalated ||
+			now.Before(held.Expires) {
+			continue
+		}
+		last := held.CreatingSince
+		if n := len(held.EmptyLookups); n > 0 {
+			last = held.EmptyLookups[n-1]
+		}
+		if now.Before(last.Add(ContactLookupSpacing)) {
+			continue
+		}
+		principal, err := s.p.open(held.Principal, key)
+		if err != nil || principal == "" {
+			continue
+		}
+		principals = append(principals, principal)
+	}
+	return principals, ctx.Err()
 }
 
 func (l *ContactLock) update(ctx context.Context, expires time.Time) error {

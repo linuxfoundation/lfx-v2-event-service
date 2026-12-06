@@ -27,9 +27,10 @@ type Container struct {
 	NATS   *nats.Client
 	// Cvent, Tickets and Attempts are nil unless native registration is
 	// enabled.
-	Cvent    cvent.API
-	Tickets  *registration.Tickets
-	Attempts *attempts.Store
+	Cvent     cvent.API
+	Tickets   *registration.Tickets
+	Attempts  *attempts.Store
+	Registrar *registration.Registrar
 
 	Service svc.Service
 }
@@ -87,20 +88,23 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	// A nil pointer in an interface would look like a configured reader.
 	var forms service.Forms
 	var registrar service.Registrar
+	var registrations *registration.Registrar
 	if tickets != nil {
 		forms = tickets
-		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore)
+		registrations = registration.NewRegistrar(tickets, cventClient, attemptStore)
+		registrar = registrations
 	}
 
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
-		Config:   cfg,
-		Auth:     jwtAuth,
-		NATS:     natsClient,
-		Cvent:    cventClient,
-		Tickets:  tickets,
-		Attempts: attemptStore,
-		Service:  service.NewService(jwtAuth, forms, registrar, natsClient.Ready),
+		Config:    cfg,
+		Auth:      jwtAuth,
+		NATS:      natsClient,
+		Cvent:     cventClient,
+		Tickets:   tickets,
+		Attempts:  attemptStore,
+		Registrar: registrations,
+		Service:   service.NewService(jwtAuth, forms, registrar, natsClient.Ready),
 	}, nil
 }
 

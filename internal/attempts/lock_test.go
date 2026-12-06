@@ -115,7 +115,7 @@ func TestUncertainContactCreateBlocksUntilResolved(t *testing.T) {
 	}
 }
 
-func TestSpacedEmptyLookupsAllowACreate(t *testing.T) {
+func TestSpacedEmptyLookupsAskAnOperatorOnce(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 	s := newStore(t, newBucket(t)(), c)
@@ -126,23 +126,71 @@ func TestSpacedEmptyLookupsAllowACreate(t *testing.T) {
 	first.RecordEmptyLookup()
 	first.Release(ctx)
 
-	// lookup takes the lock, as a later attempt does, and records that its
-	// listing did not find the contact.
-	lookup := func() bool {
+	// lookup takes the lock, as a later attempt or check does, records that
+	// its listing missed the contact, and asks an operator when due.
+	lookup := func() (needsAttention, blocked bool) {
 		l, err := s.LockContact(ctx, principal)
 		require.NoError(t, err)
 		defer l.Release(ctx)
 		l.RecordEmptyLookup()
-		return l.CreateBlocked()
+		needsAttention = l.NeedsAttention()
+		if needsAttention {
+			l.Escalated()
+		}
+		return needsAttention, l.CreateBlocked()
 	}
 	for range ContactAbsentLookups - 1 {
 		c.Advance(ContactLookupSpacing)
-		assert.True(t, lookup())
+		needsAttention, _ := lookup()
+		assert.False(t, needsAttention)
 		c.Advance(time.Minute)
-		assert.True(t, lookup(), "a lookup closer than the spacing does not count")
+		needsAttention, _ = lookup()
+		assert.False(t, needsAttention, "a lookup closer than the spacing does not count")
 	}
 	c.Advance(ContactLookupSpacing)
-	assert.False(t, lookup(), "spaced lookups that never found the contact allow a create")
+	needsAttention, blocked := lookup()
+	assert.True(t, needsAttention, "spaced lookups that missed the contact ask an operator")
+	assert.True(t, blocked, "a create the lookups missed may still land")
+
+	c.Advance(ContactLookupSpacing)
+	needsAttention, blocked = lookup()
+	assert.False(t, needsAttention, "an operator is asked once")
+	assert.True(t, blocked)
+}
+
+func TestUnresolvedContactCreatesAreDueAfterTheSpacing(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	resolved, err := s.LockContact(ctx, "resolved")
+	require.NoError(t, err)
+	resolved.Release(ctx)
+	lock, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	_, err = lock.MarkCreating(ctx)
+	require.NoError(t, err)
+
+	due, err := s.UnresolvedContactCreates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, due, "a held lock is not due")
+
+	lock.Release(ctx)
+	c.Advance(ContactLookupSpacing)
+	due, err = s.UnresolvedContactCreates(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{principal}, due)
+	entry, err := s.kv.Get(ctx, lock.Key())
+	require.NoError(t, err)
+	assert.NotContains(t, string(entry.Value()), principal, "the principal is sealed")
+
+	escalated, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	escalated.Escalated()
+	escalated.Release(ctx)
+	c.Advance(ContactLookupSpacing)
+	due, err = s.UnresolvedContactCreates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, due, "a create handed to an operator is not checked again")
 }
 
 func TestOperatorDeletingTheContactLockAllowsACreate(t *testing.T) {

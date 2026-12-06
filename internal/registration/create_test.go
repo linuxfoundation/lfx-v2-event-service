@@ -77,6 +77,22 @@ func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.C
 	return out, nil
 }
 
+func (f *fakeWriter) ListContactsBySourceID(_ context.Context, sourceID string) ([]cvent.Contact, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []cvent.Contact
+	for _, c := range f.contacts {
+		if c.SourceID == sourceID {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (string, error) {
 	f.calls.Add(1)
 	time.Sleep(f.contactDelay)
@@ -596,6 +612,75 @@ func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
 	assert.Equal(t, attempts.StateAwaitingConfirmation, last.State)
 	assert.Equal(t, contactID, last.ContactID)
 	assert.Len(t, h.writer.contactCreates, 1)
+}
+
+func TestContactCarryingTheLFIDIsFoundAfterAnEmailChange(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Empty(t, h.writer.contactCreates, "no second contact with the LFID")
+}
+
+func TestUncertainCreateUnderAnOldEmailIsFoundAfterAnEmailChange(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	h.writer.createContactErr = nil
+	// Cvent processed the create after all, under the old email.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.mu.Unlock()
+
+	moved := Registrant{Principal: lfid, Email: "new@example.com"}
+	a, err := h.r.Register(context.Background(), moved, h.request("key-2"))
+	require.NoError(t, err)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Len(t, h.writer.contactCreates, 1, "no second contact with the LFID")
+}
+
+// dueStore reports the principal as due a contact create check, whatever the
+// time, so the check runs without waiting for the lookup spacing.
+type dueStore struct {
+	*attempts.Store
+	principal string
+}
+
+func (d dueStore) UnresolvedContactCreates(context.Context) ([]string, error) {
+	return []string{d.principal}, nil
+}
+
+func TestContactCheckResolvesAnUncertainCreateWithoutThePerson(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	checker := NewRegistrar(nil, h.writer, dueStore{Store: h.store, principal: lfid})
+
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	lock, err := h.store.LockContact(context.Background(), lfid)
+	require.NoError(t, err)
+	assert.True(t, lock.CreateBlocked(), "a lookup that misses the contact resolves nothing")
+	lock.Release(context.Background())
+
+	// Cvent processed the create after all, under an email the person no
+	// longer uses.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+	h.writer.mu.Unlock()
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+
+	lock, err = h.store.LockContact(context.Background(), lfid)
+	require.NoError(t, err)
+	assert.False(t, lock.CreateBlocked(), "the contact found by LFID resolves the create")
+	lock.Release(context.Background())
+	assert.Len(t, h.writer.contactCreates, 1, "the check never creates a contact")
 }
 
 func TestRecordedAttemptIsRecoveredAfterTheEventIsSwitchedOff(t *testing.T) {
