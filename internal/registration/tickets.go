@@ -157,14 +157,19 @@ type sharedRead struct {
 	cancel  context.CancelFunc
 }
 
+// formReadTimeout bounds a shared form read. The server's write deadline
+// covers the whole request, so the read must end early enough to leave time
+// for authentication and for sending the error or the form.
+const formReadTimeout = constants.DefaultWriteTimeout - formResponseHeadroom
+
+const formResponseHeadroom = 10 * time.Second
+
 // NewTickets returns a Tickets reading the given configuration and Cvent.
 func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 	return &Tickets{
 		events: events,
 		cvent:  reader,
-		// A form read that outlasts the server's write timeout can never be
-		// returned.
-		readTimeout: constants.DefaultWriteTimeout,
+		readTimeout: formReadTimeout,
 		reads:       map[string]*sharedRead{},
 	}
 }
