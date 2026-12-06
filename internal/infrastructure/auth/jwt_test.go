@@ -129,6 +129,15 @@ func TestParsePrincipal(t *testing.T) {
 	}
 }
 
+func TestNewJWTAuthRejectsUnusableJWKSURL(t *testing.T) {
+	for _, jwksURL := range []string{"/jwks", "heimdall:4457/jwks", "ftp://heimdall/jwks", "http:///jwks"} {
+		t.Run(jwksURL, func(t *testing.T) {
+			_, err := NewJWTAuth(config.JWTConfig{JWKSURL: jwksURL, Audience: testAudience, Issuer: testIssuer})
+			assert.Error(t, err)
+		})
+	}
+}
+
 func TestMockLocalPrincipal(t *testing.T) {
 	a, err := NewJWTAuth(config.JWTConfig{MockLocalPrincipal: "local-dev", MockLocalEmail: "dev@example.com"})
 	require.NoError(t, err)

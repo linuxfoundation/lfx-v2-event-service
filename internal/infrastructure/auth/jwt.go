@@ -72,6 +72,11 @@ func NewJWTAuth(cfg config.JWTConfig) (*JWTAuth, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The key provider fetches lazily, so an unusable URL would otherwise only
+	// surface when the first token is validated.
+	if (jwksURL.Scheme != "http" && jwksURL.Scheme != "https") || jwksURL.Host == "" {
+		return nil, errors.New("JWKS URL must be an absolute http or https URL")
+	}
 	issuer, err := url.Parse(cfg.Issuer)
 	if err != nil {
 		return nil, err
