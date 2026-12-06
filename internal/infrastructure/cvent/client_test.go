@@ -6,6 +6,7 @@ package cvent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1069,4 +1070,50 @@ func TestTokenRejectedWhileWaitingIsNotSent(t *testing.T) {
 			})
 		}
 	}
+}
+
+// brokenCache holds nothing and can neither store nor drop, as a shared
+// cache that is down.
+type brokenCache struct{}
+
+func (brokenCache) Get(context.Context) (Token, bool, error) { return Token{}, false, nil }
+func (brokenCache) Put(context.Context, Token) error         { return errors.New("down") }
+func (brokenCache) Invalidate(context.Context, string) error { return errors.New("down") }
+
+func TestTokensStillWorkWhenTheCacheCannotStoreThem(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		event(w, r, 0)
+	})
+	c.tokens = brokenCache{}
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err, "the fetched token is sent although it was never cached")
+	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
+	assert.EqualValues(t, 2, fake.tokenCalls.Load(), "one fetch per token, not one per authorize round")
+}
+
+// stickyCache cannot drop a token.
+type stickyCache struct{ MemoryTokenCache }
+
+func (*stickyCache) Invalidate(context.Context, string) error { return errors.New("down") }
+
+func TestRejectedTokenIsNotReusedWhenTheCacheCannotDropIt(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Header.Get("Authorization") == "Bearer tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		event(w, r, 0)
+	})
+	c.tokens = &stickyCache{}
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
 }

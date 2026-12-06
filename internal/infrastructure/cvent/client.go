@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -99,6 +100,9 @@ type Client struct {
 	tokens  TokenCache
 	limiter Limiter
 	flight  singleflight.Group
+	// rejected is the last token this process invalidated after a 401. It
+	// keeps that token unused even when the cache could not drop it.
+	rejected atomic.Pointer[string]
 
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -348,18 +352,16 @@ func (c *Client) authorize(ctx context.Context) (string, error) {
 	return "", fail(ReasonNetwork, 0)
 }
 
-// current reports whether the token is unexpired and still the cached one, so
-// it was neither invalidated nor replaced.
+// current reports whether the token can still be sent: it is unexpired, this
+// process has not invalidated it, and the cache holds no other token. An
+// empty or unreadable cache does not retire the token, so a token whose
+// caching failed is still used.
 func (c *Client) current(ctx context.Context, t Token) bool {
-	if !c.fresh(t) {
+	if !c.usable(t) {
 		return false
 	}
 	cached, ok, err := c.tokens.Get(ctx)
-	if err != nil {
-		// The cache cannot be read, so expiry is all that can be checked.
-		return true
-	}
-	return ok && cached.Value == t.Value
+	return err != nil || !ok || cached.Value == t.Value
 }
 
 // token returns the cached token, or fetches one. Concurrent callers in this
@@ -389,10 +391,16 @@ func (c *Client) token(ctx context.Context) (Token, error) {
 
 func (c *Client) cachedToken(ctx context.Context) (Token, bool) {
 	t, ok, err := c.tokens.Get(ctx)
-	if err != nil || !ok || !c.fresh(t) {
+	if err != nil || !ok || !c.usable(t) {
 		return Token{}, false
 	}
 	return t, true
+}
+
+// usable reports whether the token is unexpired and was not rejected here.
+func (c *Client) usable(t Token) bool {
+	r := c.rejected.Load()
+	return c.fresh(t) && (r == nil || *r != t.Value)
 }
 
 // fresh reports whether the token can still be sent. ExpiresAt already
@@ -462,6 +470,7 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 }
 
 func (c *Client) invalidate(ctx context.Context, token string) {
+	c.rejected.Store(&token)
 	if err := c.tokens.Invalidate(ctx, token); err != nil {
 		slog.WarnContext(ctx, "cvent token could not be invalidated")
 	}
