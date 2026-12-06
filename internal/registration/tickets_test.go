@@ -33,7 +33,10 @@ type fakeCvent struct {
 	fees      []cvent.FeeItem
 	questions []cvent.Question
 	feesErr   error
-	reads     atomic.Int32
+	// questionsErr fails the question read, as a failed page or choices
+	// list does in the Cvent client.
+	questionsErr error
+	reads        atomic.Int32
 }
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
@@ -59,7 +62,7 @@ func (f *fakeCvent) ListFeeItems(context.Context, string) ([]cvent.FeeItem, erro
 
 func (f *fakeCvent) ListQuestions(context.Context, string) ([]cvent.Question, error) {
 	f.reads.Add(1)
-	return f.questions, nil
+	return f.questions, f.questionsErr
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -13,7 +13,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
+	lfxv2eventservice "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	goahttp "goa.design/goa/v3/http"
 )
 
@@ -132,4 +134,228 @@ func DecodeReadyzResponse(decoder func(*http.Response) goahttp.Decoder, restoreB
 			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "readyz", resp.StatusCode, string(body))
 		}
 	}
+}
+
+// BuildGetRegistrationFormRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "get-registration-form" endpoint
+func (c *Client) BuildGetRegistrationFormRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.GetRegistrationFormPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "get-registration-form", "*lfxv2eventservice.GetRegistrationFormPayload", v)
+		}
+		eventUID = p.EventUID
+	}
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: GetRegistrationFormLfxV2EventServicePath(eventUID)}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "get-registration-form", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeGetRegistrationFormRequest returns an encoder for requests sent to the
+// lfx_v2_event_service get-registration-form server.
+func EncodeGetRegistrationFormRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.GetRegistrationFormPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "get-registration-form", "*lfxv2eventservice.GetRegistrationFormPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeGetRegistrationFormResponse returns a decoder for responses returned
+// by the lfx_v2_event_service get-registration-form endpoint. restoreBody
+// controls whether the response body should be restored after having been read.
+// DecodeGetRegistrationFormResponse may return the following errors:
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RegistrationUnavailable" (type *lfxv2eventservice.RegistrationUnavailableError): http.StatusConflict
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeGetRegistrationFormResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (any, error) {
+		if restoreBody {
+			b, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, err
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer resp.Body.Close()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body GetRegistrationFormResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			res := NewGetRegistrationFormRegistrationFormOK(&body)
+			return res, nil
+		case http.StatusInternalServerError:
+			var (
+				body GetRegistrationFormInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body GetRegistrationFormNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormNotFound(&body)
+		case http.StatusConflict:
+			var (
+				body GetRegistrationFormRegistrationUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormRegistrationUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormRegistrationUnavailable(&body)
+		case http.StatusUnauthorized:
+			var (
+				body GetRegistrationFormUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body GetRegistrationFormUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormUpstreamUnavailable(&body)
+		default:
+			body, _ := io.ReadAll(resp.Body)
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "get-registration-form", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// unmarshalFormTicketResponseBodyToLfxv2eventserviceFormTicket builds a value
+// of type *lfxv2eventservice.FormTicket from a value of type
+// *FormTicketResponseBody.
+func unmarshalFormTicketResponseBodyToLfxv2eventserviceFormTicket(v *FormTicketResponseBody) *lfxv2eventservice.FormTicket {
+	res := &lfxv2eventservice.FormTicket{
+		RegistrationTypeID: *v.RegistrationTypeID,
+		AdmissionItemID:    *v.AdmissionItemID,
+		Name:               *v.Name,
+	}
+	res.Fee = unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(v.Fee)
+
+	return res
+}
+
+// unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee builds a value of
+// type *lfxv2eventservice.TicketFee from a value of type
+// *TicketFeeResponseBody.
+func unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(v *TicketFeeResponseBody) *lfxv2eventservice.TicketFee {
+	res := &lfxv2eventservice.TicketFee{
+		AmountMinor: *v.AmountMinor,
+		Currency:    *v.Currency,
+	}
+
+	return res
+}
+
+// unmarshalFormQuestionResponseBodyToLfxv2eventserviceFormQuestion builds a
+// value of type *lfxv2eventservice.FormQuestion from a value of type
+// *FormQuestionResponseBody.
+func unmarshalFormQuestionResponseBodyToLfxv2eventserviceFormQuestion(v *FormQuestionResponseBody) *lfxv2eventservice.FormQuestion {
+	res := &lfxv2eventservice.FormQuestion{
+		ID:   *v.ID,
+		Text: *v.Text,
+		Type: *v.Type,
+		Code: v.Code,
+		Tag:  v.Tag,
+	}
+	res.Choices = make([]*lfxv2eventservice.FormChoice, len(v.Choices))
+	for i, val := range v.Choices {
+		if val == nil {
+			res.Choices[i] = nil
+			continue
+		}
+		res.Choices[i] = unmarshalFormChoiceResponseBodyToLfxv2eventserviceFormChoice(val)
+	}
+
+	return res
+}
+
+// unmarshalFormChoiceResponseBodyToLfxv2eventserviceFormChoice builds a value
+// of type *lfxv2eventservice.FormChoice from a value of type
+// *FormChoiceResponseBody.
+func unmarshalFormChoiceResponseBodyToLfxv2eventserviceFormChoice(v *FormChoiceResponseBody) *lfxv2eventservice.FormChoice {
+	res := &lfxv2eventservice.FormChoice{
+		ID:   v.ID,
+		Text: *v.Text,
+	}
+
+	return res
 }

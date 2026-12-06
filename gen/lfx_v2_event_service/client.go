@@ -15,16 +15,18 @@ import (
 
 // Client is the "lfx_v2_event_service" service client.
 type Client struct {
-	LivezEndpoint  goa.Endpoint
-	ReadyzEndpoint goa.Endpoint
+	LivezEndpoint               goa.Endpoint
+	ReadyzEndpoint              goa.Endpoint
+	GetRegistrationFormEndpoint goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm goa.Endpoint) *Client {
 	return &Client{
-		LivezEndpoint:  livez,
-		ReadyzEndpoint: readyz,
+		LivezEndpoint:               livez,
+		ReadyzEndpoint:              readyz,
+		GetRegistrationFormEndpoint: getRegistrationForm,
 	}
 }
 
@@ -49,4 +51,22 @@ func (c *Client) Readyz(ctx context.Context) (res []byte, err error) {
 		return
 	}
 	return ires.([]byte), nil
+}
+
+// GetRegistrationForm calls the "get-registration-form" endpoint of the
+// "lfx_v2_event_service" service.
+// GetRegistrationForm may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "NotFound" (type *NotFoundError): Native registration is off, or the event is not configured or enabled for it
+//   - "RegistrationUnavailable" (type *RegistrationUnavailableError): The event cannot be registered for natively right now
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent could not be read; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetRegistrationForm(ctx context.Context, p *GetRegistrationFormPayload) (res *RegistrationForm, err error) {
+	var ires any
+	ires, err = c.GetRegistrationFormEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationForm), nil
 }

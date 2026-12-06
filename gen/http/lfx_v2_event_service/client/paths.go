@@ -7,6 +7,10 @@
 
 package client
 
+import (
+	"fmt"
+)
+
 // LivezLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service livez HTTP endpoint.
 func LivezLfxV2EventServicePath() string {
 	return "/livez"
@@ -15,4 +19,9 @@ func LivezLfxV2EventServicePath() string {
 // ReadyzLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service readyz HTTP endpoint.
 func ReadyzLfxV2EventServicePath() string {
 	return "/readyz"
+}
+
+// GetRegistrationFormLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-registration-form HTTP endpoint.
+func GetRegistrationFormLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/registration-form", eventUID)
 }

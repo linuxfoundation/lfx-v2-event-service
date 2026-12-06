@@ -23,6 +23,10 @@ type Client struct {
 	// Readyz Doer is the HTTP client used to make requests to the readyz endpoint.
 	ReadyzDoer goahttp.Doer
 
+	// GetRegistrationForm Doer is the HTTP client used to make requests to the
+	// get-registration-form endpoint.
+	GetRegistrationFormDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -44,13 +48,14 @@ func NewClient(
 	restoreBody bool,
 ) *Client {
 	return &Client{
-		LivezDoer:           doer,
-		ReadyzDoer:          doer,
-		RestoreResponseBody: restoreBody,
-		scheme:              scheme,
-		host:                host,
-		decoder:             dec,
-		encoder:             enc,
+		LivezDoer:               doer,
+		ReadyzDoer:              doer,
+		GetRegistrationFormDoer: doer,
+		RestoreResponseBody:     restoreBody,
+		scheme:                  scheme,
+		host:                    host,
+		decoder:                 dec,
+		encoder:                 enc,
 	}
 }
 
@@ -87,6 +92,30 @@ func (c *Client) Readyz() goa.Endpoint {
 		resp, err := c.ReadyzDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "readyz", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetRegistrationForm returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-registration-form server.
+func (c *Client) GetRegistrationForm() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetRegistrationFormRequest(c.encoder)
+		decodeResponse = DecodeGetRegistrationFormResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetRegistrationFormRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetRegistrationFormDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-registration-form", err)
 		}
 		return decodeResponse(resp)
 	}

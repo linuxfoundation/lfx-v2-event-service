@@ -1,0 +1,123 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"goa.design/goa/v3/security"
+
+	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// JWTAuth authenticates the caller and puts their identity in the context.
+// The cause of a failure is logged by the authenticator, never returned.
+func (s *Service) JWTAuth(ctx context.Context, token string, _ *security.JWTScheme) (context.Context, error) {
+	principal, err := s.auth.ParsePrincipal(ctx, token)
+	if err != nil {
+		return ctx, errUnauthorized()
+	}
+	return auth.WithPrincipal(ctx, principal), nil
+}
+
+// GetRegistrationForm reads the event's form live from Cvent. Any signed-in
+// user may read it: only public tickets are offered, and no authorization
+// relation for forms has been agreed.
+func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistrationFormPayload) (*svc.RegistrationForm, error) {
+	if _, ok := auth.PrincipalFrom(ctx); !ok {
+		return nil, errUnauthorized()
+	}
+	if s.forms == nil {
+		return nil, errNotFound()
+	}
+	form, err := s.forms.Form(ctx, p.EventUID)
+	if err != nil {
+		return nil, s.formError(ctx, p.EventUID, err)
+	}
+	return formResult(p.EventUID, form), nil
+}
+
+func (s *Service) formError(ctx context.Context, eventUID string, err error) error {
+	var upstream *registration.UpstreamError
+	switch {
+	case errors.Is(err, config.ErrRegistrationDisabled),
+		errors.Is(err, config.ErrEventNotConfigured),
+		errors.Is(err, config.ErrEventNotEnabled):
+		return errNotFound()
+	case errors.As(err, &upstream):
+		slog.WarnContext(ctx, "registration form unavailable: cvent read failed", "event_uid", eventUID, log.ErrKey, err)
+		return &svc.UpstreamUnavailableError{
+			Code:    "upstream_unavailable",
+			Message: "Registration data is temporarily unavailable. Try again.",
+		}
+	}
+	if reason, ok := registration.UnavailableReason(err); ok {
+		e := &svc.RegistrationUnavailableError{
+			Code:    "registration_unavailable",
+			Message: "Native registration is not available for this event.",
+			Reason:  string(reason),
+		}
+		if url, ok := s.forms.FallbackURL(eventUID); ok {
+			e.FallbackURL = &url
+		}
+		return e
+	}
+	slog.ErrorContext(ctx, "registration form failed", "event_uid", eventUID, log.ErrKey, err)
+	return &svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."}
+}
+
+func formResult(eventUID string, form *registration.Form) *svc.RegistrationForm {
+	res := &svc.RegistrationForm{
+		EventUID:     eventUID,
+		FormRevision: form.Revision,
+		Tickets:      make([]*svc.FormTicket, 0, len(form.Tickets)),
+		Questions:    make([]*svc.FormQuestion, 0, len(form.Questions)),
+	}
+	for _, t := range form.Tickets {
+		res.Tickets = append(res.Tickets, &svc.FormTicket{
+			RegistrationTypeID: t.RegistrationTypeID,
+			AdmissionItemID:    t.AdmissionItemID,
+			Name:               t.Name,
+			Fee:                &svc.TicketFee{AmountMinor: t.Fee.AmountMinor, Currency: t.Fee.Currency},
+		})
+	}
+	for _, q := range form.Questions {
+		question := &svc.FormQuestion{
+			ID:      q.ID,
+			Text:    q.Text,
+			Type:    q.Type,
+			Code:    optional(q.Code),
+			Tag:     optional(q.Tag),
+			Choices: make([]*svc.FormChoice, 0, len(q.Choices)),
+		}
+		for _, c := range q.Choices {
+			question.Choices = append(question.Choices, &svc.FormChoice{ID: optional(c.ID), Text: c.Text})
+		}
+		res.Questions = append(res.Questions, question)
+	}
+	return res
+}
+
+// optional returns nil for a value Cvent did not supply, so it is omitted
+// rather than sent empty.
+func optional(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+func errUnauthorized() error {
+	return &svc.UnauthorizedError{Code: "unauthorized", Message: "Authentication is required."}
+}
+
+func errNotFound() error {
+	return &svc.NotFoundError{Code: "not_found", Message: "The event does not offer native registration."}
+}

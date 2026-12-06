@@ -1,0 +1,245 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+)
+
+const (
+	companyQ = "11111111-1111-4111-8111-111111111111"
+	dietQ    = "22222222-2222-4222-8222-222222222222"
+	topicsQ  = "33333333-3333-4333-8333-333333333333"
+)
+
+// newFormFake is the test event with one question of each supported type.
+func newFormFake() *fakeCvent {
+	fake := newFake()
+	fake.questions = []cvent.Question{
+		{ID: companyQ, Text: "Company", Type: "OpenEndedTextOneLine", Tag: "required", ChoicesNotFound: true},
+		{ID: dietQ, Code: "DIET", Text: "Dietary needs", Type: "SingleChoice", Choices: []cvent.Choice{
+			{ID: "c-veg", Text: "Vegetarian"}, {ID: "c-none", Text: "None"}, {Text: "Other"},
+		}},
+		{ID: topicsQ, Text: "Topics", Type: "MultiChoice", Choices: []cvent.Choice{
+			{ID: "c-ai", Text: "AI"}, {ID: "c-k8s", Text: "Kubernetes"},
+		}},
+	}
+	return fake
+}
+
+func TestFormIsReadFromCventOnEveryOpen(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTickets(t, true, fake)
+
+	first, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.Equal(t, cventEventID, first.CventEventID)
+	assert.Equal(t, fake.questions, first.Questions, "questions are returned as read, in Cvent's order")
+	require.Len(t, first.Tickets, 1)
+
+	// A question edit produces no webhook, so nothing but a fresh read can see it.
+	fake.questions[1].Choices[0].Text = "Vegan"
+
+	second, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.Equal(t, "Vegan", second.Questions[1].Choices[0].Text)
+	assert.NotEqual(t, first.Revision, second.Revision)
+	assert.EqualValues(t, 10, fake.reads.Load(), "each open reads all five resources")
+}
+
+func TestFormFailsWhenQuestionsCannotBeReadCompletely(t *testing.T) {
+	for name, change := range map[string]func(*fakeCvent){
+		"failed read": func(f *fakeCvent) {
+			f.questionsErr = &cvent.Error{Reason: cvent.ReasonBadResponse}
+		},
+		"question listed twice": func(f *fakeCvent) {
+			dup := f.questions[0]
+			dup.ID = strings.ToUpper(dup.ID)
+			f.questions = append(f.questions, dup)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFormFake()
+			change(fake)
+
+			form, err := newTickets(t, true, fake).Form(context.Background(), eventUID)
+
+			var upstream *UpstreamError
+			assert.True(t, errors.As(err, &upstream), "a retryable upstream error, got %v", err)
+			assert.Nil(t, form, "no partial form")
+		})
+	}
+}
+
+func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
+	questions := newFormFake().questions
+	base := Revision(questions)
+
+	reordered := []cvent.Question{questions[2], questions[0], questions[1]}
+	reordered[2].Choices = []cvent.Choice{questions[1].Choices[2], questions[1].Choices[0], questions[1].Choices[1]}
+	reordered[1].ID = strings.ToUpper(questions[0].ID)
+
+	assert.Equal(t, base, Revision(reordered))
+	assert.Equal(t, base, Revision(newFormFake().questions), "same data, same revision")
+	assert.NotContains(t, base, "Company", "the revision is an opaque digest")
+}
+
+func TestRevisionChangesWithAnyFetchedQuestionData(t *testing.T) {
+	base := Revision(newFormFake().questions)
+	changes := map[string]func(qs []cvent.Question) []cvent.Question{
+		"question text":    func(qs []cvent.Question) []cvent.Question { qs[0].Text = "Employer"; return qs },
+		"question type":    func(qs []cvent.Question) []cvent.Question { qs[1].Type = "MultiChoice"; return qs },
+		"question tag":     func(qs []cvent.Question) []cvent.Question { qs[0].Tag = ""; return qs },
+		"question code":    func(qs []cvent.Question) []cvent.Question { qs[1].Code = "FOOD"; return qs },
+		"choice text":      func(qs []cvent.Question) []cvent.Question { qs[2].Choices[1].Text = "K8s"; return qs },
+		"choice id":        func(qs []cvent.Question) []cvent.Question { qs[2].Choices[1].ID = "c-other"; return qs },
+		"choices not read": func(qs []cvent.Question) []cvent.Question { qs[0].ChoicesNotFound = false; return qs },
+		"choice added": func(qs []cvent.Question) []cvent.Question {
+			qs[2].Choices = append(qs[2].Choices, cvent.Choice{ID: "c-sec", Text: "Security"})
+			return qs
+		},
+		"question removed": func(qs []cvent.Question) []cvent.Question { return qs[:2] },
+		"question added": func(qs []cvent.Question) []cvent.Question {
+			return append(qs, cvent.Question{ID: "44444444-4444-4444-8444-444444444444", Text: "Title", Type: "OpenEndedTextOneLine"})
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			assert.NotEqual(t, base, Revision(change(newFormFake().questions)))
+		})
+	}
+}
+
+func validSubmission(t *testing.T, tickets *Tickets) Submission {
+	t.Helper()
+	form, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	return Submission{
+		RegistrationTypeID: attendeeType,
+		AdmissionItemID:    itemID,
+		FormRevision:       form.Revision,
+		Answers: []cvent.Answer{
+			{QuestionID: strings.ToUpper(companyQ), Values: []string{"The Linux Foundation"}},
+			{QuestionID: dietQ, Values: []string{"Other"}},
+			{QuestionID: topicsQ, Values: []string{"Kubernetes", "AI"}},
+		},
+	}
+}
+
+func TestSubmissionReturnsAnswersForCvent(t *testing.T) {
+	tickets := newTickets(t, true, newFormFake())
+
+	sel, answers, err := tickets.CheckSubmission(context.Background(), eventUID, validSubmission(t, tickets))
+
+	require.NoError(t, err)
+	assert.Equal(t, attendeeType, sel.Ticket.RegistrationTypeID)
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: companyQ, Values: []string{"The Linux Foundation"}},
+		{QuestionID: dietQ, Values: []string{"Other"}},
+		{QuestionID: topicsQ, Values: []string{"Kubernetes", "AI"}},
+	}, answers, "Cvent's question IDs, and choice answers as choice text")
+}
+
+// Cvent's API does not say which questions are required, and no rule source
+// is approved, so a missing answer is accepted even for a question tagged or
+// worded as required. This is a known risk tracked in #2, not an oversight.
+func TestMissingAnswersAreNotRejectedOnGuessedRequiredness(t *testing.T) {
+	fake := newFormFake()
+	fake.questions[1].Text = "Dietary needs (required)"
+	tickets := newTickets(t, true, fake)
+	sub := validSubmission(t, tickets)
+	sub.Answers = nil
+
+	_, answers, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	require.NoError(t, err, "the required tag and question text are not rule sources")
+	assert.Empty(t, answers)
+}
+
+func TestChangedFormIsRejectedBeforeAnyWrite(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTickets(t, true, fake)
+	sub := validSubmission(t, tickets)
+
+	fake.questions[2].Choices = fake.questions[2].Choices[:1] // a choice was removed after the form was opened
+
+	_, answers, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	assert.ErrorIs(t, err, ErrFormChanged)
+	assert.Nil(t, answers)
+}
+
+func TestInvalidAnswersAreRejected(t *testing.T) {
+	long := strings.Repeat("x", maxAnswerValueLength+1)
+	tests := map[string]struct {
+		answers []cvent.Answer
+		// readsCvent is false for checks that need no Cvent data.
+		readsCvent bool
+	}{
+		"question ID not an ID":       {answers: []cvent.Answer{{QuestionID: "q1", Values: []string{"x"}}}},
+		"question answered twice":     {answers: []cvent.Answer{{QuestionID: companyQ, Values: []string{"a"}}, {QuestionID: strings.ToUpper(companyQ), Values: []string{"b"}}}},
+		"no values":                   {answers: []cvent.Answer{{QuestionID: companyQ}}},
+		"blank value":                 {answers: []cvent.Answer{{QuestionID: companyQ, Values: []string{"  "}}}},
+		"value too long":              {answers: []cvent.Answer{{QuestionID: companyQ, Values: []string{long}}}},
+		"invalid UTF-8":               {answers: []cvent.Answer{{QuestionID: companyQ, Values: []string{"\xff"}}}},
+		"question of another event":   {answers: []cvent.Answer{{QuestionID: "44444444-4444-4444-8444-444444444444", Values: []string{"x"}}}, readsCvent: true},
+		"two values for text":         {answers: []cvent.Answer{{QuestionID: companyQ, Values: []string{"a", "b"}}}, readsCvent: true},
+		"two values for single":       {answers: []cvent.Answer{{QuestionID: dietQ, Values: []string{"None", "Other"}}}, readsCvent: true},
+		"unknown choice":              {answers: []cvent.Answer{{QuestionID: dietQ, Values: []string{"Vegan"}}}, readsCvent: true},
+		"choice ID instead of text":   {answers: []cvent.Answer{{QuestionID: dietQ, Values: []string{"c-veg"}}}, readsCvent: true},
+		"choice text in another case": {answers: []cvent.Answer{{QuestionID: dietQ, Values: []string{"vegetarian"}}}, readsCvent: true},
+		"repeated multi choice":       {answers: []cvent.Answer{{QuestionID: topicsQ, Values: []string{"AI", "AI"}}}, readsCvent: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fake := newFormFake()
+			tickets := newTickets(t, true, fake)
+			sub := validSubmission(t, tickets)
+			fake.reads.Store(0)
+			sub.Answers = tt.answers
+
+			_, answers, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+			var invalidErr *InvalidRequestError
+			require.True(t, errors.As(err, &invalidErr), "want InvalidRequestError, got %v", err)
+			assert.Nil(t, answers)
+			assert.NotContains(t, err.Error(), "Vegan", "answer values are never echoed")
+			if !tt.readsCvent {
+				assert.Zero(t, fake.reads.Load(), "shape errors are found before reading Cvent")
+			}
+		})
+	}
+}
+
+func TestSubmissionNeedsARevision(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTickets(t, true, fake)
+	sub := validSubmission(t, tickets)
+	sub.FormRevision = ""
+
+	_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	var invalidErr *InvalidRequestError
+	assert.True(t, errors.As(err, &invalidErr))
+}
+
+func TestSubmissionRechecksTheTicket(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTickets(t, true, fake)
+	sub := validSubmission(t, tickets)
+
+	fake.types[1].OpenForRegistration = false
+
+	_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	assert.Equal(t, ReasonTicketClosed, reason(t, err))
+}

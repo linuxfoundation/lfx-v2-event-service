@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form)",
 	}
 }
 
@@ -48,10 +48,15 @@ func ParseEndpoint(
 		lfxV2EventServiceLivezFlags = flag.NewFlagSet("livez", flag.ExitOnError)
 
 		lfxV2EventServiceReadyzFlags = flag.NewFlagSet("readyz", flag.ExitOnError)
+
+		lfxV2EventServiceGetRegistrationFormFlags           = flag.NewFlagSet("get-registration-form", flag.ExitOnError)
+		lfxV2EventServiceGetRegistrationFormEventUIDFlag    = lfxV2EventServiceGetRegistrationFormFlags.String("event-uid", "REQUIRED", "LFX event UID")
+		lfxV2EventServiceGetRegistrationFormBearerTokenFlag = lfxV2EventServiceGetRegistrationFormFlags.String("bearer-token", "", "")
 	)
 	lfxV2EventServiceFlags.Usage = lfxV2EventServiceUsage
 	lfxV2EventServiceLivezFlags.Usage = lfxV2EventServiceLivezUsage
 	lfxV2EventServiceReadyzFlags.Usage = lfxV2EventServiceReadyzUsage
+	lfxV2EventServiceGetRegistrationFormFlags.Usage = lfxV2EventServiceGetRegistrationFormUsage
 
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, nil, err
@@ -93,6 +98,9 @@ func ParseEndpoint(
 			case "readyz":
 				epf = lfxV2EventServiceReadyzFlags
 
+			case "get-registration-form":
+				epf = lfxV2EventServiceGetRegistrationFormFlags
+
 			}
 
 		}
@@ -122,6 +130,9 @@ func ParseEndpoint(
 				endpoint = c.Livez()
 			case "readyz":
 				endpoint = c.Readyz()
+			case "get-registration-form":
+				endpoint = c.GetRegistrationForm()
+				data, err = lfxv2eventservicec.BuildGetRegistrationFormPayload(*lfxV2EventServiceGetRegistrationFormEventUIDFlag, *lfxV2EventServiceGetRegistrationFormBearerTokenFlag)
 			}
 		}
 	}
@@ -135,11 +146,12 @@ func ParseEndpoint(
 // lfxV2EventServiceUsage displays the usage of the lfx-v2-event-service
 // command and its subcommands.
 func lfxV2EventServiceUsage() {
-	fmt.Fprintln(os.Stderr, `LFX V2 Event Service health endpoints`)
+	fmt.Fprintln(os.Stderr, `LFX V2 Event Service: native registration on Cvent events`)
 	fmt.Fprintf(os.Stderr, "Usage:\n    %s [globalflags] lfx-v2-event-service COMMAND [flags]\n\n", os.Args[0])
 	fmt.Fprintln(os.Stderr, "COMMAND:")
 	fmt.Fprintln(os.Stderr, `    livez: Liveness probe.`)
 	fmt.Fprintln(os.Stderr, `    readyz: Readiness probe.`)
+	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent's API does not expose those rules, so the form does not reproduce every Cvent form rule.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s lfx-v2-event-service COMMAND --help\n", os.Args[0])
@@ -174,4 +186,24 @@ func lfxV2EventServiceReadyzUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service readyz")
+}
+
+func lfxV2EventServiceGetRegistrationFormUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service get-registration-form", os.Args[0])
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent's API does not expose those rules, so the form does not reproduce every Cvent form rule.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-registration-form --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\"")
 }

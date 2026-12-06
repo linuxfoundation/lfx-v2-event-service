@@ -8,11 +8,24 @@ import (
 	"context"
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
 // ReadinessCheck reports whether a dependency needed to accept requests is
 // available.
 type ReadinessCheck func() bool
+
+// Authenticator validates the caller's token.
+type Authenticator interface {
+	ParsePrincipal(ctx context.Context, token string) (auth.Principal, error)
+}
+
+// Forms reads registration forms. It is nil while native registration is off.
+type Forms interface {
+	Form(ctx context.Context, eventUID string) (*registration.Form, error)
+	FallbackURL(eventUID string) (string, bool)
+}
 
 // Service implements the generated service interface.
 type Service struct {
@@ -22,14 +35,20 @@ type Service struct {
 	ready bool
 	// checks are the dependency checks that must all pass for readiness.
 	checks []ReadinessCheck
+	auth   Authenticator
+	forms  Forms
 }
 
-// Ensure Service satisfies the generated service interface.
-var _ svc.Service = (*Service)(nil)
+// Ensure Service satisfies the generated service interfaces.
+var (
+	_ svc.Service = (*Service)(nil)
+	_ svc.Auther  = (*Service)(nil)
+)
 
 // NewService constructs a Service that is ready once every check passes.
-func NewService(checks ...ReadinessCheck) *Service {
-	return &Service{ready: true, checks: checks}
+// forms is nil while native registration is off.
+func NewService(authn Authenticator, forms Forms, checks ...ReadinessCheck) *Service {
+	return &Service{ready: true, checks: checks, auth: authn, forms: forms}
 }
 
 // ServiceReady reports whether the service is able to accept inbound requests.

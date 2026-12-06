@@ -10,6 +10,26 @@ metadata:
   labels:
     {{- include "lfx-v2-event-service.labels" . | nindent 4 }}
 spec:
-  # TODO: Define rules as needed for your service
-  rules: []
+  rules:
+    # The registration form is for signed-in users only, so there is no
+    # anonymous authenticator. No OpenFGA relation for forms has been agreed
+    # (see docs/registration-contract-decisions.md): any signed-in user may
+    # read it, and the service offers only public tickets.
+    - id: "rule:lfx:lfx-v2-event-service:registration-form:get"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:event_uid/registration-form
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
 {{- end }}

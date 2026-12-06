@@ -9,14 +9,28 @@ package lfxv2eventservice
 
 import (
 	"context"
+
+	"goa.design/goa/v3/security"
 )
 
-// LFX V2 Event Service health endpoints
+// LFX V2 Event Service: native registration on Cvent events
 type Service interface {
 	// Liveness probe.
 	Livez(context.Context) (res []byte, err error)
 	// Readiness probe.
 	Readyz(context.Context) (res []byte, err error)
+	// Read an event's registration form live from Cvent: the approved tickets that
+	// are open and free, and the event's questions. Nothing is cached. The form
+	// does not say which questions are required or when they apply: Cvent's API
+	// does not expose those rules, so the form does not reproduce every Cvent form
+	// rule.
+	GetRegistrationForm(context.Context, *GetRegistrationFormPayload) (res *RegistrationForm, err error)
+}
+
+// Auther defines the authorization functions to be implemented by the service.
+type Auther interface {
+	// JWTAuth implements the authorization logic for the JWT security scheme.
+	JWTAuth(ctx context.Context, token string, schema *security.JWTScheme) (context.Context, error)
 }
 
 // APIName is the name of the API as defined in the design.
@@ -33,13 +47,169 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [2]string{"livez", "readyz"}
+var MethodNames = [3]string{"livez", "readyz", "get-registration-form"}
+
+type FormChoice struct {
+	// Choice ID, only when Cvent has one (the Other choice has none)
+	ID *string
+	// Choice text, which is also the answer value
+	Text string
+}
+
+type FormQuestion struct {
+	// Cvent question ID
+	ID string
+	// Question text
+	Text string
+	// Cvent question type
+	Type string
+	// Question code, only when Cvent has one. Not a rule source.
+	Code *string
+	// Question tag, only when Cvent has one. Not a source of requiredness or
+	// applicability.
+	Tag *string
+	// Available choices; empty for text questions. Answer a choice question with
+	// the choice text.
+	Choices []*FormChoice
+}
+
+type FormTicket struct {
+	// Cvent registration type ID
+	RegistrationTypeID string
+	// Cvent admission item ID
+	AdmissionItemID string
+	// Registration type name
+	Name string
+	// Current fee
+	Fee *TicketFee
+}
+
+// GetRegistrationFormPayload is the payload type of the lfx_v2_event_service
+// service get-registration-form method.
+type GetRegistrationFormPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+}
+
+type InternalServerError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
+type NotFoundError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
+// RegistrationForm is the result type of the lfx_v2_event_service service
+// get-registration-form method.
+type RegistrationForm struct {
+	// LFX event UID
+	EventUID string
+	// Opaque revision of the questions and choices. Send it back on submit; a
+	// different current revision means the form changed and must be reloaded.
+	FormRevision string
+	// Approved tickets that Cvent currently shows open and free
+	Tickets []*FormTicket
+	// The event's questions, in the order Cvent returned them. Requiredness,
+	// applicability and display order are not known and are not implied.
+	Questions []*FormQuestion
+}
+
+type RegistrationUnavailableError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+	// Why native registration is unavailable
+	Reason string
+	// Operator-configured Cvent registration page, when one is configured
+	FallbackURL *string
+}
 
 type ServiceUnavailableError struct {
 	// HTTP status code
 	Code string
 	// Error message
 	Message string
+}
+
+type TicketFee struct {
+	// Amount in minor units of the currency
+	AmountMinor int64
+	// ISO 4217 currency code
+	Currency string
+}
+
+type UnauthorizedError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
+type UpstreamUnavailableError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
+// Error returns an error description.
+func (e *InternalServerError) Error() string {
+	return ""
+}
+
+// ErrorName returns "InternalServerError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *InternalServerError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "InternalServerError".
+func (e *InternalServerError) GoaErrorName() string {
+	return "InternalServerError"
+}
+
+// Error returns an error description.
+func (e *NotFoundError) Error() string {
+	return ""
+}
+
+// ErrorName returns "NotFoundError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *NotFoundError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "NotFoundError".
+func (e *NotFoundError) GoaErrorName() string {
+	return "NotFound"
+}
+
+// Error returns an error description.
+func (e *RegistrationUnavailableError) Error() string {
+	return ""
+}
+
+// ErrorName returns "RegistrationUnavailableError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *RegistrationUnavailableError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "RegistrationUnavailableError".
+func (e *RegistrationUnavailableError) GoaErrorName() string {
+	return "RegistrationUnavailable"
 }
 
 // Error returns an error description.
@@ -57,4 +227,38 @@ func (e *ServiceUnavailableError) ErrorName() string {
 // GoaErrorName returns "ServiceUnavailableError".
 func (e *ServiceUnavailableError) GoaErrorName() string {
 	return "ServiceUnavailable"
+}
+
+// Error returns an error description.
+func (e *UnauthorizedError) Error() string {
+	return ""
+}
+
+// ErrorName returns "UnauthorizedError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *UnauthorizedError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "UnauthorizedError".
+func (e *UnauthorizedError) GoaErrorName() string {
+	return "Unauthorized"
+}
+
+// Error returns an error description.
+func (e *UpstreamUnavailableError) Error() string {
+	return ""
+}
+
+// ErrorName returns "UpstreamUnavailableError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *UpstreamUnavailableError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "UpstreamUnavailableError".
+func (e *UpstreamUnavailableError) GoaErrorName() string {
+	return "UpstreamUnavailable"
 }

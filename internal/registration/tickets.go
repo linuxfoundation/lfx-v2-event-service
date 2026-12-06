@@ -244,6 +244,16 @@ func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, er
 	if d.event == nil {
 		return nil, &UpstreamError{Err: errors.New("cvent returned no event")}
 	}
+	// A question listed twice means the pages were inconsistent, so the list
+	// may also be incomplete.
+	seen := map[string]bool{}
+	for _, q := range d.questions {
+		id := strings.ToLower(q.ID)
+		if seen[id] {
+			return nil, &UpstreamError{Err: errors.New("cvent returned a question twice")}
+		}
+		seen[id] = true
+	}
 	return &d, nil
 }
 
