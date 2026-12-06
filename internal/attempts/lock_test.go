@@ -212,12 +212,15 @@ func TestContactCreateIsExportedAndErased(t *testing.T) {
 	exported, err := s.ExportContactCreate(ctx, principal)
 	require.NoError(t, err)
 	assert.Equal(t, &ContactCreate{CreatingSince: c.Now()}, exported)
+	assert.ErrorIs(t, s.Erase(ctx, principal, "lfx-event"), ErrContactCreateUnresolved,
+		"erasure is not reported complete while the contact lock holds the principal")
 
 	require.NoError(t, s.EraseContactCreate(ctx, principal))
 	exported, err = s.ExportContactCreate(ctx, principal)
 	require.NoError(t, err)
 	assert.Nil(t, exported)
 	assert.Equal(t, uint64(0), kv.messages(t), "erasure leaves no marker")
+	assert.NoError(t, s.Erase(ctx, principal, "lfx-event"))
 }
 
 func TestOperatorDeletingTheContactLockAllowsACreate(t *testing.T) {
