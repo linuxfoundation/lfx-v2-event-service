@@ -33,13 +33,17 @@ const (
 	tokenExpiryBuffer    = 60 * time.Second
 	defaultTokenLifetime = 300 * time.Second
 
-	// Cvent's documented backoff for the per-second rate limit: 2s plus
-	// 1-1000ms jitter, doubling up to 16s, at most five attempts in all.
-	rateLimitBaseDelay   = 2 * time.Second
-	rateLimitMaxDelay    = 16 * time.Second
-	rateLimitMaxAttempts = 5
+	// readMaxAttempts caps the requests of one read, whatever mix of
+	// failures it meets, in line with Cvent's "stop after five attempts".
+	readMaxAttempts = 5
 
-	// Reads that fail in transit or with a 5xx are retried briefly.
+	// Cvent's documented backoff for the per-second rate limit: 2s plus
+	// 1-1000ms jitter, doubling up to 16s.
+	rateLimitBaseDelay = 2 * time.Second
+	rateLimitMaxDelay  = 16 * time.Second
+
+	// Reads that fail in transit or with a 5xx are retried briefly, at most
+	// this many attempts of the read's budget.
 	transientBaseDelay   = 500 * time.Millisecond
 	transientMaxAttempts = 3
 
@@ -149,17 +153,20 @@ func New(cfg Config) (*Client, error) {
 //
 // A read is safe to repeat, so it is retried after a network failure or a
 // 5xx, after a per-second 429 with Cvent's documented backoff, and once with
-// a fresh token after a 401. A 429 for the daily quota is not retried.
+// a fresh token after a 401. All of these share one budget of
+// readMaxAttempts requests. A 429 for the daily quota is not retried.
 func (c *Client) get(ctx context.Context, path string, out any) error {
 	log := slog.With("cvent_method", http.MethodGet, "cvent_path", pathTemplate(path))
-	transient, limited := 0, 0
+	attempts, transient, limited := 0, 0, 0
 	refreshed := false
 	retryTransient := func() bool {
 		transient++
-		return ctx.Err() == nil && transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil
+		return ctx.Err() == nil && attempts < readMaxAttempts && transient < transientMaxAttempts &&
+			c.sleep(ctx, transientDelay(transient)) == nil
 	}
 
 	for {
+		attempts++
 		token, err := c.token(ctx)
 		if err != nil {
 			return err
@@ -173,7 +180,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			if retryTransient() {
 				continue
 			}
-			log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", transient)
+			log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", attempts)
 			return fail(ReasonNetwork, 0)
 		}
 
@@ -186,7 +193,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 				if retryTransient() {
 					continue
 				}
-				log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", transient)
+				log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", attempts)
 				return fail(ReasonNetwork, status)
 			}
 			if err != nil {
@@ -197,7 +204,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		case status == http.StatusUnauthorized:
 			drain(resp)
 			c.invalidate(ctx, token)
-			if !refreshed {
+			if !refreshed && attempts < readMaxAttempts {
 				refreshed = true
 				continue
 			}
@@ -209,17 +216,17 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 				return fail(ReasonQuotaExhausted, status)
 			}
 			limited++
-			if limited < rateLimitMaxAttempts && c.sleep(ctx, rateLimitDelay(limited)) == nil {
+			if attempts < readMaxAttempts && c.sleep(ctx, rateLimitDelay(limited)) == nil {
 				continue
 			}
-			log.WarnContext(ctx, "cvent rate limit retries exhausted", "status", status, "attempts", limited)
+			log.WarnContext(ctx, "cvent rate limit retries exhausted", "status", status, "attempts", attempts)
 			return fail(ReasonRateLimited, status)
 		case status >= 500:
 			drain(resp)
 			if retryTransient() {
 				continue
 			}
-			log.WarnContext(ctx, "cvent server error", "status", status, "attempts", transient)
+			log.WarnContext(ctx, "cvent server error", "status", status, "attempts", attempts)
 			return fail(ReasonServerError, status)
 		case status >= 400:
 			drain(resp)

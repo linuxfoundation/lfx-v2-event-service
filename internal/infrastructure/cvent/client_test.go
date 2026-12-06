@@ -243,8 +243,8 @@ func TestReadRateLimitFollowsCventBackoff(t *testing.T) {
 	_, err := c.GetEvent(context.Background(), eventID)
 
 	assert.Equal(t, ReasonRateLimited, reason(t, err))
-	assert.Equal(t, rateLimitMaxAttempts, fake.callCount(), "five attempts in all")
-	require.Len(t, *slept, rateLimitMaxAttempts-1)
+	assert.Equal(t, readMaxAttempts, fake.callCount(), "five attempts in all")
+	require.Len(t, *slept, readMaxAttempts-1)
 	for i, base := range []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second} {
 		d := (*slept)[i]
 		assert.True(t, d > base && d <= base+time.Second, "delay %d is %s, want %s plus 1-1000ms", i, d, base)
@@ -861,4 +861,19 @@ func TestTokenRequestsArePaced(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, fake.tokenCalls.Load())
 	assert.EqualValues(t, 2, limiter.waits.Load(), "the token request and the read are both paced")
+}
+
+func TestMixedFailuresShareOneReadBudget(t *testing.T) {
+	// 401, 429, 503, 429, 503, ... would allow 1+4+2 = 7+ requests with
+	// separate budgets; the read stops at readMaxAttempts.
+	statuses := []int{http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusServiceUnavailable,
+		http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusTooManyRequests, http.StatusTooManyRequests}
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		w.WriteHeader(statuses[min(n, len(statuses))-1])
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	assert.Error(t, err)
+	assert.Equal(t, readMaxAttempts, fake.callCount())
 }
