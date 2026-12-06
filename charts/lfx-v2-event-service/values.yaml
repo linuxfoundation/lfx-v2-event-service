@@ -102,6 +102,34 @@ nats:
   # url is the URL of the NATS server
   url: nats://lfx-platform-nats.lfx.svc.cluster.local:4222
 
+  # registrations_kv_bucket holds the answer-free state of registration attempts:
+  # idempotency, the per-person/event reservation and each attempt's progress.
+  registrations_kv_bucket:
+    # creation is a boolean to determine if the KV bucket should be created via the helm chart.
+    # set it to false if you want to use an existing KV bucket.
+    creation: true
+    # keep is a boolean to determine if the KV bucket should be preserved during helm uninstall.
+    # Reservations prevent duplicate Cvent registrations, so keep them.
+    keep: true
+    # name is the bucket name (REGISTRATION_STATE_BUCKET)
+    name: event-registrations
+    # history is the number of revisions kept per key. Only the latest is used.
+    history: 1
+    # storage is the storage type for the KV bucket
+    storage: file
+    # maxValueSize is the maximum size of a value; one person's attempts for one event
+    maxValueSize: 65536
+    # maxBytes is the maximum number of bytes in the KV bucket
+    maxBytes: 1073741824  # 1GB
+    # compression is a boolean to determine if the KV bucket should be compressed
+    compression: true
+    # replicas is the number of replicas for the KV bucket
+    replicas: 1
+    # ttl expires records (Go duration). Empty keeps them: retention has not been
+    # approved by operations and privacy yet. Expiring a record also releases its
+    # reservation.
+    ttl: ""
+
 # app is the configuration for the application
 app:
   # logLevel is the log level (debug, info, warn, error)
@@ -202,6 +230,17 @@ app:
     # Cvent's limit is account-wide and shared by every replica and integration.
     CVENT_REQUESTS_PER_SECOND:
       value: '5'
+
+    # REGISTRATION_STATE_KEY protects identity in the registration state: 32 random
+    # bytes, base64 encoded (for example `openssl rand -base64 32`). Required when
+    # eventRegistration.enabled is true. Changing it makes existing state unreadable.
+    # Never set it as a plain value: reference the Kubernetes secret provisioned by
+    # ExternalSecrets, for example
+    #   REGISTRATION_STATE_KEY:
+    #     valueFrom:
+    #       secretKeyRef:
+    #         name: lfx-v2-event-service-registration
+    #         key: state_key
 
     # CVENT_CLIENT_ID and CVENT_CLIENT_SECRET are the Cvent OAuth client credentials.
     # Required when eventRegistration.enabled is true. Never set them as plain values:

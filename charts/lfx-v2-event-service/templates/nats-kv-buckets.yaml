@@ -1,0 +1,29 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+{{- with .Values.nats.registrations_kv_bucket }}
+{{- if .creation }}
+apiVersion: jetstream.nats.io/v1beta2
+kind: KeyValue
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  {{- if .keep }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  {{- end }}
+  labels:
+    {{- include "lfx-v2-event-service.labels" $ | nindent 4 }}
+spec:
+  bucket: {{ .name }}
+  history: {{ .history }}
+  storage: {{ .storage }}
+  maxValueSize: {{ .maxValueSize | int64 }}
+  maxBytes: {{ .maxBytes | int64 }}
+  compression: {{ .compression }}
+  replicas: {{ .replicas }}
+  {{- if .ttl }}
+  ttl: {{ .ttl | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

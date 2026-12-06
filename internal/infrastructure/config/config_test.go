@@ -23,6 +23,8 @@ func enabledEnv() map[string]string {
 		"CVENT_BASE_URL":       "https://cvent.example.com/",
 		"CVENT_CLIENT_ID":      "client-id",
 		"CVENT_CLIENT_SECRET":  "client-secret",
+		// 32 bytes, base64 encoded.
+		"REGISTRATION_STATE_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 	}
 }
 
@@ -47,6 +49,8 @@ func TestLoadFromEnvRegistrationEnabled(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.Registrations.Enabled())
 	assert.Equal(t, "https://cvent.example.com", cfg.Cvent.BaseURL)
+	assert.Equal(t, "event-registrations", cfg.State.Bucket)
+	assert.Equal(t, []byte("0123456789abcdef0123456789abcdef"), cfg.State.Key)
 }
 
 func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
@@ -69,6 +73,16 @@ func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
 			name:    "enabled with JWT validation disabled",
 			change:  func(env map[string]string) { env["JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL"] = "dev" },
 			wantErr: "must not be set when REGISTRATION_ENABLED",
+		},
+		{
+			name:    "enabled without state key",
+			change:  func(env map[string]string) { delete(env, "REGISTRATION_STATE_KEY") },
+			wantErr: "REGISTRATION_STATE_KEY is required when REGISTRATION_ENABLED",
+		},
+		{
+			name:    "short state key",
+			change:  func(env map[string]string) { env["REGISTRATION_STATE_KEY"] = "c2hvcnQ=" },
+			wantErr: "REGISTRATION_STATE_KEY must be 32 bytes",
 		},
 		{
 			name:    "plain-HTTP Cvent host",
@@ -115,6 +129,15 @@ func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
 func TestLoadFromEnvRegistrationDisabledNeedsNoCvent(t *testing.T) {
 	_, err := loadFromEnv(getenv(map[string]string{"REGISTRATION_ENABLED": "false"}))
 	assert.NoError(t, err)
+}
+
+func TestStateConfigLogValueOmitsKey(t *testing.T) {
+	var out strings.Builder
+	logger := slog.New(slog.NewTextHandler(&out, nil))
+	logger.Info("config", "state", StateConfig{Bucket: "b", Key: []byte("0123456789abcdef0123456789abcdef")})
+
+	assert.NotContains(t, out.String(), "0123456789")
+	assert.Contains(t, out.String(), "key_set=true")
 }
 
 func TestCventConfigLogValueOmitsSecret(t *testing.T) {

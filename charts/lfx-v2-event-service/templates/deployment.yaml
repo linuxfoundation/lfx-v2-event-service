@@ -54,6 +54,8 @@ spec:
             value: {{ .Values.eventRegistration.enabled | toString | quote }}
           - name: EVENT_REGISTRATION_CONFIG
             value: {{ .Values.eventRegistration.events | toJson | quote }}
+          - name: REGISTRATION_STATE_BUCKET
+            value: {{ .Values.nats.registrations_kv_bucket.name | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

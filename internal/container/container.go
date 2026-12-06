@@ -8,7 +8,10 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -22,9 +25,11 @@ type Container struct {
 	Config *config.Config
 	Auth   *auth.JWTAuth
 	NATS   *nats.Client
-	// Cvent and Tickets are nil unless native registration is enabled.
-	Cvent   cvent.API
-	Tickets *registration.Tickets
+	// Cvent, Tickets and Attempts are nil unless native registration is
+	// enabled.
+	Cvent    cvent.API
+	Tickets  *registration.Tickets
+	Attempts *attempts.Store
 
 	Service svc.Service
 }
@@ -34,6 +39,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	slog.InfoContext(ctx, "initializing dependency container",
 		"registration_enabled", cfg.Registrations.Enabled(),
 		"cvent", cfg.Cvent,
+		"state", cfg.State,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -62,6 +68,22 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	var attemptStore *attempts.Store
+	if cfg.Registrations.Enabled() {
+		js, err := jetstream.New(natsClient.Conn())
+		if err != nil {
+			_ = natsClient.Close()
+			return nil, err
+		}
+		// The bucket is provisioned by the Helm chart; without it no attempt
+		// can be recorded, so the service does not start.
+		attemptStore, err = attempts.Open(ctx, js, cfg.State.Bucket, cfg.State.Key)
+		if err != nil {
+			_ = natsClient.Close()
+			return nil, err
+		}
+	}
+
 	// A nil *Tickets in the interface would look like a configured reader.
 	var forms service.Forms
 	if tickets != nil {
@@ -70,12 +92,13 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
-		Config:  cfg,
-		Auth:    jwtAuth,
-		NATS:    natsClient,
-		Cvent:   cventClient,
-		Tickets: tickets,
-		Service: service.NewService(jwtAuth, forms, natsClient.Ready),
+		Config:   cfg,
+		Auth:     jwtAuth,
+		NATS:     natsClient,
+		Cvent:    cventClient,
+		Tickets:  tickets,
+		Attempts: attemptStore,
+		Service:  service.NewService(jwtAuth, forms, natsClient.Ready),
 	}, nil
 }
 

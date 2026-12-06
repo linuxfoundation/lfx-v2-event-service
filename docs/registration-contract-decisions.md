@@ -67,6 +67,21 @@ confirm them; changing one is a contract change for the client.
 | Form read rate limit           | `429 rate_limited` with `Retry-After` after a burst of 5 reads per principal, then 1 every 6 seconds, per replica. Concurrent reads of one event share the read in flight; nothing is kept after it, so this is not a question cache. Cross-replica quota coordination is #15. | Event service and operations        |
 | Form revision input            | Question ID, text, type, tag, code and choices (ID and text), ignoring Cvent's order and ID letter case. Ticket availability and fees are checked separately at submission, not through the revision. | Event service and self-serve owners |
 
+## Provisional choices in the attempt state
+
+[#7](https://github.com/linuxfoundation/lfx-v2-event-service/issues/7)
+records registration attempts in NATS KV with the choices below. They are
+**open** until the parties above confirm them.
+
+| Choice                       | Implemented behavior                                                                                                                                                                                                      | Consult                          |
+|------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------|
+| Identity protection          | KV keys use HMAC-SHA256 of principal, event and idempotency key. The principal and confirmation number are AES-256-GCM encrypted, bound to their record. Both keys derive (HKDF) from `REGISTRATION_STATE_KEY`; rotation is not supported yet. | Privacy/legal and platform owners |
+| Retention                    | No expiry: the bucket TTL is empty until operations and privacy approve a period. Expiring a record also releases its reservation. KV history is 1.                                                                    | Privacy/legal and operations     |
+| Abandoned attempts           | A `started` attempt whose 2-minute lease expired before `creating_in_cvent` is closed as `rejected` with `abandoned_before_create` when another attempt supersedes it.                                                    | Event service owners             |
+| Replay fingerprint           | Registration type, admission item, form revision and reference ID, as a keyed hash. Answers are not fingerprinted, so a replay with different answers returns the original attempt.                                     | Event service and self-serve owners |
+| Record bound                 | At most 20 attempts per person and event; the oldest released (`rejected`, `cancelled`) attempts are dropped first, and their idempotency keys are forgotten.                                                           | Event service owners             |
+| Reservation scope            | One reservation per principal and event through this service. Registrations made directly in Cvent or by other integrations are not prevented.                                                                         | Events team and platform owners  |
+
 ## Frontend contract review
 
 The target routes and minimum JSON examples are described in the Dec 6

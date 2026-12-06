@@ -1,0 +1,598 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// Store keeps attempts in a NATS KV bucket.
+//
+// Each person and event has one reservation record holding all their
+// attempts. Every claim and state change is a compare-and-set of that one
+// record, so the reservation, idempotency keys and attempt state always change
+// together and a crash can never leave a partial claim.
+//
+// A second key per attempt, registrations.<uid>, points to the record so an
+// attempt can be read by its UID. It is written before the claim that adds the
+// attempt. If the process dies in between, the pointer names an attempt the
+// record does not have, and reads treat it as not found; it never grants or
+// blocks anything.
+//
+// The reservation only covers writes made through this service. Cvent itself
+// and other integrations can still register the same person independently.
+type Store struct {
+	kv    jetstream.KeyValue
+	p     *protector
+	now   func() time.Time
+	lease time.Duration
+}
+
+const (
+	// DefaultLease is how long a started attempt holds the reservation before
+	// it must have marked creating_in_cvent.
+	DefaultLease = 2 * time.Minute
+	// maxAttempts bounds one record. Beyond it, the oldest released attempts
+	// are dropped; their idempotency keys are then forgotten.
+	maxAttempts = 20
+	// casRetries bounds retries after a concurrent update of the record.
+	casRetries = 16
+	// maxIdempotencyKeyLength bounds the caller-generated key.
+	maxIdempotencyKeyLength = 255
+
+	recordVersion   = 1
+	recordPrefix    = "reservations."
+	pointerPrefix   = "registrations."
+	reservationHash = "reservation/v1"
+	keyHash         = "idempotency/v1"
+	fingerprintHash = "fingerprint/v1"
+)
+
+// Open binds the store to an existing bucket, provisioned by the Helm chart.
+func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte) (*Store, error) {
+	kv, err := js.KeyValue(ctx, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("registration state bucket %q: %w", bucket, err)
+	}
+	return New(kv, key)
+}
+
+// New returns a store on the given bucket.
+func New(kv jetstream.KeyValue, key []byte) (*Store, error) {
+	p, err := newProtector(key)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{kv: kv, p: p, now: time.Now, lease: DefaultLease}, nil
+}
+
+// record is the stored reservation of one person for one event.
+type record struct {
+	Version  int    `json:"v"`
+	EventUID string `json:"event_uid"`
+	// Principal is sealed.
+	Principal string   `json:"principal"`
+	Attempts  []stored `json:"attempts"`
+}
+
+// stored is an attempt as stored.
+type stored struct {
+	UID                string `json:"uid"`
+	KeyHash            string `json:"key_hash"`
+	Fingerprint        string `json:"fingerprint"`
+	State              State  `json:"state"`
+	ErrorCode          string `json:"error_code,omitempty"`
+	RegistrationTypeID string `json:"registration_type_id"`
+	AdmissionItemID    string `json:"admission_item_id"`
+	ContactID          string `json:"contact_id,omitempty"`
+	AttendeeID         string `json:"attendee_id,omitempty"`
+	// ConfirmationNumber is sealed.
+	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
+	LeaseToken         string    `json:"lease_token,omitempty"`
+	LeaseExpires       time.Time `json:"lease_expires,omitzero"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	Progress           Progress  `json:"progress,omitzero"`
+}
+
+func (a *stored) leaseLive(now time.Time) bool {
+	return a.State == StateStarted && now.Before(a.LeaseExpires)
+}
+
+// holds reports whether the attempt currently blocks a new one.
+func (a *stored) holds(now time.Time) bool {
+	if a.State == StateStarted {
+		return a.leaseLive(now)
+	}
+	return a.State.holdsReservation()
+}
+
+func validate(req Request) error {
+	switch {
+	case strings.TrimSpace(req.Principal) == "", strings.TrimSpace(req.EventUID) == "":
+		return fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
+	case req.IdempotencyKey == "" || len(req.IdempotencyKey) > maxIdempotencyKeyLength ||
+		strings.ContainsFunc(req.IdempotencyKey, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }):
+		return fmt.Errorf("%w: idempotency key must be 1-%d printable characters without spaces",
+			ErrInvalidRequest, maxIdempotencyKeyLength)
+	case req.RegistrationTypeID == "" || req.AdmissionItemID == "" || req.FormRevision == "":
+		return fmt.Errorf("%w: ticket and form revision are required", ErrInvalidRequest)
+	}
+	return nil
+}
+
+func (s *Store) recordKey(principal, eventUID string) string {
+	return recordPrefix + s.p.hash(reservationHash, principal, eventUID)
+}
+
+func (s *Store) keyHash(req Request) string {
+	return s.p.hash(keyHash, req.Principal, req.EventUID, req.IdempotencyKey)
+}
+
+// fingerprint covers the non-sensitive fields a replay must repeat. Answers
+// are deliberately not part of it: a hash of answers could confirm guesses
+// about them, so a replay with different answers cannot be detected.
+func (s *Store) fingerprint(req Request) string {
+	return s.p.hash(fingerprintHash,
+		strings.ToLower(req.RegistrationTypeID), strings.ToLower(req.AdmissionItemID),
+		req.FormRevision, req.ReferenceID)
+}
+
+// Lookup returns the attempt made with this idempotency key, without
+// changing anything. It needs no Cvent data, so a replay is answered even
+// when Cvent is down or the form has changed since. It fails with ErrNotFound
+// for an unused key and ErrIdempotencyConflict for a reused one.
+func (s *Store) Lookup(ctx context.Context, req Request) (*Attempt, error) {
+	if err := validate(req); err != nil {
+		return nil, err
+	}
+	key := s.recordKey(req.Principal, req.EventUID)
+	rec, _, err := s.load(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	a, err := s.byKey(rec, req)
+	if err != nil {
+		return nil, err
+	}
+	if a == nil {
+		return nil, ErrNotFound
+	}
+	return s.attempt(key, rec, a)
+}
+
+// Claim atomically claims the person's reservation for the event with a new
+// started attempt, before any Cvent write. A replay of the idempotency key
+// returns the earlier attempt with New false. When another attempt holds the
+// reservation it fails with *BusyError; a started attempt whose lease expired
+// is closed as rejected (abandoned_before_create) and superseded.
+func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
+	if err := validate(req); err != nil {
+		return nil, err
+	}
+	key := s.recordKey(req.Principal, req.EventUID)
+	uid := uuid.NewString()
+	pointerWritten := false
+	for range casRetries {
+		rec, rev, err := s.load(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		now := s.now().UTC()
+		if rec == nil {
+			sealed, err := s.p.seal(req.Principal, key)
+			if err != nil {
+				return nil, err
+			}
+			rec = &record{Version: recordVersion, EventUID: req.EventUID, Principal: sealed}
+		}
+		closed := closeAbandoned(rec, now)
+		if prior, err := s.byKey(rec, req); err != nil {
+			return nil, err
+		} else if prior != nil {
+			// A replay of an attempt whose lease expired before any write
+			// gets it closed, not a started attempt that will never move.
+			if closed {
+				if err := s.save(ctx, key, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+					continue
+				} else if err != nil {
+					return nil, err
+				}
+			}
+			a, err := s.attempt(key, rec, prior)
+			if err != nil {
+				return nil, err
+			}
+			return &Claim{Attempt: a}, nil
+		}
+		for i := range rec.Attempts {
+			if a := &rec.Attempts[i]; a.holds(now) {
+				busy, err := s.attempt(key, rec, a)
+				if err != nil {
+					return nil, err
+				}
+				return nil, &BusyError{Attempt: busy}
+			}
+		}
+		if !pointerWritten {
+			if _, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key)); err != nil {
+				return nil, err
+			}
+			pointerWritten = true
+		}
+		token := uuid.NewString()
+		rec.Attempts = append(rec.Attempts, stored{
+			UID:                uid,
+			KeyHash:            s.keyHash(req),
+			Fingerprint:        s.fingerprint(req),
+			State:              StateStarted,
+			RegistrationTypeID: req.RegistrationTypeID,
+			AdmissionItemID:    req.AdmissionItemID,
+			LeaseToken:         token,
+			LeaseExpires:       now.Add(s.lease),
+			CreatedAt:          now,
+			UpdatedAt:          now,
+		})
+		dropped := prune(rec)
+		if err := s.save(ctx, key, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		s.dropPointers(ctx, dropped)
+		a, err := s.attempt(key, rec, &rec.Attempts[len(rec.Attempts)-1])
+		if err != nil {
+			return nil, err
+		}
+		return &Claim{Attempt: a, New: true, LeaseToken: token}, nil
+	}
+	return nil, ErrContention
+}
+
+// Get returns an attempt by UID. Callers check the principal before showing
+// it to anyone.
+func (s *Store) Get(ctx context.Context, uid string) (*Attempt, error) {
+	key, err := s.pointer(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	rec, _, err := s.load(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return nil, ErrNotFound
+	}
+	i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return a.UID == uid })
+	if i < 0 {
+		return nil, ErrNotFound
+	}
+	return s.attempt(key, rec, &rec.Attempts[i])
+}
+
+// RecordContact records the Cvent contact of a started attempt, before the
+// attendee write. It needs the claimant's live lease.
+func (s *Store) RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*Attempt, error) {
+	if contactID == "" {
+		return nil, fmt.Errorf("%w: contact ID is required", ErrInvalidRequest)
+	}
+	return s.update(ctx, uid, func(a *stored, now time.Time) error {
+		if err := checkLease(a, leaseToken, now); err != nil {
+			return err
+		}
+		a.ContactID = contactID
+		return nil
+	})
+}
+
+// MarkCreating records that the attendee POST is about to be sent. The caller
+// sends it only if this succeeds: it needs the claimant's live lease, so a
+// request whose lease expired, and was possibly superseded, cannot write.
+// From here on the reservation is kept until the outcome is known.
+func (s *Store) MarkCreating(ctx context.Context, uid, leaseToken string) (*Attempt, error) {
+	return s.update(ctx, uid, func(a *stored, now time.Time) error {
+		if err := checkLease(a, leaseToken, now); err != nil {
+			return err
+		}
+		a.State, a.LeaseToken, a.LeaseExpires = StateCreatingInCvent, "", time.Time{}
+		return nil
+	})
+}
+
+// MarkAwaiting records the attendee ID Cvent returned, or that reconciliation
+// found, pending read-back.
+func (s *Store) MarkAwaiting(ctx context.Context, uid, attendeeID string) (*Attempt, error) {
+	if attendeeID == "" {
+		return nil, fmt.Errorf("%w: attendee ID is required", ErrInvalidRequest)
+	}
+	return s.move(ctx, uid, StateAwaitingConfirmation, "", func(a *stored) error {
+		if a.AttendeeID != "" && a.AttendeeID != attendeeID {
+			return fmt.Errorf("%w: attendee ID differs from the recorded one", ErrInvalidTransition)
+		}
+		a.AttendeeID = attendeeID
+		return nil
+	})
+}
+
+// Confirm records a registration verified in Cvent, with its confirmation
+// number, which is stored encrypted.
+func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*Attempt, error) {
+	if confirmationNumber == "" {
+		return nil, fmt.Errorf("%w: confirmation number is required", ErrInvalidRequest)
+	}
+	var key string
+	return s.updateWithKey(ctx, uid, &key, func(a *stored, now time.Time) error {
+		if a.State == StateConfirmed {
+			return nil
+		}
+		if !allowed(a.State, StateConfirmed) {
+			return fmt.Errorf("%w: %s to %s", ErrInvalidTransition, a.State, StateConfirmed)
+		}
+		if a.AttendeeID == "" {
+			return fmt.Errorf("%w: no attendee ID recorded", ErrInvalidTransition)
+		}
+		sealed, err := s.p.seal(confirmationNumber, key+"/"+a.UID)
+		if err != nil {
+			return err
+		}
+		a.State, a.ErrorCode, a.ConfirmationNumber = StateConfirmed, "", sealed
+		return nil
+	})
+}
+
+// Reject records that no attendee was created, with a safe error code. It
+// releases the reservation.
+func (s *Store) Reject(ctx context.Context, uid, code string) (*Attempt, error) {
+	return s.move(ctx, uid, StateRejected, code, nil)
+}
+
+// MarkOutcomeUnknown records that Cvent may have created the attendee. The
+// reservation is kept until reconciliation establishes the outcome.
+func (s *Store) MarkOutcomeUnknown(ctx context.Context, uid, code string) (*Attempt, error) {
+	return s.move(ctx, uid, StateOutcomeUnknown, code, nil)
+}
+
+// MarkNeedsAttention records that automated recovery could not establish a
+// safe result. The reservation is kept for an operator.
+func (s *Store) MarkNeedsAttention(ctx context.Context, uid, code string) (*Attempt, error) {
+	return s.move(ctx, uid, StateFailedNeedsAttention, code, nil)
+}
+
+// MarkCancelled records a confirmed Cvent cancellation. It releases the
+// reservation.
+func (s *Store) MarkCancelled(ctx context.Context, uid string) (*Attempt, error) {
+	return s.move(ctx, uid, StateCancelled, "", nil)
+}
+
+// RecordReconciliation counts one reconciliation pass over the attempt.
+func (s *Store) RecordReconciliation(ctx context.Context, uid string) (*Attempt, error) {
+	return s.update(ctx, uid, func(a *stored, now time.Time) error {
+		a.Progress.ReconcileCount++
+		a.Progress.LastReconciledAt = now
+		return nil
+	})
+}
+
+// RecordPublished records the state last published to the index and FGA.
+func (s *Store) RecordPublished(ctx context.Context, uid string, state State) (*Attempt, error) {
+	return s.update(ctx, uid, func(a *stored, _ time.Time) error {
+		a.Progress.PublishedState = state
+		return nil
+	})
+}
+
+// closeAbandoned closes started attempts whose lease expired as rejected
+// (abandoned_before_create): their lease ended before creating_in_cvent was
+// recorded, so no attendee write can have begun. It reports whether any was.
+func closeAbandoned(rec *record, now time.Time) bool {
+	closed := false
+	for i := range rec.Attempts {
+		if a := &rec.Attempts[i]; a.State == StateStarted && !a.leaseLive(now) {
+			a.State, a.ErrorCode, a.LeaseToken, a.LeaseExpires, a.UpdatedAt =
+				StateRejected, ErrorAbandonedBeforeCreate, "", time.Time{}, now
+			closed = true
+		}
+	}
+	return closed
+}
+
+func checkLease(a *stored, token string, now time.Time) error {
+	if a.State != StateStarted || token == "" || a.LeaseToken != token || !a.leaseLive(now) {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+func allowed(from, to State) bool {
+	return slices.Contains(transitions[from], to)
+}
+
+// move changes the state, or does nothing if the attempt is already in it.
+func (s *Store) move(ctx context.Context, uid string, to State, code string, apply func(*stored) error) (*Attempt, error) {
+	if code != "" && !safeCode.MatchString(code) {
+		return nil, fmt.Errorf("%w: error codes are short lower-case tokens", ErrInvalidRequest)
+	}
+	return s.update(ctx, uid, func(a *stored, _ time.Time) error {
+		if a.State != to && !allowed(a.State, to) {
+			return fmt.Errorf("%w: %s to %s", ErrInvalidTransition, a.State, to)
+		}
+		if apply != nil {
+			if err := apply(a); err != nil {
+				return err
+			}
+		}
+		a.State, a.ErrorCode = to, code
+		if to != StateStarted {
+			a.LeaseToken, a.LeaseExpires = "", time.Time{}
+		}
+		return nil
+	})
+}
+
+func (s *Store) update(ctx context.Context, uid string, change func(*stored, time.Time) error) (*Attempt, error) {
+	var key string
+	return s.updateWithKey(ctx, uid, &key, change)
+}
+
+// updateWithKey applies change to the attempt with a compare-and-set of its
+// record, retrying on concurrent updates. key is set to the record key before
+// change runs.
+func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, change func(*stored, time.Time) error) (*Attempt, error) {
+	k, err := s.pointer(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	*key = k
+	for range casRetries {
+		rec, rev, err := s.load(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		if rec == nil {
+			return nil, ErrNotFound
+		}
+		i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return a.UID == uid })
+		if i < 0 {
+			return nil, ErrNotFound
+		}
+		a := &rec.Attempts[i]
+		now := s.now().UTC()
+		if err := change(a, now); err != nil {
+			return nil, err
+		}
+		a.UpdatedAt = now
+		if err := s.save(ctx, k, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		return s.attempt(k, rec, a)
+	}
+	return nil, ErrContention
+}
+
+func (s *Store) pointer(ctx context.Context, uid string) (string, error) {
+	if _, err := uuid.Parse(uid); err != nil {
+		return "", ErrNotFound
+	}
+	entry, err := s.kv.Get(ctx, pointerPrefix+uid)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return string(entry.Value()), nil
+}
+
+// load returns the record and its revision, or nil and 0 if there is none.
+func (s *Store) load(ctx context.Context, key string) (*record, uint64, error) {
+	entry, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	var rec record
+	if err := json.Unmarshal(entry.Value(), &rec); err != nil || rec.Version != recordVersion {
+		return nil, 0, fmt.Errorf("registration state record is unreadable (version %d)", rec.Version)
+	}
+	return &rec, entry.Revision(), nil
+}
+
+// save writes the record if it is still at revision rev; rev 0 creates it.
+// A concurrent change fails with jetstream.ErrKeyExists.
+func (s *Store) save(ctx context.Context, key string, rec *record, rev uint64) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	if rev == 0 {
+		_, err = s.kv.Create(ctx, key, data)
+	} else {
+		_, err = s.kv.Update(ctx, key, data, rev)
+	}
+	return err
+}
+
+func (s *Store) byKey(rec *record, req Request) (*stored, error) {
+	hash := s.keyHash(req)
+	i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return a.KeyHash == hash })
+	if i < 0 {
+		return nil, nil
+	}
+	if rec.Attempts[i].Fingerprint != s.fingerprint(req) {
+		return nil, ErrIdempotencyConflict
+	}
+	return &rec.Attempts[i], nil
+}
+
+// prune keeps the record bounded by dropping the oldest released attempts,
+// and returns the UIDs dropped.
+func prune(rec *record) []string {
+	var dropped []string
+	for len(rec.Attempts) > maxAttempts {
+		i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return !a.State.holdsReservation() })
+		if i < 0 {
+			break
+		}
+		dropped = append(dropped, rec.Attempts[i].UID)
+		rec.Attempts = slices.Delete(rec.Attempts, i, i+1)
+	}
+	return dropped
+}
+
+// dropPointers removes the pointers of pruned attempts. A pointer left behind
+// by a failure here resolves to not found.
+func (s *Store) dropPointers(ctx context.Context, uids []string) {
+	for _, uid := range uids {
+		_ = s.kv.Delete(ctx, pointerPrefix+uid)
+	}
+}
+
+func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
+	principal, err := s.p.open(rec.Principal, key)
+	if err != nil {
+		return nil, err
+	}
+	confirmation, err := s.p.open(a.ConfirmationNumber, key+"/"+a.UID)
+	if err != nil {
+		return nil, err
+	}
+	state, code, lease := a.State, a.ErrorCode, a.LeaseExpires
+	if state == StateStarted && !a.leaseLive(s.now().UTC()) {
+		// Not yet closed in KV; reads report what the next claim will record.
+		state, code, lease = StateRejected, ErrorAbandonedBeforeCreate, time.Time{}
+	}
+	return &Attempt{
+		UID:                a.UID,
+		EventUID:           rec.EventUID,
+		Principal:          principal,
+		State:              state,
+		ErrorCode:          code,
+		RegistrationTypeID: a.RegistrationTypeID,
+		AdmissionItemID:    a.AdmissionItemID,
+		ContactID:          a.ContactID,
+		AttendeeID:         a.AttendeeID,
+		ConfirmationNumber: confirmation,
+		CreatedAt:          a.CreatedAt,
+		UpdatedAt:          a.UpdatedAt,
+		LeaseExpires:       lease,
+		Progress:           a.Progress,
+	}, nil
+}

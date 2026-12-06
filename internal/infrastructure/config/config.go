@@ -5,6 +5,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,6 +28,7 @@ type Config struct {
 	JWT   JWTConfig
 	NATS  NATSConfig
 	Cvent CventConfig
+	State StateConfig
 
 	Registrations *Registrations
 }
@@ -71,6 +73,24 @@ func (c CventConfig) LogValue() slog.Value {
 		slog.Duration("timeout", c.Timeout),
 		slog.Float64("requests_per_second", c.RequestsPerSecond),
 	)
+}
+
+// StateConfig configures the durable registration attempt state.
+type StateConfig struct {
+	// Bucket is the NATS KV bucket, provisioned by the Helm chart.
+	Bucket string
+	// Key protects identity in the state: it keys the hashes in KV keys and
+	// encrypts the principal and confirmation number. It is StateKeyLength
+	// bytes and comes from the approved secret store.
+	Key []byte
+}
+
+// StateKeyLength is the length in bytes of the registration state key.
+const StateKeyLength = 32
+
+// LogValue keeps the state key out of logs.
+func (c StateConfig) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("bucket", c.Bucket), slog.Bool("key_set", len(c.Key) > 0))
 }
 
 // LoadConfig loads configuration from CLI flags, then environment variables, then defaults.
@@ -178,6 +198,14 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 		},
 	}
 	enabled := boolean(constants.EnvRegistrationEnabled)
+	cfg.State = StateConfig{Bucket: env(constants.EnvRegistrationStateBucket, constants.DefaultRegistrationStateBucket)}
+	if raw := getenv(constants.EnvRegistrationStateKey); raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(key) != StateKeyLength {
+			errs = append(errs, fmt.Errorf("%s must be %d bytes, base64 encoded", constants.EnvRegistrationStateKey, StateKeyLength))
+		}
+		cfg.State.Key = key
+	}
 
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
@@ -219,6 +247,10 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Errorf("%s, %s and %s are required when %s is true",
 				constants.EnvCventBaseURL, constants.EnvCventClientID, constants.EnvCventClientSecret,
 				constants.EnvRegistrationEnabled))
+		}
+		if len(c.State.Key) != StateKeyLength {
+			errs = append(errs, fmt.Errorf("%s is required when %s is true",
+				constants.EnvRegistrationStateKey, constants.EnvRegistrationEnabled))
 		}
 		if c.JWT.MockLocalPrincipal != "" {
 			errs = append(errs, fmt.Errorf("%s must not be set when %s is true",

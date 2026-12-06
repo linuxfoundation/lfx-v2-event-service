@@ -1,0 +1,464 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var testKey = []byte("0123456789abcdef0123456789abcdef")
+
+const principal = "jdoe"
+
+// newBucket starts a JetStream server and returns a function connecting a new
+// client, as another replica would, to one KV bucket on it.
+func newBucket(t *testing.T) func() jetstream.KeyValue {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{
+		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
+		JetStream: true, StoreDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	go srv.Start()
+	require.True(t, srv.ReadyForConnections(5*time.Second))
+	t.Cleanup(srv.Shutdown)
+
+	connect := func() jetstream.KeyValue {
+		nc, err := nats.Connect(srv.ClientURL())
+		require.NoError(t, err)
+		t.Cleanup(nc.Close)
+		js, err := jetstream.New(nc)
+		require.NoError(t, err)
+		kv, err := js.CreateOrUpdateKeyValue(context.Background(), jetstream.KeyValueConfig{Bucket: "registrations"})
+		require.NoError(t, err)
+		return kv
+	}
+	return connect
+}
+
+// clock is a settable time source.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+func newStore(t *testing.T, kv jetstream.KeyValue, c *clock) *Store {
+	t.Helper()
+	s, err := New(kv, testKey)
+	require.NoError(t, err)
+	if c != nil {
+		s.now = c.Now
+	}
+	return s
+}
+
+func request(key string) Request {
+	return Request{
+		Principal:          principal,
+		EventUID:           "lfx-event",
+		IdempotencyKey:     key,
+		RegistrationTypeID: "50221cf5-5496-4c34-9ec0-3b52b1bf1204",
+		AdmissionItemID:    "b293b391-7fa0-46b9-bd66-01d3e0b2814d",
+		FormRevision:       "rev-1",
+		ReferenceID:        "utm_source=lfx",
+	}
+}
+
+func claimNew(t *testing.T, s *Store, req Request) *Claim {
+	t.Helper()
+	c, err := s.Claim(context.Background(), req)
+	require.NoError(t, err)
+	require.True(t, c.New)
+	return c
+}
+
+func TestClaimThenReplayReturnsTheSameAttempt(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+
+	_, err := s.Lookup(ctx, request("key-1"))
+	require.ErrorIs(t, err, ErrNotFound)
+
+	first := claimNew(t, s, request("key-1"))
+	assert.Equal(t, StateStarted, first.Attempt.State)
+	assert.Equal(t, principal, first.Attempt.Principal)
+	assert.NotEmpty(t, first.LeaseToken)
+
+	// The response was lost after the create began; the client retries.
+	_, err = s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkOutcomeUnknown(ctx, first.Attempt.UID, "create_timeout")
+	require.NoError(t, err)
+
+	replay, err := s.Claim(ctx, request("key-1"))
+	require.NoError(t, err)
+	assert.False(t, replay.New, "a replay never starts another create")
+	assert.Empty(t, replay.LeaseToken)
+	assert.Equal(t, first.Attempt.UID, replay.Attempt.UID)
+	assert.Equal(t, StateOutcomeUnknown, replay.Attempt.State)
+
+	looked, err := s.Lookup(ctx, request("key-1"))
+	require.NoError(t, err)
+	assert.Equal(t, first.Attempt.UID, looked.UID, "recovered from KV alone, without Cvent or the form")
+}
+
+func TestReusedKeyWithDifferentDetectableFieldsConflicts(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	claimNew(t, s, request("key-1"))
+
+	for name, change := range map[string]func(*Request){
+		"ticket":    func(r *Request) { r.RegistrationTypeID = "7d3c9a51-0000-4000-8000-000000000001" },
+		"item":      func(r *Request) { r.AdmissionItemID = "7d3c9a51-0000-4000-8000-000000000002" },
+		"revision":  func(r *Request) { r.FormRevision = "rev-2" },
+		"reference": func(r *Request) { r.ReferenceID = "utm_source=email" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := request("key-1")
+			change(&req)
+
+			_, err := s.Lookup(ctx, req)
+			assert.ErrorIs(t, err, ErrIdempotencyConflict)
+			_, err = s.Claim(ctx, req)
+			assert.ErrorIs(t, err, ErrIdempotencyConflict)
+		})
+	}
+
+	req := request("key-1")
+	req.RegistrationTypeID = strings.ToUpper(req.RegistrationTypeID)
+	_, err := s.Lookup(ctx, req)
+	assert.NoError(t, err, "Cvent IDs compare case-insensitively")
+}
+
+func TestKeysAreScopedToPrincipalAndEvent(t *testing.T) {
+	s := newStore(t, newBucket(t)(), nil)
+	first := claimNew(t, s, request("key-1"))
+
+	other := request("key-1")
+	other.Principal = "asmith"
+	second := claimNew(t, s, other)
+
+	otherEvent := request("key-1")
+	otherEvent.EventUID = "another-event"
+	third := claimNew(t, s, otherEvent)
+
+	assert.NotEqual(t, first.Attempt.UID, second.Attempt.UID)
+	assert.NotEqual(t, first.Attempt.UID, third.Attempt.UID)
+}
+
+func TestConcurrentReplicasCannotClaimTwice(t *testing.T) {
+	connect := newBucket(t)
+	replicas := []*Store{newStore(t, connect(), nil), newStore(t, connect(), nil), newStore(t, connect(), nil)}
+
+	for name, keyFor := range map[string]func(i int) string{
+		"different keys": func(i int) string { return "key-" + string(rune('a'+i)) },
+		"same key":       func(int) string { return "same-key" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			const requests = 12
+			event := "event-" + strings.ReplaceAll(name, " ", "-")
+			claims := make([]*Claim, requests)
+			errs := make([]error, requests)
+			var wg sync.WaitGroup
+			for i := range requests {
+				wg.Go(func() {
+					req := request(keyFor(i))
+					req.EventUID = event
+					claims[i], errs[i] = replicas[i%len(replicas)].Claim(context.Background(), req)
+				})
+			}
+			wg.Wait()
+
+			var winner string
+			for i := range requests {
+				if errs[i] == nil && claims[i].New {
+					require.Empty(t, winner, "only one attempt may claim the reservation")
+					winner = claims[i].Attempt.UID
+				}
+			}
+			require.NotEmpty(t, winner)
+			for i := range requests {
+				var busy *BusyError
+				switch {
+				case errors.As(errs[i], &busy):
+					assert.Equal(t, winner, busy.Attempt.UID)
+				case errs[i] == nil:
+					assert.Equal(t, winner, claims[i].Attempt.UID, "a same-key replay gets the winner")
+				default:
+					t.Errorf("unexpected error: %v", errs[i])
+				}
+			}
+		})
+	}
+}
+
+func TestReservationIsReleasedOnlyByRejectionOrCancellation(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+
+	first := claimNew(t, s, request("key-1"))
+	_, err := s.Reject(ctx, first.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+
+	second := claimNew(t, s, request("key-2"))
+	_, err = s.MarkCreating(ctx, second.Attempt.UID, second.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, second.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	confirmed, err := s.Confirm(ctx, second.Attempt.UID, "ABC123")
+	require.NoError(t, err)
+	assert.Equal(t, "ABC123", confirmed.ConfirmationNumber)
+
+	var busy *BusyError
+	_, err = s.Claim(ctx, request("key-3"))
+	require.ErrorAs(t, err, &busy, "a confirmed registration blocks another")
+	assert.Equal(t, StateConfirmed, busy.Attempt.State)
+
+	_, err = s.MarkCancelled(ctx, second.Attempt.UID)
+	require.NoError(t, err)
+	claimNew(t, s, request("key-3"))
+}
+
+func TestExpiredLeaseBeforeCreateIsSuperseded(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	first := claimNew(t, s, request("key-1"))
+
+	_, err := s.Claim(ctx, request("key-2"))
+	var busy *BusyError
+	require.ErrorAs(t, err, &busy, "a live lease holds the reservation")
+
+	c.Advance(DefaultLease) // the first request's process died before any write
+	second := claimNew(t, s, request("key-2"))
+
+	old, err := s.Get(ctx, first.Attempt.UID)
+	require.NoError(t, err)
+	assert.Equal(t, StateRejected, old.State)
+	assert.Equal(t, ErrorAbandonedBeforeCreate, old.ErrorCode)
+
+	_, err = s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	assert.ErrorIs(t, err, ErrLeaseLost, "the superseded request cannot start its write")
+	_, err = s.RecordContact(ctx, first.Attempt.UID, first.LeaseToken, "contact-1")
+	assert.ErrorIs(t, err, ErrLeaseLost)
+	_, err = s.MarkCreating(ctx, second.Attempt.UID, first.LeaseToken)
+	assert.ErrorIs(t, err, ErrLeaseLost, "another attempt's token does not work")
+}
+
+func TestReplayOfAnAbandonedAttemptReportsItClosed(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	kv := newBucket(t)()
+	s := newStore(t, kv, c)
+	first := claimNew(t, s, request("key-1"))
+
+	c.Advance(DefaultLease) // the request died before creating_in_cvent
+
+	looked, err := s.Lookup(ctx, request("key-1"))
+	require.NoError(t, err)
+	assert.Equal(t, StateRejected, looked.State, "reads never show a started attempt that will not move")
+	assert.Equal(t, ErrorAbandonedBeforeCreate, looked.ErrorCode)
+	got, err := s.Get(ctx, first.Attempt.UID)
+	require.NoError(t, err)
+	assert.Equal(t, StateRejected, got.State)
+
+	replay, err := s.Claim(ctx, request("key-1"))
+	require.NoError(t, err)
+	assert.False(t, replay.New)
+	assert.Equal(t, StateRejected, replay.Attempt.State)
+
+	rec, _, err := s.load(ctx, s.recordKey(principal, "lfx-event"))
+	require.NoError(t, err)
+	assert.Equal(t, StateRejected, rec.Attempts[0].State, "the replay closed it in KV")
+	_, err = s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	assert.ErrorIs(t, err, ErrLeaseLost)
+
+	claimNew(t, s, request("key-2"))
+}
+
+func TestExpiredLeaseAloneDoesNotAuthorizeTheWrite(t *testing.T) {
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	first := claimNew(t, s, request("key-1"))
+
+	c.Advance(DefaultLease)
+
+	_, err := s.MarkCreating(context.Background(), first.Attempt.UID, first.LeaseToken)
+	assert.ErrorIs(t, err, ErrLeaseLost)
+}
+
+func TestLeaseExpiryNeverReleasesAnUncertainCreate(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	first := claimNew(t, s, request("key-1"))
+	_, err := s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	require.NoError(t, err)
+
+	for _, mark := range []func() error{
+		func() error { return nil }, // the process died after recording creating_in_cvent
+		func() error { _, err := s.MarkOutcomeUnknown(ctx, first.Attempt.UID, "create_timeout"); return err },
+		func() error { _, err := s.MarkNeedsAttention(ctx, first.Attempt.UID, "ambiguous_attendee"); return err },
+	} {
+		require.NoError(t, mark())
+		c.Advance(24 * time.Hour)
+
+		_, err := s.Claim(ctx, request("key-2"))
+		var busy *BusyError
+		require.ErrorAs(t, err, &busy)
+		assert.Equal(t, first.Attempt.UID, busy.Attempt.UID)
+	}
+}
+
+func TestPartialClaimIsInvisible(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	// The process died after writing the pointer, before the record claim.
+	orphan := uuid.NewString()
+	_, err := kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
+	require.NoError(t, err)
+
+	_, err = s.Get(ctx, orphan)
+	assert.ErrorIs(t, err, ErrNotFound)
+	_, err = s.MarkCreating(ctx, orphan, "token")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	claim := claimNew(t, s, request("key-1"))
+	_, err = s.Get(ctx, orphan)
+	assert.ErrorIs(t, err, ErrNotFound, "the orphan stays unknown once the record exists")
+	got, err := s.Get(ctx, claim.Attempt.UID)
+	require.NoError(t, err)
+	assert.Equal(t, StateStarted, got.State)
+}
+
+func TestIdentityAndConfirmationNumberAreProtected(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	claim := claimNew(t, s, request("key-1"))
+	_, err := s.MarkCreating(ctx, claim.Attempt.UID, claim.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, claim.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.Confirm(ctx, claim.Attempt.UID, "CONF-98765")
+	require.NoError(t, err)
+
+	keys, err := kv.Keys(ctx)
+	require.NoError(t, err)
+	for _, key := range keys {
+		assert.NotContains(t, key, principal)
+		assert.NotContains(t, key, "key-1", "idempotency keys are hashed")
+		entry, err := kv.Get(ctx, key)
+		require.NoError(t, err)
+		assert.NotContains(t, string(entry.Value()), principal)
+		assert.NotContains(t, string(entry.Value()), "CONF-98765")
+		assert.NotContains(t, string(entry.Value()), "utm_source", "the reference is only fingerprinted")
+	}
+
+	other, err := New(kv, []byte("another-key-another-key-another!"))
+	require.NoError(t, err)
+	_, err = other.Get(ctx, claim.Attempt.UID)
+	assert.Error(t, err, "another key cannot read the identity")
+}
+
+func TestTransitionsAreChecked(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	claim := claimNew(t, s, request("key-1"))
+	uid := claim.Attempt.UID
+
+	_, err := s.MarkAwaiting(ctx, uid, "attendee-1")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "no attendee before the create began")
+	_, err = s.Reject(ctx, uid, "Cvent said: invalid answer 'Vegan'")
+	assert.ErrorIs(t, err, ErrInvalidRequest, "error codes cannot carry text")
+
+	_, err = s.MarkCreating(ctx, uid, claim.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.Confirm(ctx, uid, "ABC123")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "no confirmation without an attendee read-back")
+	_, err = s.MarkAwaiting(ctx, uid, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, uid, "attendee-1")
+	assert.NoError(t, err, "repeating a transition is harmless")
+	_, err = s.MarkAwaiting(ctx, uid, "attendee-2")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "a recorded attendee is never replaced")
+	_, err = s.Reject(ctx, uid, "rejected")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "an attendee that exists cannot be rejected")
+
+	a, err := s.RecordReconciliation(ctx, uid)
+	require.NoError(t, err)
+	assert.Equal(t, 1, a.Progress.ReconcileCount)
+	a, err = s.RecordPublished(ctx, uid, StateAwaitingConfirmation)
+	require.NoError(t, err)
+	assert.Equal(t, StateAwaitingConfirmation, a.Progress.PublishedState)
+}
+
+func TestRecordsStayBounded(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	var uids []string
+	for i := range maxAttempts + 5 {
+		claim := claimNew(t, s, request("key-"+string(rune('A'+i))))
+		uids = append(uids, claim.Attempt.UID)
+		_, err := s.Reject(ctx, claim.Attempt.UID, "form_changed")
+		require.NoError(t, err)
+	}
+
+	rec, _, err := s.load(ctx, s.recordKey(principal, "lfx-event"))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(rec.Attempts), maxAttempts)
+	_, err = s.Get(ctx, uids[0])
+	assert.ErrorIs(t, err, ErrNotFound, "the oldest released attempt was dropped")
+	_, err = kv.Get(ctx, pointerPrefix+uids[0])
+	assert.ErrorIs(t, err, jetstream.ErrKeyNotFound, "with its pointer")
+	_, err = s.Get(ctx, uids[len(uids)-1])
+	assert.NoError(t, err)
+}
+
+func TestInvalidRequestsAreRefused(t *testing.T) {
+	s := newStore(t, newBucket(t)(), nil)
+	for name, change := range map[string]func(*Request){
+		"no principal":        func(r *Request) { r.Principal = "" },
+		"no event":            func(r *Request) { r.EventUID = " " },
+		"no key":              func(r *Request) { r.IdempotencyKey = "" },
+		"key with spaces":     func(r *Request) { r.IdempotencyKey = "a b" },
+		"key too long":        func(r *Request) { r.IdempotencyKey = strings.Repeat("k", maxIdempotencyKeyLength+1) },
+		"no ticket":           func(r *Request) { r.AdmissionItemID = "" },
+		"no form revision":    func(r *Request) { r.FormRevision = "" },
+		"control char in key": func(r *Request) { r.IdempotencyKey = "a\x00" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := request("key-1")
+			change(&req)
+			_, err := s.Claim(context.Background(), req)
+			assert.ErrorIs(t, err, ErrInvalidRequest)
+		})
+	}
+}
