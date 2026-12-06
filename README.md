@@ -38,6 +38,12 @@ The service reads its configuration from environment variables; the Helm chart s
 | `REGISTRATION_ENABLED`                                                         | `false`                              | Global switch for native registration. When `true`, the Cvent settings above are required.                                                   |
 | `EVENT_REGISTRATION_CONFIG`                                                    | `{}`                                 | Per-event settings as JSON, keyed by LFX event UID; see `eventRegistration` in the chart's `values.yaml`.                                    |
 
-An event can be registered for natively only when `REGISTRATION_ENABLED` is `true` and the event is configured with `enabled: true`, its Cvent event ID and at least one approved ticket. Approving a ticket here does not make it free or establish eligibility; both are checked against Cvent at registration. A `fallback_url` is offered only when configured.
+An event can be registered for natively only when `REGISTRATION_ENABLED` is `true` and the event is configured with `enabled: true`, its Cvent event ID and at least one approved ticket. Each ticket declares its `eligibility`: `public` tickets may be offered to any signed-in user, and `entitled` tickets are never offered until an approved entitlement verifier exists. Approving a ticket does not make it free. When the form opens and again at submission, the service reads Cvent and offers a public ticket only when all of the following hold:
+
+- the event status is `Active`;
+- the registration type is open and has a registration path;
+- every active fee on the admission item is exactly zero in one currency.
+
+A missing or ambiguous fee is never taken for zero. An event with a question type the service does not support offers no native path. A `fallback_url` is offered only when configured.
 
 For local development, run NATS locally (for example `nats-server -p 4222`) and set `NATS_URL=nats://localhost:4222`. Leave native registration disabled unless you use non-production Cvent credentials; never use real attendee data.

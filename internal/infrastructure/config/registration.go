@@ -21,12 +21,24 @@ var (
 	ErrEventNotEnabled      = errors.New("event is not enabled for native registration")
 )
 
+// Eligibility says who may register for an approved ticket.
+type Eligibility string
+
+const (
+	// EligibilityPublic tickets may be offered to any signed-in user.
+	EligibilityPublic Eligibility = "public"
+	// EligibilityEntitled tickets need an approved, authoritative
+	// entitlement verifier. None is approved yet, so they are never offered.
+	EligibilityEntitled Eligibility = "entitled"
+)
+
 // Ticket is a ticket the operators approved for native registration on an
 // event. Approval does not establish that the ticket is free or that a person
 // is eligible for it; both are checked against Cvent when registering.
 type Ticket struct {
-	RegistrationTypeID string `json:"registration_type_id"`
-	AdmissionItemID    string `json:"admission_item_id"`
+	RegistrationTypeID string      `json:"registration_type_id"`
+	AdmissionItemID    string      `json:"admission_item_id"`
+	Eligibility        Eligibility `json:"eligibility"`
 }
 
 // EventRegistration holds one event's native registration settings.
@@ -86,15 +98,19 @@ func validateEvent(uid string, event EventRegistration) error {
 	if len(event.Tickets) == 0 {
 		return fmt.Errorf("event %s: at least one ticket is required when enabled", uid)
 	}
-	seen := map[Ticket]bool{}
+	seen := map[[2]string]bool{}
 	for _, ticket := range event.Tickets {
 		if strings.TrimSpace(ticket.RegistrationTypeID) == "" || strings.TrimSpace(ticket.AdmissionItemID) == "" {
 			return fmt.Errorf("event %s: tickets need registration_type_id and admission_item_id", uid)
 		}
-		if seen[ticket] {
+		if ticket.Eligibility != EligibilityPublic && ticket.Eligibility != EligibilityEntitled {
+			return fmt.Errorf("event %s: ticket eligibility must be %q or %q", uid, EligibilityPublic, EligibilityEntitled)
+		}
+		key := [2]string{strings.ToLower(ticket.RegistrationTypeID), strings.ToLower(ticket.AdmissionItemID)}
+		if seen[key] {
 			return fmt.Errorf("event %s: duplicate ticket", uid)
 		}
-		seen[ticket] = true
+		seen[key] = true
 	}
 	return nil
 }

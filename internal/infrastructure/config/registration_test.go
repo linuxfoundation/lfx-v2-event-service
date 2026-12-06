@@ -14,7 +14,7 @@ const eventsJSON = `{
   "enabled-event": {
     "enabled": true,
     "cvent_event_id": "cvent-1",
-    "tickets": [{"registration_type_id": "type-1", "admission_item_id": "item-1"}],
+    "tickets": [{"registration_type_id": "type-1", "admission_item_id": "item-1", "eligibility": "public"}],
     "fallback_url": "https://cvent.example.com/register"
   },
   "disabled-event": {
@@ -49,7 +49,7 @@ func TestNativeRegistrationGate(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, "cvent-1", event.CventEventID)
-			assert.Equal(t, []Ticket{{RegistrationTypeID: "type-1", AdmissionItemID: "item-1"}}, event.Tickets)
+			assert.Equal(t, []Ticket{{RegistrationTypeID: "type-1", AdmissionItemID: "item-1", Eligibility: EligibilityPublic}}, event.Tickets)
 		})
 	}
 }
@@ -92,7 +92,7 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 		},
 		{
 			name:    "enabled without Cvent event",
-			raw:     `{"e": {"enabled": true, "tickets": [{"registration_type_id": "t", "admission_item_id": "i"}]}}`,
+			raw:     `{"e": {"enabled": true, "tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]}}`,
 			wantErr: "cvent_event_id is required",
 		},
 		{
@@ -108,9 +108,26 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 		{
 			name: "duplicate ticket",
 			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [
-				{"registration_type_id": "t", "admission_item_id": "i"},
-				{"registration_type_id": "t", "admission_item_id": "i"}]}}`,
+				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"},
+				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]}}`,
 			wantErr: "duplicate ticket",
+		},
+		{
+			name: "same ticket with another eligibility or case",
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [
+				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"},
+				{"registration_type_id": "T", "admission_item_id": "I", "eligibility": "entitled"}]}}`,
+			wantErr: "duplicate ticket",
+		},
+		{
+			name:    "ticket without eligibility",
+			raw:     `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [{"registration_type_id": "t", "admission_item_id": "i"}]}}`,
+			wantErr: "eligibility must be",
+		},
+		{
+			name:    "unknown eligibility",
+			raw:     `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "member"}]}}`,
+			wantErr: "eligibility must be",
 		},
 		{
 			name:    "plain-HTTP fallback",

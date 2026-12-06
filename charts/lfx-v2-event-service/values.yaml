@@ -230,6 +230,10 @@ eventRegistration:
   #     tickets:
   #       - registration_type_id: <Cvent registration type ID>
   #         admission_item_id: <Cvent admission item ID>
+  #         # public: offered to any signed-in user once Cvent shows it open
+  #         # and free. entitled: never offered until an approved entitlement
+  #         # verifier exists.
+  #         eligibility: public
   #     # Optional Cvent registration page offered when native registration is
   #     # unavailable. Must be https; never constructed by the service.
   #     fallback_url: https://...

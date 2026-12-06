@@ -1,0 +1,348 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+// Package registration implements native registration on Cvent events.
+package registration
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+)
+
+// Reader is the part of the Cvent client that ticket checks use.
+type Reader interface {
+	GetEvent(ctx context.Context, eventID string) (*cvent.Event, error)
+	ListRegistrationTypes(ctx context.Context, eventID string) ([]cvent.RegistrationType, error)
+	ListAdmissionItems(ctx context.Context, eventID string) ([]cvent.AdmissionItem, error)
+	ListFeeItems(ctx context.Context, eventID string) ([]cvent.FeeItem, error)
+	ListQuestions(ctx context.Context, eventID string) ([]cvent.Question, error)
+}
+
+// Fee is a ticket's price in integer minor units of a real currency. Only
+// tickets whose fee is conclusively zero are ever offered.
+type Fee struct {
+	AmountMinor int64
+	Currency    string
+}
+
+// Ticket is an approved ticket that current Cvent data shows is open and free.
+type Ticket struct {
+	RegistrationTypeID string
+	RegistrationPathID string
+	AdmissionItemID    string
+	Name               string
+	Fee                Fee
+}
+
+// Offer is what an event offers natively right now.
+type Offer struct {
+	CventEventID string
+	Tickets      []Ticket
+	// Questions are the questions read with the tickets, so the form is built
+	// from the same read.
+	Questions []cvent.Question
+}
+
+// Selection is a ticket confirmed eligible from a fresh read at submission.
+type Selection struct {
+	CventEventID string
+	Ticket       Ticket
+	Questions    []cvent.Question
+}
+
+// Reason says why native registration is unavailable. Reasons are safe to log
+// and return: they carry no upstream bodies or personal data.
+type Reason string
+
+// Reasons native registration can be unavailable.
+const (
+	// ReasonEventClosed means the Cvent event is not Active.
+	ReasonEventClosed Reason = "event_closed"
+	// ReasonUnsupportedQuestion means the event has a question this service
+	// cannot present and answer, such as a file upload or matrix.
+	ReasonUnsupportedQuestion Reason = "unsupported_question"
+	// ReasonNoEligibleTicket means no approved ticket is currently eligible.
+	ReasonNoEligibleTicket Reason = "no_eligible_ticket"
+	// ReasonTicketClosed means the registration type is not open.
+	ReasonTicketClosed Reason = "ticket_closed"
+	// ReasonNotFree means an applicable current fee is not zero.
+	ReasonNotFree Reason = "not_free"
+	// ReasonFeeUnknown means the fee is missing or ambiguous, which is never
+	// taken for zero.
+	ReasonFeeUnknown Reason = "fee_unknown"
+	// ReasonTicketNotFound means the approved type or admission item is not
+	// on the Cvent event.
+	ReasonTicketNotFound Reason = "ticket_not_found"
+	// ReasonUnsupportedTicket means the type is the default type or has no
+	// registration path; neither is a verified free path.
+	ReasonUnsupportedTicket Reason = "unsupported_ticket"
+)
+
+// UnavailableError means the event or ticket cannot be registered for natively
+// right now. The caller offers only the configured Cvent fallback.
+type UnavailableError struct {
+	Reason Reason
+}
+
+func (e *UnavailableError) Error() string {
+	return "native registration unavailable: " + string(e.Reason)
+}
+
+// UpstreamError means Cvent could not be read; nothing is offered on partial
+// or stale data. The caller reports a retryable upstream error.
+type UpstreamError struct {
+	Err error
+}
+
+func (e *UpstreamError) Error() string { return "cvent unavailable: " + e.Err.Error() }
+
+func (e *UpstreamError) Unwrap() error { return e.Err }
+
+// ErrTicketNotOffered means the selected ticket is not an approved public
+// ticket of the event, so it was never offered.
+var ErrTicketNotOffered = errors.New("ticket is not offered for native registration")
+
+// UnavailableReason returns the reason of an UnavailableError, if err is one.
+func UnavailableReason(err error) (Reason, bool) {
+	var e *UnavailableError
+	if errors.As(err, &e) {
+		return e.Reason, true
+	}
+	return "", false
+}
+
+// activeEventStatus is the only event status observed for an event open to
+// registration. Any other value is treated as closed.
+const activeEventStatus = "Active"
+
+// supportedQuestionTypes are the question types observed on the test event
+// and handled by this service, with whether each needs choices. Any other
+// type, including file upload and matrix, makes the native path unavailable.
+var supportedQuestionTypes = map[string]bool{
+	"OpenEndedTextOneLine": false,
+	"SingleChoice":         true,
+	"MultiChoice":          true,
+}
+
+// Tickets decides which approved tickets an event offers natively, from
+// current Cvent data read on every call. Nothing is cached.
+type Tickets struct {
+	events *config.Registrations
+	cvent  Reader
+}
+
+// NewTickets returns a Tickets reading the given configuration and Cvent.
+func NewTickets(events *config.Registrations, reader Reader) *Tickets {
+	return &Tickets{events: events, cvent: reader}
+}
+
+// Offer returns the event's eligible tickets. It fails with a config error
+// when the event is not native, an *UpstreamError when Cvent cannot be read,
+// and an *UnavailableError when nothing can be offered.
+func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
+	event, err := t.events.Native(eventUID)
+	if err != nil {
+		return nil, err
+	}
+	data, err := t.read(ctx, event.CventEventID)
+	if err != nil {
+		return nil, err
+	}
+	if err := data.check(); err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
+	var tickets []Ticket
+	for _, approved := range event.Tickets {
+		if approved.Eligibility != config.EligibilityPublic {
+			// No entitlement verifier is approved yet.
+			continue
+		}
+		ticket, reason := data.evaluate(approved)
+		if reason != "" {
+			slog.InfoContext(ctx, "approved ticket not offered",
+				"event_uid", eventUID,
+				"registration_type_id", approved.RegistrationTypeID,
+				"admission_item_id", approved.AdmissionItemID,
+				"reason", reason)
+			continue
+		}
+		tickets = append(tickets, ticket)
+	}
+	if len(tickets) == 0 {
+		err := &UnavailableError{Reason: ReasonNoEligibleTicket}
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
+	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions}, nil
+}
+
+// CheckSelection revalidates the selected ticket against a fresh Cvent read,
+// as at submission. A ticket that is not an approved public ticket fails with
+// ErrTicketNotOffered before Cvent is read.
+func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
+	event, err := t.events.Native(eventUID)
+	if err != nil {
+		return nil, err
+	}
+	var approved *config.Ticket
+	for i, ticket := range event.Tickets {
+		if strings.EqualFold(ticket.RegistrationTypeID, registrationTypeID) &&
+			strings.EqualFold(ticket.AdmissionItemID, admissionItemID) {
+			approved = &event.Tickets[i]
+			break
+		}
+	}
+	if approved == nil || approved.Eligibility != config.EligibilityPublic {
+		return nil, ErrTicketNotOffered
+	}
+	data, err := t.read(ctx, event.CventEventID)
+	if err != nil {
+		return nil, err
+	}
+	if err := data.check(); err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
+	ticket, reason := data.evaluate(*approved)
+	if reason != "" {
+		err := &UnavailableError{Reason: reason}
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
+	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions}, nil
+}
+
+// cventData is one complete read of what ticket checks need.
+type cventData struct {
+	event     *cvent.Event
+	types     []cvent.RegistrationType
+	items     []cvent.AdmissionItem
+	fees      []cvent.FeeItem
+	questions []cvent.Question
+}
+
+func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, error) {
+	var d cventData
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) { d.event, err = t.cvent.GetEvent(gctx, cventEventID); return })
+	g.Go(func() (err error) { d.types, err = t.cvent.ListRegistrationTypes(gctx, cventEventID); return })
+	g.Go(func() (err error) { d.items, err = t.cvent.ListAdmissionItems(gctx, cventEventID); return })
+	g.Go(func() (err error) { d.fees, err = t.cvent.ListFeeItems(gctx, cventEventID); return })
+	g.Go(func() (err error) { d.questions, err = t.cvent.ListQuestions(gctx, cventEventID); return })
+	if err := g.Wait(); err != nil {
+		return nil, &UpstreamError{Err: err}
+	}
+	if d.event == nil {
+		return nil, &UpstreamError{Err: errors.New("cvent returned no event")}
+	}
+	return &d, nil
+}
+
+// check applies the event-wide conditions: the event is open and every
+// question can be presented.
+func (d *cventData) check() error {
+	if d.event.Status != activeEventStatus {
+		return &UnavailableError{Reason: ReasonEventClosed}
+	}
+	for _, q := range d.questions {
+		needsChoices, ok := supportedQuestionTypes[q.Type]
+		if !ok || (needsChoices && (q.ChoicesNotFound || len(q.Choices) == 0)) {
+			return &UnavailableError{Reason: ReasonUnsupportedQuestion}
+		}
+	}
+	return nil
+}
+
+// evaluate checks one approved ticket and returns it, or why it is not offered.
+func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
+	var regType *cvent.RegistrationType
+	for i, rt := range d.types {
+		if strings.EqualFold(rt.ID, approved.RegistrationTypeID) {
+			regType = &d.types[i]
+			break
+		}
+	}
+	var item *cvent.AdmissionItem
+	for i, it := range d.items {
+		if strings.EqualFold(it.ID, approved.AdmissionItemID) {
+			item = &d.items[i]
+			break
+		}
+	}
+	switch {
+	case regType == nil || item == nil:
+		return Ticket{}, ReasonTicketNotFound
+	case regType.ID == cvent.DefaultRegistrationTypeID || regType.PathID == "":
+		return Ticket{}, ReasonUnsupportedTicket
+	case !regType.OpenForRegistration:
+		return Ticket{}, ReasonTicketClosed
+	}
+	fee, reason := freeFee(d.fees, item.ID)
+	if reason != "" {
+		return Ticket{}, reason
+	}
+	return Ticket{
+		RegistrationTypeID: regType.ID,
+		RegistrationPathID: regType.PathID,
+		AdmissionItemID:    item.ID,
+		Name:               regType.Name,
+		Fee:                fee,
+	}, ""
+}
+
+// freeFee returns the zero fee of an admission item. Fee items do not say
+// which registration type or date tier they apply to, so every active fee on
+// the item must be exactly zero in one real currency. A fee whose active flag
+// is unknown, or no active fee at all, leaves the fee unknown.
+func freeFee(fees []cvent.FeeItem, admissionItemID string) (Fee, Reason) {
+	currency := ""
+	for _, fee := range fees {
+		if !strings.EqualFold(fee.ProductID, admissionItemID) {
+			continue
+		}
+		if fee.Active == nil {
+			return Fee{}, ReasonFeeUnknown
+		}
+		if !*fee.Active {
+			continue
+		}
+		if fee.Amount != 0 {
+			return Fee{}, ReasonNotFree
+		}
+		if !isCurrencyCode(fee.Currency) || (currency != "" && fee.Currency != currency) {
+			return Fee{}, ReasonFeeUnknown
+		}
+		currency = fee.Currency
+	}
+	if currency == "" {
+		return Fee{}, ReasonFeeUnknown
+	}
+	return Fee{AmountMinor: 0, Currency: currency}, ""
+}
+
+// isCurrencyCode reports whether s has the form of an ISO 4217 code.
+func isCurrencyCode(s string) bool {
+	if len(s) != 3 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func logUnavailable(ctx context.Context, eventUID string, err error) {
+	if reason, ok := UnavailableReason(err); ok {
+		slog.InfoContext(ctx, "native registration unavailable", "event_uid", eventUID, "reason", reason)
+	}
+}
