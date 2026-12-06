@@ -59,6 +59,7 @@ func (c *Client) Readyz(ctx context.Context) (res []byte, err error) {
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "NotFound" (type *NotFoundError): Native registration is off, or the event is not configured or enabled for it
 //   - "RegistrationUnavailable" (type *RegistrationUnavailableError): The event cannot be registered for natively right now
+//   - "RateLimited" (type *RateLimitedError): Too many form reads by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent could not be read; retry later
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
 //   - error: internal error

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/text/currency"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
@@ -137,6 +138,8 @@ var supportedQuestionTypes = map[string]bool{
 type Tickets struct {
 	events *config.Registrations
 	cvent  Reader
+	// forms coalesces concurrent form reads of one event into one Cvent read.
+	forms singleflight.Group
 }
 
 // NewTickets returns a Tickets reading the given configuration and Cvent.
@@ -146,13 +149,14 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 
 // Offer returns the event's eligible tickets. It fails with a config error
 // when the event is not native, an *UpstreamError when Cvent cannot be read,
-// and an *UnavailableError when nothing can be offered.
+// and an *UnavailableError when nothing can be offered. Concurrent calls for
+// one event share a single Cvent read; the result is never kept afterwards.
 func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
 	}
-	data, err := t.read(ctx, event.CventEventID)
+	data, err := t.readShared(ctx, event.CventEventID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +232,27 @@ type cventData struct {
 	items     []cvent.AdmissionItem
 	fees      []cvent.FeeItem
 	questions []cvent.Question
+}
+
+// readShared joins a read of the event already in flight, or starts one. It
+// is not a cache: once the read completes, the next call reads Cvent again.
+// The data is shared between callers, so it must not be modified. Submission
+// checks do not use it, so they never get a read that began before them.
+func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventData, error) {
+	ch := t.forms.DoChan(cventEventID, func() (any, error) {
+		// The read outlives a caller that gives up, so callers still waiting
+		// get its result. The Cvent client bounds it with its own timeouts.
+		return t.read(context.WithoutCancel(ctx), cventEventID)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, &UpstreamError{Err: ctx.Err()}
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*cventData), nil
+	}
 }
 
 func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, error) {

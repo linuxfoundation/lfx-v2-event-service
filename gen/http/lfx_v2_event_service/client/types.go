@@ -57,6 +57,16 @@ type GetRegistrationFormNotFoundResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// GetRegistrationFormRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-form" endpoint HTTP
+// response body for the "RateLimited" error.
+type GetRegistrationFormRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // GetRegistrationFormRegistrationUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "get-registration-form" endpoint HTTP
 // response body for the "RegistrationUnavailable" error.
@@ -197,6 +207,18 @@ func NewGetRegistrationFormNotFound(body *GetRegistrationFormNotFoundResponseBod
 	return v
 }
 
+// NewGetRegistrationFormRateLimited builds a lfx_v2_event_service service
+// get-registration-form endpoint RateLimited error.
+func NewGetRegistrationFormRateLimited(body *GetRegistrationFormRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
 // NewGetRegistrationFormRegistrationUnavailable builds a lfx_v2_event_service
 // service get-registration-form endpoint RegistrationUnavailable error.
 func NewGetRegistrationFormRegistrationUnavailable(body *GetRegistrationFormRegistrationUnavailableResponseBody) *lfxv2eventservice.RegistrationUnavailableError {
@@ -292,6 +314,18 @@ func ValidateGetRegistrationFormInternalServerErrorResponseBody(body *GetRegistr
 // ValidateGetRegistrationFormNotFoundResponseBody runs the validations defined
 // on get-registration-form_NotFound_response_body
 func ValidateGetRegistrationFormNotFoundResponseBody(body *GetRegistrationFormNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetRegistrationFormRateLimitedResponseBody runs the validations
+// defined on get-registration-form_RateLimited_response_body
+func ValidateGetRegistrationFormRateLimitedResponseBody(body *GetRegistrationFormRateLimitedResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

@@ -64,6 +64,7 @@ confirm them; changing one is a contract change for the client.
 | Not registrable right now      | `409 registration_unavailable` with `reason` (`event_closed`, `unsupported_question`, `no_eligible_ticket`) and `fallback_url` only when one is configured.                                           | Event service and self-serve owners |
 | Choice answer values           | The choice text, matched exactly against the fresh choices; Cvent accepts text and rejects IDs. Free text for an "Other" choice is not supported, because its Cvent behavior has not been verified. | Event service, self-serve and Cvent |
 | Answer value bound             | At most 2,000 characters per value, non-blank. Cvent's own limits have not been verified.                                                                                                             | Events team and Cvent               |
+| Form read rate limit           | `429 rate_limited` with `Retry-After` after a burst of 5 reads per principal, then 1 every 6 seconds, per replica. Concurrent reads of one event share the read in flight; nothing is kept after it, so this is not a question cache. Cross-replica quota coordination is #15. | Event service and operations        |
 | Form revision input            | Question ID, text, type, tag, code and choices (ID and text), ignoring Cvent's order and ID letter case. Ticket availability and fees are checked separately at submission, not through the revision. | Event service and self-serve owners |
 
 ## Frontend contract review

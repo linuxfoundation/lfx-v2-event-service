@@ -29,13 +29,22 @@ func (s *Service) JWTAuth(ctx context.Context, token string, _ *security.JWTSche
 
 // GetRegistrationForm reads the event's form live from Cvent. Any signed-in
 // user may read it: only public tickets are offered, and no authorization
-// relation for forms has been agreed.
+// relation for forms has been agreed. Reads are rate limited per principal.
 func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistrationFormPayload) (*svc.RegistrationForm, error) {
-	if _, ok := auth.PrincipalFrom(ctx); !ok {
+	principal, ok := auth.PrincipalFrom(ctx)
+	if !ok {
 		return nil, errUnauthorized()
 	}
 	if s.forms == nil {
 		return nil, errNotFound()
+	}
+	if allowed, retryAfter := s.formReads.allow(principal.Principal); !allowed {
+		slog.InfoContext(ctx, "registration form read rate limited", "event_uid", p.EventUID)
+		return nil, &svc.RateLimitedError{
+			Code:       "rate_limited",
+			Message:    "Too many requests. Try again later.",
+			RetryAfter: retryAfter,
+		}
 	}
 	form, err := s.forms.Form(ctx, p.EventUID)
 	if err != nil {

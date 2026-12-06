@@ -63,6 +63,17 @@ paths:
                             - code
                             - message
                             - reason
+                "429":
+                    description: Too Many Requests response.
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: int
                 "500":
                     description: Internal Server Error response.
                     schema:
@@ -224,6 +235,25 @@ definitions:
         example:
             code: not_found
             message: The event does not offer native registration.
+        required:
+            - code
+            - message
+    RateLimitedError:
+        title: RateLimitedError
+        type: object
+        properties:
+            code:
+                type: string
+                description: Machine-readable error code
+                example: rate_limited
+            message:
+                type: string
+                description: Error message
+                example: Too many requests. Try again later.
+        description: Too many form reads by this caller; retry after the given delay
+        example:
+            code: rate_limited
+            message: Too many requests. Try again later.
         required:
             - code
             - message

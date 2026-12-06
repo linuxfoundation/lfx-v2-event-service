@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,10 +27,13 @@ import (
 type fakeAuth struct{}
 
 func (fakeAuth) ParsePrincipal(_ context.Context, token string) (auth.Principal, error) {
-	if token != "good" {
-		return auth.Principal{}, auth.ErrUnauthenticated
+	switch token {
+	case "good":
+		return auth.Principal{Principal: "jdoe"}, nil
+	case "other":
+		return auth.Principal{Principal: "asmith"}, nil
 	}
-	return auth.Principal{Principal: "jdoe"}, nil
+	return auth.Principal{}, auth.ErrUnauthenticated
 }
 
 type fakeForms struct {
@@ -46,23 +50,34 @@ func (f *fakeForms) Form(context.Context, string) (*registration.Form, error) {
 
 func (f *fakeForms) FallbackURL(string) (string, bool) { return f.fallback, f.fallback != "" }
 
-// serve sends a form request through the generated HTTP server.
-func serve(t *testing.T, forms Forms, token string) (int, map[string]any) {
-	t.Helper()
+// handler serves the service through the generated HTTP server.
+func handler(forms Forms) http.Handler {
 	mux := goahttp.NewMuxer()
 	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, forms)), mux,
 		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)
 	svcsvr.Mount(mux, server)
+	return mux
+}
 
+// get sends a form request.
+func get(t *testing.T, h http.Handler, token string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/events/lfx-event/registration-form", nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+	return rec, body
+}
+
+// serve sends one form request to a new service.
+func serve(t *testing.T, forms Forms, token string) (int, map[string]any) {
+	t.Helper()
+	rec, body := get(t, handler(forms), token)
 	return rec.Code, body
 }
 
@@ -188,6 +203,53 @@ func TestRegistrationFormErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRegistrationFormReadsAreRateLimitedPerPrincipal(t *testing.T) {
+	forms := &fakeForms{form: &registration.Form{Revision: "rev-1"}}
+	h := handler(forms)
+
+	for range formReadBurst {
+		rec, _ := get(t, h, "good")
+		require.Equal(t, http.StatusOK, rec.Code)
+	}
+	rec, body := get(t, h, "good")
+
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, "6", rec.Header().Get("Retry-After"))
+	assert.Equal(t, "rate_limited", body["code"])
+	assert.Equal(t, formReadBurst, forms.calls, "the limited request does not read Cvent")
+
+	rec, _ = get(t, h, "other")
+	assert.Equal(t, http.StatusOK, rec.Code, "other principals keep their own budget")
+}
+
+func TestPrincipalLimiterRefillsAndForgetsIdlePrincipals(t *testing.T) {
+	now := time.Unix(0, 0)
+	l := newPrincipalLimiter(6*time.Second, 2)
+	l.now = func() time.Time { return now }
+
+	for range 2 {
+		ok, _ := l.allow("jdoe")
+		require.True(t, ok)
+	}
+	ok, retryAfter := l.allow("jdoe")
+	assert.False(t, ok)
+	assert.Equal(t, 6, retryAfter)
+
+	now = now.Add(4 * time.Second)
+	ok, retryAfter = l.allow("jdoe")
+	assert.False(t, ok)
+	assert.Equal(t, 2, retryAfter, "the wait shrinks as the bucket refills")
+
+	now = now.Add(2 * time.Second)
+	ok, _ = l.allow("jdoe")
+	assert.True(t, ok, "one token refilled")
+
+	now = now.Add(time.Minute)
+	l.allow("asmith")
+	assert.NotContains(t, l.buckets, "jdoe", "a full bucket is dropped")
+	assert.Len(t, l.buckets, 1)
 }
 
 func TestRegistrationFormNeedsAPrincipal(t *testing.T) {

@@ -13,10 +13,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	lfxv2eventservice "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
 )
 
 // BuildLivezRequest instantiates a HTTP request object with method and path
@@ -188,6 +190,7 @@ func EncodeGetRegistrationFormRequest(encoder func(*http.Request) goahttp.Encode
 // DecodeGetRegistrationFormResponse may return the following errors:
 //   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
 //   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
 //   - "RegistrationUnavailable" (type *lfxv2eventservice.RegistrationUnavailableError): http.StatusConflict
 //   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
 //   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
@@ -250,6 +253,37 @@ func DecodeGetRegistrationFormResponse(decoder func(*http.Response) goahttp.Deco
 				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
 			}
 			return nil, NewGetRegistrationFormNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body GetRegistrationFormRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			err = ValidateGetRegistrationFormRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-form", err)
+			}
+			return nil, NewGetRegistrationFormRateLimited(&body, retryAfter)
 		case http.StatusConflict:
 			var (
 				body GetRegistrationFormRegistrationUnavailableResponseBody

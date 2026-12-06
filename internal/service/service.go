@@ -37,6 +37,8 @@ type Service struct {
 	checks []ReadinessCheck
 	auth   Authenticator
 	forms  Forms
+	// formReads bounds how often one principal can make the service read Cvent.
+	formReads *principalLimiter
 }
 
 // Ensure Service satisfies the generated service interfaces.
@@ -48,7 +50,13 @@ var (
 // NewService constructs a Service that is ready once every check passes.
 // forms is nil while native registration is off.
 func NewService(authn Authenticator, forms Forms, checks ...ReadinessCheck) *Service {
-	return &Service{ready: true, checks: checks, auth: authn, forms: forms}
+	return &Service{
+		ready:     true,
+		checks:    checks,
+		auth:      authn,
+		forms:     forms,
+		formReads: newPrincipalLimiter(formReadInterval, formReadBurst),
+	}
 }
 
 // ServiceReady reports whether the service is able to accept inbound requests.

@@ -62,6 +62,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
 		dsl.Error("NotFound", NotFoundError, "Native registration is off, or the event is not configured or enabled for it")
 		dsl.Error("RegistrationUnavailable", RegistrationUnavailableError, "The event cannot be registered for natively right now")
+		dsl.Error("RateLimited", RateLimitedError, "Too many form reads by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent could not be read; retry later")
 		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
 		dsl.HTTP(func() {
@@ -71,6 +72,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
 			dsl.Response("NotFound", dsl.StatusNotFound)
 			dsl.Response("RegistrationUnavailable", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
 			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
@@ -165,6 +169,17 @@ var RegistrationUnavailableError = dsl.Type("RegistrationUnavailableError", func
 		dsl.Example("https://cvent.me/example")
 	})
 	dsl.Required("code", "message", "reason")
+})
+
+// RateLimitedError is returned when one caller reads forms too often. Each
+// read reaches Cvent, whose request budget is shared account-wide.
+var RateLimitedError = dsl.Type("RateLimitedError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("rate_limited") })
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("Too many requests. Try again later.")
+	})
+	dsl.Attribute("retry_after", dsl.Int, "Seconds to wait before retrying", func() { dsl.Example(6) })
+	dsl.Required("code", "message", "retry_after")
 })
 
 // UpstreamUnavailableError is returned when Cvent could not be read

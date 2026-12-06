@@ -103,6 +103,24 @@ paths:
                                 fallback_url: https://cvent.me/example
                                 message: Native registration is not available for this event.
                                 reason: unsupported_question
+                "429":
+                    description: 'RateLimited: Too many form reads by this caller; retry after the given delay'
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            schema:
+                                type: integer
+                                description: Seconds to wait before retrying
+                                example: 6
+                                format: int64
+                            example: 6
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RateLimitedError2'
+                            example:
+                                code: rate_limited
+                                message: Too many requests. Try again later.
                 "500":
                     description: 'InternalServerError: Unexpected error'
                     content:
@@ -258,6 +276,48 @@ components:
             example:
                 code: not_found
                 message: The event does not offer native registration.
+            required:
+                - code
+                - message
+        RateLimitedError:
+            type: object
+            properties:
+                code:
+                    type: string
+                    description: Machine-readable error code
+                    example: rate_limited
+                message:
+                    type: string
+                    description: Error message
+                    example: Too many requests. Try again later.
+                retry_after:
+                    type: integer
+                    description: Seconds to wait before retrying
+                    example: 6
+                    format: int64
+            example:
+                code: rate_limited
+                message: Too many requests. Try again later.
+                retry_after: 6
+            required:
+                - code
+                - message
+                - retry_after
+        RateLimitedError2:
+            type: object
+            properties:
+                code:
+                    type: string
+                    description: Machine-readable error code
+                    example: rate_limited
+                message:
+                    type: string
+                    description: Error message
+                    example: Too many requests. Try again later.
+            description: Too many form reads by this caller; retry after the given delay
+            example:
+                code: rate_limited
+                message: Too many requests. Try again later.
             required:
                 - code
                 - message

@@ -56,6 +56,16 @@ type GetRegistrationFormNotFoundResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// GetRegistrationFormRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-form" endpoint HTTP
+// response body for the "RateLimited" error.
+type GetRegistrationFormRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // GetRegistrationFormRegistrationUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "get-registration-form" endpoint HTTP
 // response body for the "RegistrationUnavailable" error.
@@ -197,6 +207,17 @@ func NewGetRegistrationFormInternalServerErrorResponseBody(res *lfxv2eventservic
 // "lfx_v2_event_service" service.
 func NewGetRegistrationFormNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *GetRegistrationFormNotFoundResponseBody {
 	body := &GetRegistrationFormNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationFormRateLimitedResponseBody builds the HTTP response body
+// from the result of the "get-registration-form" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationFormRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *GetRegistrationFormRateLimitedResponseBody {
+	body := &GetRegistrationFormRateLimitedResponseBody{
 		Code:    res.Code,
 		Message: res.Message,
 	}

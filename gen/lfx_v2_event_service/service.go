@@ -107,6 +107,15 @@ type NotFoundError struct {
 	Message string
 }
 
+type RateLimitedError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+	// Seconds to wait before retrying
+	RetryAfter int
+}
+
 // RegistrationForm is the result type of the lfx_v2_event_service service
 // get-registration-form method.
 type RegistrationForm struct {
@@ -193,6 +202,23 @@ func (e *NotFoundError) ErrorName() string {
 // GoaErrorName returns "NotFoundError".
 func (e *NotFoundError) GoaErrorName() string {
 	return "NotFound"
+}
+
+// Error returns an error description.
+func (e *RateLimitedError) Error() string {
+	return ""
+}
+
+// ErrorName returns "RateLimitedError".
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *RateLimitedError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns "RateLimitedError".
+func (e *RateLimitedError) GoaErrorName() string {
+	return "RateLimited"
 }
 
 // Error returns an error description.

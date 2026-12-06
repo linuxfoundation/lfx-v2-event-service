@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,10 +17,11 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 )
 
+// The IDs contain letters, so tests can change their case.
 const (
-	companyQ = "11111111-1111-4111-8111-111111111111"
-	dietQ    = "22222222-2222-4222-8222-222222222222"
-	topicsQ  = "33333333-3333-4333-8333-333333333333"
+	companyQ = "a1111111-1111-4111-8111-111111111111"
+	dietQ    = "b2222222-2222-4222-8222-222222222222"
+	topicsQ  = "c3333333-3333-4333-8333-333333333333"
 )
 
 // newFormFake is the test event with one question of each supported type.
@@ -56,6 +59,65 @@ func TestFormIsReadFromCventOnEveryOpen(t *testing.T) {
 	assert.EqualValues(t, 10, fake.reads.Load(), "each open reads all five resources")
 }
 
+func TestConcurrentFormOpensShareOneReadButNothingIsKept(t *testing.T) {
+	fake := newFormFake()
+	fake.block = make(chan struct{})
+	tickets := newTickets(t, true, fake)
+
+	const opens = 5
+	forms := make([]*Form, opens)
+	errs := make([]error, opens)
+	var wg sync.WaitGroup
+	for i := range opens {
+		wg.Go(func() { forms[i], errs[i] = tickets.Form(context.Background(), eventUID) })
+	}
+	require.Eventually(t, func() bool { return fake.reads.Load() == 5 }, time.Second, time.Millisecond)
+	time.Sleep(100 * time.Millisecond) // let every open join the read in flight
+
+	// A submission check is never served by a read that began before it.
+	var selErr error
+	wg.Go(func() { _, selErr = tickets.CheckSelection(context.Background(), eventUID, attendeeType, itemID) })
+	require.Eventually(t, func() bool { return fake.reads.Load() == 10 }, time.Second, time.Millisecond)
+
+	close(fake.block)
+	wg.Wait()
+	require.NoError(t, selErr)
+	for i := range opens {
+		require.NoError(t, errs[i])
+		assert.Equal(t, forms[0].Revision, forms[i].Revision)
+	}
+	assert.EqualValues(t, 10, fake.reads.Load(), "one shared form read and one submission read")
+
+	_, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 15, fake.reads.Load(), "the next open reads Cvent again")
+}
+
+func TestFormOpenGivingUpDoesNotFailOthersSharingTheRead(t *testing.T) {
+	fake := newFormFake()
+	fake.block = make(chan struct{})
+	tickets := newTickets(t, true, fake)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	var secondErr error
+	first := make(chan error, 1)
+	wg.Go(func() { _, err := tickets.Form(ctx, eventUID); first <- err })
+	require.Eventually(t, func() bool { return fake.reads.Load() == 5 }, time.Second, time.Millisecond)
+	wg.Go(func() { _, secondErr = tickets.Form(context.Background(), eventUID) })
+	time.Sleep(100 * time.Millisecond)
+
+	cancel()
+	firstErr := <-first // returns while the shared read is still blocked
+	close(fake.block)
+	wg.Wait()
+
+	var upstream *UpstreamError
+	assert.True(t, errors.As(firstErr, &upstream), "the caller that gave up gets a retryable error")
+	assert.NoError(t, secondErr)
+	assert.EqualValues(t, 5, fake.reads.Load())
+}
+
 func TestFormFailsWhenQuestionsCannotBeReadCompletely(t *testing.T) {
 	for name, change := range map[string]func(*fakeCvent){
 		"failed read": func(f *fakeCvent) {
@@ -87,6 +149,9 @@ func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
 	reordered := []cvent.Question{questions[2], questions[0], questions[1]}
 	reordered[2].Choices = []cvent.Choice{questions[1].Choices[2], questions[1].Choices[0], questions[1].Choices[1]}
 	reordered[1].ID = strings.ToUpper(questions[0].ID)
+	reordered[2].Choices[1].ID = strings.ToUpper(questions[1].Choices[0].ID)
+	require.NotEqual(t, questions[0].ID, reordered[1].ID, "the question ID case really changed")
+	require.NotEqual(t, questions[1].Choices[0].ID, reordered[2].Choices[1].ID, "the choice ID case really changed")
 
 	assert.Equal(t, base, Revision(reordered))
 	assert.Equal(t, base, Revision(newFormFake().questions), "same data, same revision")
