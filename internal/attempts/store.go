@@ -24,8 +24,8 @@ import (
 // record, so the reservation, idempotency keys and attempt state always change
 // together and a crash can never leave a partial claim.
 //
-// A second key per attempt, registrations.<uid>, points to the record so an
-// attempt can be read by its UID. It is written before the claim that adds the
+// A second key per attempt, registrations.<uid>, points to the record and its
+// generation so an attempt can be read by its UID. It is written before the claim that adds the
 // attempt. If the process dies in between, the pointer names an attempt the
 // record does not have, and reads treat it as not found; it never grants or
 // blocks anything.
@@ -96,6 +96,12 @@ type record struct {
 	// Principal is sealed.
 	Principal string   `json:"principal"`
 	Attempts  []stored `json:"attempts"`
+	// Generation is new each time the record is created, so pointers of an
+	// erased record never match one created after it.
+	Generation string `json:"gen"`
+	// Erasing marks a tombstone: an erase in progress has removed everything
+	// but the generation. A claim replaces it with a new record.
+	Erasing bool `json:"erasing,omitempty"`
 }
 
 // stored is an attempt as stored.
@@ -197,14 +203,14 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		return nil, err
 	}
 	key := s.recordKey(req.Principal, req.EventUID)
-	uid := uuid.NewString()
-	// The pointer is removed again unless the claim was saved, or its save
-	// failed in a way that may still have stored it.
-	pointerWritten, keepPointer := false, false
+	// Each record generation gets its own attempt UID and pointer. Pointers
+	// are removed again unless the claim was saved, or its save failed in a
+	// way that may still have stored it.
+	var uid, generation, kept string
+	var written []string
 	defer func() {
-		if pointerWritten && !keepPointer {
-			s.dropPointers(context.WithoutCancel(ctx), []string{uid})
-		}
+		written = slices.DeleteFunc(written, func(u string) bool { return u == kept })
+		s.dropPointers(context.WithoutCancel(ctx), written)
 	}()
 	for range casRetries {
 		rec, rev, err := s.load(ctx, key)
@@ -212,12 +218,12 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			return nil, err
 		}
 		now := s.now().UTC()
-		if rec == nil {
+		if rec == nil || rec.Erasing {
 			sealed, err := s.p.seal(req.Principal, key)
 			if err != nil {
 				return nil, err
 			}
-			rec = &record{Version: recordVersion, EventUID: req.EventUID, Principal: sealed}
+			rec = &record{Version: recordVersion, EventUID: req.EventUID, Principal: sealed, Generation: uuid.NewString()}
 		}
 		closed := closeAbandoned(rec, now)
 		if prior, err := s.byKey(rec, req); err != nil {
@@ -247,11 +253,12 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 				return nil, &BusyError{Attempt: busy}
 			}
 		}
-		if !pointerWritten {
-			if _, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key)); err != nil {
+		if rec.Generation != generation {
+			uid, generation = uuid.NewString(), rec.Generation
+			if _, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key+"#"+generation)); err != nil {
 				return nil, err
 			}
-			pointerWritten = true
+			written = append(written, uid)
 		}
 		token := uuid.NewString()
 		rec.Attempts = append(rec.Attempts, stored{
@@ -271,10 +278,10 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			// Definitely not saved: another update won the race.
 			continue
 		} else if err != nil {
-			keepPointer = true
+			kept = uid
 			return nil, err
 		}
-		keepPointer = true
+		kept = uid
 		s.dropPointers(ctx, dropped)
 		a, err := s.attempt(key, rec, &rec.Attempts[len(rec.Attempts)-1])
 		if err != nil {
@@ -454,47 +461,58 @@ func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Atte
 // fails with *BusyError while an attempt still holds it; an attendee that may
 // exist in Cvent is cancelled (MarkCancelled) or rejected first. Erasing
 // nothing succeeds, and an interrupted erase is completed by calling it again.
+//
+// The record is first replaced by a tombstone holding only its generation,
+// then that generation's pointers are removed, then the tombstone. A claim
+// during an erase starts a new generation, whose pointers are left alone.
 func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if strings.TrimSpace(principal) == "" || strings.TrimSpace(eventUID) == "" {
 		return fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
 	}
 	key := s.recordKey(principal, eventUID)
-	erased := false
 	for range casRetries {
 		rec, rev, err := s.load(ctx, key)
 		if err != nil {
 			return err
 		}
 		if rec == nil {
-			erased = true
-			break
+			return nil
 		}
-		now := s.now().UTC()
-		for i := range rec.Attempts {
-			if a := &rec.Attempts[i]; a.holds(now) {
-				busy, err := s.attempt(key, rec, a)
-				if err != nil {
-					return err
+		if !rec.Erasing {
+			now := s.now().UTC()
+			for i := range rec.Attempts {
+				if a := &rec.Attempts[i]; a.holds(now) {
+					busy, err := s.attempt(key, rec, a)
+					if err != nil {
+						return err
+					}
+					return &BusyError{Attempt: busy}
 				}
-				return &BusyError{Attempt: busy}
+			}
+			tombstone := &record{Version: recordVersion, Generation: rec.Generation, Erasing: true}
+			data, err := json.Marshal(tombstone)
+			if err != nil {
+				return err
+			}
+			if rev, err = s.kv.Update(ctx, key, data, rev); conflict(err) {
+				// A concurrent claim or update: check the reservation again.
+				continue
+			} else if err != nil {
+				return err
 			}
 		}
+		if err := s.purgePointers(ctx, key+"#"+rec.Generation); err != nil {
+			return err
+		}
 		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); conflict(err) {
-			// A concurrent claim or update: check the reservation again.
-			continue
+			// A claim replaced the tombstone with a new generation.
+			return nil
 		} else if err != nil {
 			return err
 		}
-		erased = true
-		break
+		return s.dropMarker(ctx, key)
 	}
-	if !erased {
-		return ErrContention
-	}
-	if err := s.dropMarker(ctx, key); err != nil {
-		return err
-	}
-	return s.purgePointers(ctx, key)
+	return ErrContention
 }
 
 // dropMarker removes the delete or purge marker left on a key, and anything
@@ -519,9 +537,10 @@ func (s *Store) forgetPointer(ctx context.Context, key string) error {
 	return s.stream.Purge(ctx, jetstream.WithPurgeSubject(s.subjects+key))
 }
 
-// purgePointers removes every pointer to the record key. Pointers name no
-// person directly, so they are only found by scanning; erasure is rare.
-func (s *Store) purgePointers(ctx context.Context, key string) error {
+// purgePointers removes every pointer with the given target, a record key and
+// generation. Pointers name no person directly, so they are only found by
+// scanning; erasure is rare.
+func (s *Store) purgePointers(ctx context.Context, target string) error {
 	lister, err := s.kv.ListKeysFiltered(ctx, pointerPrefix+">")
 	if err != nil {
 		return err
@@ -536,7 +555,7 @@ func (s *Store) purgePointers(ctx context.Context, key string) error {
 		if err != nil {
 			return err
 		}
-		if string(entry.Value()) == key {
+		if string(entry.Value()) == target {
 			matched = append(matched, k)
 		}
 	}
@@ -654,7 +673,10 @@ func (s *Store) pointer(ctx context.Context, uid string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(entry.Value()), nil
+	// The value is the record key and its generation; attempt UIDs are
+	// unique, so finding the attempt in the record is enough.
+	key, _, _ := strings.Cut(string(entry.Value()), "#")
+	return key, nil
 }
 
 // load returns the record and its revision, or nil and 0 if there is none.

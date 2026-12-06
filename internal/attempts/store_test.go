@@ -92,6 +92,8 @@ func newStore(t *testing.T, kv jetstream.KeyValue, c *clock) *Store {
 		stream = b.stream
 	case *racingReplicated:
 		stream = b.KeyValue.(*bucket).stream
+	case *scanHook:
+		stream = b.stream
 	}
 	s, err := New(kv, stream, testKey)
 	require.NoError(t, err)
@@ -248,7 +250,7 @@ func TestConcurrentReplicasCannotClaimTwice(t *testing.T) {
 				if strings.HasPrefix(key, pointerPrefix) {
 					entry, err := kv.Get(context.Background(), key)
 					require.NoError(t, err)
-					if string(entry.Value()) == recordKey {
+					if strings.HasPrefix(string(entry.Value()), recordKey+"#") {
 						pointers++
 						assert.Equal(t, pointerPrefix+winner, key)
 					}
@@ -383,7 +385,7 @@ func TestPartialClaimIsInvisible(t *testing.T) {
 	s := newStore(t, kv, nil)
 	// The process died after writing the pointer, before the record claim.
 	orphan := uuid.NewString()
-	_, err := kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
+	_, err := kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")+"#"+uuid.NewString()))
 	require.NoError(t, err)
 
 	_, err = s.Get(ctx, orphan)
@@ -549,7 +551,9 @@ func TestExportAndErase(t *testing.T) {
 	require.NoError(t, err)
 	// A pointer left by an interrupted claim.
 	orphan := uuid.NewString()
-	_, err = kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
+	rec, _, err := s.load(ctx, s.recordKey(principal, "lfx-event"))
+	require.NoError(t, err)
+	_, err = kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")+"#"+rec.Generation))
 	require.NoError(t, err)
 
 	exported, err := s.Export(ctx, principal, "lfx-event")
@@ -657,4 +661,68 @@ func TestChurnLeavesNoMarkers(t *testing.T) {
 	// The record and the pointers of the attempts it still holds; pruned
 	// attempts and busy claims leave nothing behind.
 	assert.Equal(t, uint64(1+maxAttempts), kv.messages(t))
+}
+
+// scanHook runs a hook when an erase starts scanning for pointers, after the
+// record was replaced by a tombstone. A hook error ends the scan.
+type scanHook struct {
+	*bucket
+	hook func() error
+}
+
+func (h *scanHook) ListKeysFiltered(ctx context.Context, filters ...string) (jetstream.KeyLister, error) {
+	if hook := h.hook; hook != nil {
+		h.hook = nil
+		if err := hook(); err != nil {
+			return nil, err
+		}
+	}
+	return h.bucket.ListKeysFiltered(ctx, filters...)
+}
+
+func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
+	ctx := context.Background()
+	kv := &scanHook{bucket: newBucket(t)()}
+	s := newStore(t, kv, nil)
+	other := newStore(t, kv.bucket, nil)
+
+	old := claimNew(t, s, request("key-1"))
+	_, err := s.Reject(ctx, old.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+
+	var fresh *Claim
+	kv.hook = func() error {
+		fresh = claimNew(t, other, request("key-1"))
+		return nil
+	}
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+
+	_, err = s.Get(ctx, old.Attempt.UID)
+	assert.ErrorIs(t, err, ErrNotFound)
+	require.NotNil(t, fresh)
+	assert.NotEqual(t, old.Attempt.UID, fresh.Attempt.UID, "the erased idempotency key is forgotten")
+	_, err = s.MarkCreating(ctx, fresh.Attempt.UID, fresh.LeaseToken)
+	require.NoError(t, err, "the new attempt can still record its progress")
+	assert.Equal(t, uint64(2), kv.messages(t), "the new record and its pointer")
+}
+
+func TestInterruptedEraseResumes(t *testing.T) {
+	ctx := context.Background()
+	kv := &scanHook{bucket: newBucket(t)()}
+	s := newStore(t, kv, nil)
+
+	c := claimNew(t, s, request("key-1"))
+	_, err := s.Reject(ctx, c.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+
+	crash := errors.New("crash")
+	kv.hook = func() error { return crash }
+	require.ErrorIs(t, s.Erase(ctx, principal, "lfx-event"), crash)
+
+	exported, err := s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	assert.Empty(t, exported, "the tombstone holds no personal data")
+
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+	assert.Equal(t, uint64(0), kv.messages(t))
 }
