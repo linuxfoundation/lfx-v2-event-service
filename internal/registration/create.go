@@ -265,7 +265,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // create one; that would make every later registration ambiguous. The lock
 // records the create before it is sent and keeps that record while its
 // outcome is unknown, so no other contact is created for the person until the
-// contact turns up or an operator, having checked Cvent, deletes the lock.
+// contact turns up, or the person's later attempts have not found it in
+// attempts.ContactAbsentLookups lookups spread over time.
 func (c *create) contact(ctx context.Context, cventEventID string) (string, *attempts.Attempt, error) {
 	contacts, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
@@ -290,6 +291,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		}
 		return id, stop, err
 	}
+	lock.RecordEmptyLookup()
 	if lock.CreateBlocked() {
 		return c.blocked(ctx, lock, nil)
 	}
@@ -331,10 +333,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 }
 
 // blocked rejects the attempt while a contact create whose outcome is unknown
-// blocks another. It logs the lock's key, which names no person, for the
-// operator who resolves it.
+// blocks another. It logs the lock's key, which names no person, for an
+// operator who wants to resolve it sooner.
 func (c *create) blocked(ctx context.Context, lock *attempts.ContactLock, cause error) (string, *attempts.Attempt, error) {
-	slog.ErrorContext(ctx, "contact creation blocked until the contact turns up or an operator deletes the lock",
+	slog.ErrorContext(ctx, "contact creation blocked while a contact create outcome is unknown",
 		"registration_uid", c.uid, "contact_lock", lock.Key(), log.ErrKey, cause)
 	return c.stop(ctx, CodeContactOutcomeUnknown, cause)
 }

@@ -23,6 +23,12 @@ const (
 	// contactLockWait bounds how long LockContact waits for another holder.
 	contactLockWait = time.Minute
 	contactLockPoll = 200 * time.Millisecond
+	// ContactAbsentLookups empty contact lookups, each at least
+	// ContactLookupSpacing after the unknown create or the previous one,
+	// establish that the create did not take effect. A single empty lookup
+	// proves nothing: Cvent may still be processing the create.
+	ContactAbsentLookups = 3
+	ContactLookupSpacing = 20 * time.Minute
 )
 
 // contactLock is the value of a contact lock key. It names no person: the key
@@ -31,10 +37,11 @@ type contactLock struct {
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires"`
 	// CreatingSince is set before a contact create is sent and kept, past
-	// the lock's expiry, until the contact turns up or an operator deletes
-	// the key. Cvent may still process such a create after the caller gave
-	// up, so elapsed time never resolves it.
+	// the lock's expiry, while its outcome is unknown.
 	CreatingSince time.Time `json:"creating_since,omitzero"`
+	// EmptyLookups are the counted contact lookups since CreatingSince that
+	// did not find the contact.
+	EmptyLookups []time.Time `json:"empty_lookups,omitempty"`
 }
 
 // ErrLockLost means a contact lock expired and was taken over: its holder
@@ -50,6 +57,7 @@ type ContactLock struct {
 	// creatingSince is when a contact create whose outcome is not known was
 	// sent, by this holder or an earlier one.
 	creatingSince time.Time
+	emptyLookups  []time.Time
 }
 
 // LockContact takes the person's contact lock, across events and replicas,
@@ -113,6 +121,7 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 		return nil, nil
 	}
 	lock.creatingSince = held.CreatingSince
+	lock.emptyLookups = held.EmptyLookups
 	if value, err = lock.value(now.Add(ContactLockTTL)); err != nil {
 		return nil, err
 	}
@@ -128,15 +137,34 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 }
 
 func (l *ContactLock) value(expires time.Time) ([]byte, error) {
-	return json.Marshal(contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince})
+	return json.Marshal(contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince,
+		EmptyLookups: l.emptyLookups})
+}
+
+// RecordEmptyLookup records that a contact lookup made under the lock did not
+// find the contact. It counts towards ContactAbsentLookups only when made
+// ContactLookupSpacing after the unknown create or the previous counted one.
+// The record is saved when the lock is released.
+func (l *ContactLock) RecordEmptyLookup() {
+	if l.creatingSince.IsZero() {
+		return
+	}
+	last := l.creatingSince
+	if n := len(l.emptyLookups); n > 0 {
+		last = l.emptyLookups[n-1]
+	}
+	if now := l.s.now().UTC(); !now.Before(last.Add(ContactLookupSpacing)) {
+		l.emptyLookups = append(l.emptyLookups, now)
+	}
 }
 
 // CreateBlocked reports whether a contact create whose outcome is unknown may
-// still take effect. The holder must not create another contact; listing
-// contacts again may find it. Otherwise an operator who has checked Cvent
-// deletes the lock's Key to allow a create.
+// still take effect: until the contact turns up, or ContactAbsentLookups
+// spaced lookups have not found it. The holder must not create another
+// contact meanwhile. An operator who has checked Cvent can also delete the
+// lock's Key to allow a create.
 func (l *ContactLock) CreateBlocked() bool {
-	return !l.creatingSince.IsZero()
+	return !l.creatingSince.IsZero() && len(l.emptyLookups) < ContactAbsentLookups
 }
 
 // Key is the lock's key in the state bucket. It names no person.
@@ -149,6 +177,7 @@ func (l *ContactLock) Key() string { return l.key }
 func (l *ContactLock) MarkCreating(ctx context.Context) (time.Time, error) {
 	now := l.s.now().UTC()
 	l.creatingSince = now
+	l.emptyLookups = nil
 	expires := now.Add(ContactLockTTL)
 	if err := l.update(ctx, expires); err != nil {
 		return time.Time{}, err
@@ -160,6 +189,7 @@ func (l *ContactLock) MarkCreating(ctx context.Context) (time.Time, error) {
 // contact was found or created, or Cvent refused the create.
 func (l *ContactLock) Resolve() {
 	l.creatingSince = time.Time{}
+	l.emptyLookups = nil
 }
 
 // Release frees the lock unless it expired and was taken over since. It
