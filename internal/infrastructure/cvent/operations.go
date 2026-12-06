@@ -179,7 +179,28 @@ func (c *Client) ListContactsByEmail(ctx context.Context, email string) ([]Conta
 	if email == "" || hasControlCharacter(email) {
 		return nil, fail(ReasonInvalidInput, 0)
 	}
-	items, err := c.list(ctx, "/contacts", [][2]string{{"filter", "email eq " + Quote(email)}})
+	return c.listContacts(ctx, "email eq "+Quote(email), func(contact Contact) (bool, bool) {
+		return strings.EqualFold(contact.Email, email), contact.Email != ""
+	})
+}
+
+// ListContactsBySourceID returns every contact whose sourceId is exactly this
+// one, whatever its email.
+func (c *Client) ListContactsBySourceID(ctx context.Context, sourceID string) ([]Contact, error) {
+	if sourceID == "" || hasControlCharacter(sourceID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	return c.listContacts(ctx, "sourceId eq "+Quote(sourceID), func(contact Contact) (bool, bool) {
+		return contact.SourceID == sourceID, contact.SourceID != ""
+	})
+}
+
+// listContacts lists the contacts matching filter. match re-checks each one,
+// so a filter Cvent ignored cannot return someone else; complete is false for
+// a record missing the filtered field.
+func (c *Client) listContacts(ctx context.Context, filter string,
+	match func(Contact) (matches, complete bool)) ([]Contact, error) {
+	items, err := c.list(ctx, "/contacts", [][2]string{{"filter", filter}})
 	if err != nil {
 		return nil, err
 	}
@@ -193,12 +214,16 @@ func (c *Client) ListContactsByEmail(ctx context.Context, email string) ([]Conta
 		}
 		// A record without its identity cannot be ruled out as a match, so it
 		// fails the lookup rather than making it look empty.
-		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" || raw.Email == "" {
+		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		// Re-checked here, so a filter Cvent ignored cannot return someone else.
-		if strings.EqualFold(raw.Email, email) {
-			contacts = append(contacts, Contact(raw))
+		contact := Contact(raw)
+		matches, complete := match(contact)
+		if !complete {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		if matches {
+			contacts = append(contacts, contact)
 		}
 	}
 	return contacts, nil
@@ -207,14 +232,20 @@ func (c *Client) ListContactsByEmail(ctx context.Context, email string) ([]Conta
 // CreateContact creates a contact and returns its id.
 //
 // The create is sent once. On ReasonOutcomeUnknown Cvent may have created the
-// contact: callers list contacts by email again before any other write.
+// contact: callers list contacts again before any other write.
 func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string, error) {
 	if contact.Email == "" || hasControlCharacter(contact.Email) {
 		return "", fail(ReasonInvalidInput, 0)
 	}
-	body := map[string]string{"email": contact.Email, "firstName": contact.FirstName, "lastName": contact.LastName}
-	if contact.SourceID != "" {
-		body["sourceId"] = contact.SourceID
+	// Optional fields are left out when empty rather than sent blank: Cvent
+	// may treat a blank name differently from a missing one.
+	body := map[string]string{"email": contact.Email}
+	for key, value := range map[string]string{
+		"firstName": contact.FirstName, "lastName": contact.LastName, "sourceId": contact.SourceID,
+	} {
+		if value != "" {
+			body[key] = value
+		}
 	}
 	return c.createOne(ctx, "/contacts", body)
 }

@@ -19,7 +19,7 @@ func TestServiceReady(t *testing.T) {
 	}{
 		{
 			name:    "ready when constructed",
-			service: NewService(nil, nil),
+			service: NewService(nil, nil, nil),
 			want:    true,
 		},
 		{
@@ -37,7 +37,7 @@ func TestServiceReady(t *testing.T) {
 }
 
 func TestLivez(t *testing.T) {
-	s := NewService(nil, nil)
+	s := NewService(nil, nil, nil)
 
 	result, err := s.Livez(context.Background())
 
@@ -54,7 +54,7 @@ func TestReadyz(t *testing.T) {
 	}{
 		{
 			name:         "ready returns OK",
-			service:      NewService(nil, nil),
+			service:      NewService(nil, nil, nil),
 			expectError:  false,
 			expectedBody: "OK\n",
 		},
@@ -65,12 +65,12 @@ func TestReadyz(t *testing.T) {
 		},
 		{
 			name:         "ready when every dependency is ready",
-			service:      NewService(nil, nil, func() bool { return true }, func() bool { return true }),
+			service:      NewService(nil, nil, nil, func() bool { return true }, func() bool { return true }),
 			expectedBody: "OK\n",
 		},
 		{
 			name:        "unavailable dependency returns ServiceUnavailable",
-			service:     NewService(nil, nil, func() bool { return true }, func() bool { return false }),
+			service:     NewService(nil, nil, nil, func() bool { return true }, func() bool { return false }),
 			expectError: true,
 		},
 	}

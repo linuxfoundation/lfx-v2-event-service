@@ -18,15 +18,17 @@ type Client struct {
 	LivezEndpoint               goa.Endpoint
 	ReadyzEndpoint              goa.Endpoint
 	GetRegistrationFormEndpoint goa.Endpoint
+	CreateRegistrationEndpoint  goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:               livez,
 		ReadyzEndpoint:              readyz,
 		GetRegistrationFormEndpoint: getRegistrationForm,
+		CreateRegistrationEndpoint:  createRegistration,
 	}
 }
 
@@ -70,4 +72,26 @@ func (c *Client) GetRegistrationForm(ctx context.Context, p *GetRegistrationForm
 		return
 	}
 	return ires.(*RegistrationForm), nil
+}
+
+// CreateRegistration calls the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+// CreateRegistration may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The request is malformed or does not match the current form
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The ticket is not offered to this user, or the user has no email
+//   - "NotFound" (type *NotFoundError): Native registration is off, or the event is not configured or enabled for it
+//   - "Conflict" (type *ConflictError): The form changed, the event or ticket cannot be registered for natively right now, or the Idempotency-Key was used for a different request
+//   - "RegistrationRejected" (type *RegistrationRejectedError): The recorded attempt was rejected; no registration was created
+//   - "RateLimited" (type *RateLimitedError): Too many submissions by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable; retry with the same Idempotency-Key
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPayload) (res *RegistrationAttempt, err error) {
+	var ires any
+	ires, err = c.CreateRegistrationEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationAttempt), nil
 }

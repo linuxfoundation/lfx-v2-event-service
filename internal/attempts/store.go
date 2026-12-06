@@ -66,7 +66,7 @@ const (
 )
 
 // Open binds the store to an existing bucket, provisioned by the Helm chart.
-func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte) (*Store, error) {
+func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte, opts ...Option) (*Store, error) {
 	kv, err := js.KeyValue(ctx, bucket)
 	if err != nil {
 		return nil, fmt.Errorf("registration state bucket %q: %w", bucket, err)
@@ -75,11 +75,19 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte
 	if err != nil {
 		return nil, fmt.Errorf("registration state bucket %q stream: %w", bucket, err)
 	}
-	return New(kv, stream, key)
+	return New(kv, stream, key, opts...)
+}
+
+// Option configures a Store.
+type Option func(*Store)
+
+// WithClock makes the store read the time from now instead of time.Now.
+func WithClock(now func() time.Time) Option {
+	return func(s *Store) { s.now = now }
 }
 
 // New returns a store on the given bucket and its stream.
-func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte) (*Store, error) {
+func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte, opts ...Option) (*Store, error) {
 	// A TTL counts from each key's last write, so attempt pointers would
 	// expire while their records live on. Retention is not approved (#27).
 	if info := stream.CachedInfo(); info != nil && info.Config.MaxAge > 0 {
@@ -89,10 +97,14 @@ func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte) (*Store, er
 	if err != nil {
 		return nil, err
 	}
-	return &Store{
+	s := &Store{
 		kv: kv, stream: stream, subjects: "$KV." + kv.Bucket() + ".",
 		p: p, now: time.Now, lease: DefaultLease,
-	}, nil
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
 }
 
 // record is the stored reservation of one person for one event.
@@ -465,6 +477,8 @@ func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Atte
 // fails with *BusyError while an attempt still holds it; an attendee that may
 // exist in Cvent is cancelled (MarkCancelled) or rejected first. Erasing
 // nothing succeeds, and an interrupted erase is completed by calling it again.
+// It also fails with ErrContactCreateUnresolved while the person has a contact
+// create whose outcome is unknown (see EraseContactCreate).
 //
 // A claim may create a new record while an erase runs. Erase removes only
 // pointers whose attempt is not in the record, then writes back the pointers
@@ -476,6 +490,11 @@ func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Atte
 func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if strings.TrimSpace(principal) == "" || strings.TrimSpace(eventUID) == "" {
 		return fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
+	}
+	if pending, err := s.ExportContactCreate(ctx, principal); err != nil {
+		return err
+	} else if pending != nil {
+		return ErrContactCreateUnresolved
 	}
 	key := s.recordKey(principal, eventUID)
 	erased := false

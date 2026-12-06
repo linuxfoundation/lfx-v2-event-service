@@ -1,0 +1,714 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+)
+
+const (
+	lfid      = "jdoe"
+	email     = "jdoe@example.com"
+	contactID = "c0ffee00-0000-4000-8000-000000000001"
+	otherID   = "c0ffee00-0000-4000-8000-000000000002"
+	attendee  = "a77e0dee-0000-4000-8000-000000000001"
+)
+
+// fakeWriter is the Cvent contact and attendee API, counting writes.
+type fakeWriter struct {
+	mu        sync.Mutex
+	contacts  []cvent.Contact
+	attendees map[string][]cvent.Attendee
+	listErr   error
+	// onList runs before each contact list answers.
+	onList func()
+	// createContactErr fails the contact create; created, when set, is
+	// still added, as Cvent may do before a lost response.
+	createContactErr error
+	createdOnError   bool
+	attendeeErr      error
+	// contactDelay holds the contact create, as a slow Cvent would.
+	contactDelay time.Duration
+	// onCreateAttendee runs before the attendee create answers.
+	onCreateAttendee func()
+
+	contactCreates  []cvent.NewContact
+	attendeeCreates []cvent.NewAttendee
+	calls           atomic.Int32
+}
+
+func newWriter() *fakeWriter {
+	return &fakeWriter{attendees: map[string][]cvent.Attendee{}}
+}
+
+func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
+	f.calls.Add(1)
+	if f.onList != nil {
+		f.onList()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []cvent.Contact
+	for _, c := range f.contacts {
+		if strings.EqualFold(c.Email, e) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeWriter) ListContactsBySourceID(_ context.Context, sourceID string) ([]cvent.Contact, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []cvent.Contact
+	for _, c := range f.contacts {
+		if c.SourceID == sourceID {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (string, error) {
+	f.calls.Add(1)
+	time.Sleep(f.contactDelay)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.contactCreates = append(f.contactCreates, c)
+	if f.createContactErr != nil && !f.createdOnError {
+		return "", f.createContactErr
+	}
+	f.contacts = append(f.contacts, cvent.Contact{ID: contactID, Email: c.Email, SourceID: c.SourceID})
+	return contactID, f.createContactErr
+}
+
+func (f *fakeWriter) ListAttendeesForContact(_ context.Context, _, id string) ([]cvent.Attendee, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attendees[id], nil
+}
+
+func (f *fakeWriter) CreateAttendee(_ context.Context, a cvent.NewAttendee) (string, error) {
+	f.calls.Add(1)
+	if f.onCreateAttendee != nil {
+		f.onCreateAttendee()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attendeeCreates = append(f.attendeeCreates, a)
+	if f.attendeeErr != nil {
+		return "", f.attendeeErr
+	}
+	return attendee, nil
+}
+
+func (f *fakeWriter) creates() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.attendeeCreates)
+}
+
+// newStore returns an attempt store on a fresh JetStream server, and its
+// bucket.
+func newStore(t *testing.T, opts ...attempts.Option) (*attempts.Store, jetstream.KeyValue) {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{
+		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
+		JetStream: true, StoreDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	go srv.Start()
+	require.True(t, srv.ReadyForConnections(5*time.Second))
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	require.NoError(t, err)
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	require.NoError(t, err)
+	ctx := context.Background()
+	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
+	require.NoError(t, err)
+	store, err := attempts.Open(ctx, js, "registrations", []byte("0123456789abcdef0123456789abcdef"), opts...)
+	require.NoError(t, err)
+	return store, kv
+}
+
+type harness struct {
+	reader *fakeCvent
+	writer *fakeWriter
+	store  *attempts.Store
+	kv     jetstream.KeyValue
+	r      *Registrar
+	// skew moves the store's clock ahead of the real time.
+	skew atomic.Int64
+}
+
+// advance moves the store's clock forward.
+func (h *harness) advance(d time.Duration) { h.skew.Add(int64(d)) }
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{reader: newFormFake(), writer: newWriter()}
+	h.store, h.kv = newStore(t, attempts.WithClock(func() time.Time {
+		return time.Now().Add(time.Duration(h.skew.Load()))
+	}))
+	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store)
+	return h
+}
+
+func (h *harness) request(key string) CreateRequest {
+	return CreateRequest{
+		EventUID:       eventUID,
+		IdempotencyKey: key,
+		Submission: Submission{
+			RegistrationTypeID: attendeeType,
+			AdmissionItemID:    itemID,
+			FormRevision:       Revision(h.reader.questions),
+			Answers: []cvent.Answer{
+				{QuestionID: companyQ, Values: []string{"Acme"}},
+				{QuestionID: dietQ, Values: []string{"Vegetarian"}},
+			},
+		},
+		Attribution: map[string]string{"utm_source": "newsletter", "email": "ignored@example.com"},
+	}
+}
+
+var who = Registrant{Principal: lfid, Email: email}
+
+func (h *harness) register(t *testing.T, key string) *attempts.Attempt {
+	t.Helper()
+	a, err := h.r.Register(context.Background(), who, h.request(key))
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	return a
+}
+
+func TestRegisterCreatesContactAndAttendee(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "a created attendee is not yet confirmed")
+	assert.Equal(t, attendee, a.AttendeeID)
+	assert.Equal(t, contactID, a.ContactID)
+	require.Len(t, h.writer.contactCreates, 1, "a contact matched by email alone is not reused")
+	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid}, h.writer.contactCreates[0],
+		"the contact carries the LFID as sourceId and no names")
+	require.Len(t, h.writer.attendeeCreates, 1)
+	assert.Equal(t, cvent.NewAttendee{
+		EventID:            cventEventID,
+		ContactID:          contactID,
+		AdmissionItemID:    itemID,
+		RegistrationTypeID: attendeeType,
+		RegistrationPathID: pathID,
+		Answers: []cvent.Answer{
+			{QuestionID: companyQ, Values: []string{"Acme"}},
+			{QuestionID: dietQ, Values: []string{"Vegetarian"}},
+		},
+		SendEmail:   false,
+		ReferenceID: "utm_source=newsletter",
+	}, h.writer.attendeeCreates[0])
+}
+
+func TestRegisterUsesTheContactCarryingTheLFID(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{
+		{ID: otherID, Email: email},
+		{ID: contactID, Email: email, SourceID: lfid},
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestRegisterStopsBeforeAnyAttendeeWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(*fakeWriter)
+		state attempts.State
+		code  string
+	}{
+		"registered under a contact with the same email": {
+			setup: func(f *fakeWriter) {
+				f.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+				f.attendees[otherID] = []cvent.Attendee{{ID: "x", Status: "Accepted"}}
+			},
+			state: attempts.StateRejected, code: CodeAlreadyRegistered,
+		},
+		"several contacts carry the LFID": {
+			setup: func(f *fakeWriter) {
+				f.contacts = []cvent.Contact{
+					{ID: contactID, Email: email, SourceID: lfid},
+					{ID: otherID, Email: email, SourceID: lfid},
+				}
+			},
+			state: attempts.StateFailedNeedsAttention, code: CodeContactAmbiguous,
+		},
+		"contacts cannot be read": {
+			setup: func(f *fakeWriter) { f.listErr = &cvent.Error{Reason: cvent.ReasonServerError} },
+			state: attempts.StateRejected, code: CodeUpstreamUnavailable,
+		},
+		"contact create refused": {
+			setup: func(f *fakeWriter) { f.createContactErr = &cvent.Error{Reason: cvent.ReasonItemRejected} },
+			state: attempts.StateRejected, code: CodeCventRejected,
+		},
+		"contact create uncertain and not found again": {
+			setup: func(f *fakeWriter) { f.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown} },
+			state: attempts.StateRejected, code: CodeContactOutcomeUnknown,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			tc.setup(h.writer)
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, tc.state, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Zero(t, h.writer.creates(), "no attendee is created")
+		})
+	}
+}
+
+func TestCancelledRegistrationDoesNotBlock(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.attendees[contactID] = []cvent.Attendee{{ID: "old", Status: "Cancelled"}}
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, h.register(t, "key-1").State)
+}
+
+func TestUncertainContactCreateIsFoundBeforeContinuing(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.writer.createdOnError = true
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Len(t, h.writer.contactCreates, 1, "the contact create is not sent again")
+}
+
+func TestAttendeeCreateOutcomes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		state attempts.State
+		code  string
+	}{
+		"timeout after send":   {&cvent.Error{Reason: cvent.ReasonOutcomeUnknown}, attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
+		"unexpected failure":   {errors.New("boom"), attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
+		"item rejected in 207": {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}, attempts.StateRejected, CodeCventRejected},
+		"rate limited":         {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, attempts.StateRejected, CodeUpstreamUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.writer.attendeeErr = tc.err
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, tc.state, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Equal(t, 1, h.writer.creates())
+		})
+	}
+}
+
+func TestUncertainCreateIsNeverSentAgain(t *testing.T) {
+	h := newHarness(t)
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	h.writer.attendeeErr = nil
+
+	replay := h.register(t, "key-1")
+	other := h.register(t, "key-2")
+
+	assert.Equal(t, first.UID, replay.UID, "the same key returns the same attempt")
+	assert.Equal(t, first.UID, other.UID, "a new key reports the attempt holding the reservation")
+	assert.Equal(t, attempts.StateOutcomeUnknown, other.State)
+	assert.Equal(t, 1, h.writer.creates())
+}
+
+func TestRejectedCreateLetsThePersonTryAgain(t *testing.T) {
+	h := newHarness(t)
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}
+	first := h.register(t, "key-1")
+	h.writer.attendeeErr = nil
+
+	second := h.register(t, "key-2")
+
+	assert.NotEqual(t, first.UID, second.UID)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, second.State)
+}
+
+func TestLostResponseIsRecoveredWithoutCvent(t *testing.T) {
+	h := newHarness(t)
+	first := h.register(t, "key-1")
+	calls := h.writer.calls.Load()
+	reads := h.reader.reads.Load()
+	h.reader.questionsErr = &cvent.Error{Reason: cvent.ReasonServerError}
+	admitted := false
+	req := h.request("key-1")
+	req.Admit = func() error { admitted = true; return nil }
+
+	replay, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	assert.Equal(t, first.UID, replay.UID)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, replay.State)
+	assert.Equal(t, calls, h.writer.calls.Load(), "nothing is written again")
+	assert.Equal(t, reads, h.reader.reads.Load(), "Cvent is not read")
+	assert.False(t, admitted, "a replay is not rate limited")
+}
+
+func TestReusedKeyForAnotherTicketConflicts(t *testing.T) {
+	h := newHarness(t)
+	h.register(t, "key-1")
+	req := h.request("key-1")
+	req.Attribution = map[string]string{"utm_source": "other"}
+
+	_, err := h.r.Register(context.Background(), who, req)
+
+	assert.ErrorIs(t, err, attempts.ErrIdempotencyConflict)
+}
+
+func TestConcurrentSubmissionsCreateOnce(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	var wg sync.WaitGroup
+	results := make([]*attempts.Attempt, 8)
+	for i := range results {
+		wg.Go(func() {
+			a, err := h.r.Register(context.Background(), who, h.request("key-"+string(rune('a'+i))))
+			assert.NoError(t, err)
+			results[i] = a
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, 1, h.writer.creates())
+	for _, a := range results {
+		require.NotNil(t, a)
+		assert.Equal(t, results[0].UID, a.UID, "every submission reports the one attempt")
+	}
+}
+
+func TestOutcomeIsRecordedWhenTheCallerGoesAway(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.writer.onCreateAttendee = cancel
+
+	a, err := h.r.Register(ctx, who, h.request("key-1"))
+
+	require.NoError(t, err)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	stored, err := h.store.Get(context.Background(), a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, attendee, stored.AttendeeID)
+}
+
+func TestInvalidSubmissionsRecordNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*harness, *CreateRequest)
+		want   func(*testing.T, error)
+	}{
+		"unknown question": {
+			change: func(_ *harness, r *CreateRequest) {
+				r.Submission.Answers = append(r.Submission.Answers, cvent.Answer{QuestionID: "d4444444-4444-4444-8444-444444444444", Values: []string{"x"}})
+			},
+			want: func(t *testing.T, err error) {
+				var invalid *InvalidRequestError
+				assert.ErrorAs(t, err, &invalid)
+			},
+		},
+		"changed form": {
+			change: func(_ *harness, r *CreateRequest) { r.Submission.FormRevision = "stale" },
+			want:   func(t *testing.T, err error) { assert.ErrorIs(t, err, ErrFormChanged) },
+		},
+		"paid ticket": {
+			change: func(h *harness, _ *CreateRequest) { h.reader.fees[0].Amount = 10 },
+			want:   func(t *testing.T, err error) { assert.Equal(t, ReasonNotFree, reason(t, err)) },
+		},
+		"ticket not approved": {
+			change: func(_ *harness, r *CreateRequest) { r.Submission.RegistrationTypeID = speakerType },
+			want:   func(t *testing.T, err error) { assert.ErrorIs(t, err, ErrTicketNotOffered) },
+		},
+		"rate limited": {
+			change: func(_ *harness, r *CreateRequest) { r.Admit = func() error { return errors.New("slow down") } },
+			want:   func(t *testing.T, err error) { assert.EqualError(t, err, "slow down") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			req := h.request("key-1")
+			tc.change(h, &req)
+
+			a, err := h.r.Register(context.Background(), who, req)
+
+			assert.Nil(t, a)
+			tc.want(t, err)
+			assert.Zero(t, h.writer.calls.Load(), "Cvent is not written")
+			_, err = h.store.Lookup(context.Background(), attempts.Request{
+				Principal: lfid, EventUID: eventUID, IdempotencyKey: "key-1",
+				RegistrationTypeID: req.Submission.RegistrationTypeID, AdmissionItemID: itemID,
+				FormRevision: req.Submission.FormRevision, ReferenceID: ReferenceID(req.Attribution),
+			})
+			assert.ErrorIs(t, err, attempts.ErrNotFound, "no attempt is recorded")
+		})
+	}
+}
+
+func TestRegistrantNeedsAnEmail(t *testing.T) {
+	h := newHarness(t)
+
+	_, err := h.r.Register(context.Background(), Registrant{Principal: lfid}, h.request("key-1"))
+
+	assert.ErrorIs(t, err, ErrNoEmail)
+}
+
+func TestFirstRegistrationsForTwoEventsCreateOneContact(t *testing.T) {
+	regs, err := config.ParseRegistrations(true, `{
+		"`+eventUID+`": {"enabled": true, "cvent_event_id": "`+cventEventID+`", "tickets": [
+			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}]},
+		"lfx-event-2": {"enabled": true, "cvent_event_id": "e2e2e2e2-0000-4000-8000-000000000002", "tickets": [
+			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}]}}`)
+	require.NoError(t, err)
+	h := newHarness(t)
+	h.r = NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+	h.writer.contactDelay = 100 * time.Millisecond
+
+	var wg sync.WaitGroup
+	for _, event := range []string{eventUID, "lfx-event-2"} {
+		wg.Go(func() {
+			req := h.request("key-1")
+			req.EventUID = event
+			a, err := h.r.Register(context.Background(), who, req)
+			if assert.NoError(t, err) {
+				assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+				assert.Equal(t, contactID, a.ContactID)
+			}
+		})
+	}
+	wg.Wait()
+
+	assert.Len(t, h.writer.contactCreates, 1, "the second attempt finds the contact the first created")
+	assert.Equal(t, 2, h.writer.creates())
+}
+
+// lostLease is the store with the attempt superseded before the contact write.
+type lostLease struct{ *attempts.Store }
+
+func (lostLease) CheckLease(context.Context, string, string) error { return attempts.ErrLeaseLost }
+
+func TestSupersededAttemptCreatesNoContact(t *testing.T) {
+	h := newHarness(t)
+	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, lostLease{h.store})
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateStarted, a.State, "the attempt is reported as it now is")
+	assert.Empty(t, h.writer.contactCreates)
+	assert.Zero(t, h.writer.creates())
+}
+
+func TestContactLockLostDuringLookupCreatesNoContact(t *testing.T) {
+	h := newHarness(t)
+	lists := 0
+	// While the second lookup runs under the lock, the lock expires and
+	// another attempt takes it over.
+	h.writer.onList = func() {
+		if lists++; lists != 2 {
+			return
+		}
+		keys, err := h.kv.ListKeysFiltered(context.Background(), "contact-locks.>")
+		require.NoError(t, err)
+		for k := range keys.Keys() {
+			_, err := h.kv.Put(context.Background(), k, []byte(`{"token":"other"}`))
+			require.NoError(t, err)
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeUpstreamUnavailable, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestContactFirstListedUnderTheLockIsCheckedForARegistration(t *testing.T) {
+	h := newHarness(t)
+	lists := 0
+	h.writer.onList = func() {
+		if lists++; lists == 2 {
+			h.writer.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+			h.writer.attendees[otherID] = []cvent.Attendee{{ID: "x", Status: "Accepted"}}
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeAlreadyRegistered, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestContactRegisteredWhileWaitingForTheLockIsCheckedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+	lists := 0
+	h.writer.onList = func() {
+		if lists++; lists == 2 {
+			h.writer.attendees[otherID] = []cvent.Attendee{{ID: "x", Status: "Accepted"}}
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeAlreadyRegistered, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	h.writer.createContactErr = nil
+
+	retry := h.register(t, "key-2")
+
+	assert.Equal(t, attempts.StateRejected, retry.State)
+	assert.Equal(t, CodeContactOutcomeUnknown, retry.ErrorCode, "the person waits while the create may still land")
+	assert.Len(t, h.writer.contactCreates, 1, "no second contact is created")
+
+	// Cvent processed the first create after all.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.mu.Unlock()
+	last := h.register(t, "key-3")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, last.State)
+	assert.Equal(t, contactID, last.ContactID)
+	assert.Len(t, h.writer.contactCreates, 1)
+}
+
+func TestContactCarryingTheLFIDIsFoundAfterAnEmailChange(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Empty(t, h.writer.contactCreates, "no second contact with the LFID")
+}
+
+func TestUncertainCreateUnderAnOldEmailIsFoundAfterAnEmailChange(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	h.writer.createContactErr = nil
+	// Cvent processed the create after all, under the old email.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.mu.Unlock()
+
+	moved := Registrant{Principal: lfid, Email: "new@example.com"}
+	a, err := h.r.Register(context.Background(), moved, h.request("key-2"))
+	require.NoError(t, err)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Len(t, h.writer.contactCreates, 1, "no second contact with the LFID")
+}
+
+// dueStore reports the principal as due a contact create check, whatever the
+// time, so the check runs without waiting for the lookup spacing.
+type dueStore struct {
+	*attempts.Store
+	principal string
+}
+
+func (d dueStore) UnresolvedContactCreates(context.Context) ([]string, error) {
+	return []string{d.principal}, nil
+}
+
+func TestContactCheckResolvesAnUncertainCreateWithoutThePerson(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	checker := NewRegistrar(nil, h.writer, dueStore{Store: h.store, principal: lfid})
+	blocked := func() bool {
+		lock, err := h.store.LockContact(context.Background(), lfid)
+		require.NoError(t, err)
+		defer lock.Release(context.Background())
+		return lock.CreateBlocked()
+	}
+	reads := func() int32 { return h.writer.calls.Load() }
+
+	before := reads()
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	assert.Equal(t, before, reads(), "no lookup is due right after the create")
+
+	h.advance(attempts.ContactLookupSpacing)
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	assert.Equal(t, before+1, reads())
+	assert.True(t, blocked(), "a lookup that misses the contact resolves nothing")
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	assert.Equal(t, before+1, reads(), "another replica does not look again within the spacing")
+
+	// Cvent processed the create after all, under an email the person no
+	// longer uses.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+	h.writer.mu.Unlock()
+	h.advance(attempts.ContactLookupSpacing)
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+
+	assert.False(t, blocked(), "the contact found by LFID resolves the create")
+	assert.Len(t, h.writer.contactCreates, 1, "the check never creates a contact")
+}
+
+func TestRecordedAttemptIsRecoveredAfterTheEventIsSwitchedOff(t *testing.T) {
+	h := newHarness(t)
+	first := h.register(t, "key-1")
+	off := NewRegistrar(newTickets(t, false, h.reader), h.writer, h.store)
+
+	replay, err := off.Register(context.Background(), who, h.request("key-1"))
+	require.NoError(t, err)
+	assert.Equal(t, first.UID, replay.UID)
+
+	_, err = off.Register(context.Background(), who, h.request("key-2"))
+	assert.ErrorIs(t, err, config.ErrRegistrationDisabled, "a new submission is refused")
+}

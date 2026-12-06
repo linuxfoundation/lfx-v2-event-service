@@ -7,7 +7,30 @@
 
 package server
 
-import lfxv2eventservice "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+import (
+	"unicode/utf8"
+
+	lfxv2eventservice "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	goa "goa.design/goa/v3/pkg"
+)
+
+// CreateRegistrationRequestBody is the type of the "lfx_v2_event_service"
+// service "create-registration" endpoint HTTP request body.
+type CreateRegistrationRequestBody struct {
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID *string `form:"registration_type_id,omitempty" json:"registration_type_id,omitempty" xml:"registration_type_id,omitempty"`
+	// Admission item ID of the chosen ticket
+	AdmissionItemID *string `form:"admission_item_id,omitempty" json:"admission_item_id,omitempty" xml:"admission_item_id,omitempty"`
+	// form_revision of the form the answers were given on
+	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
+	// Answers; a question may be left out. They are sent to Cvent and never stored
+	// or logged.
+	Answers []*RegistrationAnswerRequestBody `form:"answers,omitempty" json:"answers,omitempty" xml:"answers,omitempty"`
+	// Marketing attribution from the registration link: utm_* keys, ref and ad
+	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
+	// referenceId.
+	Attribution map[string]string `form:"attribution,omitempty" json:"attribution,omitempty" xml:"attribution,omitempty"`
+}
 
 // GetRegistrationFormResponseBody is the type of the "lfx_v2_event_service"
 // service "get-registration-form" endpoint HTTP response body.
@@ -22,6 +45,29 @@ type GetRegistrationFormResponseBody struct {
 	// The event's questions, in the order Cvent returned them. Requiredness,
 	// applicability and display order are not known and are not implied.
 	Questions []*FormQuestionResponseBody `form:"questions" json:"questions" xml:"questions"`
+}
+
+// CreateRegistrationOKResponseBody is the type of the "lfx_v2_event_service"
+// service "create-registration" endpoint HTTP response body.
+type CreateRegistrationOKResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+}
+
+// CreateRegistrationAcceptedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body.
+type CreateRegistrationAcceptedResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
 }
 
 // ReadyzServiceUnavailableResponseBody is the type of the
@@ -98,6 +144,107 @@ type GetRegistrationFormUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// CreateRegistrationBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "BadRequest" error.
+type CreateRegistrationBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "Conflict" error.
+type CreateRegistrationConflictResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable
+	// when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CreateRegistrationForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "Forbidden" error.
+type CreateRegistrationForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "InternalServerError" error.
+type CreateRegistrationInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "NotFound" error.
+type CreateRegistrationNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "RateLimited" error.
+type CreateRegistrationRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationRegistrationRejectedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "RegistrationRejected" error.
+type CreateRegistrationRegistrationRejectedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Always rejected
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason the attempt was rejected
+	ErrorCode string `form:"error_code" json:"error_code" xml:"error_code"`
+}
+
+// CreateRegistrationUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "Unauthorized" error.
+type CreateRegistrationUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type CreateRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // FormTicketResponseBody is used to define fields on response body types.
 type FormTicketResponseBody struct {
 	// Cvent registration type ID
@@ -144,6 +291,15 @@ type FormChoiceResponseBody struct {
 	Text string `form:"text" json:"text" xml:"text"`
 }
 
+// RegistrationAnswerRequestBody is used to define fields on request body types.
+type RegistrationAnswerRequestBody struct {
+	// Question ID from the form
+	QuestionID *string `form:"question_id,omitempty" json:"question_id,omitempty" xml:"question_id,omitempty"`
+	// One value, or several for a MultiChoice question. A choice is answered with
+	// its text.
+	Values []string `form:"values,omitempty" json:"values,omitempty" xml:"values,omitempty"`
+}
+
 // NewGetRegistrationFormResponseBody builds the HTTP response body from the
 // result of the "get-registration-form" endpoint of the "lfx_v2_event_service"
 // service.
@@ -175,6 +331,30 @@ func NewGetRegistrationFormResponseBody(res *lfxv2eventservice.RegistrationForm)
 		}
 	} else {
 		body.Questions = []*FormQuestionResponseBody{}
+	}
+	return body
+}
+
+// NewCreateRegistrationOKResponseBody builds the HTTP response body from the
+// result of the "create-registration" endpoint of the "lfx_v2_event_service"
+// service.
+func NewCreateRegistrationOKResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationOKResponseBody {
+	body := &CreateRegistrationOKResponseBody{
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
+	}
+	return body
+}
+
+// NewCreateRegistrationAcceptedResponseBody builds the HTTP response body from
+// the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationAcceptedResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationAcceptedResponseBody {
+	body := &CreateRegistrationAcceptedResponseBody{
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
 	}
 	return body
 }
@@ -257,6 +437,110 @@ func NewGetRegistrationFormUpstreamUnavailableResponseBody(res *lfxv2eventservic
 	return body
 }
 
+// NewCreateRegistrationBadRequestResponseBody builds the HTTP response body
+// from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *CreateRegistrationBadRequestResponseBody {
+	body := &CreateRegistrationBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationConflictResponseBody builds the HTTP response body from
+// the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationConflictResponseBody(res *lfxv2eventservice.ConflictError) *CreateRegistrationConflictResponseBody {
+	body := &CreateRegistrationConflictResponseBody{
+		Code:        res.Code,
+		Message:     res.Message,
+		Reason:      res.Reason,
+		FallbackURL: res.FallbackURL,
+	}
+	return body
+}
+
+// NewCreateRegistrationForbiddenResponseBody builds the HTTP response body
+// from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *CreateRegistrationForbiddenResponseBody {
+	body := &CreateRegistrationForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationInternalServerErrorResponseBody builds the HTTP
+// response body from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *CreateRegistrationInternalServerErrorResponseBody {
+	body := &CreateRegistrationInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationNotFoundResponseBody builds the HTTP response body from
+// the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *CreateRegistrationNotFoundResponseBody {
+	body := &CreateRegistrationNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationRateLimitedResponseBody builds the HTTP response body
+// from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *CreateRegistrationRateLimitedResponseBody {
+	body := &CreateRegistrationRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationRegistrationRejectedResponseBody builds the HTTP
+// response body from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationRegistrationRejectedResponseBody(res *lfxv2eventservice.RegistrationRejectedError) *CreateRegistrationRegistrationRejectedResponseBody {
+	body := &CreateRegistrationRegistrationRejectedResponseBody{
+		Code:            res.Code,
+		Message:         res.Message,
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
+	}
+	return body
+}
+
+// NewCreateRegistrationUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *CreateRegistrationUnauthorizedResponseBody {
+	body := &CreateRegistrationUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "create-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CreateRegistrationUpstreamUnavailableResponseBody {
+	body := &CreateRegistrationUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewGetRegistrationFormPayload builds a lfx_v2_event_service service
 // get-registration-form endpoint payload.
 func NewGetRegistrationFormPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationFormPayload {
@@ -265,4 +549,135 @@ func NewGetRegistrationFormPayload(eventUID string, bearerToken *string) *lfxv2e
 	v.BearerToken = bearerToken
 
 	return v
+}
+
+// NewCreateRegistrationPayload builds a lfx_v2_event_service service
+// create-registration endpoint payload.
+func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.CreateRegistrationPayload {
+	v := &lfxv2eventservice.CreateRegistrationPayload{
+		RegistrationTypeID: *body.RegistrationTypeID,
+		AdmissionItemID:    *body.AdmissionItemID,
+		FormRevision:       *body.FormRevision,
+	}
+	v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
+	for i, val := range body.Answers {
+		if val == nil {
+			v.Answers[i] = nil
+			continue
+		}
+		v.Answers[i] = unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
+	}
+	if body.Attribution != nil {
+		v.Attribution = make(map[string]string, len(body.Attribution))
+		for key, val := range body.Attribution {
+			tk := key
+			tv := val
+			v.Attribution[tk] = tv
+		}
+	}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v
+}
+
+// ValidateCreateRegistrationRequestBody runs the validations defined on
+// CreateRegistrationRequestBody
+func ValidateCreateRegistrationRequestBody(body *CreateRegistrationRequestBody) (err error) {
+	if body.RegistrationTypeID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_type_id", "body"))
+	}
+	if body.AdmissionItemID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("admission_item_id", "body"))
+	}
+	if body.FormRevision == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("form_revision", "body"))
+	}
+	if body.Answers == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+	}
+	if body.RegistrationTypeID != nil {
+		if utf8.RuneCountInString(*body.RegistrationTypeID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", *body.RegistrationTypeID, utf8.RuneCountInString(*body.RegistrationTypeID), 1, true))
+		}
+	}
+	if body.AdmissionItemID != nil {
+		if utf8.RuneCountInString(*body.AdmissionItemID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_id", *body.AdmissionItemID, utf8.RuneCountInString(*body.AdmissionItemID), 1, true))
+		}
+	}
+	if body.FormRevision != nil {
+		if utf8.RuneCountInString(*body.FormRevision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.form_revision", *body.FormRevision, utf8.RuneCountInString(*body.FormRevision), 1, true))
+		}
+	}
+	if len(body.Answers) > 200 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 200, false))
+	}
+	for _, e := range body.Answers {
+		if e != nil {
+			if err2 := validateRegistrationAnswerRequestBody(e, "body.answers[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	if len(body.Attribution) > 20 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution", body.Attribution, len(body.Attribution), 20, false))
+	}
+	for k, v := range body.Attribution {
+		if utf8.RuneCountInString(k) > 40 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution.key", k, utf8.RuneCountInString(k), 40, false))
+		}
+		if utf8.RuneCountInString(v) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
+		}
+	}
+	return
+}
+
+// ValidateRegistrationAnswerRequestBody runs the validations defined on
+// RegistrationAnswer
+func ValidateRegistrationAnswerRequestBody(body *RegistrationAnswerRequestBody) (err error) {
+	if body.QuestionID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("question_id", "body"))
+	}
+	if body.Values == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("values", "body"))
+	}
+	if body.QuestionID != nil {
+		if utf8.RuneCountInString(*body.QuestionID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.question_id", *body.QuestionID, utf8.RuneCountInString(*body.QuestionID), 1, true))
+		}
+	}
+	if len(body.Values) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.values", body.Values, len(body.Values), 1, true))
+	}
+	if len(body.Values) > 100 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.values", body.Values, len(body.Values), 100, false))
+	}
+	return
+}
+
+// validateRegistrationAnswerRequestBody checks RegistrationAnswer and reports
+// errors using the path supplied by its caller
+func validateRegistrationAnswerRequestBody(body *RegistrationAnswerRequestBody, path string) (err error) {
+	if body.QuestionID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("question_id", path))
+	}
+	if body.Values == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("values", path))
+	}
+	if body.QuestionID != nil {
+		if utf8.RuneCountInString(*body.QuestionID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError(path+".question_id", *body.QuestionID, utf8.RuneCountInString(*body.QuestionID), 1, true))
+		}
+	}
+	if len(body.Values) < 1 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".values", body.Values, len(body.Values), 1, true))
+	}
+	if len(body.Values) > 100 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".values", body.Values, len(body.Values), 100, false))
+	}
+	return
 }

@@ -16,6 +16,8 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/container"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/middleware"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 
@@ -29,6 +31,11 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 	cont, err := container.NewContainer(ctx, cfg)
 	if err != nil {
 		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if cont.Registrar != nil {
+		go cont.Registrar.RunContactChecks(ctx, registration.ContactCheckInterval)
 	}
 
 	endpoints := svc.NewEndpoints(cont.Service)
@@ -51,13 +58,14 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 		endpoints,
 		mux,
 		goahttp.RequestDecoder,
-		goahttp.ResponseEncoder,
+		service.ResponseEncoder,
 		eh,
-		nil,
+		service.ErrorFormatter,
 	)
 	svcsvr.Mount(mux, server)
 
 	var handler http.Handler = mux
+	handler = middleware.BodyLimitMiddleware(middleware.MaxRequestBodyBytes)(handler)
 	handler = middleware.RequestIDMiddleware()(handler)
 	if cfg.Debug {
 		handler = debug.HTTP()(handler)

@@ -375,6 +375,285 @@ func DecodeGetRegistrationFormResponse(decoder func(*http.Response) goahttp.Deco
 	}
 }
 
+// BuildCreateRegistrationRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "create-registration" endpoint
+func (c *Client) BuildCreateRegistrationRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.CreateRegistrationPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "create-registration", "*lfxv2eventservice.CreateRegistrationPayload", v)
+		}
+		eventUID = p.EventUID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/registrations", url.PathEscape(fmt.Sprint(eventUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CreateRegistrationLfxV2EventServicePath(eventUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "create-registration", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeCreateRegistrationRequest returns an encoder for requests sent to the
+// lfx_v2_event_service create-registration server.
+func EncodeCreateRegistrationRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.CreateRegistrationPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "create-registration", "*lfxv2eventservice.CreateRegistrationPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		{
+			head := p.IdempotencyKey
+			req.Header.Set("Idempotency-Key", head)
+		}
+		body := NewCreateRegistrationRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("lfx_v2_event_service", "create-registration", err)
+		}
+		return nil
+	}
+}
+
+// DecodeCreateRegistrationResponse returns a decoder for responses returned by
+// the lfx_v2_event_service create-registration endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeCreateRegistrationResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "RegistrationRejected" (type *lfxv2eventservice.RegistrationRejectedError): http.StatusUnprocessableEntity
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeCreateRegistrationResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body CreateRegistrationOKResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationOKResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			res := NewCreateRegistrationRegistrationAttemptOK(&body)
+			res.Status = "confirmed"
+			return res, nil
+		case http.StatusAccepted:
+			var (
+				body CreateRegistrationAcceptedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationAcceptedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			res := NewCreateRegistrationRegistrationAttemptAccepted(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body CreateRegistrationBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body CreateRegistrationConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body CreateRegistrationForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body CreateRegistrationInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body CreateRegistrationNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body CreateRegistrationRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationRateLimited(&body, retryAfter)
+		case http.StatusUnprocessableEntity:
+			var (
+				body CreateRegistrationRegistrationRejectedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationRegistrationRejectedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationRegistrationRejected(&body)
+		case http.StatusUnauthorized:
+			var (
+				body CreateRegistrationUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body CreateRegistrationUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			err = ValidateCreateRegistrationUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, NewCreateRegistrationUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "create-registration", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "create-registration", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // unmarshalFormTicketResponseBodyToLfxv2eventserviceFormTicket builds a value
 // of type *lfxv2eventservice.FormTicket from a value of type
 // *FormTicketResponseBody.
@@ -431,6 +710,44 @@ func unmarshalFormChoiceResponseBodyToLfxv2eventserviceFormChoice(v *FormChoiceR
 	res := &lfxv2eventservice.FormChoice{
 		ID:   v.ID,
 		Text: *v.Text,
+	}
+
+	return res
+}
+
+// marshalLfxv2eventserviceRegistrationAnswerToRegistrationAnswerRequestBody
+// builds a value of type *RegistrationAnswerRequestBody from a value of type
+// *lfxv2eventservice.RegistrationAnswer.
+func marshalLfxv2eventserviceRegistrationAnswerToRegistrationAnswerRequestBody(v *lfxv2eventservice.RegistrationAnswer) *RegistrationAnswerRequestBody {
+	res := &RegistrationAnswerRequestBody{
+		QuestionID: v.QuestionID,
+	}
+	if v.Values != nil {
+		res.Values = make([]string, len(v.Values))
+		for i, val := range v.Values {
+			res.Values[i] = val
+		}
+	} else {
+		res.Values = []string{}
+	}
+
+	return res
+}
+
+// marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer
+// builds a value of type *lfxv2eventservice.RegistrationAnswer from a value of
+// type *RegistrationAnswerRequestBody.
+func marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(v *RegistrationAnswerRequestBody) *lfxv2eventservice.RegistrationAnswer {
+	res := &lfxv2eventservice.RegistrationAnswer{
+		QuestionID: v.QuestionID,
+	}
+	if v.Values != nil {
+		res.Values = make([]string, len(v.Values))
+		for i, val := range v.Values {
+			res.Values[i] = val
+		}
+	} else {
+		res.Values = []string{}
 	}
 
 	return res

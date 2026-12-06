@@ -19,6 +19,7 @@ type API interface {
 	ListQuestions(ctx context.Context, eventID string) ([]Question, error)
 
 	ListContactsByEmail(ctx context.Context, email string) ([]Contact, error)
+	ListContactsBySourceID(ctx context.Context, sourceID string) ([]Contact, error)
 	CreateContact(ctx context.Context, contact NewContact) (string, error)
 
 	CreateAttendee(ctx context.Context, attendee NewAttendee) (string, error)

@@ -32,4 +32,26 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # Registering is for signed-in users only; identity, including the email
+    # that finds the person's Cvent contact, comes from this JWT. No OpenFGA
+    # relation for registering has been agreed (see
+    # docs/registration-contract-decisions.md): the service offers only
+    # public tickets and checks the selection itself.
+    - id: "rule:lfx:lfx-v2-event-service:registrations:create"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/registrations
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
 {{- end }}

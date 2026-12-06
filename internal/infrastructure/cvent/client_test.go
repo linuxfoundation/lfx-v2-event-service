@@ -631,6 +631,22 @@ func TestInvalidInputMakesNoCalls(t *testing.T) {
 	assert.Zero(t, fake.tokenCalls.Load())
 }
 
+func TestContactsAreListedBySourceID(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": contactID, "email": "old@example.org", "sourceId": "jdoe"},
+			map[string]any{"id": "other", "email": "jdoe@example.org", "sourceId": "JDoe"},
+		}})
+	})
+
+	contacts, err := c.ListContactsBySourceID(context.Background(), "jdoe")
+
+	require.NoError(t, err)
+	assert.Equal(t, "GET /ea/contacts?filter=sourceId%20eq%20%27jdoe%27", fake.calls[0])
+	require.Len(t, contacts, 1, "only an exact sourceId match is returned, whatever its email")
+	assert.Equal(t, contactID, contacts[0].ID)
+}
+
 func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
 	cases := map[string]struct {
 		item   map[string]any
@@ -647,6 +663,13 @@ func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
 			item: map[string]any{"id": contactID},
 			lookup: func(c *Client) error {
 				_, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+				return err
+			},
+		},
+		"contact without source id": {
+			item: map[string]any{"id": contactID, "email": "o'brien@example.org"},
+			lookup: func(c *Client) error {
+				_, err := c.ListContactsBySourceID(context.Background(), "jdoe")
 				return err
 			},
 		},
@@ -759,8 +782,20 @@ func TestChoicesPageVanishingFailsTheRead(t *testing.T) {
 	assert.Nil(t, questions)
 }
 
-func TestCreateContactSendsSourceIDOnlyWhenSet(t *testing.T) {
-	for name, sourceID := range map[string]string{"with source id": "lfid-user", "without source id": ""} {
+func TestCreateContactSendsOptionalFieldsOnlyWhenSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		contact NewContact
+		want    map[string]any
+	}{
+		"all fields": {
+			NewContact{Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: "lfid-user"},
+			map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace", "sourceId": "lfid-user"},
+		},
+		"email and source id only": {
+			NewContact{Email: "ada@example.org", SourceID: "lfid-user"},
+			map[string]any{"email": "ada@example.org", "sourceId": "lfid-user"},
+		},
+	} {
 		t.Run(name, func(t *testing.T) {
 			var got []map[string]any
 			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
@@ -769,18 +804,12 @@ func TestCreateContactSendsSourceIDOnlyWhenSet(t *testing.T) {
 				writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": contactID}}})
 			})
 
-			id, err := c.CreateContact(context.Background(), NewContact{
-				Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: sourceID,
-			})
+			id, err := c.CreateContact(context.Background(), tc.contact)
 
 			require.NoError(t, err)
 			assert.Equal(t, contactID, id)
 			assert.Equal(t, "POST /ea/contacts", fake.calls[0])
-			want := map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace"}
-			if sourceID != "" {
-				want["sourceId"] = sourceID
-			}
-			assert.Equal(t, []map[string]any{want}, got)
+			assert.Equal(t, []map[string]any{tc.want}, got, "empty optional fields are left out, not sent blank")
 		})
 	}
 }
