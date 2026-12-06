@@ -304,7 +304,7 @@ func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
 // the item must be exactly zero in one real currency. A fee whose active flag
 // is unknown, or no active fee at all, leaves the fee unknown.
 func freeFee(fees []cvent.FeeItem, admissionItemID string) (Fee, Reason) {
-	currency := ""
+	seenCurrency := ""
 	for _, fee := range fees {
 		if !strings.EqualFold(fee.ProductID, admissionItemID) {
 			continue
@@ -318,15 +318,15 @@ func freeFee(fees []cvent.FeeItem, admissionItemID string) (Fee, Reason) {
 		if fee.Amount != 0 {
 			return Fee{}, ReasonNotFree
 		}
-		if !isCurrencyCode(fee.Currency) || (currency != "" && fee.Currency != currency) {
+		if !isCurrencyCode(fee.Currency) || (seenCurrency != "" && fee.Currency != seenCurrency) {
 			return Fee{}, ReasonFeeUnknown
 		}
-		currency = fee.Currency
+		seenCurrency = fee.Currency
 	}
-	if currency == "" {
+	if seenCurrency == "" {
 		return Fee{}, ReasonFeeUnknown
 	}
-	return Fee{AmountMinor: 0, Currency: currency}, ""
+	return Fee{AmountMinor: 0, Currency: seenCurrency}, ""
 }
 
 // currencyCodes are the ISO 4217 codes of currencies in current use. They
