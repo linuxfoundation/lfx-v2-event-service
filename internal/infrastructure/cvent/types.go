@@ -96,6 +96,7 @@ type NewContact struct {
 type Attendee struct {
 	ID                 string
 	ConfirmationNumber string
+	EventID            string
 	ContactID          string
 	ReferenceID        string
 	Status             string

@@ -294,8 +294,9 @@ func (c *Client) GetAttendee(ctx context.Context, attendeeID string) (*Attendee,
 }
 
 // ListAttendeesForContact returns the contact's attendees on the event. The
-// contact is compared again here, so a filter Cvent ignored cannot return
-// someone else's registration.
+// event and contact are compared again here, so a filter Cvent ignored cannot
+// return someone else's registration or one for another event. An attendee
+// without either id fails the read, because it cannot be ruled out.
 func (c *Client) ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error) {
 	if !IsID(eventID) || !IsID(contactID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -309,10 +310,10 @@ func (c *Client) ListAttendeesForContact(ctx context.Context, eventID, contactID
 	var attendees []Attendee
 	for _, item := range items {
 		a, ok := mapAttendee(item)
-		if !ok || a.ContactID == "" {
+		if !ok || a.ContactID == "" || a.EventID == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		if SameID(a.ContactID, contactID) {
+		if SameID(a.EventID, eventID) && SameID(a.ContactID, contactID) {
 			attendees = append(attendees, a)
 		}
 	}
@@ -384,7 +385,10 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		ConfirmationNumber string `json:"confirmationNumber"`
 		ReferenceID        string `json:"referenceId"`
 		Status             string `json:"status"`
-		Contact            *struct {
+		Event              *struct {
+			ID string `json:"id"`
+		} `json:"event"`
+		Contact *struct {
 			ID string `json:"id"`
 		} `json:"contact"`
 	}
@@ -392,6 +396,9 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		return Attendee{}, false
 	}
 	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status}
+	if v.Event != nil {
+		a.EventID = v.Event.ID
+	}
 	if v.Contact != nil {
 		a.ContactID = v.Contact.ID
 	}

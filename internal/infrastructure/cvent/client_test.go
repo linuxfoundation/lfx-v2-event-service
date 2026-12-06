@@ -563,18 +563,23 @@ func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
 	assert.Equal(t, []Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}, questions[1].Choices)
 }
 
-func TestAttendeesForAnotherContactAreIgnored(t *testing.T) {
+func TestAttendeesForAnotherContactOrEventAreIgnored(t *testing.T) {
+	const otherEvent = "99999999-9999-9999-9999-999999999999"
 	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
-			map[string]any{"id": "a-1", "confirmationNumber": "F7NXDLNVHF9", "contact": map[string]any{"id": strings.ToUpper(contactID)}},
-			map[string]any{"id": "a-2", "confirmationNumber": "OTHER", "contact": map[string]any{"id": "someone-else"}},
+			map[string]any{"id": "a-1", "confirmationNumber": "F7NXDLNVHF9",
+				"event": map[string]any{"id": strings.ToUpper(eventID)}, "contact": map[string]any{"id": strings.ToUpper(contactID)}},
+			map[string]any{"id": "a-2", "confirmationNumber": "OTHER",
+				"event": map[string]any{"id": eventID}, "contact": map[string]any{"id": "someone-else"}},
+			map[string]any{"id": "a-3", "confirmationNumber": "OTHER-EVENT",
+				"event": map[string]any{"id": otherEvent}, "contact": map[string]any{"id": contactID}},
 		}})
 	})
 
 	attendees, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
 
 	require.NoError(t, err)
-	require.Len(t, attendees, 1, "matched case-insensitively, others dropped")
+	require.Len(t, attendees, 1, "matched case-insensitively; other contacts and events dropped")
 	assert.Equal(t, "F7NXDLNVHF9", attendees[0].ConfirmationNumber)
 }
 
@@ -640,7 +645,14 @@ func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
 			},
 		},
 		"attendee without contact": {
-			item: map[string]any{"id": attendeeID},
+			item: map[string]any{"id": attendeeID, "event": map[string]any{"id": eventID}},
+			lookup: func(c *Client) error {
+				_, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
+				return err
+			},
+		},
+		"attendee without event": {
+			item: map[string]any{"id": attendeeID, "contact": map[string]any{"id": contactID}},
 			lookup: func(c *Client) error {
 				_, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
 				return err
@@ -775,14 +787,15 @@ func TestGetAttendee(t *testing.T) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": attendeeID, "confirmationNumber": "F7NXDLNVHF9", "referenceId": "utm_source=x",
-			"status": "Accepted", "contact": map[string]any{"id": contactID},
+			"status": "Accepted", "event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID},
 		})
 	})
 
 	a, err := c.GetAttendee(context.Background(), attendeeID)
 	require.NoError(t, err)
 	assert.Equal(t, &Attendee{
-		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", ContactID: contactID, ReferenceID: "utm_source=x", Status: "Accepted",
+		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", EventID: eventID, ContactID: contactID,
+		ReferenceID: "utm_source=x", Status: "Accepted",
 	}, a)
 
 	_, err = c.GetAttendee(context.Background(), attendeeID)
