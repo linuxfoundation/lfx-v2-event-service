@@ -215,7 +215,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			// A replay of an attempt whose lease expired before any write
 			// gets it closed, not a started attempt that will never move.
 			if closed {
-				if err := s.save(ctx, key, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+				if err := s.save(ctx, key, rec, rev); conflict(err) {
 					continue
 				} else if err != nil {
 					return nil, err
@@ -256,7 +256,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			UpdatedAt:          now,
 		})
 		dropped := prune(rec)
-		if err := s.save(ctx, key, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+		if err := s.save(ctx, key, rec, rev); conflict(err) {
 			// Definitely not saved: another update won the race.
 			continue
 		} else if err != nil {
@@ -468,7 +468,7 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 				return &BusyError{Attempt: busy}
 			}
 		}
-		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); errors.Is(err, jetstream.ErrKeyExists) {
+		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); conflict(err) {
 			// A concurrent claim or update: check the reservation again.
 			continue
 		} else if err != nil {
@@ -597,7 +597,7 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			return nil, err
 		}
 		a.UpdatedAt = now
-		if err := s.save(ctx, k, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+		if err := s.save(ctx, k, rec, rev); conflict(err) {
 			continue
 		} else if err != nil {
 			return nil, err
@@ -638,7 +638,7 @@ func (s *Store) load(ctx context.Context, key string) (*record, uint64, error) {
 }
 
 // save writes the record if it is still at revision rev; rev 0 creates it.
-// A concurrent change fails with jetstream.ErrKeyExists.
+// A concurrent change fails with an error that conflict reports.
 func (s *Store) save(ctx context.Context, key string, rec *record, rev uint64) error {
 	data, err := json.Marshal(rec)
 	if err != nil {
@@ -650,6 +650,14 @@ func (s *Store) save(ctx context.Context, key string, rec *record, rev uint64) e
 		_, err = s.kv.Update(ctx, key, data, rev)
 	}
 	return err
+}
+
+// conflict reports whether a write lost a compare-and-set race, so nothing
+// was written. Create reports it as ErrKeyExists; Update and Purge report
+// ErrKeyRevisionMismatch, which on replicated buckets does not match
+// ErrKeyExists.
+func conflict(err error) bool {
+	return errors.Is(err, jetstream.ErrKeyExists) || errors.Is(err, jetstream.ErrKeyRevisionMismatch)
 }
 
 func (s *Store) byKey(rec *record, req Request) (*stored, error) {

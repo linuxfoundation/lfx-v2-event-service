@@ -6,6 +6,7 @@ package attempts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -553,4 +554,65 @@ func TestExportAndErase(t *testing.T) {
 
 	replay := claimNew(t, s, request("key-1"))
 	assert.NotEqual(t, first.Attempt.UID, replay.Attempt.UID, "erased idempotency keys are forgotten")
+}
+
+// racingReplicated makes the next Update or Purge lose its compare-and-set to
+// a concurrent write, and reports the conflict the way a replicated (R>1)
+// bucket does: as ErrKeyRevisionMismatch, which does not match ErrKeyExists.
+type racingReplicated struct {
+	jetstream.KeyValue
+	races int
+}
+
+func (r *racingReplicated) race(ctx context.Context, key string) {
+	if r.races == 0 {
+		return
+	}
+	r.races--
+	entry, err := r.Get(ctx, key)
+	if err == nil {
+		_, _ = r.KeyValue.Update(ctx, key, entry.Value(), entry.Revision())
+	}
+}
+
+func asReplicated(err error) error {
+	if errors.Is(err, jetstream.ErrKeyExists) {
+		return fmt.Errorf("wrong last sequence: %w", jetstream.ErrKeyRevisionMismatch)
+	}
+	return err
+}
+
+func (r *racingReplicated) Update(ctx context.Context, key string, value []byte, rev uint64) (uint64, error) {
+	r.race(ctx, key)
+	n, err := r.KeyValue.Update(ctx, key, value, rev)
+	return n, asReplicated(err)
+}
+
+func (r *racingReplicated) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
+	r.race(ctx, key)
+	return asReplicated(r.KeyValue.Purge(ctx, key, opts...))
+}
+
+func TestReplicatedConflictsAreRetried(t *testing.T) {
+	ctx := context.Background()
+	kv := &racingReplicated{KeyValue: newBucket(t)()}
+	s := newStore(t, kv, nil)
+
+	first := claimNew(t, s, request("key-1"))
+	kv.races = 1
+	_, err := s.Reject(ctx, first.Attempt.UID, "form_changed")
+	require.NoError(t, err, "a state change is retried")
+
+	kv.races = 1
+	second, err := s.Claim(ctx, request("key-2"))
+	require.NoError(t, err, "a claim is retried")
+	require.True(t, second.New)
+	_, err = s.Reject(ctx, second.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+
+	kv.races = 1
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"), "an erase is retried")
+	exported, err := s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	assert.Empty(t, exported)
 }
