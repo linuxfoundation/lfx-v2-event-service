@@ -2,9 +2,9 @@
 
 Tracking issue: [#2](https://github.com/linuxfoundation/lfx-v2-event-service/issues/2).
 This is a working decision log, not a production approval or an implemented
-API. The Dec 6, 2026 requirements baseline is currently in a local working
-tree and must be published separately. Where older designs or issues differ,
-do not treat them as approval to change that baseline.
+API. The baseline is the Dec 6, 2026
+[requirements specification](requirement-specs.md). Where older designs or
+issues differ, do not treat them as approval to change that baseline.
 
 ## Baseline for discussions
 
