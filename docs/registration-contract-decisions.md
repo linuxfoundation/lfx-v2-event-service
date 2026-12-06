@@ -83,6 +83,23 @@ records registration attempts in NATS KV with the choices below. They are
 | Record bound                 | At most 20 attempts per person and event; the oldest released (`rejected`, `cancelled`) attempts are dropped first, and their idempotency keys are forgotten.                                                           | Event service owners             |
 | Reservation scope            | One reservation per principal and event through this service. Registrations made directly in Cvent or by other integrations are not prevented.                                                                         | Events team and platform owners  |
 
+## Provisional choices in the create endpoint
+
+[#8](https://github.com/linuxfoundation/lfx-v2-event-service/issues/8)
+implements `POST /events/{event_uid}/registrations` with the choices below.
+They are **open** until the parties above confirm them.
+
+| Choice                         | Implemented behavior                                                                                                                                                                                                                                        | Consult                                         |
+|--------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------|
+| Contact identity               | Only a Cvent contact whose `sourceId` equals the LFID username (exact match) is used, following the Dec 2 amendment to lfx-self-serve#6524. A contact matched by email alone is never reused; a new contact with the LFID as `sourceId` is created instead. Several contacts with the LFID become `failed_needs_attention` (`contact_ambiguous`). | Identity and platform owners, events team       |
+| Contact creation lock          | The contact is created under a per-person lock in the state bucket (keyed hash of the LFID, 1-minute expiry, released after use), after listing contacts again and checking the attempt's lease, so concurrent attempts for different events cannot both create one. This assumes Cvent's contact list shows a new contact at once, which is not yet verified. | Event service owners and Cvent                  |
+| Existing Cvent registration    | If any contact with the email has a registration for the event that is not `Cancelled`, the attempt is rejected with `already_registered`: nothing is created and no access is granted. The client offers the Cvent fallback.                                    | Events team and identity owners                 |
+| Contact name                   | New contacts are created with email and `sourceId` only, because the token carries no name and client-supplied identity is not accepted. Whether Cvent requires `firstName`/`lastName`, and setting `sourceId` on create, are not yet verified in the sandbox. | Events team and Cvent                           |
+| Attribution                    | Optional `attribution` map; only `utm_*`, `ref` and common ad click IDs are kept, compacted into `referenceId` as sorted `key=value` pairs joined by `\|`, at most 100 characters, `lfx` when empty (as in lfx-self-serve#6565).                                | Event service, self-serve owners and data team  |
+| Status codes                   | A recorded attempt returns `200` when `confirmed`, `202` otherwise, and `422 registration_rejected` when `rejected`. A different key while another attempt holds the reservation returns that attempt. All `409` errors share one shape, distinguished by `code`. | Event service and self-serve owners             |
+| Failures before the create     | After the claim, a Cvent read or contact write failure rejects the attempt (`upstream_unavailable`, `cvent_rejected`, `contact_outcome_unknown`) so the person can retry with a new key at once, instead of waiting for the 2-minute lease.                     | Event service owners                            |
+| Submission rate limit          | `429 rate_limited` after a burst of 3 new submissions per principal, then 1 every 30 seconds, per replica. Replays are not limited.                                                                                                                         | Event service and operations                    |
+
 ## Frontend contract review
 
 The target routes and minimum JSON examples are described in the Dec 6

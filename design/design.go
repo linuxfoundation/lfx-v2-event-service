@@ -79,7 +79,130 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
 	})
+
+	dsl.Method("create-registration", func() {
+		dsl.Description("Register the signed-in user for an approved, free ticket. Identity comes from the " +
+			"token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the " +
+			"same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded " +
+			"attempt is not a confirmed registration: 202 means the outcome is still being established.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("idempotency_key", dsl.String, "Caller-generated key for this submission. "+
+				"Reuse it to recover a lost response; use a new one for a new submission.", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("registration_type_id", dsl.String, "Registration type ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("admission_item_id", dsl.String, "Admission item ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("form_revision", dsl.String, "form_revision of the form the answers were given on", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("answers", dsl.ArrayOf(RegistrationAnswer), "Answers; a question may be left out. "+
+				"They are sent to Cvent and never stored or logged.", func() {
+				dsl.MaxLength(200)
+			})
+			dsl.Attribute("attribution", dsl.MapOf(dsl.String, dsl.String), "Marketing attribution from the "+
+				"registration link: utm_* keys, ref and ad click IDs. Other keys are ignored; what is kept is "+
+				"compacted into Cvent's referenceId.", func() {
+				dsl.MaxLength(20)
+				dsl.Key(func() { dsl.MaxLength(40) })
+				dsl.Elem(func() { dsl.MaxLength(200) })
+			})
+			dsl.Required("idempotency_key", "event_uid", "registration_type_id", "admission_item_id",
+				"form_revision", "answers")
+		})
+		dsl.Result(RegistrationAttempt)
+		dsl.Error("BadRequest", BadRequestError, "The request is malformed or does not match the current form")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered to this user, or the user has no email")
+		dsl.Error("NotFound", NotFoundError, "Native registration is off, or the event is not configured or enabled for it")
+		dsl.Error("Conflict", ConflictError, "The form changed, the event or ticket cannot be registered for "+
+			"natively right now, or the Idempotency-Key was used for a different request")
+		dsl.Error("RegistrationRejected", RegistrationRejectedError, "The recorded attempt was rejected; "+
+			"no registration was created")
+		dsl.Error("RateLimited", RateLimitedError, "Too many submissions by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable; "+
+			"retry with the same Idempotency-Key")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/registrations")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("registration_type_id")
+				dsl.Attribute("admission_item_id")
+				dsl.Attribute("form_revision")
+				dsl.Attribute("answers")
+				dsl.Attribute("attribution")
+			})
+			dsl.Response(dsl.StatusOK, func() {
+				dsl.Description("A confirmed registration, on replay")
+				dsl.Tag("status", "confirmed")
+				// A tag is left out of the body unless the body lists it.
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("error_code")
+					dsl.Required("registration_uid", "status")
+				})
+			})
+			dsl.Response(dsl.StatusAccepted, func() {
+				dsl.Description("The attempt is recorded; its outcome is pending, uncertain or needs attention")
+			})
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RegistrationRejected", dsl.StatusUnprocessableEntity)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
 })
+
+// RegistrationAnswer is the answer to one question.
+var RegistrationAnswer = dsl.Type("RegistrationAnswer", func() {
+	dsl.Attribute("question_id", dsl.String, "Question ID from the form", func() { dsl.MinLength(1) })
+	dsl.Attribute("values", dsl.ArrayOf(dsl.String), "One value, or several for a MultiChoice question. "+
+		"A choice is answered with its text.", func() {
+		dsl.MinLength(1)
+		dsl.MaxLength(100)
+	})
+	dsl.Required("question_id", "values")
+})
+
+// RegistrationAttempt is the answer-free state of a registration attempt.
+var RegistrationAttempt = dsl.Type("RegistrationAttempt", func() {
+	dsl.Description("A recorded registration attempt. It never contains answers.")
+	dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID")
+	dsl.Attribute("status", dsl.String, "Where the attempt is. Only confirmed is a registration.", func() {
+		dsl.Enum(registrationStates...)
+	})
+	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
+	dsl.Required("registration_uid", "status")
+})
+
+// registrationStates are the attempt states a client can see.
+var registrationStates = []any{
+	"started", "creating_in_cvent", "awaiting_confirmation", "confirmed",
+	"rejected", "outcome_unknown", "failed_needs_attention", "cancelled",
+}
 
 // RegistrationForm is an event's live registration form.
 var RegistrationForm = dsl.Type("RegistrationForm", func() {
@@ -197,4 +320,61 @@ var InternalServerError = dsl.Type("InternalServerError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("internal_error") })
 	dsl.Attribute("message", dsl.String, "Error message", func() { dsl.Example("An unexpected error occurred.") })
 	dsl.Required("code", "message")
+})
+
+// BadRequestError is returned for a malformed submission or one that does not
+// fit the current form. It names at most a question ID, never a value.
+var BadRequestError = dsl.Type("BadRequestError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("invalid_request") })
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("An answer does not match the current form.")
+	})
+	dsl.Required("code", "message")
+})
+
+// ForbiddenError is returned when the caller may not register as requested.
+var ForbiddenError = dsl.Type("ForbiddenError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("forbidden") })
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("This ticket is not available to you.")
+	})
+	dsl.Required("code", "message")
+})
+
+// ConflictError is returned when a submission cannot proceed as sent. The
+// code tells the client what to do: reload the form, offer the fallback, or
+// use a new Idempotency-Key.
+var ConflictError = dsl.Type("ConflictError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
+		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict")
+		dsl.Example("form_changed")
+	})
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("The registration form changed. Reload it and try again.")
+	})
+	dsl.Attribute("reason", dsl.String, "Why native registration is unavailable, for registration_unavailable", func() {
+		dsl.Enum("event_closed", "unsupported_question", "no_eligible_ticket", "ticket_unavailable")
+	})
+	dsl.Attribute("fallback_url", dsl.String, "Operator-configured Cvent registration page, for "+
+		"registration_unavailable when one is configured", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://cvent.me/example")
+	})
+	dsl.Required("code", "message")
+})
+
+// RegistrationRejectedError is returned for a recorded attempt that ended
+// without creating a registration. The person may submit again with a new
+// Idempotency-Key.
+var RegistrationRejectedError = dsl.Type("RegistrationRejectedError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("registration_rejected") })
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("The registration was not created.")
+	})
+	dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID")
+	dsl.Attribute("status", dsl.String, "Always rejected", func() { dsl.Enum("rejected") })
+	dsl.Attribute("error_code", dsl.String, "Safe reason the attempt was rejected", func() {
+		dsl.Example("already_registered")
+	})
+	dsl.Required("code", "message", "registration_uid", "status", "error_code")
 })

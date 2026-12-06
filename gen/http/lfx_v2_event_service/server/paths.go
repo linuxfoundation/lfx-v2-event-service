@@ -23,3 +23,8 @@ func ReadyzLfxV2EventServicePath() string {
 func GetRegistrationFormLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registration-form", eventUID)
 }
+
+// CreateRegistrationLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service create-registration HTTP endpoint.
+func CreateRegistrationLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/registrations", eventUID)
+}

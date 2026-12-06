@@ -25,6 +25,12 @@ type Service interface {
 	// does not expose those rules, so the form does not reproduce every Cvent form
 	// rule.
 	GetRegistrationForm(context.Context, *GetRegistrationFormPayload) (res *RegistrationForm, err error)
+	// Register the signed-in user for an approved, free ticket. Identity comes
+	// from the token. The answers are sent to Cvent once, synchronously, and are
+	// never stored. Replaying the same Idempotency-Key returns the recorded
+	// attempt without contacting Cvent again. A recorded attempt is not a
+	// confirmed registration: 202 means the outcome is still being established.
+	CreateRegistration(context.Context, *CreateRegistrationPayload) (res *RegistrationAttempt, err error)
 }
 
 // Auther defines the authorization functions to be implemented by the service.
@@ -47,7 +53,58 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [3]string{"livez", "readyz", "get-registration-form"}
+var MethodNames = [4]string{"livez", "readyz", "get-registration-form", "create-registration"}
+
+type BadRequestError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
+type ConflictError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string
+	// Operator-configured Cvent registration page, for registration_unavailable
+	// when one is configured
+	FallbackURL *string
+}
+
+// CreateRegistrationPayload is the payload type of the lfx_v2_event_service
+// service create-registration method.
+type CreateRegistrationPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Caller-generated key for this submission. Reuse it to recover a lost
+	// response; use a new one for a new submission.
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID string
+	// Admission item ID of the chosen ticket
+	AdmissionItemID string
+	// form_revision of the form the answers were given on
+	FormRevision string
+	// Answers; a question may be left out. They are sent to Cvent and never stored
+	// or logged.
+	Answers []*RegistrationAnswer
+	// Marketing attribution from the registration link: utm_* keys, ref and ad
+	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
+	// referenceId.
+	Attribution map[string]string
+}
+
+type ForbiddenError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
 
 type FormChoice struct {
 	// Choice ID, only when Cvent has one (the Other choice has none)
@@ -116,6 +173,25 @@ type RateLimitedError struct {
 	RetryAfter int
 }
 
+type RegistrationAnswer struct {
+	// Question ID from the form
+	QuestionID string
+	// One value, or several for a MultiChoice question. A choice is answered with
+	// its text.
+	Values []string
+}
+
+// RegistrationAttempt is the result type of the lfx_v2_event_service service
+// create-registration method.
+type RegistrationAttempt struct {
+	// Registration attempt UID
+	RegistrationUID string
+	// Where the attempt is. Only confirmed is a registration.
+	Status string
+	// Safe reason, when the status has one
+	ErrorCode *string
+}
+
 // RegistrationForm is the result type of the lfx_v2_event_service service
 // get-registration-form method.
 type RegistrationForm struct {
@@ -129,6 +205,19 @@ type RegistrationForm struct {
 	// The event's questions, in the order Cvent returned them. Requiredness,
 	// applicability and display order are not known and are not implied.
 	Questions []*FormQuestion
+}
+
+type RegistrationRejectedError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+	// Registration attempt UID
+	RegistrationUID string
+	// Always rejected
+	Status string
+	// Safe reason the attempt was rejected
+	ErrorCode string
 }
 
 type RegistrationUnavailableError struct {
@@ -168,6 +257,57 @@ type UpstreamUnavailableError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// Error returns an error description.
+func (e *BadRequestError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *BadRequestError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *BadRequestError) GoaErrorName() string {
+	return "BadRequest"
+}
+
+// Error returns an error description.
+func (e *ConflictError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *ConflictError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *ConflictError) GoaErrorName() string {
+	return "Conflict"
+}
+
+// Error returns an error description.
+func (e *ForbiddenError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *ForbiddenError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *ForbiddenError) GoaErrorName() string {
+	return "Forbidden"
 }
 
 // Error returns an error description.
@@ -219,6 +359,23 @@ func (e *RateLimitedError) ErrorName() string {
 // GoaErrorName returns the error name.
 func (e *RateLimitedError) GoaErrorName() string {
 	return "RateLimited"
+}
+
+// Error returns an error description.
+func (e *RegistrationRejectedError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *RegistrationRejectedError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *RegistrationRejectedError) GoaErrorName() string {
+	return "RegistrationRejected"
 }
 
 // Error returns an error description.

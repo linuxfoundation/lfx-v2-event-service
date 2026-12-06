@@ -53,7 +53,7 @@ func (f *fakeForms) FallbackURL(string) (string, bool) { return f.fallback, f.fa
 // handler serves the service through the generated HTTP server.
 func handler(forms Forms) http.Handler {
 	mux := goahttp.NewMuxer()
-	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, forms)), mux,
+	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, forms, nil)), mux,
 		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)
 	svcsvr.Mount(mux, server)
 	return mux
@@ -255,7 +255,7 @@ func TestPrincipalLimiterRefillsAndForgetsIdlePrincipals(t *testing.T) {
 func TestRegistrationFormNeedsAPrincipal(t *testing.T) {
 	forms := &fakeForms{}
 
-	_, err := NewService(fakeAuth{}, forms).GetRegistrationForm(context.Background(), &svc.GetRegistrationFormPayload{EventUID: "lfx-event"})
+	_, err := NewService(fakeAuth{}, forms, nil).GetRegistrationForm(context.Background(), &svc.GetRegistrationFormPayload{EventUID: "lfx-event"})
 
 	var unauthorized *svc.UnauthorizedError
 	assert.ErrorAs(t, err, &unauthorized)

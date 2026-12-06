@@ -1,0 +1,410 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// Writer is the part of the Cvent client that creating a registration uses.
+type Writer interface {
+	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
+	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
+	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
+	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
+}
+
+// Attempts is the attempt store that creating a registration uses.
+type Attempts interface {
+	Lookup(ctx context.Context, req attempts.Request) (*attempts.Attempt, error)
+	Claim(ctx context.Context, req attempts.Request) (*attempts.Claim, error)
+	Get(ctx context.Context, uid string) (*attempts.Attempt, error)
+	RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*attempts.Attempt, error)
+	MarkCreating(ctx context.Context, uid, leaseToken string) (*attempts.Attempt, error)
+	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
+	MarkOutcomeUnknown(ctx context.Context, uid, code string) (*attempts.Attempt, error)
+	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
+	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)
+	CheckLease(ctx context.Context, uid, leaseToken string) error
+	LockContact(ctx context.Context, principal string) (release func(context.Context), err error)
+}
+
+// Safe error codes recorded on attempts. They are returned to the client.
+const (
+	// CodeAlreadyRegistered means a Cvent contact with the person's email
+	// already has a registration for the event, made outside this attempt.
+	// It is neither linked to the person nor duplicated.
+	CodeAlreadyRegistered = "already_registered"
+	// CodeContactAmbiguous means several Cvent contacts carry the person's
+	// LFID; an operator decides which one is theirs.
+	CodeContactAmbiguous = "contact_ambiguous"
+	// CodeContactOutcomeUnknown means a contact create may have taken effect
+	// but could not be found again. No attendee was created.
+	CodeContactOutcomeUnknown = "contact_outcome_unknown"
+	// CodeCventRejected means Cvent refused a write, so nothing was created.
+	CodeCventRejected = "cvent_rejected"
+	// CodeUpstreamUnavailable means Cvent could not be used before any
+	// attendee write. Nothing was created; the person may try again.
+	CodeUpstreamUnavailable = "upstream_unavailable"
+	// CodeCreateOutcomeUnknown means the attendee create may have taken
+	// effect. It is reconciled, never sent again.
+	CodeCreateOutcomeUnknown = "create_outcome_unknown"
+)
+
+// cancelledStatus is the Cvent status of a cancelled attendee, which does not
+// stand in the way of a new registration.
+const cancelledStatus = "Cancelled"
+
+// StateError means the attempt store could not be used. Nothing was sent to
+// Cvent after the failure; the caller retries later.
+type StateError struct {
+	Err error
+}
+
+func (e *StateError) Error() string { return "registration state unavailable: " + e.Err.Error() }
+
+func (e *StateError) Unwrap() error { return e.Err }
+
+// ErrNoEmail means the token carries no email, so no Cvent contact can be
+// found or created for the person.
+var ErrNoEmail = errors.New("registrant has no email")
+
+// Registrant is the signed-in person, from their token only.
+type Registrant struct {
+	// Principal is the LFID username; it is the Cvent contact's sourceId.
+	Principal string
+	Email     string
+}
+
+// CreateRequest is one submission. Answers are personal data: they are sent
+// to Cvent once and never stored or logged.
+type CreateRequest struct {
+	EventUID       string
+	IdempotencyKey string
+	Submission     Submission
+	// Attribution is the raw marketing attribution; only allow-listed keys
+	// reach Cvent (see ReferenceID).
+	Attribution map[string]string
+	// Admit runs once a submission is known to be new, before Cvent is read.
+	// An error ends the request with nothing recorded.
+	Admit func() error
+}
+
+// Registrar creates registrations in Cvent, recording each attempt first.
+type Registrar struct {
+	tickets *Tickets
+	cvent   Writer
+	store   Attempts
+}
+
+// NewRegistrar returns a Registrar.
+func NewRegistrar(tickets *Tickets, writer Writer, store Attempts) *Registrar {
+	return &Registrar{tickets: tickets, cvent: writer, store: store}
+}
+
+// FallbackURL returns the event's configured Cvent registration page.
+func (r *Registrar) FallbackURL(eventUID string) (string, bool) {
+	return r.tickets.FallbackURL(eventUID)
+}
+
+// Register registers the person, or returns the attempt the idempotency key
+// already recorded, or the attempt that already holds the person's
+// reservation for the event.
+//
+// Errors before an attempt is recorded are returned as they are: config
+// errors, ErrNoEmail, attempts.ErrInvalidRequest, attempts.ErrIdempotencyConflict and the
+// submission errors of CheckSubmission, or a *StateError. Once an attempt is
+// recorded it is returned, in whatever state it reached, and the error is nil
+// unless the store failed before any attendee write.
+func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequest) (*attempts.Attempt, error) {
+	if strings.TrimSpace(who.Email) == "" {
+		return nil, ErrNoEmail
+	}
+	if _, err := r.tickets.events.Native(req.EventUID); err != nil {
+		return nil, err
+	}
+	areq := attempts.Request{
+		Principal:          who.Principal,
+		EventUID:           req.EventUID,
+		IdempotencyKey:     req.IdempotencyKey,
+		RegistrationTypeID: req.Submission.RegistrationTypeID,
+		AdmissionItemID:    req.Submission.AdmissionItemID,
+		FormRevision:       req.Submission.FormRevision,
+		ReferenceID:        ReferenceID(req.Attribution),
+	}
+	// A replay is answered from the store alone, even when Cvent is down or
+	// the form has changed since.
+	prior, err := r.store.Lookup(ctx, areq)
+	switch {
+	case err == nil:
+		return prior, nil
+	case errors.Is(err, attempts.ErrNotFound):
+	case errors.Is(err, attempts.ErrInvalidRequest), errors.Is(err, attempts.ErrIdempotencyConflict):
+		return nil, err
+	default:
+		return nil, &StateError{Err: err}
+	}
+	if req.Admit != nil {
+		if err := req.Admit(); err != nil {
+			return nil, err
+		}
+	}
+
+	selection, answers, err := r.tickets.CheckSubmission(ctx, req.EventUID, req.Submission)
+	if err != nil {
+		return nil, err
+	}
+
+	claim, err := r.store.Claim(ctx, areq)
+	var busy *attempts.BusyError
+	switch {
+	case errors.As(err, &busy):
+		// Another attempt holds the reservation: report it, write nothing.
+		return busy.Attempt, nil
+	case errors.Is(err, attempts.ErrIdempotencyConflict):
+		return nil, err
+	case err != nil:
+		return nil, &StateError{Err: err}
+	case !claim.New:
+		// The same key was claimed concurrently.
+		return claim.Attempt, nil
+	}
+	c := &create{r: r, who: who, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
+	return c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
+}
+
+// create is one new attempt, from its claim to its attendee write.
+type create struct {
+	r     *Registrar
+	who   Registrant
+	uid   string
+	lease string
+	// current is the attempt as last recorded.
+	current *attempts.Attempt
+}
+
+func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
+	logger := slog.With("event_uid", eventUID, "registration_uid", c.uid)
+
+	contactID, stop, err := c.contact(ctx, sel.CventEventID)
+	if stop != nil || err != nil {
+		return stop, err
+	}
+	a, err := c.r.store.RecordContact(ctx, c.uid, c.lease, contactID)
+	if err != nil {
+		return c.leaseOrStateError(ctx, err)
+	}
+	c.current = a
+
+	// From here the attendee may exist in Cvent, so the outcome is recorded
+	// even if the caller goes away.
+	a, err = c.r.store.MarkCreating(ctx, c.uid, c.lease)
+	if err != nil {
+		return c.leaseOrStateError(ctx, err)
+	}
+	c.current = a
+	wctx := context.WithoutCancel(ctx)
+
+	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
+		EventID:            sel.CventEventID,
+		ContactID:          contactID,
+		AdmissionItemID:    sel.Ticket.AdmissionItemID,
+		RegistrationTypeID: sel.Ticket.RegistrationTypeID,
+		RegistrationPathID: sel.Ticket.RegistrationPathID,
+		Answers:            answers,
+		// The LFX confirmation email replaces Cvent's.
+		SendEmail:   false,
+		ReferenceID: referenceID,
+	})
+	switch {
+	case err == nil:
+		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
+	case writeNotProcessed(err):
+		logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
+	default:
+		logger.ErrorContext(ctx, "cvent attendee create outcome unknown", log.ErrKey, err)
+		a, err = c.r.store.MarkOutcomeUnknown(wctx, c.uid, CodeCreateOutcomeUnknown)
+	}
+	if err != nil {
+		// The attempt stays creating_in_cvent, which keeps the reservation
+		// until reconciliation establishes the outcome.
+		logger.ErrorContext(ctx, "registration outcome not recorded", log.ErrKey, err)
+		return c.current, nil
+	}
+	return a, nil
+}
+
+// contact returns the Cvent contact to register. When the attempt ends
+// before any attendee write, it returns the attempt as recorded instead.
+//
+// Only a contact whose sourceId is the person's LFID is used: an email match
+// alone is not proof of identity, so a contact found by email alone is never
+// reused, and a new one with the LFID is created instead. Every contact with
+// the email is checked for a registration on the event, which is reported,
+// not linked or duplicated.
+//
+// The contact is created under the person's contact lock, after listing the
+// contacts again, so two attempts, for this event or another, cannot both
+// create one; that would make every later registration ambiguous.
+func (c *create) contact(ctx context.Context, cventEventID string) (string, *attempts.Attempt, error) {
+	contacts, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	if err != nil {
+		return c.stop(ctx, CodeUpstreamUnavailable, err)
+	}
+	for _, contact := range contacts {
+		registered, err := c.registered(ctx, cventEventID, contact.ID)
+		if err != nil {
+			return c.stop(ctx, CodeUpstreamUnavailable, err)
+		}
+		if registered {
+			return c.stop(ctx, CodeAlreadyRegistered, nil)
+		}
+	}
+	if id, stop, done, err := c.pick(ctx, contacts); done {
+		return id, stop, err
+	}
+
+	release, err := c.r.store.LockContact(ctx, c.who.Principal)
+	if err != nil {
+		return c.stop(ctx, CodeUpstreamUnavailable, err)
+	}
+	defer release(context.WithoutCancel(ctx))
+	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	if err != nil {
+		return c.stop(ctx, CodeUpstreamUnavailable, err)
+	}
+	if id, stop, done, err := c.pick(ctx, contacts); done {
+		return id, stop, err
+	}
+	// The attempt may have been superseded while it waited.
+	if err := c.r.store.CheckLease(ctx, c.uid, c.lease); err != nil {
+		a, err := c.leaseOrStateError(ctx, err)
+		return "", a, err
+	}
+
+	id, err := c.r.cvent.CreateContact(ctx, cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal})
+	switch {
+	case err == nil:
+		return id, nil, nil
+	case writeNotProcessed(err):
+		return c.stop(ctx, refusalCode(err), err)
+	}
+	// The contact may exist: look for it before deciding anything.
+	slog.WarnContext(ctx, "cvent contact create outcome unknown", "registration_uid", c.uid, log.ErrKey, err)
+	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	if err != nil {
+		return c.stop(ctx, CodeContactOutcomeUnknown, err)
+	}
+	if id, stop, done, err := c.pick(ctx, contacts); done {
+		return id, stop, err
+	}
+	return c.stop(ctx, CodeContactOutcomeUnknown, nil)
+}
+
+// pick uses the one contact carrying the person's LFID, or ends the attempt
+// for an operator when several do. done is false when none does.
+func (c *create) pick(ctx context.Context, contacts []cvent.Contact) (string, *attempts.Attempt, bool, error) {
+	switch owned := c.owned(contacts); len(owned) {
+	case 0:
+		return "", nil, false, nil
+	case 1:
+		return owned[0], nil, true, nil
+	default:
+		a, err := c.needsAttention(ctx, CodeContactAmbiguous)
+		return "", a, true, err
+	}
+}
+
+// owned returns the IDs of the contacts whose sourceId is the person's LFID.
+func (c *create) owned(contacts []cvent.Contact) []string {
+	var ids []string
+	for _, contact := range contacts {
+		if contact.SourceID == c.who.Principal {
+			ids = append(ids, contact.ID)
+		}
+	}
+	return ids
+}
+
+// registered reports whether the contact has a registration for the event
+// that is not cancelled.
+func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, error) {
+	attendees, err := c.r.cvent.ListAttendeesForContact(ctx, cventEventID, contactID)
+	if err != nil {
+		return false, err
+	}
+	for _, a := range attendees {
+		if !strings.EqualFold(a.Status, cancelledStatus) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// stop rejects the attempt before any attendee write, which releases the
+// person's reservation.
+func (c *create) stop(ctx context.Context, code string, cause error) (string, *attempts.Attempt, error) {
+	slog.WarnContext(ctx, "registration stopped before create", "registration_uid", c.uid,
+		"error_code", code, log.ErrKey, cause)
+	a, err := c.r.store.Reject(ctx, c.uid, code)
+	if err != nil {
+		// The lease expires and a later attempt closes this one.
+		return "", nil, &StateError{Err: err}
+	}
+	return "", a, nil
+}
+
+// needsAttention keeps the reservation for an operator, before any attendee
+// write.
+func (c *create) needsAttention(ctx context.Context, code string) (*attempts.Attempt, error) {
+	slog.ErrorContext(ctx, "registration needs attention", "registration_uid", c.uid, "error_code", code)
+	a, err := c.r.store.MarkNeedsAttention(ctx, c.uid, code)
+	if err != nil {
+		return nil, &StateError{Err: err}
+	}
+	return a, nil
+}
+
+// leaseOrStateError handles a failed update before the attendee write. A lost
+// lease means the attempt was closed or superseded, so it is reported as it
+// now is; nothing is written to Cvent.
+func (c *create) leaseOrStateError(ctx context.Context, err error) (*attempts.Attempt, error) {
+	if !errors.Is(err, attempts.ErrLeaseLost) {
+		return nil, &StateError{Err: err}
+	}
+	slog.WarnContext(ctx, "registration lease lost before create", "registration_uid", c.uid)
+	a, getErr := c.r.store.Get(ctx, c.uid)
+	if getErr != nil {
+		return nil, &StateError{Err: getErr}
+	}
+	return a, nil
+}
+
+// writeNotProcessed reports whether a Cvent write definitely did not take
+// effect. Only ReasonOutcomeUnknown, or an error that is not from the client
+// at all, leaves the outcome open.
+func writeNotProcessed(err error) bool {
+	var e *cvent.Error
+	return errors.As(err, &e) && e.Reason != cvent.ReasonOutcomeUnknown
+}
+
+// refusalCode is the safe code recorded for a write Cvent did not process.
+func refusalCode(err error) string {
+	var e *cvent.Error
+	if errors.As(err, &e) {
+		switch e.Reason {
+		case cvent.ReasonItemRejected, cvent.ReasonRejected, cvent.ReasonNotFound, cvent.ReasonInvalidInput:
+			return CodeCventRejected
+		}
+	}
+	return CodeUpstreamUnavailable
+}

@@ -34,11 +34,14 @@ type Service struct {
 	// tests.
 	ready bool
 	// checks are the dependency checks that must all pass for readiness.
-	checks []ReadinessCheck
-	auth   Authenticator
-	forms  Forms
+	checks    []ReadinessCheck
+	auth      Authenticator
+	forms     Forms
+	registrar Registrar
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
+	// submissions bounds how often one principal can submit a new registration.
+	submissions *principalLimiter
 }
 
 // Ensure Service satisfies the generated service interfaces.
@@ -48,14 +51,16 @@ var (
 )
 
 // NewService constructs a Service that is ready once every check passes.
-// forms is nil while native registration is off.
-func NewService(authn Authenticator, forms Forms, checks ...ReadinessCheck) *Service {
+// forms and registrar are nil while native registration is off.
+func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ...ReadinessCheck) *Service {
 	return &Service{
-		ready:     true,
-		checks:    checks,
-		auth:      authn,
-		forms:     forms,
-		formReads: newPrincipalLimiter(formReadInterval, formReadBurst),
+		ready:       true,
+		checks:      checks,
+		auth:        authn,
+		forms:       forms,
+		registrar:   registrar,
+		formReads:   newPrincipalLimiter(formReadInterval, formReadBurst),
+		submissions: newPrincipalLimiter(submissionInterval, submissionBurst),
 	}
 }
 
