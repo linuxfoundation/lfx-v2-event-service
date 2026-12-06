@@ -33,7 +33,11 @@ import (
 // The reservation only covers writes made through this service. Cvent itself
 // and other integrations can still register the same person independently.
 type Store struct {
-	kv    jetstream.KeyValue
+	kv jetstream.KeyValue
+	// stream is the bucket's stream, used to remove deleted keys entirely:
+	// a KV delete or purge leaves a marker message behind forever.
+	stream   jetstream.Stream
+	subjects string
 	p     *protector
 	now   func() time.Time
 	lease time.Duration
@@ -66,16 +70,23 @@ func Open(ctx context.Context, js jetstream.JetStream, bucket string, key []byte
 	if err != nil {
 		return nil, fmt.Errorf("registration state bucket %q: %w", bucket, err)
 	}
-	return New(kv, key)
+	stream, err := js.Stream(ctx, "KV_"+bucket)
+	if err != nil {
+		return nil, fmt.Errorf("registration state bucket %q stream: %w", bucket, err)
+	}
+	return New(kv, stream, key)
 }
 
-// New returns a store on the given bucket.
-func New(kv jetstream.KeyValue, key []byte) (*Store, error) {
+// New returns a store on the given bucket and its stream.
+func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte) (*Store, error) {
 	p, err := newProtector(key)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{kv: kv, p: p, now: time.Now, lease: DefaultLease}, nil
+	return &Store{
+		kv: kv, stream: stream, subjects: "$KV." + kv.Bucket() + ".",
+		p: p, now: time.Now, lease: DefaultLease,
+	}, nil
 }
 
 // record is the stored reservation of one person for one event.
@@ -480,7 +491,32 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if !erased {
 		return ErrContention
 	}
+	if err := s.dropMarker(ctx, key); err != nil {
+		return err
+	}
 	return s.purgePointers(ctx, key)
+}
+
+// dropMarker removes the delete or purge marker left on a key, and anything
+// before it. A record written after the marker, by a new claim, is kept.
+func (s *Store) dropMarker(ctx context.Context, key string) error {
+	msg, err := s.stream.GetLastMsgForSubject(ctx, s.subjects+key)
+	if errors.Is(err, jetstream.ErrMsgNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if op := msg.Header.Get("KV-Operation"); op != "DEL" && op != "PURGE" {
+		return nil
+	}
+	return s.stream.Purge(ctx, jetstream.WithPurgeSubject(s.subjects+key), jetstream.WithPurgeSequence(msg.Sequence+1))
+}
+
+// forgetPointer removes a pointer without leaving a marker. Attempt UIDs are
+// never reused, so nothing can be written to the key afterwards.
+func (s *Store) forgetPointer(ctx context.Context, key string) error {
+	return s.stream.Purge(ctx, jetstream.WithPurgeSubject(s.subjects+key))
 }
 
 // purgePointers removes every pointer to the record key. Pointers name no
@@ -510,7 +546,7 @@ func (s *Store) purgePointers(ctx context.Context, key string) error {
 		return err
 	}
 	for _, k := range matched {
-		if err := s.kv.Purge(ctx, k); err != nil {
+		if err := s.forgetPointer(ctx, k); err != nil {
 			return err
 		}
 	}
@@ -691,7 +727,7 @@ func prune(rec *record) []string {
 // by a failure here resolves to not found.
 func (s *Store) dropPointers(ctx context.Context, uids []string) {
 	for _, uid := range uids {
-		_ = s.kv.Delete(ctx, pointerPrefix+uid)
+		_ = s.forgetPointer(ctx, pointerPrefix+uid)
 	}
 }
 

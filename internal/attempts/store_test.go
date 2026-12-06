@@ -24,9 +24,23 @@ var testKey = []byte("0123456789abcdef0123456789abcdef")
 
 const principal = "jdoe"
 
+// bucket is a KV bucket with its stream.
+type bucket struct {
+	jetstream.KeyValue
+	stream jetstream.Stream
+}
+
+// messages counts the messages kept in the bucket, markers included.
+func (b *bucket) messages(t *testing.T) uint64 {
+	t.Helper()
+	info, err := b.stream.Info(context.Background())
+	require.NoError(t, err)
+	return info.State.Msgs
+}
+
 // newBucket starts a JetStream server and returns a function connecting a new
 // client, as another replica would, to one KV bucket on it.
-func newBucket(t *testing.T) func() jetstream.KeyValue {
+func newBucket(t *testing.T) func() *bucket {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
@@ -37,7 +51,7 @@ func newBucket(t *testing.T) func() jetstream.KeyValue {
 	require.True(t, srv.ReadyForConnections(5*time.Second))
 	t.Cleanup(srv.Shutdown)
 
-	connect := func() jetstream.KeyValue {
+	connect := func() *bucket {
 		nc, err := nats.Connect(srv.ClientURL())
 		require.NoError(t, err)
 		t.Cleanup(nc.Close)
@@ -45,7 +59,9 @@ func newBucket(t *testing.T) func() jetstream.KeyValue {
 		require.NoError(t, err)
 		kv, err := js.CreateOrUpdateKeyValue(context.Background(), jetstream.KeyValueConfig{Bucket: "registrations"})
 		require.NoError(t, err)
-		return kv
+		stream, err := js.Stream(context.Background(), "KV_registrations")
+		require.NoError(t, err)
+		return &bucket{KeyValue: kv, stream: stream}
 	}
 	return connect
 }
@@ -70,7 +86,14 @@ func (c *clock) Advance(d time.Duration) {
 
 func newStore(t *testing.T, kv jetstream.KeyValue, c *clock) *Store {
 	t.Helper()
-	s, err := New(kv, testKey)
+	var stream jetstream.Stream
+	switch b := kv.(type) {
+	case *bucket:
+		stream = b.stream
+	case *racingReplicated:
+		stream = b.KeyValue.(*bucket).stream
+	}
+	s, err := New(kv, stream, testKey)
 	require.NoError(t, err)
 	if c != nil {
 		s.now = c.Now
@@ -400,7 +423,7 @@ func TestIdentityAndConfirmationNumberAreProtected(t *testing.T) {
 		assert.NotContains(t, string(entry.Value()), "utm_source", "the reference is only fingerprinted")
 	}
 
-	other, err := New(kv, []byte("another-key-another-key-another!"))
+	other, err := New(kv, kv.stream, []byte("another-key-another-key-another!"))
 	require.NoError(t, err)
 	_, err = other.Get(ctx, claim.Attempt.UID)
 	assert.Error(t, err, "another key cannot read the identity")
@@ -537,6 +560,7 @@ func TestExportAndErase(t *testing.T) {
 	assert.Equal(t, StateRejected, exported[1].State)
 
 	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+	assert.Equal(t, uint64(2), kv.messages(t), "only the other event's record and pointer are left, no markers")
 
 	for _, uid := range []string{first.Attempt.UID, second.Attempt.UID, orphan} {
 		_, err := kv.Get(ctx, pointerPrefix+uid)
@@ -615,4 +639,22 @@ func TestReplicatedConflictsAreRetried(t *testing.T) {
 	exported, err := s.Export(ctx, principal, "lfx-event")
 	require.NoError(t, err)
 	assert.Empty(t, exported)
+}
+
+func TestChurnLeavesNoMarkers(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+
+	for i := range maxAttempts + 10 {
+		c := claimNew(t, s, request(fmt.Sprintf("key-%d", i)))
+		var busy *BusyError
+		_, err := s.Claim(ctx, request(fmt.Sprintf("busy-%d", i)))
+		require.ErrorAs(t, err, &busy)
+		_, err = s.Reject(ctx, c.Attempt.UID, "form_changed")
+		require.NoError(t, err)
+	}
+	// The record and the pointers of the attempts it still holds; pruned
+	// attempts and busy claims leave nothing behind.
+	assert.Equal(t, uint64(1+maxAttempts), kv.messages(t))
 }
