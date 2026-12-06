@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -282,7 +283,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		keepPointer = true
 		// An erase that found no record may have removed the pointer as an
 		// orphan before this save; it is written again if so (see Erase).
-		if err := s.ensurePointer(ctx, uid, key); err != nil {
+		if err := s.restorePointers(ctx, key, []string{uid}); err != nil {
 			return nil, err
 		}
 		s.dropPointers(ctx, dropped)
@@ -580,12 +581,7 @@ func (s *Store) purgePointers(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	for uid := range live {
-		if err := s.ensurePointer(ctx, uid, key); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.restorePointers(ctx, key, slices.Collect(maps.Keys(live)))
 }
 
 // liveUIDs returns the UIDs of the attempts in the record, if there is one.
@@ -601,10 +597,36 @@ func (s *Store) liveUIDs(ctx context.Context, key string) (map[string]bool, erro
 	return live, nil
 }
 
-// ensurePointer writes the pointer of a saved attempt unless it exists.
-func (s *Store) ensurePointer(ctx context.Context, uid, key string) error {
-	if _, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key)); err != nil && !errors.Is(err, jetstream.ErrKeyExists) {
+// restorePointers writes back the missing pointers of attempts read from the
+// record. An erase may have removed the attempts since that read, so a pointer
+// written back is removed again unless its attempt is still in the record. If
+// the erase removes the record after this check, its own pointer scan, which
+// comes after its record purge, finds and removes the pointer.
+func (s *Store) restorePointers(ctx context.Context, key string, uids []string) error {
+	var restored []string
+	for _, uid := range uids {
+		_, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key))
+		if errors.Is(err, jetstream.ErrKeyExists) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		restored = append(restored, uid)
+	}
+	if len(restored) == 0 {
+		return nil
+	}
+	live, err := s.liveUIDs(ctx, key)
+	if err != nil {
 		return err
+	}
+	for _, uid := range restored {
+		if !live[uid] {
+			if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

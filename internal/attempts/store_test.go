@@ -770,6 +770,31 @@ func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
 	})
 }
 
+func TestConcurrentEraseIsNotUndone(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	kv := &eraseHooks{bucket: b}
+	s := newStore(t, kv, nil)
+	other := newStore(t, b, nil)
+	kv.key = s.recordKey(principal, "lfx-event")
+	rejectedAttempt(t, s, "key-1")
+
+	// A claim lands during the first erase. After that erase reads it as
+	// live, the claim is rejected and a second erase removes everything,
+	// before the first writes the claim's pointer back.
+	kv.onScan = func() error {
+		fresh := claimNew(t, other, request("key-2"))
+		kv.reads, kv.onGet = 2, func() {
+			_, err := other.Reject(ctx, fresh.Attempt.UID, "form_changed")
+			require.NoError(t, err)
+			require.NoError(t, other.Erase(ctx, principal, "lfx-event"))
+		}
+		return nil
+	}
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+	assert.Equal(t, uint64(0), b.messages(t), "no erased pointer is written back")
+}
+
 func TestClaimRestoresAPointerRemovedBeforeItsSave(t *testing.T) {
 	ctx := context.Background()
 	b := newBucket(t)()
