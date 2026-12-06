@@ -31,8 +31,11 @@ const (
 	ContactLookupSpacing = 20 * time.Minute
 )
 
-// contactLock is the value of a contact lock key. It names no person: the key
-// is a keyed hash of the principal.
+// contactLock is the value of a contact lock key, which is a keyed hash of
+// the principal. While a contact create's outcome is unknown it also holds the
+// principal, sealed with the service key, so it is personal data: Store.Erase
+// refuses while it exists, ExportContactCreate reports it and
+// EraseContactCreate removes it.
 type contactLock struct {
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires"`
