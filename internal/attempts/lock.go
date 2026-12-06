@@ -23,10 +23,6 @@ const (
 	// contactLockWait bounds how long LockContact waits for another holder.
 	contactLockWait = time.Minute
 	contactLockPoll = 200 * time.Millisecond
-	// ContactCreateSettle is how long contact creation stays blocked after a
-	// create whose outcome is unknown, unless the contact turns up. Cvent may
-	// still process such a create after the caller gave up.
-	ContactCreateSettle = 10 * time.Minute
 )
 
 // contactLock is the value of a contact lock key. It names no person: the key
@@ -35,7 +31,9 @@ type contactLock struct {
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires"`
 	// CreatingSince is set before a contact create is sent and kept, past
-	// the lock's expiry, while its outcome is unknown.
+	// the lock's expiry, until the contact turns up or an operator deletes
+	// the key. Cvent may still process such a create after the caller gave
+	// up, so elapsed time never resolves it.
 	CreatingSince time.Time `json:"creating_since,omitzero"`
 }
 
@@ -133,12 +131,16 @@ func (l *ContactLock) value(expires time.Time) ([]byte, error) {
 	return json.Marshal(contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince})
 }
 
-// CreateBlocked reports whether a contact create sent less than
-// ContactCreateSettle ago may still take effect. The holder must not create
-// another contact meanwhile; listing contacts again may find it.
+// CreateBlocked reports whether a contact create whose outcome is unknown may
+// still take effect. The holder must not create another contact; listing
+// contacts again may find it. Otherwise an operator who has checked Cvent
+// deletes the lock's Key to allow a create.
 func (l *ContactLock) CreateBlocked() bool {
-	return !l.creatingSince.IsZero() && l.s.now().Before(l.creatingSince.Add(ContactCreateSettle))
+	return !l.creatingSince.IsZero()
 }
+
+// Key is the lock's key in the state bucket. It names no person.
+func (l *ContactLock) Key() string { return l.key }
 
 // MarkCreating records, before the contact create is sent, that it may take
 // effect, and extends the lock to ContactLockTTL from now. It returns when the

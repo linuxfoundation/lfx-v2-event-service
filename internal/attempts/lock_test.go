@@ -81,7 +81,7 @@ func TestContactLockMarkedCreatingIsExtended(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded, "the extended lock is still held")
 }
 
-func TestUncertainContactCreateBlocksUntilSettledOrResolved(t *testing.T) {
+func TestUncertainContactCreateBlocksUntilResolved(t *testing.T) {
 	for name, end := range map[string]func(*ContactLock){
 		"released with the outcome unknown": func(l *ContactLock) { l.Release(context.Background()) },
 		"holder died":                       func(*ContactLock) {},
@@ -104,15 +104,32 @@ func TestUncertainContactCreateBlocksUntilSettledOrResolved(t *testing.T) {
 			assert.True(t, next.CreateBlocked(), "the next holder must not create another contact yet")
 			next.Release(ctx)
 
-			c.Advance(ContactCreateSettle)
+			c.Advance(30 * 24 * time.Hour)
 			later, err := s.LockContact(ctx, principal)
 			require.NoError(t, err)
-			assert.False(t, later.CreateBlocked(), "creation is allowed once the create has settled")
+			assert.True(t, later.CreateBlocked(), "elapsed time does not resolve the create")
 			later.Resolve()
 			later.Release(ctx)
 			assert.Equal(t, uint64(0), kv.messages(t), "a resolved lock leaves nothing behind")
 		})
 	}
+}
+
+func TestOperatorDeletingTheContactLockAllowsACreate(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	first, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	_, err = first.MarkCreating(ctx)
+	require.NoError(t, err)
+	first.Release(ctx)
+
+	require.NoError(t, s.kv.Delete(ctx, first.Key()))
+
+	next, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	assert.False(t, next.CreateBlocked())
 }
 
 func TestCheckLease(t *testing.T) {
