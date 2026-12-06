@@ -52,7 +52,7 @@ const (
 	maxPages = 100
 
 	// authorizeRounds bounds how often a request replaces a token that
-	// expired while it waited on the limiter.
+	// expired or was invalidated while it waited on the limiter.
 	authorizeRounds = 3
 
 	maxResponseBytes = 8 << 20
@@ -324,12 +324,13 @@ func (c *Client) send(ctx context.Context, method, path, token string, payload [
 }
 
 // authorize waits for this request's turn at the limiter and returns a token
-// that is still valid once the turn comes.
+// that is still current once the turn comes.
 //
 // The token is taken before the wait, so callers that queued behind one
 // token fetch each wait their own turn afterwards instead of sending together
-// when it lands. A token that expired during the wait is replaced, with the
-// new fetch and the request each paced again.
+// when it lands. A token that expired, or was rejected and invalidated by
+// another request, during the wait is replaced, with any new fetch and the
+// request each paced again.
 func (c *Client) authorize(ctx context.Context) (string, error) {
 	for range authorizeRounds {
 		token, err := c.token(ctx)
@@ -339,12 +340,26 @@ func (c *Client) authorize(ctx context.Context) (string, error) {
 		if err := c.limiter.Wait(ctx); err != nil {
 			return "", fail(ReasonNetwork, 0)
 		}
-		if c.fresh(token) {
+		if c.current(ctx, token) {
 			return token.Value, nil
 		}
 	}
-	slog.WarnContext(ctx, "cvent token kept expiring while waiting on the rate limiter")
+	slog.WarnContext(ctx, "cvent token kept changing while waiting on the rate limiter")
 	return "", fail(ReasonNetwork, 0)
+}
+
+// current reports whether the token is unexpired and still the cached one, so
+// it was neither invalidated nor replaced.
+func (c *Client) current(ctx context.Context, t Token) bool {
+	if !c.fresh(t) {
+		return false
+	}
+	cached, ok, err := c.tokens.Get(ctx)
+	if err != nil {
+		// The cache cannot be read, so expiry is all that can be checked.
+		return true
+	}
+	return ok && cached.Value == t.Value
 }
 
 // token returns the cached token, or fetches one. Concurrent callers in this

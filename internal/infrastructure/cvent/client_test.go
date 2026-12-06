@@ -1020,3 +1020,53 @@ func TestSendsStayPacedAcrossADelayedTokenFetch(t *testing.T) {
 		})
 	}
 }
+
+// invalidatingLimiter runs hook on one Wait, as another request would while
+// this one queues.
+type invalidatingLimiter struct {
+	on    int32
+	waits atomic.Int32
+	hook  func()
+}
+
+func (l *invalidatingLimiter) Wait(context.Context) error {
+	if l.waits.Add(1) == l.on {
+		l.hook()
+	}
+	return nil
+}
+
+func TestTokenRejectedWhileWaitingIsNotSent(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		for hookName, hook := range map[string]func(c *Client){
+			"invalidated": func(c *Client) { c.invalidate(context.Background(), "tok-1") },
+			"replaced": func(c *Client) {
+				require.NoError(t, c.tokens.Put(context.Background(), Token{Value: "tok-9", ExpiresAt: time.Now().Add(time.Hour)}))
+			},
+		} {
+			t.Run(name+"/"+hookName, func(t *testing.T) {
+				c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+					if r.Method == http.MethodPost {
+						writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 201, "data": map[string]any{"id": attendeeID}}})
+						return
+					}
+					event(w, r, n)
+				})
+				_, err := c.GetEvent(context.Background(), eventID) // caches tok-1
+				require.NoError(t, err)
+				c.limiter = &invalidatingLimiter{on: 1, hook: func() { hook(c) }}
+
+				require.NoError(t, call(c))
+
+				require.Len(t, fake.auth, 2)
+				assert.NotEqual(t, "Bearer tok-1", fake.auth[1], "the token rejected during the wait is not sent")
+			})
+		}
+	}
+}
