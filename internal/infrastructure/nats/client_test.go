@@ -25,25 +25,69 @@ func runServer(t *testing.T) *server.Server {
 	return srv
 }
 
-func testConfig(url string) config.NATSConfig {
-	return config.NATSConfig{URL: url, Timeout: time.Second, MaxReconnect: 0, ReconnectWait: 10 * time.Millisecond}
+func testConfig(url string, maxReconnect int) config.NATSConfig {
+	return config.NATSConfig{URL: url, Timeout: time.Second, MaxReconnect: maxReconnect, ReconnectWait: 10 * time.Millisecond}
 }
 
-func TestClientReadiness(t *testing.T) {
-	srv := runServer(t)
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
 
-	client, err := NewClient(context.Background(), testConfig(srv.ClientURL()))
+func TestReadinessFollowsTheConnection(t *testing.T) {
+	srv := runServer(t)
+	client, err := NewClient(context.Background(), testConfig(srv.ClientURL(), -1))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
 	assert.True(t, client.Ready())
 
 	srv.Shutdown()
 	assert.Eventually(t, func() bool { return !client.Ready() }, 5*time.Second, 10*time.Millisecond,
 		"readiness must fail once NATS is gone")
+	assert.False(t, isClosed(client.Lost()), "an unlimited reconnect policy keeps trying")
+}
+
+func TestLostWhenReconnectionGivesUp(t *testing.T) {
+	srv := runServer(t)
+	client, err := NewClient(context.Background(), testConfig(srv.ClientURL(), 0))
+	require.NoError(t, err)
+
+	srv.Shutdown()
+	select {
+	case <-client.Lost():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Lost was not signalled after reconnection gave up")
+	}
 	assert.NoError(t, client.Close())
 }
 
+func TestCloseWaitsForDrainAndIsNotLost(t *testing.T) {
+	srv := runServer(t)
+	client, err := NewClient(context.Background(), testConfig(srv.ClientURL(), -1))
+	require.NoError(t, err)
+
+	require.NoError(t, client.Close())
+	assert.True(t, client.Conn().IsClosed(), "Close returns once the drain has finished")
+	assert.False(t, isClosed(client.Lost()), "closing on purpose is not a lost connection")
+}
+
+func TestCloseWhileReconnecting(t *testing.T) {
+	srv := runServer(t)
+	client, err := NewClient(context.Background(), testConfig(srv.ClientURL(), -1))
+	require.NoError(t, err)
+
+	srv.Shutdown()
+	assert.Eventually(t, func() bool { return !client.Ready() }, 5*time.Second, 10*time.Millisecond)
+	assert.NoError(t, client.Close())
+	assert.True(t, client.Conn().IsClosed())
+}
+
 func TestNewClientFailsWithoutServer(t *testing.T) {
-	_, err := NewClient(context.Background(), testConfig("nats://127.0.0.1:1"))
+	_, err := NewClient(context.Background(), testConfig("nats://127.0.0.1:1", 0))
 	assert.Error(t, err)
 }
 

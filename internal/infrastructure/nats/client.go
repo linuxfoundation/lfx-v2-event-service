@@ -8,6 +8,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -15,10 +18,19 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
+// drainTimeout bounds how long Close waits for in-flight messages.
+const drainTimeout = 10 * time.Second
+
 // Client wraps the NATS connection. KV buckets and streams are bound by the
 // features that use them, once their contracts are agreed.
 type Client struct {
-	conn *nats.Conn
+	conn    *nats.Conn
+	closing atomic.Bool
+	// closed is closed once the connection reaches the CLOSED state.
+	closed chan struct{}
+	// lost is closed if the connection closes without Close being called,
+	// i.e. reconnection gave up. The connection never recovers from that.
+	lost chan struct{}
 }
 
 // NewClient connects to NATS.
@@ -26,6 +38,8 @@ func NewClient(ctx context.Context, cfg config.NATSConfig) (*Client, error) {
 	if cfg.URL == "" {
 		return nil, errors.New("NATS URL is required")
 	}
+	c := &Client{closed: make(chan struct{}), lost: make(chan struct{})}
+	var once sync.Once
 	conn, err := nats.Connect(cfg.URL,
 		nats.Name(constants.ServiceName),
 		nats.Timeout(cfg.Timeout),
@@ -38,14 +52,21 @@ func NewClient(ctx context.Context, cfg config.NATSConfig) (*Client, error) {
 			slog.InfoContext(ctx, "NATS reconnected")
 		}),
 		nats.ClosedHandler(func(_ *nats.Conn) {
-			slog.InfoContext(ctx, "NATS connection closed")
+			once.Do(func() {
+				if !c.closing.Load() {
+					slog.ErrorContext(ctx, "NATS connection closed permanently")
+					close(c.lost)
+				}
+				close(c.closed)
+			})
 		}),
 	)
 	if err != nil {
 		return nil, err
 	}
+	c.conn = conn
 	slog.InfoContext(ctx, "connected to NATS")
-	return &Client{conn: conn}, nil
+	return c, nil
 }
 
 // Conn returns the underlying connection.
@@ -58,10 +79,21 @@ func (c *Client) Ready() bool {
 	return c != nil && c.conn != nil && c.conn.IsConnected() && !c.conn.IsDraining()
 }
 
-// Close drains the connection so in-flight messages are delivered. If the
-// connection is down, there is nothing to drain and it is closed directly.
+// Lost is closed if the connection closes permanently without Close being
+// called. The service cannot recover from that and should exit.
+func (c *Client) Lost() <-chan struct{} {
+	return c.lost
+}
+
+// Close drains the connection and waits, up to a timeout, for in-flight
+// messages to be delivered. If the connection is down, there is nothing to
+// drain and it is closed directly.
 func (c *Client) Close() error {
-	if c == nil || c.conn == nil || c.conn.IsClosed() {
+	if c == nil || c.conn == nil {
+		return nil
+	}
+	c.closing.Store(true)
+	if c.conn.IsClosed() {
 		return nil
 	}
 	err := c.conn.Drain()
@@ -69,5 +101,14 @@ func (c *Client) Close() error {
 		c.conn.Close()
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	select {
+	case <-c.closed:
+		return nil
+	case <-time.After(drainTimeout):
+		c.conn.Close()
+		return errors.New("timed out draining the NATS connection")
+	}
 }

@@ -179,8 +179,12 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 
 func (c *Config) validate() error {
 	var errs []error
-	if c.JWT.MockLocalPrincipal == "" && (c.JWT.JWKSURL == "" || c.JWT.Audience == "") {
-		errs = append(errs, fmt.Errorf("%s and %s are required", constants.EnvJWKSURL, constants.EnvAudience))
+	if c.JWT.MockLocalPrincipal == "" {
+		if c.JWT.JWKSURL == "" || c.JWT.Audience == "" {
+			errs = append(errs, fmt.Errorf("%s and %s are required", constants.EnvJWKSURL, constants.EnvAudience))
+		} else if err := validateHTTPURL(c.JWT.JWKSURL); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", constants.EnvJWKSURL, err))
+		}
 	}
 	if c.NATS.URL == "" {
 		errs = append(errs, fmt.Errorf("%s is required", constants.EnvNATSURL))

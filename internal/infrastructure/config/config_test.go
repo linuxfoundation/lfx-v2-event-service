@@ -86,6 +86,11 @@ func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
 			wantErr: "CVENT_TIMEOUT must be a positive duration",
 		},
 		{
+			name:    "relative JWKS URL",
+			change:  func(env map[string]string) { env["JWKS_URL"] = "/jwks" },
+			wantErr: "JWKS_URL",
+		},
+		{
 			name:    "invalid event config",
 			change:  func(env map[string]string) { env["EVENT_REGISTRATION_CONFIG"] = "{" },
 			wantErr: "invalid event registration config",

@@ -132,6 +132,16 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			raw:     `{} {}`,
 			wantErr: "trailing data",
 		},
+		{
+			name:    "stray closing bracket",
+			raw:     `{}]`,
+			wantErr: "trailing data",
+		},
+		{
+			name:    "stray closing brace",
+			raw:     `{} }`,
+			wantErr: "trailing data",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

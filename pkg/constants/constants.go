@@ -48,9 +48,11 @@ const (
 	DefaultAudience = "lfx-v2-event-service"
 	DefaultIssuer   = "heimdall"
 
-	DefaultNATSURL           = "nats://nats:4222"
-	DefaultNATSTimeout       = 10 * time.Second
-	DefaultNATSMaxReconnect  = 3
+	DefaultNATSURL     = "nats://nats:4222"
+	DefaultNATSTimeout = 10 * time.Second
+	// DefaultNATSMaxReconnect retries forever (-1); a connection that gives up
+	// never recovers.
+	DefaultNATSMaxReconnect  = -1
 	DefaultNATSReconnectWait = 2 * time.Second
 
 	DefaultCventTimeout = 10 * time.Second

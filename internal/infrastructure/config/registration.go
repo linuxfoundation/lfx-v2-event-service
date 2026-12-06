@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"slices"
 	"strings"
@@ -55,7 +56,7 @@ func ParseRegistrations(enabled bool, raw string) (*Registrations, error) {
 		if err := dec.Decode(&events); err != nil {
 			return nil, fmt.Errorf("invalid event registration config: %w", err)
 		}
-		if dec.More() {
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return nil, errors.New("invalid event registration config: trailing data")
 		}
 	}
@@ -127,6 +128,17 @@ func (r *Registrations) FallbackURL(eventUID string) (string, bool) {
 		return "", false
 	}
 	return event.FallbackURL, true
+}
+
+func validateHTTPURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an absolute http or https URL")
+	}
+	return nil
 }
 
 func validateHTTPSURL(raw string) error {
