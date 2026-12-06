@@ -1,0 +1,117 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package config
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func getenv(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
+}
+
+func enabledEnv() map[string]string {
+	return map[string]string{
+		"REGISTRATION_ENABLED": "true",
+		"CVENT_BASE_URL":       "https://cvent.example.com/",
+		"CVENT_CLIENT_ID":      "client-id",
+		"CVENT_CLIENT_SECRET":  "client-secret",
+	}
+}
+
+func TestLoadFromEnvDefaults(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+
+	assert.Equal(t, "lfx-v2-event-service", cfg.JWT.Audience)
+	assert.Equal(t, "heimdall", cfg.JWT.Issuer)
+	assert.Equal(t, 10*time.Second, cfg.NATS.Timeout)
+	assert.False(t, cfg.Registrations.Enabled(), "native registration is off unless switched on")
+}
+
+func TestLoadFromEnvReadsChartAudience(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(map[string]string{"JWT_AUDIENCE": "custom-audience"}))
+	require.NoError(t, err)
+	assert.Equal(t, "custom-audience", cfg.JWT.Audience)
+}
+
+func TestLoadFromEnvRegistrationEnabled(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(enabledEnv()))
+	require.NoError(t, err)
+	assert.True(t, cfg.Registrations.Enabled())
+	assert.Equal(t, "https://cvent.example.com", cfg.Cvent.BaseURL)
+}
+
+func TestLoadFromEnvRejectsInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(map[string]string)
+		wantErr string
+	}{
+		{
+			name:    "enabled without Cvent credentials",
+			change:  func(env map[string]string) { delete(env, "CVENT_CLIENT_SECRET") },
+			wantErr: "CVENT_CLIENT_SECRET are required",
+		},
+		{
+			name:    "enabled without Cvent host",
+			change:  func(env map[string]string) { delete(env, "CVENT_BASE_URL") },
+			wantErr: "are required when REGISTRATION_ENABLED",
+		},
+		{
+			name:    "enabled with JWT validation disabled",
+			change:  func(env map[string]string) { env["JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL"] = "dev" },
+			wantErr: "must not be set when REGISTRATION_ENABLED",
+		},
+		{
+			name:    "plain-HTTP Cvent host",
+			change:  func(env map[string]string) { env["CVENT_BASE_URL"] = "http://cvent.example.com" },
+			wantErr: "CVENT_BASE_URL",
+		},
+		{
+			name:    "invalid switch",
+			change:  func(env map[string]string) { env["REGISTRATION_ENABLED"] = "yes please" },
+			wantErr: "REGISTRATION_ENABLED must be a boolean",
+		},
+		{
+			name:    "invalid timeout",
+			change:  func(env map[string]string) { env["CVENT_TIMEOUT"] = "-1s" },
+			wantErr: "CVENT_TIMEOUT must be a positive duration",
+		},
+		{
+			name:    "invalid event config",
+			change:  func(env map[string]string) { env["EVENT_REGISTRATION_CONFIG"] = "{" },
+			wantErr: "invalid event registration config",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := enabledEnv()
+			tt.change(env)
+			_, err := loadFromEnv(getenv(env))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestLoadFromEnvRegistrationDisabledNeedsNoCvent(t *testing.T) {
+	_, err := loadFromEnv(getenv(map[string]string{"REGISTRATION_ENABLED": "false"}))
+	assert.NoError(t, err)
+}
+
+func TestCventConfigLogValueOmitsSecret(t *testing.T) {
+	var out strings.Builder
+	logger := slog.New(slog.NewTextHandler(&out, nil))
+	logger.Info("config", "cvent", CventConfig{BaseURL: "https://cvent.example.com", ClientID: "id", ClientSecret: "s3cret"})
+
+	assert.NotContains(t, out.String(), "s3cret")
+	assert.Contains(t, out.String(), "client_secret_set=true")
+}

@@ -21,3 +21,22 @@ LFX V2 Event Service
 
    Commit the resulting `gen/` directory along with your other changes; the container build compiles it as committed.
 2. Implement your service logic in `internal/service/service.go` and wire any dependencies in `internal/container/container.go`.
+
+## Configuration
+
+The service reads its configuration from environment variables; the Helm chart sets them from `values.yaml`. The service exits at startup if the configuration is invalid.
+
+| Variable                                                                       | Default                              | Purpose                                                                                                                                      |
+|--------------------------------------------------------------------------------|--------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------|
+| `PORT`, `HOST`, `DEBUG`                                                        | `8080`, `0.0.0.0`, `false`           | HTTP listener and debug logging.                                                                                                             |
+| `JWKS_URL`, `JWT_AUDIENCE`, `JWT_ISSUER`                                       | Heimdall defaults                    | Validation of the Heimdall-issued JWT.                                                                                                       |
+| `JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL`, `JWT_AUTH_DISABLED_MOCK_LOCAL_EMAIL` | unset                                | Local development only: skip JWT validation and authenticate every request as this principal. Rejected while native registration is enabled. |
+| `NATS_URL`, `NATS_TIMEOUT`, `NATS_MAX_RECONNECT`, `NATS_RECONNECT_WAIT`        | `nats://nats:4222`, `10s`, `3`, `2s` | NATS connection. `/readyz` fails while NATS is unavailable.                                                                                  |
+| `CVENT_BASE_URL`, `CVENT_TIMEOUT`                                              | unset, `10s`                         | Regional Cvent API host (https) of LF's account and per-request timeout.                                                                     |
+| `CVENT_CLIENT_ID`, `CVENT_CLIENT_SECRET`                                       | unset                                | Cvent OAuth client credentials. Provide them from a Kubernetes secret managed by ExternalSecrets, never as plain values.                     |
+| `REGISTRATION_ENABLED`                                                         | `false`                              | Global switch for native registration. When `true`, the Cvent settings above are required.                                                   |
+| `EVENT_REGISTRATION_CONFIG`                                                    | `{}`                                 | Per-event settings as JSON, keyed by LFX event UID; see `eventRegistration` in the chart's `values.yaml`.                                    |
+
+An event can be registered for natively only when `REGISTRATION_ENABLED` is `true` and the event is configured with `enabled: true`, its Cvent event ID and at least one approved ticket. Approving a ticket here does not make it free or establish eligibility; both are checked against Cvent at registration. A `fallback_url` is offered only when configured.
+
+For local development, run NATS locally (for example `nats-server -p 4222`) and set `NATS_URL=nats://localhost:4222`. Leave native registration disabled unless you use non-production Cvent credentials; never use real attendee data.

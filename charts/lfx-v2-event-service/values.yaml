@@ -184,35 +184,50 @@ app:
     JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL:
       value: ''
 
-    # AUTH_SOURCE is the authentication source: 'jwt' for production, 'mock' for local dev (optional, defaults to jwt)
-    AUTH_SOURCE:
-      value: jwt
+    # JWT_AUTH_DISABLED_MOCK_LOCAL_EMAIL is the email returned with the mock principal (local dev only)
+    JWT_AUTH_DISABLED_MOCK_LOCAL_EMAIL:
+      value: ''
 
-    # REPOSITORY_SOURCE is the repository implementation: 'nats' for production, 'mock' for local dev
-    # Optional, defaults to nats. Production should use 'nats', local development should use 'mock'
-    REPOSITORY_SOURCE:
-      value: nats
+    # CVENT_BASE_URL is the regional Cvent API host of LF's account (https).
+    # Required when eventRegistration.enabled is true.
+    CVENT_BASE_URL:
+      value: ''
 
-    # ITX Proxy Configuration
-    ITX_BASE_URL:
-      value: ""
+    # CVENT_TIMEOUT bounds each Cvent API request (Go duration) - optional, defaults to 10s
+    CVENT_TIMEOUT:
+      value: 10s
 
-    ITX_CLIENT_ID:
-      value: ""
+    # CVENT_CLIENT_ID and CVENT_CLIENT_SECRET are the Cvent OAuth client credentials.
+    # Required when eventRegistration.enabled is true. Never set them as plain values:
+    # reference the Kubernetes secret provisioned by ExternalSecrets, for example
+    #   CVENT_CLIENT_ID:
+    #     valueFrom:
+    #       secretKeyRef:
+    #         name: lfx-v2-event-service-cvent
+    #         key: client_id
+    #   CVENT_CLIENT_SECRET:
+    #     valueFrom:
+    #       secretKeyRef:
+    #         name: lfx-v2-event-service-cvent
+    #         key: client_secret
 
-    # ITX_CLIENT_PRIVATE_KEY is the private key for ITX proxy authentication
-    # WARNING: Do not commit actual credentials to this file - should be set via Kubernetes secrets using valueFrom
-    ITX_CLIENT_PRIVATE_KEY:
-      value: ""
-
-    ITX_AUTH0_DOMAIN:
-      value: ""
-
-    ITX_AUDIENCE:
-      value: ""
-
-    EVENTING_ENABLED:
-      value: "true"
+# eventRegistration configures native LFX registration on Cvent events.
+eventRegistration:
+  # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is
+  # registered for natively, whatever the per-event settings say.
+  enabled: false
+  # events holds the per-event settings (EVENT_REGISTRATION_CONFIG), keyed by LFX
+  # event UID. An event is native only when enabled here and globally. Example:
+  #   <event-uid>:
+  #     enabled: true
+  #     cvent_event_id: <Cvent event ID>
+  #     tickets:
+  #       - registration_type_id: <Cvent registration type ID>
+  #         admission_item_id: <Cvent admission item ID>
+  #     # Optional Cvent registration page offered when native registration is
+  #     # unavailable. Must be https; never constructed by the service.
+  #     fallback_url: https://...
+  events: {}
 
 # serviceAccount is the configuration for the Kubernetes service account (used by multiple components)
 serviceAccount:

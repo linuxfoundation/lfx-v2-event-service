@@ -4,6 +4,11 @@
 // Package constants defines application-wide constants.
 package constants
 
+import "time"
+
+// ServiceName identifies this service to NATS and in logs.
+const ServiceName = "lfx-v2-event-service"
+
 // Environment variable names
 const (
 	EnvPort  = "PORT"
@@ -11,10 +16,27 @@ const (
 	EnvDebug = "DEBUG"
 
 	EnvJWKSURL  = "JWKS_URL"
-	EnvAudience = "AUDIENCE"
-	EnvIssuer   = "ISSUER"
+	EnvAudience = "JWT_AUDIENCE"
+	EnvIssuer   = "JWT_ISSUER"
+	// EnvMockLocalPrincipal disables JWT validation and authenticates every
+	// request as this principal. Local development only.
+	EnvMockLocalPrincipal = "JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL"
+	EnvMockLocalEmail     = "JWT_AUTH_DISABLED_MOCK_LOCAL_EMAIL"
 
-	EnvNATSURL = "NATS_URL"
+	EnvNATSURL           = "NATS_URL"
+	EnvNATSTimeout       = "NATS_TIMEOUT"
+	EnvNATSMaxReconnect  = "NATS_MAX_RECONNECT"
+	EnvNATSReconnectWait = "NATS_RECONNECT_WAIT"
+
+	EnvCventBaseURL      = "CVENT_BASE_URL"
+	EnvCventClientID     = "CVENT_CLIENT_ID"
+	EnvCventClientSecret = "CVENT_CLIENT_SECRET"
+	EnvCventTimeout      = "CVENT_TIMEOUT"
+
+	// EnvRegistrationEnabled is the global switch for native registration.
+	EnvRegistrationEnabled = "REGISTRATION_ENABLED"
+	// EnvEventRegistrationConfig holds the per-event registration settings as JSON.
+	EnvEventRegistrationConfig = "EVENT_REGISTRATION_CONFIG"
 )
 
 // Default values
@@ -26,5 +48,10 @@ const (
 	DefaultAudience = "lfx-v2-event-service"
 	DefaultIssuer   = "heimdall"
 
-	DefaultNATSURL = "nats://nats:4222"
+	DefaultNATSURL           = "nats://nats:4222"
+	DefaultNATSTimeout       = 10 * time.Second
+	DefaultNATSMaxReconnect  = 3
+	DefaultNATSReconnectWait = 2 * time.Second
+
+	DefaultCventTimeout = 10 * time.Second
 )
