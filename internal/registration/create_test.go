@@ -557,6 +557,23 @@ func TestContactFirstListedUnderTheLockIsCheckedForARegistration(t *testing.T) {
 	assert.Empty(t, h.writer.contactCreates)
 }
 
+func TestContactRegisteredWhileWaitingForTheLockIsCheckedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+	lists := 0
+	h.writer.onList = func() {
+		if lists++; lists == 2 {
+			h.writer.attendees[otherID] = []cvent.Attendee{{ID: "x", Status: "Accepted"}}
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeAlreadyRegistered, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
 func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
 	h := newHarness(t)
 	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}

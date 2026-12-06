@@ -265,14 +265,13 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // create one; that would make every later registration ambiguous. The lock
 // records the create before it is sent and keeps that record while its
 // outcome is unknown, so no other contact is created for the person until the
-// contact turns up or attempts.ContactCreateSettle has passed.
+// contact turns up or an operator, having checked Cvent, deletes the lock.
 func (c *create) contact(ctx context.Context, cventEventID string) (string, *attempts.Attempt, error) {
-	checked := map[string]bool{}
 	contacts, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		return id, stop, err
 	}
 
@@ -285,14 +284,14 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		if id != "" {
 			lock.Resolve()
 		}
 		return id, stop, err
 	}
 	if lock.CreateBlocked() {
-		return c.stop(ctx, CodeContactOutcomeUnknown, nil)
+		return c.blocked(ctx, lock, nil)
 	}
 	// The attempt may have been superseded while it waited.
 	if err := c.r.store.CheckLease(ctx, c.uid, c.lease); err != nil {
@@ -320,22 +319,32 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	slog.WarnContext(ctx, "cvent contact create outcome unknown", "registration_uid", c.uid, log.ErrKey, err)
 	contacts, err = c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
-		return c.stop(ctx, CodeContactOutcomeUnknown, err)
+		return c.blocked(ctx, lock, err)
 	}
-	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		if id != "" {
 			lock.Resolve()
 		}
 		return id, stop, err
 	}
-	return c.stop(ctx, CodeContactOutcomeUnknown, nil)
+	return c.blocked(ctx, lock, nil)
 }
 
-// screen checks every contact not checked yet for a registration on the
-// event, then picks the one carrying the person's LFID. done is false when
-// no contact carries it.
-func (c *create) screen(ctx context.Context, cventEventID string, contacts []cvent.Contact,
-	checked map[string]bool) (string, *attempts.Attempt, bool, error) {
+// blocked rejects the attempt while a contact create whose outcome is unknown
+// blocks another. It logs the lock's key, which names no person, for the
+// operator who resolves it.
+func (c *create) blocked(ctx context.Context, lock *attempts.ContactLock, cause error) (string, *attempts.Attempt, error) {
+	slog.ErrorContext(ctx, "contact creation blocked until the contact turns up or an operator deletes the lock",
+		"registration_uid", c.uid, "contact_lock", lock.Key(), log.ErrKey, cause)
+	return c.stop(ctx, CodeContactOutcomeUnknown, cause)
+}
+
+// screen checks every contact for a registration on the event, then picks
+// the one carrying the person's LFID. done is false when no contact carries
+// it. Each listing is screened in full: a contact checked in an earlier one,
+// such as before waiting for the contact lock, may have been registered since.
+func (c *create) screen(ctx context.Context, cventEventID string, contacts []cvent.Contact) (string, *attempts.Attempt, bool, error) {
+	checked := map[string]bool{}
 	for _, contact := range contacts {
 		if checked[strings.ToLower(contact.ID)] {
 			continue
