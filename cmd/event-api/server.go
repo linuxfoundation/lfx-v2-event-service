@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"sync"
 
-	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
+	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/container"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/middleware"
@@ -33,7 +33,7 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 
 	endpoints := svc.NewEndpoints(cont.Service)
 	if cfg.Debug {
-		endpoints.Use(debug.LogPayloads())
+		endpoints.Use(debug.LogPayloads(debug.WithFormat(redactedPayload)))
 	}
 
 	return handleHTTPServer(ctx, cfg, endpoints, cont)

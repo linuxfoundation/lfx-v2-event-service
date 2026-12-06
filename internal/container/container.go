@@ -62,6 +62,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	// A nil *Tickets in the interface would look like a configured reader.
+	var forms service.Forms
+	if tickets != nil {
+		forms = tickets
+	}
+
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
 		Config:  cfg,
@@ -69,7 +75,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		NATS:    natsClient,
 		Cvent:   cventClient,
 		Tickets: tickets,
-		Service: service.NewService(natsClient.Ready),
+		Service: service.NewService(jwtAuth, forms, natsClient.Ready),
 	}, nil
 }
 

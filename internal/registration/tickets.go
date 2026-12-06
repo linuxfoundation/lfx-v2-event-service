@@ -9,12 +9,15 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/text/currency"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
 // Reader is the part of the Cvent client that ticket checks use.
@@ -137,22 +140,50 @@ var supportedQuestionTypes = map[string]bool{
 type Tickets struct {
 	events *config.Registrations
 	cvent  Reader
+	// readTimeout bounds a shared form read, which no single caller owns.
+	readTimeout time.Duration
+
+	mu sync.Mutex
+	// reads are the form reads in flight, by Cvent event ID.
+	reads map[string]*sharedRead
 }
+
+// sharedRead is one form read joined by every concurrent open of the event.
+type sharedRead struct {
+	done    chan struct{}
+	data    *cventData
+	err     error
+	waiters int
+	cancel  context.CancelFunc
+}
+
+// formReadTimeout bounds a shared form read. The server's write deadline
+// covers the whole request, so the read must end early enough to leave time
+// for authentication and for sending the error or the form.
+const formReadTimeout = constants.DefaultWriteTimeout - formResponseHeadroom
+
+const formResponseHeadroom = 10 * time.Second
 
 // NewTickets returns a Tickets reading the given configuration and Cvent.
 func NewTickets(events *config.Registrations, reader Reader) *Tickets {
-	return &Tickets{events: events, cvent: reader}
+	return &Tickets{
+		events: events,
+		cvent:  reader,
+		readTimeout: formReadTimeout,
+		reads:       map[string]*sharedRead{},
+	}
 }
 
 // Offer returns the event's eligible tickets. It fails with a config error
 // when the event is not native, an *UpstreamError when Cvent cannot be read,
-// and an *UnavailableError when nothing can be offered.
+// and an *UnavailableError when nothing can be offered. Concurrent calls for
+// one event share a single Cvent read; the result is never kept afterwards.
 func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
 	}
-	data, err := t.read(ctx, event.CventEventID)
+	data, err := t.readShared(ctx, event.CventEventID)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +220,13 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 // as at submission. A ticket that is not an approved public ticket fails with
 // ErrTicketNotOffered before Cvent is read.
 func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
+	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
+}
+
+// checkSelection is CheckSelection with a hook that sees the fresh read before
+// any availability check, so a submission can detect a changed form first.
+func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
+	beforeChecks func(*cventData) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
@@ -207,6 +245,11 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 	data, err := t.read(ctx, event.CventEventID)
 	if err != nil {
 		return nil, err
+	}
+	if beforeChecks != nil {
+		if err := beforeChecks(data); err != nil {
+			return nil, err
+		}
 	}
 	if err := data.check(); err != nil {
 		logUnavailable(ctx, eventUID, err)
@@ -230,6 +273,57 @@ type cventData struct {
 	questions []cvent.Question
 }
 
+// readShared joins a read of the event already in flight, or starts one. It
+// is not a cache: once the read completes, the next call reads Cvent again.
+// The data is shared between callers, so it must not be modified. Submission
+// checks do not use it, so they never get a read that began before them.
+//
+// No caller owns the read: it has its own deadline, and it is cancelled as
+// soon as every caller waiting for it has given up.
+func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventData, error) {
+	t.mu.Lock()
+	r, ok := t.reads[cventEventID]
+	if !ok {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.readTimeout)
+		r = &sharedRead{done: make(chan struct{}), cancel: cancel}
+		t.reads[cventEventID] = r
+		go func() {
+			data, err := t.read(readCtx, cventEventID)
+			cancel()
+			t.mu.Lock()
+			t.forget(cventEventID, r)
+			t.mu.Unlock()
+			r.data, r.err = data, err
+			close(r.done)
+		}()
+	}
+	r.waiters++
+	t.mu.Unlock()
+
+	select {
+	case <-r.done:
+		return r.data, r.err
+	case <-ctx.Done():
+		t.mu.Lock()
+		r.waiters--
+		if r.waiters == 0 {
+			r.cancel()
+			// Later opens start a new read rather than join a cancelled one.
+			t.forget(cventEventID, r)
+		}
+		t.mu.Unlock()
+		return nil, &UpstreamError{Err: ctx.Err()}
+	}
+}
+
+// forget removes r from the reads in flight, unless a newer read replaced it.
+// t.mu must be held.
+func (t *Tickets) forget(cventEventID string, r *sharedRead) {
+	if t.reads[cventEventID] == r {
+		delete(t.reads, cventEventID)
+	}
+}
+
 func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, error) {
 	var d cventData
 	g, gctx := errgroup.WithContext(ctx)
@@ -243,6 +337,16 @@ func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, er
 	}
 	if d.event == nil {
 		return nil, &UpstreamError{Err: errors.New("cvent returned no event")}
+	}
+	// A question listed twice means the pages were inconsistent, so the list
+	// may also be incomplete.
+	seen := map[string]bool{}
+	for _, q := range d.questions {
+		id := strings.ToLower(q.ID)
+		if seen[id] {
+			return nil, &UpstreamError{Err: errors.New("cvent returned a question twice")}
+		}
+		seen[id] = true
 	}
 	return &d, nil
 }

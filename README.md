@@ -46,4 +46,20 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 
 A missing or ambiguous fee is never taken for zero. An event with a question type the service does not support offers no native path. A `fallback_url` is offered only when configured.
 
+## API
+
+`GET /events/{event_uid}/registration-form` returns the event's live form to any signed-in user (Heimdall JWT): the public tickets that pass the checks above, with their fee in integer minor units, and the event's questions as Cvent returns them. Optional values such as a question's `tag` or `code`, or a choice's `id`, are included only when Cvent supplies them. Requiredness, applicability and display order are not exposed by Cvent's API and are not inferred, so the form does not reproduce every Cvent form rule. Every request reads Cvent; nothing is cached. Concurrent opens of the same event share the one read in flight, and the next open reads again. Because each read spends the account-wide Cvent budget, each principal may open forms 5 times in a burst, then once every 6 seconds, per replica.
+
+`form_revision` is an opaque digest of the questions and choices. At submission the service reads them again and refuses a different revision with `form_changed` before writing to Cvent, then checks each answer against the current question: one value for text and single-choice questions, distinct values for multi-choice questions, and choice answers given as the choice text. An unanswered question is not rejected, because no source says which questions are required.
+
+Errors have a stable `code` and a safe `message`:
+
+| Status | `code`                     | Client action                                                                                                                             |
+|--------|----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| 401    | `unauthorized`             | Sign in.                                                                                                                                  |
+| 404    | `not_found`                | The event does not offer native registration (switched off, not configured or not enabled).                                               |
+| 409    | `registration_unavailable` | Not registrable natively right now; `reason` is `event_closed`, `unsupported_question` or `no_eligible_ticket`. Offer `fallback_url` if present. |
+| 429    | `rate_limited`             | Wait for the `Retry-After` seconds, then retry.                                                                                           |
+| 503    | `upstream_unavailable`     | Cvent could not be read completely; retry. No stale or partial form is served.                                                            |
+
 For local development, run NATS locally (for example `nats-server -p 4222`) and set `NATS_URL=nats://localhost:4222`. Leave native registration disabled unless you use non-production Cvent credentials; never use real attendee data.
