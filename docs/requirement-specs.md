@@ -8,7 +8,7 @@ Build the Phase 1 backend for native LFX registration on Cvent events. Cvent is 
 
 The [lfx-v2-event-service repository](https://github.com/linuxfoundation/lfx-v2-event-service) already exists. Its `main` branch was inspected on Dec 6: it is a Go/Goa scaffold with health endpoints, a Helm chart and no implemented Cvent registration flow. Extend that repository; do not create another service. Its `design/design.go`, `internal/service`, `internal/container`, `cmd/event-api`, chart and `Makefile` are the starting points. Use its Goa generation, build, lint, test, health, logging and deployment conventions. The [committee service](https://github.com/linuxfoundation/lfx-v2-committee-service) is prior art for Heimdall, OpenFGA, NATS KV and documented indexer/FGA contracts; it does not establish a policy allowing storage of sensitive answers.
 
-This specification supports implementation, but **does not authorize production rollout** while the gates in section 13 remain open. In particular, the default required-answer behavior has a known, accepted-for-now validation gap. Do not claim Cvent or LFX validates required questions until a reliable rule source is approved and implemented.
+This specification supports implementation, but **does not authorize production rollout** while the gates in section 13 remain open. In particular, the default required-answer behavior has a known validation gap; stakeholder acceptance of this risk for the pilot is still pending (see section 13). Do not claim Cvent or LFX validates required questions until a reliable rule source is approved and implemented.
 
 ## 2. Decisions, scope and non-goals
 
