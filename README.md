@@ -13,11 +13,11 @@ LFX V2 Event Service
 
 ## Getting Started
 
-1. Generate the Goa API code (this repo does not commit generated code — it must be generated once before the module will build):
+1. Regenerate the Goa API code after changing anything in `design/`:
 
    ```bash
    make apigen
    ```
 
-   Commit the resulting `gen/` directory along with your other changes.
+   Commit the resulting `gen/` directory along with your other changes; the container build compiles it as committed.
 2. Implement your service logic in `internal/service/service.go` and wire any dependencies in `internal/container/container.go`.
