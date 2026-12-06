@@ -13,6 +13,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 )
 
@@ -21,8 +22,9 @@ type Container struct {
 	Config *config.Config
 	Auth   *auth.JWTAuth
 	NATS   *nats.Client
-	// Cvent is nil unless native registration is enabled.
-	Cvent cvent.API
+	// Cvent and Tickets are nil unless native registration is enabled.
+	Cvent   cvent.API
+	Tickets *registration.Tickets
 
 	Service svc.Service
 }
@@ -40,6 +42,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 
 	var cventClient cvent.API
+	var tickets *registration.Tickets
 	if cfg.Registrations.Enabled() {
 		cventClient, err = cvent.New(cvent.Config{
 			BaseURL:           cfg.Cvent.BaseURL,
@@ -51,6 +54,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		if err != nil {
 			return nil, err
 		}
+		tickets = registration.NewTickets(cfg.Registrations, cventClient)
 	}
 
 	natsClient, err := nats.NewClient(ctx, cfg.NATS)
@@ -64,6 +68,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Auth:    jwtAuth,
 		NATS:    natsClient,
 		Cvent:   cventClient,
+		Tickets: tickets,
 		Service: service.NewService(natsClient.Ready),
 	}, nil
 }
