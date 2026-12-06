@@ -413,6 +413,110 @@ func (s *Store) RecordPublished(ctx context.Context, uid string, state State) (*
 	})
 }
 
+// Export returns every stored attempt of one person for one event, with
+// identity decrypted, for a data subject access request. It returns none
+// when nothing is stored. Records are keyed by person and event, so a request
+// covering several events is answered per event.
+func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Attempt, error) {
+	if strings.TrimSpace(principal) == "" || strings.TrimSpace(eventUID) == "" {
+		return nil, fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
+	}
+	key := s.recordKey(principal, eventUID)
+	rec, _, err := s.load(ctx, key)
+	if err != nil || rec == nil {
+		return nil, err
+	}
+	out := make([]*Attempt, 0, len(rec.Attempts))
+	for i := range rec.Attempts {
+		a, err := s.attempt(key, rec, &rec.Attempts[i])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// Erase removes everything stored about one person for one event: the
+// reservation record, with its history, and every pointer to it, including
+// ones left by an interrupted claim. Erasing releases the reservation, so it
+// fails with *BusyError while an attempt still holds it; an attendee that may
+// exist in Cvent is cancelled (MarkCancelled) or rejected first. Erasing
+// nothing succeeds, and an interrupted erase is completed by calling it again.
+func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
+	if strings.TrimSpace(principal) == "" || strings.TrimSpace(eventUID) == "" {
+		return fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
+	}
+	key := s.recordKey(principal, eventUID)
+	erased := false
+	for range casRetries {
+		rec, rev, err := s.load(ctx, key)
+		if err != nil {
+			return err
+		}
+		if rec == nil {
+			erased = true
+			break
+		}
+		now := s.now().UTC()
+		for i := range rec.Attempts {
+			if a := &rec.Attempts[i]; a.holds(now) {
+				busy, err := s.attempt(key, rec, a)
+				if err != nil {
+					return err
+				}
+				return &BusyError{Attempt: busy}
+			}
+		}
+		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); errors.Is(err, jetstream.ErrKeyExists) {
+			// A concurrent claim or update: check the reservation again.
+			continue
+		} else if err != nil {
+			return err
+		}
+		erased = true
+		break
+	}
+	if !erased {
+		return ErrContention
+	}
+	return s.purgePointers(ctx, key)
+}
+
+// purgePointers removes every pointer to the record key. Pointers name no
+// person directly, so they are only found by scanning; erasure is rare.
+func (s *Store) purgePointers(ctx context.Context, key string) error {
+	lister, err := s.kv.ListKeysFiltered(ctx, pointerPrefix+">")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lister.Stop() }()
+	var matched []string
+	for k := range lister.Keys() {
+		entry, err := s.kv.Get(ctx, k)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if string(entry.Value()) == key {
+			matched = append(matched, k)
+		}
+	}
+	// The lister stops quietly when ctx ends, which would look like a
+	// complete scan.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, k := range matched {
+		if err := s.kv.Purge(ctx, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // closeAbandoned closes started attempts whose lease expired as rejected
 // (abandoned_before_create): their lease ended before creating_in_cvent was
 // recorded, so no attendee write can have begun. It reports whether any was.

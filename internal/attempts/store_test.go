@@ -491,3 +491,66 @@ func TestInvalidRequestsAreRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestExportAndErase(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+
+	none, err := s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"), "erasing nothing succeeds")
+
+	other := request("key-other")
+	other.EventUID = "other-event"
+	kept := claimNew(t, s, other)
+
+	first := claimNew(t, s, request("key-1"))
+	_, err = s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, first.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.Confirm(ctx, first.Attempt.UID, "ABC123")
+	require.NoError(t, err)
+
+	var busy *BusyError
+	require.ErrorAs(t, s.Erase(ctx, principal, "lfx-event"), &busy, "a held reservation is not released by erasure")
+	assert.Equal(t, first.Attempt.UID, busy.Attempt.UID)
+
+	_, err = s.MarkCancelled(ctx, first.Attempt.UID)
+	require.NoError(t, err)
+	second := claimNew(t, s, request("key-2"))
+	_, err = s.Reject(ctx, second.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	// A pointer left by an interrupted claim.
+	orphan := uuid.NewString()
+	_, err = kv.Create(ctx, pointerPrefix+orphan, []byte(s.recordKey(principal, "lfx-event")))
+	require.NoError(t, err)
+
+	exported, err := s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	require.Len(t, exported, 2)
+	assert.Equal(t, principal, exported[0].Principal)
+	assert.Equal(t, "ABC123", exported[0].ConfirmationNumber)
+	assert.Equal(t, StateRejected, exported[1].State)
+
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+
+	for _, uid := range []string{first.Attempt.UID, second.Attempt.UID, orphan} {
+		_, err := kv.Get(ctx, pointerPrefix+uid)
+		assert.ErrorIs(t, err, jetstream.ErrKeyNotFound, "pointer %s is purged", uid)
+	}
+	_, err = kv.Get(ctx, s.recordKey(principal, "lfx-event"))
+	assert.ErrorIs(t, err, jetstream.ErrKeyNotFound)
+	exported, err = s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	assert.Empty(t, exported)
+
+	got, err := s.Get(ctx, kept.Attempt.UID)
+	require.NoError(t, err, "other events are untouched")
+	assert.Equal(t, "other-event", got.EventUID)
+
+	replay := claimNew(t, s, request("key-1"))
+	assert.NotEqual(t, first.Attempt.UID, replay.Attempt.UID, "erased idempotency keys are forgotten")
+}
