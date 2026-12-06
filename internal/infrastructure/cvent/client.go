@@ -151,6 +151,10 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	log := slog.With("cvent_method", http.MethodGet, "cvent_path", pathTemplate(path))
 	transient, limited := 0, 0
 	refreshed := false
+	retryTransient := func() bool {
+		transient++
+		return ctx.Err() == nil && transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil
+	}
 
 	for {
 		token, err := c.token(ctx)
@@ -163,8 +167,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 
 		resp, err := c.send(ctx, http.MethodGet, path, token, nil)
 		if err != nil {
-			transient++
-			if ctx.Err() == nil && transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil {
+			if retryTransient() {
 				continue
 			}
 			log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", transient)
@@ -174,7 +177,16 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		status := resp.StatusCode
 		switch {
 		case status >= 200 && status < 300:
-			if err := decode(resp, out); err != nil {
+			err := decode(resp, out)
+			if errors.Is(err, errBodyInterrupted) {
+				// The connection dropped mid-body: as safe to retry as a failed send.
+				if retryTransient() {
+					continue
+				}
+				log.WarnContext(ctx, "cvent read failed", "reason", ReasonNetwork, "attempts", transient)
+				return fail(ReasonNetwork, status)
+			}
+			if err != nil {
 				log.WarnContext(ctx, "cvent response is not readable", "status", status)
 				return fail(ReasonBadResponse, status)
 			}
@@ -201,8 +213,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			return fail(ReasonRateLimited, status)
 		case status >= 500:
 			drain(resp)
-			transient++
-			if transient < transientMaxAttempts && c.sleep(ctx, transientDelay(transient)) == nil {
+			if retryTransient() {
 				continue
 			}
 			log.WarnContext(ctx, "cvent server error", "status", status, "attempts", transient)
@@ -296,10 +307,15 @@ func (c *Client) send(ctx context.Context, method, path, token string, payload [
 // token returns the cached token, or fetches one. Concurrent callers in this
 // process share one fetch, which is not cancelled when one of them gives up.
 func (c *Client) token(ctx context.Context) (string, error) {
-	if t, ok, err := c.tokens.Get(ctx); err == nil && ok && t.Value != "" && c.now().Before(t.ExpiresAt) {
-		return t.Value, nil
+	if v, ok := c.cachedToken(ctx); ok {
+		return v, nil
 	}
 	ch := c.flight.DoChan("token", func() (any, error) {
+		// A caller that missed the cache just before another fetch finished
+		// finds the new token here instead of fetching again.
+		if v, ok := c.cachedToken(ctx); ok {
+			return v, nil
+		}
 		return c.fetchToken(context.WithoutCancel(ctx))
 	})
 	select {
@@ -311,6 +327,14 @@ func (c *Client) token(ctx context.Context) (string, error) {
 		}
 		return r.Val.(string), nil
 	}
+}
+
+func (c *Client) cachedToken(ctx context.Context) (string, bool) {
+	t, ok, err := c.tokens.Get(ctx)
+	if err != nil || !ok || t.Value == "" || !c.now().Before(t.ExpiresAt) {
+		return "", false
+	}
+	return t.Value, true
 }
 
 // fetchToken uses OAuth2 client credentials, as proven on the test event.
@@ -479,13 +503,24 @@ func isDailyQuota(resp *http.Response) bool {
 	return strings.Contains(strings.ToLower(string(body)), dailyQuotaMessage)
 }
 
+// errBodyInterrupted means the body could not be read to its end, as opposed
+// to a complete body that is not valid JSON.
+var errBodyInterrupted = errors.New("response body interrupted")
+
+// decode reads the whole body, then decodes it into out.
 func decode(resp *http.Response, out any) error {
 	defer drain(resp)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return errBodyInterrupted
+	}
+	if len(body) > maxResponseBytes {
+		return errors.New("response body too large")
+	}
 	if out == nil {
 		return nil
 	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes))
-	if err := dec.Decode(out); err != nil {
+	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("decode: %w", err)
 	}
 	return nil

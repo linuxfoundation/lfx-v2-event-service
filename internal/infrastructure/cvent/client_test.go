@@ -617,3 +617,101 @@ func TestInvalidInputMakesNoCalls(t *testing.T) {
 	assert.Zero(t, fake.callCount())
 	assert.Zero(t, fake.tokenCalls.Load())
 }
+
+func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
+	cases := map[string]struct {
+		item   map[string]any
+		lookup func(c *Client) error
+	}{
+		"contact without id": {
+			item: map[string]any{"email": "o'brien@example.org"},
+			lookup: func(c *Client) error {
+				_, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+				return err
+			},
+		},
+		"contact without email": {
+			item: map[string]any{"id": contactID},
+			lookup: func(c *Client) error {
+				_, err := c.ListContactsByEmail(context.Background(), "o'brien@example.org")
+				return err
+			},
+		},
+		"attendee without contact": {
+			item: map[string]any{"id": attendeeID},
+			lookup: func(c *Client) error {
+				_, err := c.ListAttendeesForContact(context.Background(), eventID, contactID)
+				return err
+			},
+		},
+		"order without attendee id": {
+			item: map[string]any{"id": "o-1", "attendee": map[string]any{"id": ""}, "amountOrdered": 0, "amountPaid": 0, "amountDue": 0},
+			lookup: func(c *Client) error {
+				_, err := c.ListOrdersForAttendee(context.Background(), eventID, attendeeID)
+				return err
+			},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{"data": []any{tc.item}})
+			})
+
+			assert.Equal(t, ReasonBadResponse, reason(t, tc.lookup(c)))
+		})
+	}
+}
+
+func TestReadCutOffAfterHeadersIsRetried(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			// Promise more than is sent: the server then closes the connection.
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":`))
+			return
+		}
+		event(w, r, n)
+	})
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, 2, fake.callCount())
+
+	malformed, malformedFake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("<html>"))
+	})
+	_, err = malformed.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a complete but malformed body is not retried")
+	assert.Equal(t, 1, malformedFake.callCount())
+}
+
+// lateCache misses on its first read, as for a caller that checked just
+// before another caller's fetch stored a token.
+type lateCache struct {
+	MemoryTokenCache
+	reads atomic.Int32
+}
+
+func (l *lateCache) Get(ctx context.Context) (Token, bool, error) {
+	if l.reads.Add(1) == 1 {
+		return Token{}, false, nil
+	}
+	return l.MemoryTokenCache.Get(ctx)
+}
+
+func TestTokenIsRecheckedBeforeFetching(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	cache := &lateCache{}
+	require.NoError(t, cache.Put(context.Background(), Token{Value: "tok-cached", ExpiresAt: time.Now().Add(time.Hour)}))
+	c.tokens = cache
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Zero(t, fake.tokenCalls.Load(), "the token stored meanwhile is used")
+	assert.Equal(t, []string{"Bearer tok-cached"}, fake.auth)
+}

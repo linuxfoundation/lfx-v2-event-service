@@ -188,11 +188,13 @@ func (c *Client) ListContactsByEmail(ctx context.Context, email string) ([]Conta
 			SourceID     string `json:"sourceId"`
 			LastModified string `json:"lastModified"`
 		}
-		if err := json.Unmarshal(item, &raw); err != nil {
+		// A record without its identity cannot be ruled out as a match, so it
+		// fails the lookup rather than making it look empty.
+		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" || raw.Email == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
 		// Re-checked here, so a filter Cvent ignored cannot return someone else.
-		if raw.ID != "" && strings.EqualFold(raw.Email, email) {
+		if strings.EqualFold(raw.Email, email) {
 			contacts = append(contacts, Contact(raw))
 		}
 	}
@@ -304,7 +306,7 @@ func (c *Client) ListAttendeesForContact(ctx context.Context, eventID, contactID
 	var attendees []Attendee
 	for _, item := range items {
 		a, ok := mapAttendee(item)
-		if !ok {
+		if !ok || a.ContactID == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
 		if SameID(a.ContactID, contactID) {
@@ -341,7 +343,7 @@ func (c *Client) ListOrdersForAttendee(ctx context.Context, eventID, attendeeID 
 				ID string `json:"id"`
 			} `json:"attendee"`
 		}
-		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" || raw.Attendee == nil ||
+		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" || raw.Attendee == nil || raw.Attendee.ID == "" ||
 			!finite(raw.AmountDue) || !finite(raw.AmountOrdered) || !finite(raw.AmountPaid) {
 			return nil, fail(ReasonBadResponse, 0)
 		}
