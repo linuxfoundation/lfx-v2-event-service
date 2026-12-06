@@ -923,3 +923,57 @@ func TestTokenCannotExpireWhileWaitingOnTheLimiter(t *testing.T) {
 		})
 	}
 }
+
+// tokenAwareLimiter records, for each Wait, how many tokens Cvent had issued.
+type tokenAwareLimiter struct {
+	fake *fakeCvent
+	mu   sync.Mutex
+	seen []int32
+}
+
+func (l *tokenAwareLimiter) Wait(context.Context) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seen = append(l.seen, l.fake.tokenCalls.Load())
+	return nil
+}
+
+func TestCallersQueuedOnATokenFetchArePacedAfterIt(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.tokenDelay = 50 * time.Millisecond
+	limiter := &tokenAwareLimiter{fake: fake}
+	c.limiter = limiter
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			_, err := c.GetEvent(context.Background(), eventID)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	assert.Equal(t, []int32{0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, limiter.seen,
+		"the token request is paced, then every read waits its own turn after the token arrives")
+}
+
+// expiringLimiter moves the client's clock past every token on each Wait.
+type expiringLimiter struct{ now *time.Time }
+
+func (l expiringLimiter) Wait(context.Context) error {
+	*l.now = l.now.Add(2 * time.Hour)
+	return nil
+}
+
+func TestTokenThatKeepsExpiringWhileWaitingIsNeverSent(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	now := time.Now()
+	c.now = func() time.Time { return now }
+	c.limiter = expiringLimiter{now: &now}
+
+	_, err := c.CreateAttendee(context.Background(), newAttendee())
+
+	assert.Equal(t, ReasonNetwork, reason(t, err))
+	assert.Zero(t, fake.callCount(), "no request is sent with an expired token")
+	assert.EqualValues(t, authorizeRounds, fake.tokenCalls.Load())
+}

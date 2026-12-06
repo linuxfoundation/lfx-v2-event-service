@@ -51,6 +51,10 @@ const (
 	// being returned short.
 	maxPages = 100
 
+	// authorizeRounds bounds how often a request replaces a token that
+	// expired while it waited on the limiter.
+	authorizeRounds = 3
+
 	maxResponseBytes = 8 << 20
 	maxDrainBytes    = 64 << 10
 )
@@ -167,11 +171,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 
 	for {
 		attempts++
-		// Pace first, then take the token, so it cannot expire while waiting.
-		if err := c.limiter.Wait(ctx); err != nil {
-			return fail(ReasonNetwork, 0)
-		}
-		token, err := c.token(ctx)
+		token, err := c.authorize(ctx)
 		if err != nil {
 			return err
 		}
@@ -257,11 +257,7 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 	if err != nil {
 		return fail(ReasonInvalidInput, 0)
 	}
-	// Pace first, then take the token, so it cannot expire while waiting.
-	if err := c.limiter.Wait(ctx); err != nil {
-		return fail(ReasonNetwork, 0)
-	}
-	token, err := c.token(ctx)
+	token, err := c.authorize(ctx)
 	if err != nil {
 		return err
 	}
@@ -327,50 +323,80 @@ func (c *Client) send(ctx context.Context, method, path, token string, payload [
 	return c.http.Do(req)
 }
 
+// authorize waits for this request's turn at the limiter and returns a token
+// that is still valid once the turn comes.
+//
+// The token is taken before the wait, so callers that queued behind one
+// token fetch each wait their own turn afterwards instead of sending together
+// when it lands. A token that expired during the wait is replaced, with the
+// new fetch and the request each paced again.
+func (c *Client) authorize(ctx context.Context) (string, error) {
+	for range authorizeRounds {
+		token, err := c.token(ctx)
+		if err != nil {
+			return "", err
+		}
+		if err := c.limiter.Wait(ctx); err != nil {
+			return "", fail(ReasonNetwork, 0)
+		}
+		if c.fresh(token) {
+			return token.Value, nil
+		}
+	}
+	slog.WarnContext(ctx, "cvent token kept expiring while waiting on the rate limiter")
+	return "", fail(ReasonNetwork, 0)
+}
+
 // token returns the cached token, or fetches one. Concurrent callers in this
 // process share one fetch, which is not cancelled when one of them gives up.
-func (c *Client) token(ctx context.Context) (string, error) {
-	if v, ok := c.cachedToken(ctx); ok {
-		return v, nil
+func (c *Client) token(ctx context.Context) (Token, error) {
+	if t, ok := c.cachedToken(ctx); ok {
+		return t, nil
 	}
 	ch := c.flight.DoChan("token", func() (any, error) {
 		// A caller that missed the cache just before another fetch finished
 		// finds the new token here instead of fetching again.
-		if v, ok := c.cachedToken(ctx); ok {
-			return v, nil
+		if t, ok := c.cachedToken(ctx); ok {
+			return t, nil
 		}
 		return c.fetchToken(context.WithoutCancel(ctx))
 	})
 	select {
 	case <-ctx.Done():
-		return "", fail(ReasonNetwork, 0)
+		return Token{}, fail(ReasonNetwork, 0)
 	case r := <-ch:
 		if r.Err != nil {
-			return "", r.Err
+			return Token{}, r.Err
 		}
-		return r.Val.(string), nil
+		return r.Val.(Token), nil
 	}
 }
 
-func (c *Client) cachedToken(ctx context.Context) (string, bool) {
+func (c *Client) cachedToken(ctx context.Context) (Token, bool) {
 	t, ok, err := c.tokens.Get(ctx)
-	if err != nil || !ok || t.Value == "" || !c.now().Before(t.ExpiresAt) {
-		return "", false
+	if err != nil || !ok || !c.fresh(t) {
+		return Token{}, false
 	}
-	return t.Value, true
+	return t, true
+}
+
+// fresh reports whether the token can still be sent. ExpiresAt already
+// includes tokenExpiryBuffer.
+func (c *Client) fresh(t Token) bool {
+	return t.Value != "" && c.now().Before(t.ExpiresAt)
 }
 
 // fetchToken uses OAuth2 client credentials, as proven on the test event.
-func (c *Client) fetchToken(ctx context.Context) (string, error) {
+func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	// Token requests are paced too, so repeated auth failures cannot hammer
 	// the token endpoint.
 	if err := c.limiter.Wait(ctx); err != nil {
-		return "", fail(ReasonNetwork, 0)
+		return Token{}, fail(ReasonNetwork, 0)
 	}
 	form := url.Values{"grant_type": {"client_credentials"}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form))
 	if err != nil {
-		return "", fail(ReasonInvalidInput, 0)
+		return Token{}, fail(ReasonInvalidInput, 0)
 	}
 	basic := base64.StdEncoding.EncodeToString([]byte(c.clientID + ":" + c.clientSecret))
 	req.Header.Set("Authorization", "Basic "+basic)
@@ -380,7 +406,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		slog.WarnContext(ctx, "cvent token request failed", "reason", ReasonNetwork)
-		return "", fail(ReasonNetwork, 0)
+		return Token{}, fail(ReasonNetwork, 0)
 	}
 	status := resp.StatusCode
 	if status < 200 || status >= 300 {
@@ -397,7 +423,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, error) {
 		}
 		drain(resp)
 		slog.WarnContext(ctx, "cvent token request refused", "status", status, "reason", reason)
-		return "", fail(reason, status)
+		return Token{}, fail(reason, status)
 	}
 
 	var body struct {
@@ -406,7 +432,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, error) {
 	}
 	if err := decode(resp, &body); err != nil || body.AccessToken == "" {
 		slog.WarnContext(ctx, "cvent token response is not readable", "status", status)
-		return "", fail(ReasonBadResponse, status)
+		return Token{}, fail(ReasonBadResponse, status)
 	}
 	lifetime := defaultTokenLifetime
 	if body.ExpiresIn != nil && *body.ExpiresIn > 0 {
@@ -417,7 +443,7 @@ func (c *Client) fetchToken(ctx context.Context) (string, error) {
 	if err := c.tokens.Put(ctx, token); err != nil {
 		slog.WarnContext(ctx, "cvent token could not be cached")
 	}
-	return token.Value, nil
+	return token, nil
 }
 
 func (c *Client) invalidate(ctx context.Context, token string) {
