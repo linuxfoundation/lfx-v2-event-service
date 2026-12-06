@@ -173,7 +173,8 @@ func TestKeysAreScopedToPrincipalAndEvent(t *testing.T) {
 
 func TestConcurrentReplicasCannotClaimTwice(t *testing.T) {
 	connect := newBucket(t)
-	replicas := []*Store{newStore(t, connect(), nil), newStore(t, connect(), nil), newStore(t, connect(), nil)}
+	kv := connect()
+	replicas := []*Store{newStore(t, kv, nil), newStore(t, connect(), nil), newStore(t, connect(), nil)}
 
 	for name, keyFor := range map[string]func(i int) string{
 		"different keys": func(i int) string { return "key-" + string(rune('a'+i)) },
@@ -213,6 +214,23 @@ func TestConcurrentReplicasCannotClaimTwice(t *testing.T) {
 					t.Errorf("unexpected error: %v", errs[i])
 				}
 			}
+
+			// Losing claims removed their pointers: only the winner's is left.
+			recordKey := replicas[0].recordKey(principal, event)
+			keys, err := kv.Keys(context.Background())
+			require.NoError(t, err)
+			pointers := 0
+			for _, key := range keys {
+				if strings.HasPrefix(key, pointerPrefix) {
+					entry, err := kv.Get(context.Background(), key)
+					require.NoError(t, err)
+					if string(entry.Value()) == recordKey {
+						pointers++
+						assert.Equal(t, pointerPrefix+winner, key)
+					}
+				}
+			}
+			assert.Equal(t, 1, pointers)
 		})
 	}
 }
@@ -410,6 +428,17 @@ func TestTransitionsAreChecked(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidTransition, "a recorded attendee is never replaced")
 	_, err = s.Reject(ctx, uid, "rejected")
 	assert.ErrorIs(t, err, ErrInvalidTransition, "an attendee that exists cannot be rejected")
+	for _, mark := range []func() error{
+		func() error { _, err := s.MarkOutcomeUnknown(ctx, uid, "read_back_failed"); return err },
+		func() error { _, err := s.MarkNeedsAttention(ctx, uid, "read_back_failed"); return err },
+	} {
+		require.NoError(t, mark())
+		_, err = s.Reject(ctx, uid, "rejected")
+		assert.ErrorIs(t, err, ErrInvalidTransition, "a recorded attendee is never released by rejection")
+	}
+	_, err = s.Claim(ctx, request("key-2"))
+	var busy *BusyError
+	assert.ErrorAs(t, err, &busy, "the reservation is still held")
 
 	a, err := s.RecordReconciliation(ctx, uid)
 	require.NoError(t, err)

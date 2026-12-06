@@ -105,8 +105,9 @@ nats:
   # registrations_kv_bucket holds the answer-free state of registration attempts:
   # idempotency, the per-person/event reservation and each attempt's progress.
   registrations_kv_bucket:
-    # creation is a boolean to determine if the KV bucket should be created via the helm chart.
-    # set it to false if you want to use an existing KV bucket.
+    # creation is a boolean to determine if the KV bucket should be created via the helm chart,
+    # with the NACK KeyValue resource. It is only created while eventRegistration.enabled is
+    # true. Set it to false if you want to use an existing KV bucket.
     creation: true
     # keep is a boolean to determine if the KV bucket should be preserved during helm uninstall.
     # Reservations prevent duplicate Cvent registrations, so keep them.

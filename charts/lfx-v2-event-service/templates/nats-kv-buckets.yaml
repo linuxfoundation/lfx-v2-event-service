@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 ---
 {{- with .Values.nats.registrations_kv_bucket }}
-{{- if .creation }}
+{{- /* Only registration uses the bucket, so clusters without it need no NACK. */}}
+{{- if and .creation $.Values.eventRegistration.enabled }}
 apiVersion: jetstream.nats.io/v1beta2
 kind: KeyValue
 metadata:

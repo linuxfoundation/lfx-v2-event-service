@@ -51,12 +51,13 @@ const (
 	// maxIdempotencyKeyLength bounds the caller-generated key.
 	maxIdempotencyKeyLength = 255
 
-	recordVersion   = 1
-	recordPrefix    = "reservations."
-	pointerPrefix   = "registrations."
-	reservationHash = "reservation/v1"
-	keyHash         = "idempotency/v1"
-	fingerprintHash = "fingerprint/v1"
+	recordVersion = 1
+	recordPrefix  = "reservations."
+	pointerPrefix = "registrations."
+	// Hash domains keep the keyed hashes of different inputs apart.
+	reservationDomain = "reservation/v1"
+	idempotencyDomain = "idempotency/v1"
+	fingerprintDomain = "fingerprint/v1"
 )
 
 // Open binds the store to an existing bucket, provisioned by the Helm chart.
@@ -133,18 +134,18 @@ func validate(req Request) error {
 }
 
 func (s *Store) recordKey(principal, eventUID string) string {
-	return recordPrefix + s.p.hash(reservationHash, principal, eventUID)
+	return recordPrefix + s.p.hash(reservationDomain, principal, eventUID)
 }
 
 func (s *Store) keyHash(req Request) string {
-	return s.p.hash(keyHash, req.Principal, req.EventUID, req.IdempotencyKey)
+	return s.p.hash(idempotencyDomain, req.Principal, req.EventUID, req.IdempotencyKey)
 }
 
 // fingerprint covers the non-sensitive fields a replay must repeat. Answers
 // are deliberately not part of it: a hash of answers could confirm guesses
 // about them, so a replay with different answers cannot be detected.
 func (s *Store) fingerprint(req Request) string {
-	return s.p.hash(fingerprintHash,
+	return s.p.hash(fingerprintDomain,
 		strings.ToLower(req.RegistrationTypeID), strings.ToLower(req.AdmissionItemID),
 		req.FormRevision, req.ReferenceID)
 }
@@ -186,7 +187,14 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 	}
 	key := s.recordKey(req.Principal, req.EventUID)
 	uid := uuid.NewString()
-	pointerWritten := false
+	// The pointer is removed again unless the claim was saved, or its save
+	// failed in a way that may still have stored it.
+	pointerWritten, keepPointer := false, false
+	defer func() {
+		if pointerWritten && !keepPointer {
+			s.dropPointers(context.WithoutCancel(ctx), []string{uid})
+		}
+	}()
 	for range casRetries {
 		rec, rev, err := s.load(ctx, key)
 		if err != nil {
@@ -249,10 +257,13 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		})
 		dropped := prune(rec)
 		if err := s.save(ctx, key, rec, rev); errors.Is(err, jetstream.ErrKeyExists) {
+			// Definitely not saved: another update won the race.
 			continue
 		} else if err != nil {
+			keepPointer = true
 			return nil, err
 		}
+		keepPointer = true
 		s.dropPointers(ctx, dropped)
 		a, err := s.attempt(key, rec, &rec.Attempts[len(rec.Attempts)-1])
 		if err != nil {
@@ -355,9 +366,16 @@ func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*A
 }
 
 // Reject records that no attendee was created, with a safe error code. It
-// releases the reservation.
+// releases the reservation, so it is refused once an attendee is recorded.
 func (s *Store) Reject(ctx context.Context, uid, code string) (*Attempt, error) {
-	return s.move(ctx, uid, StateRejected, code, nil)
+	return s.move(ctx, uid, StateRejected, code, func(a *stored) error {
+		// An attendee that exists in Cvent keeps the reservation until its
+		// cancellation is confirmed.
+		if a.AttendeeID != "" {
+			return fmt.Errorf("%w: an attendee is recorded", ErrInvalidTransition)
+		}
+		return nil
+	})
 }
 
 // MarkOutcomeUnknown records that Cvent may have created the attendee. The
