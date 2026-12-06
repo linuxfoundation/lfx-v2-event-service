@@ -118,6 +118,42 @@ func TestFormOpenGivingUpDoesNotFailOthersSharingTheRead(t *testing.T) {
 	assert.EqualValues(t, 5, fake.reads.Load())
 }
 
+func TestFormReadIsCancelledOnceEveryCallerGivesUp(t *testing.T) {
+	fake := newFormFake()
+	fake.block = make(chan struct{})
+	tickets := newTickets(t, true, fake)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, err := tickets.Form(ctx, eventUID); done <- err }()
+	require.Eventually(t, func() bool { return fake.reads.Load() == 5 }, time.Second, time.Millisecond)
+
+	cancel()
+	require.Error(t, <-done)
+	require.Eventually(t, func() bool { return fake.cancelled.Load() == 1 }, time.Second, time.Millisecond,
+		"the abandoned read stops reading Cvent")
+
+	close(fake.block)
+	_, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, fake.reads.Load(), "the next open starts a new read instead of joining the cancelled one")
+}
+
+func TestSharedFormReadHasItsOwnDeadline(t *testing.T) {
+	fake := newFormFake()
+	fake.block = make(chan struct{})
+	defer close(fake.block)
+	tickets := newTickets(t, true, fake)
+	tickets.readTimeout = 50 * time.Millisecond
+
+	_, err := tickets.Form(context.Background(), eventUID)
+
+	var upstream *UpstreamError
+	require.True(t, errors.As(err, &upstream), "a retryable upstream error, got %v", err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.EqualValues(t, 1, fake.cancelled.Load())
+}
+
 func TestFormFailsWhenQuestionsCannotBeReadCompletely(t *testing.T) {
 	for name, change := range map[string]func(*fakeCvent){
 		"failed read": func(f *fakeCvent) {

@@ -36,9 +36,11 @@ type fakeCvent struct {
 	// questionsErr fails the question read, as a failed page or choices
 	// list does in the Cvent client.
 	questionsErr error
-	// block, when set, holds the question read until it is closed.
-	block chan struct{}
-	reads atomic.Int32
+	// block, when set, holds the question read until it is closed or the
+	// read's context ends, which cancelled counts.
+	block     chan struct{}
+	cancelled atomic.Int32
+	reads     atomic.Int32
 }
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
@@ -62,10 +64,15 @@ func (f *fakeCvent) ListFeeItems(context.Context, string) ([]cvent.FeeItem, erro
 	return f.fees, f.feesErr
 }
 
-func (f *fakeCvent) ListQuestions(context.Context, string) ([]cvent.Question, error) {
+func (f *fakeCvent) ListQuestions(ctx context.Context, _ string) ([]cvent.Question, error) {
 	f.reads.Add(1)
 	if f.block != nil {
-		<-f.block
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			f.cancelled.Add(1)
+			return nil, ctx.Err()
+		}
 	}
 	return f.questions, f.questionsErr
 }

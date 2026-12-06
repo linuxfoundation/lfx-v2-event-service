@@ -9,13 +9,15 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/singleflight"
 	"golang.org/x/text/currency"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
 // Reader is the part of the Cvent client that ticket checks use.
@@ -138,13 +140,33 @@ var supportedQuestionTypes = map[string]bool{
 type Tickets struct {
 	events *config.Registrations
 	cvent  Reader
-	// forms coalesces concurrent form reads of one event into one Cvent read.
-	forms singleflight.Group
+	// readTimeout bounds a shared form read, which no single caller owns.
+	readTimeout time.Duration
+
+	mu sync.Mutex
+	// reads are the form reads in flight, by Cvent event ID.
+	reads map[string]*sharedRead
+}
+
+// sharedRead is one form read joined by every concurrent open of the event.
+type sharedRead struct {
+	done    chan struct{}
+	data    *cventData
+	err     error
+	waiters int
+	cancel  context.CancelFunc
 }
 
 // NewTickets returns a Tickets reading the given configuration and Cvent.
 func NewTickets(events *config.Registrations, reader Reader) *Tickets {
-	return &Tickets{events: events, cvent: reader}
+	return &Tickets{
+		events: events,
+		cvent:  reader,
+		// A form read that outlasts the server's write timeout can never be
+		// returned.
+		readTimeout: constants.DefaultWriteTimeout,
+		reads:       map[string]*sharedRead{},
+	}
 }
 
 // Offer returns the event's eligible tickets. It fails with a config error
@@ -238,20 +260,50 @@ type cventData struct {
 // is not a cache: once the read completes, the next call reads Cvent again.
 // The data is shared between callers, so it must not be modified. Submission
 // checks do not use it, so they never get a read that began before them.
+//
+// No caller owns the read: it has its own deadline, and it is cancelled as
+// soon as every caller waiting for it has given up.
 func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventData, error) {
-	ch := t.forms.DoChan(cventEventID, func() (any, error) {
-		// The read outlives a caller that gives up, so callers still waiting
-		// get its result. The Cvent client bounds it with its own timeouts.
-		return t.read(context.WithoutCancel(ctx), cventEventID)
-	})
+	t.mu.Lock()
+	r, ok := t.reads[cventEventID]
+	if !ok {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.readTimeout)
+		r = &sharedRead{done: make(chan struct{}), cancel: cancel}
+		t.reads[cventEventID] = r
+		go func() {
+			data, err := t.read(readCtx, cventEventID)
+			cancel()
+			t.mu.Lock()
+			t.forget(cventEventID, r)
+			t.mu.Unlock()
+			r.data, r.err = data, err
+			close(r.done)
+		}()
+	}
+	r.waiters++
+	t.mu.Unlock()
+
 	select {
+	case <-r.done:
+		return r.data, r.err
 	case <-ctx.Done():
-		return nil, &UpstreamError{Err: ctx.Err()}
-	case res := <-ch:
-		if res.Err != nil {
-			return nil, res.Err
+		t.mu.Lock()
+		r.waiters--
+		if r.waiters == 0 {
+			r.cancel()
+			// Later opens start a new read rather than join a cancelled one.
+			t.forget(cventEventID, r)
 		}
-		return res.Val.(*cventData), nil
+		t.mu.Unlock()
+		return nil, &UpstreamError{Err: ctx.Err()}
+	}
+}
+
+// forget removes r from the reads in flight, unless a newer read replaced it.
+// t.mu must be held.
+func (t *Tickets) forget(cventEventID string, r *sharedRead) {
+	if t.reads[cventEventID] == r {
+		delete(t.reads, cventEventID)
 	}
 }
 
