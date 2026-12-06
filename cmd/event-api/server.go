@@ -52,7 +52,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 		endpoints,
 		mux,
 		goahttp.RequestDecoder,
-		goahttp.ResponseEncoder,
+		service.ResponseEncoder,
 		eh,
 		service.ErrorFormatter,
 	)

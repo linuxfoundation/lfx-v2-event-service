@@ -4,8 +4,11 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/gob"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +57,7 @@ func (f *fakeForms) FallbackURL(string) (string, bool) { return f.fallback, f.fa
 func handler(forms Forms) http.Handler {
 	mux := goahttp.NewMuxer()
 	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, forms, nil)), mux,
-		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, ErrorFormatter)
+		goahttp.RequestDecoder, ResponseEncoder, nil, ErrorFormatter)
 	svcsvr.Mount(mux, server)
 	return mux
 }
@@ -202,6 +205,43 @@ func TestRegistrationFormErrors(t *testing.T) {
 				assert.Zero(t, f.calls, "an unauthenticated caller triggers no Cvent read")
 			}
 		})
+	}
+}
+
+func TestErrorsKeepTheirBodyInEveryContentType(t *testing.T) {
+	tests := []struct {
+		name   string
+		forms  Forms
+		token  string
+		status int
+		code   string
+	}{
+		{name: "designed error", forms: &fakeForms{}, status: http.StatusUnauthorized, code: "unauthorized"},
+		{name: "unexpected error", forms: &fakeForms{err: errors.New("boom")}, token: "good",
+			status: http.StatusInternalServerError, code: "internal_error"},
+	}
+	decoders := map[string]func([]byte, any) error{
+		"application/xml": xml.Unmarshal,
+		"application/gob": func(b []byte, v any) error { return gob.NewDecoder(bytes.NewReader(b)).Decode(v) },
+	}
+	for _, tt := range tests {
+		for accept, decode := range decoders {
+			t.Run(tt.name+" as "+accept, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/events/lfx-event/registration-form", nil)
+				req.Header.Set("Accept", accept)
+				if tt.token != "" {
+					req.Header.Set("Authorization", "Bearer "+tt.token)
+				}
+				rec := httptest.NewRecorder()
+				handler(tt.forms).ServeHTTP(rec, req)
+
+				require.Equal(t, tt.status, rec.Code)
+				var body svcsvr.GetRegistrationFormUnauthorizedResponseBody
+				require.NoError(t, decode(rec.Body.Bytes(), &body), rec.Body.String())
+				assert.Equal(t, tt.code, body.Code)
+				assert.NotEmpty(t, body.Message)
+			})
+		}
 	}
 }
 

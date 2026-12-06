@@ -72,7 +72,7 @@ func post(t *testing.T, h http.Handler, token, key, body string) (*httptest.Resp
 func createHandler(r Registrar) http.Handler {
 	mux := goahttp.NewMuxer()
 	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, nil, r)), mux,
-		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, ErrorFormatter)
+		goahttp.RequestDecoder, ResponseEncoder, nil, ErrorFormatter)
 	svcsvr.Mount(mux, server)
 	return mux
 }

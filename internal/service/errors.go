@@ -5,7 +5,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -19,7 +18,8 @@ import (
 )
 
 // errorBody is an error response body. Goa sets the status of a designed
-// error itself, so status only matters for the others.
+// error itself, so status only matters for the others. ResponseEncoder
+// encodes body in its place.
 type errorBody struct {
 	body   any
 	status int
@@ -27,13 +27,25 @@ type errorBody struct {
 
 func (e errorBody) StatusCode() int { return e.status }
 
-func (e errorBody) MarshalJSON() ([]byte, error) { return json.Marshal(e.body) }
+// ResponseEncoder is goahttp.ResponseEncoder that encodes the generated body
+// of an ErrorFormatter response, so an error keeps its designed shape in every
+// negotiated content type.
+func ResponseEncoder(ctx context.Context, w http.ResponseWriter) goahttp.Encoder {
+	enc := goahttp.ResponseEncoder(ctx, w)
+	return goahttp.EncodingFunc(func(v any) error {
+		if e, ok := v.(errorBody); ok {
+			v = e.body
+		}
+		return enc.Encode(v)
+	})
+}
 
 // ErrorFormatter renders every error response. A designed error keeps its
 // designed body. An error raised before a method runs, such as a missing
 // header, a malformed body or a failed validation, becomes the designed
 // invalid_request error: Goa's own messages can quote submitted values, such
-// as answers, so they are never returned.
+// as answers, so they are never returned. Its responses must be encoded with
+// ResponseEncoder.
 func ErrorFormatter(ctx context.Context, err error) goahttp.Statuser {
 	if body, ok := designedBody(err); ok {
 		return errorBody{body: body}
