@@ -193,6 +193,33 @@ func TestUnresolvedContactCreatesAreDueAfterTheSpacing(t *testing.T) {
 	assert.Empty(t, due, "a create handed to an operator is not checked again")
 }
 
+func TestContactCreateIsExportedAndErased(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, kv, c)
+	none, err := s.ExportContactCreate(ctx, principal)
+	require.NoError(t, err)
+	assert.Nil(t, none)
+	require.NoError(t, s.EraseContactCreate(ctx, principal), "erasing nothing succeeds")
+
+	lock, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	_, err = lock.MarkCreating(ctx)
+	require.NoError(t, err)
+	lock.Release(ctx)
+
+	exported, err := s.ExportContactCreate(ctx, principal)
+	require.NoError(t, err)
+	assert.Equal(t, &ContactCreate{CreatingSince: c.Now()}, exported)
+
+	require.NoError(t, s.EraseContactCreate(ctx, principal))
+	exported, err = s.ExportContactCreate(ctx, principal)
+	require.NoError(t, err)
+	assert.Nil(t, exported)
+	assert.Equal(t, uint64(0), kv.messages(t), "erasure leaves no marker")
+}
+
 func TestOperatorDeletingTheContactLockAllowsACreate(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}

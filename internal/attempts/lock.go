@@ -233,6 +233,54 @@ func (l *ContactLock) Release(ctx context.Context) {
 	_ = l.s.dropMarker(ctx, l.key)
 }
 
+// ContactCreate is what the contact lock records about a person's contact
+// create whose outcome is unknown.
+type ContactCreate struct {
+	CreatingSince time.Time
+	EmptyLookups  int
+	Escalated     bool
+}
+
+// ExportContactCreate returns what is recorded about the person's unresolved
+// contact create, or nil when nothing is.
+func (s *Store) ExportContactCreate(ctx context.Context, principal string) (*ContactCreate, error) {
+	if principal == "" {
+		return nil, ErrInvalidRequest
+	}
+	entry, err := s.kv.Get(ctx, contactLockPrefix+s.p.hash(contactLockDomain, principal))
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var held contactLock
+	if err := json.Unmarshal(entry.Value(), &held); err != nil {
+		return nil, err
+	}
+	if held.CreatingSince.IsZero() {
+		return nil, nil
+	}
+	return &ContactCreate{CreatingSince: held.CreatingSince, EmptyLookups: len(held.EmptyLookups),
+		Escalated: held.Escalated}, nil
+}
+
+// EraseContactCreate removes the person's contact lock, with any record of an
+// unresolved contact create, leaving no marker. It also lifts the block that
+// record puts on creating another contact for the person, so a contact the
+// create may have made can be duplicated later. A holder that still has the
+// lock loses it and creates nothing.
+func (s *Store) EraseContactCreate(ctx context.Context, principal string) error {
+	if principal == "" {
+		return ErrInvalidRequest
+	}
+	key := contactLockPrefix + s.p.hash(contactLockDomain, principal)
+	if err := s.kv.Purge(ctx, key); err != nil && !errors.Is(err, jetstream.ErrKeyNotFound) {
+		return err
+	}
+	return s.dropMarker(ctx, key)
+}
+
 // UnresolvedContactCreates returns the principals whose contact create has an
 // unknown outcome, no operator yet, and is due another lookup: no one holds
 // the lock and ContactLookupSpacing has passed since the create or the last
