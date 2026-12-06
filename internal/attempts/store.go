@@ -39,9 +39,9 @@ type Store struct {
 	// a KV delete or purge leaves a marker message behind forever.
 	stream   jetstream.Stream
 	subjects string
-	p     *protector
-	now   func() time.Time
-	lease time.Duration
+	p        *protector
+	now      func() time.Time
+	lease    time.Duration
 }
 
 const (
@@ -469,7 +469,10 @@ func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Atte
 // A claim may create a new record while an erase runs. Erase removes only
 // pointers whose attempt is not in the record, then writes back the pointers
 // of the record's attempts; Claim writes its pointer again after saving. One
-// of the two always sees the other, so a new attempt keeps its pointer.
+// of the two always sees the other, so a new attempt keeps its pointer. If an
+// erase is interrupted between removing such a pointer and writing it back,
+// the attempt may already hold the reservation; a retry that fails with
+// *BusyError still writes back the pointers of the record's attempts.
 func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if strings.TrimSpace(principal) == "" || strings.TrimSpace(eventUID) == "" {
 		return fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
@@ -490,6 +493,13 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 			if a := &rec.Attempts[i]; a.holds(now) {
 				busy, err := s.attempt(key, rec, a)
 				if err != nil {
+					return err
+				}
+				uids := make([]string, 0, len(rec.Attempts))
+				for _, a := range rec.Attempts {
+					uids = append(uids, a.UID)
+				}
+				if err := s.restorePointers(ctx, key, uids); err != nil {
 					return err
 				}
 				return &BusyError{Attempt: busy}

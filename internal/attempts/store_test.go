@@ -664,13 +664,13 @@ func TestChurnLeavesNoMarkers(t *testing.T) {
 
 // eraseHooks runs hooks inside an erase: onScan when it starts scanning for
 // pointers, onGet after the given read of the record key returns. A hook runs
-// once; an onScan error ends the scan.
+// once; an onScan or onGet error fails that call.
 type eraseHooks struct {
 	*bucket
 	onScan func() error
 	key    string
 	reads  int
-	onGet  func()
+	onGet  func() error
 	// onUpdate runs before the next update of the record key.
 	onUpdate func()
 }
@@ -699,7 +699,9 @@ func (h *eraseHooks) Get(ctx context.Context, key string) (jetstream.KeyValueEnt
 		if h.reads--; h.reads == 0 {
 			hook := h.onGet
 			h.onGet = nil
-			hook()
+			if hookErr := hook(); hookErr != nil {
+				return nil, hookErr
+			}
 		}
 	}
 	return entry, err
@@ -761,7 +763,7 @@ func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
 		}()
 		<-paused
 		eraser.onScan = func() error {
-			eraser.reads, eraser.onGet = 1, func() { close(resume); <-done }
+			eraser.reads, eraser.onGet = 1, func() error { close(resume); <-done; return nil }
 			return nil
 		}
 		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
@@ -784,10 +786,11 @@ func TestConcurrentEraseIsNotUndone(t *testing.T) {
 	// before the first writes the claim's pointer back.
 	kv.onScan = func() error {
 		fresh := claimNew(t, other, request("key-2"))
-		kv.reads, kv.onGet = 2, func() {
+		kv.reads, kv.onGet = 2, func() error {
 			_, err := other.Reject(ctx, fresh.Attempt.UID, "form_changed")
 			require.NoError(t, err)
 			require.NoError(t, other.Erase(ctx, principal, "lfx-event"))
+			return nil
 		}
 		return nil
 	}
@@ -847,6 +850,51 @@ func TestInterruptedEraseIsCompleted(t *testing.T) {
 
 		require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
 		assert.Equal(t, uint64(0), kv.messages(t))
+	})
+
+	// A claim saves after the erase read which attempts are live and starts
+	// its create; the erase removes its pointer as an orphan and dies before
+	// writing it back. The retry is refused, but restores the pointer.
+	t.Run("by a retry after a concurrent claim lost its pointer", func(t *testing.T) {
+		b := newBucket(t)()
+		eraser := &eraseHooks{bucket: b}
+		s := newStore(t, eraser, nil)
+		eraser.key = s.recordKey(principal, "lfx-event")
+		rejectedAttempt(t, s, "key-1")
+
+		claimer := &eraseHooks{bucket: b, key: eraser.key}
+		other := newStore(t, claimer, nil)
+		paused, resume := make(chan struct{}), make(chan struct{})
+		claimer.onUpdate = func() { close(paused); <-resume }
+		var fresh *Claim
+		var claimErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fresh, claimErr = other.Claim(ctx, request("key-2"))
+		}()
+		<-paused
+		crash := errors.New("crash")
+		eraser.onScan = func() error {
+			eraser.reads, eraser.onGet = 1, func() error {
+				close(resume)
+				<-done
+				require.NoError(t, claimErr)
+				_, err := other.MarkCreating(ctx, fresh.Attempt.UID, fresh.LeaseToken)
+				require.NoError(t, err)
+				eraser.reads, eraser.onGet = 1, func() error { return crash }
+				return nil
+			}
+			return nil
+		}
+		require.ErrorIs(t, s.Erase(ctx, principal, "lfx-event"), crash)
+		_, err := s.Get(ctx, fresh.Attempt.UID)
+		require.ErrorIs(t, err, ErrNotFound, "the interrupted erase removed the pointer")
+
+		var busy *BusyError
+		require.ErrorAs(t, s.Erase(ctx, principal, "lfx-event"), &busy)
+		_, err = s.MarkAwaiting(ctx, fresh.Attempt.UID, "attendee-1")
+		require.NoError(t, err, "the held attempt can record its outcome again")
 	})
 }
 
