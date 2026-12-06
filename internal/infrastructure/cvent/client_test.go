@@ -190,13 +190,13 @@ func TestTokenFetchSurvivesACallerGivingUp(t *testing.T) {
 
 func TestTokenIsRenewedBeforeItExpires(t *testing.T) {
 	c, fake, _ := newTestClient(t, event)
-	fake.expiresIn = 90 // renewed 60s early, so it is good for 30s
+	fake.expiresIn = 150 // renewed 60s early, so it is good for 90s
 	now := time.Now()
 	c.now = func() time.Time { return now }
 
 	_, err := c.GetEvent(context.Background(), eventID)
 	require.NoError(t, err)
-	now = now.Add(31 * time.Second)
+	now = now.Add(91 * time.Second)
 	_, err = c.GetEvent(context.Background(), eventID)
 	require.NoError(t, err)
 
@@ -1116,4 +1116,14 @@ func TestRejectedTokenIsNotReusedWhenTheCacheCannotDropIt(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Bearer tok-1", "Bearer tok-2"}, fake.auth)
+}
+
+func TestShortLivedTokenIsStillUsed(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	fake.expiresIn = 30 // shorter than the renewal buffer
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, fake.tokenCalls.Load())
 }

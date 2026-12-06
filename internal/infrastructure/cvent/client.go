@@ -30,7 +30,8 @@ import (
 )
 
 const (
-	// tokenExpiryBuffer renews a token this long before Cvent expires it.
+	// tokenExpiryBuffer renews a token this long before Cvent expires it,
+	// or halfway through a shorter lifetime.
 	tokenExpiryBuffer    = 60 * time.Second
 	defaultTokenLifetime = 300 * time.Second
 
@@ -461,7 +462,8 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	if body.ExpiresIn != nil && *body.ExpiresIn > 0 {
 		lifetime = time.Duration(*body.ExpiresIn * float64(time.Second))
 	}
-	lifetime = max(0, lifetime-tokenExpiryBuffer)
+	// A short-lived token keeps half its lifetime rather than none.
+	lifetime -= min(tokenExpiryBuffer, lifetime/2)
 	token := Token{Value: body.AccessToken, ExpiresAt: c.now().Add(lifetime)}
 	if err := c.tokens.Put(ctx, token); err != nil {
 		slog.WarnContext(ctx, "cvent token could not be cached")
