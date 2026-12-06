@@ -151,12 +151,17 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	if err := checkAnswerShape(sub.Answers); err != nil {
 		return nil, nil, err
 	}
-	selection, err := t.CheckSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID)
+	// The revision is compared before the availability checks, so a question
+	// that changed to an unsupported type reports a changed form.
+	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID,
+		func(d *cventData) error {
+			if Revision(d.questions) != sub.FormRevision {
+				return ErrFormChanged
+			}
+			return nil
+		})
 	if err != nil {
 		return nil, nil, err
-	}
-	if Revision(selection.Questions) != sub.FormRevision {
-		return nil, nil, ErrFormChanged
 	}
 	answers, err := matchAnswers(selection.Questions, sub.Answers)
 	if err != nil {

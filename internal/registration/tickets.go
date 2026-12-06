@@ -215,6 +215,13 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 // as at submission. A ticket that is not an approved public ticket fails with
 // ErrTicketNotOffered before Cvent is read.
 func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
+	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
+}
+
+// checkSelection is CheckSelection with a hook that sees the fresh read before
+// any availability check, so a submission can detect a changed form first.
+func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
+	beforeChecks func(*cventData) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
@@ -233,6 +240,11 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 	data, err := t.read(ctx, event.CventEventID)
 	if err != nil {
 		return nil, err
+	}
+	if beforeChecks != nil {
+		if err := beforeChecks(data); err != nil {
+			return nil, err
+		}
 	}
 	if err := data.check(); err != nil {
 		logUnavailable(ctx, eventUID, err)

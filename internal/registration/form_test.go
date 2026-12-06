@@ -279,6 +279,27 @@ func TestChangedFormIsRejectedBeforeAnyWrite(t *testing.T) {
 	assert.Nil(t, answers)
 }
 
+func TestFormChangesThatBlockRegistrationStillReportFormChanged(t *testing.T) {
+	for name, change := range map[string]func(*fakeCvent){
+		"question became unsupported": func(f *fakeCvent) { f.questions[0].Type = "FileUpload" },
+		"choices removed":             func(f *fakeCvent) { f.questions[2].Choices = nil },
+		"unsupported question added": func(f *fakeCvent) {
+			f.questions = append(f.questions, cvent.Question{ID: "d4444444-4444-4444-8444-444444444444", Text: "CV", Type: "FileUpload"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFormFake()
+			tickets := newTickets(t, true, fake)
+			sub := validSubmission(t, tickets)
+			change(fake)
+
+			_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+			assert.ErrorIs(t, err, ErrFormChanged, "the client reloads and then sees the form is unavailable")
+		})
+	}
+}
+
 func TestInvalidAnswersAreRejected(t *testing.T) {
 	long := strings.Repeat("x", maxAnswerValueLength+1)
 	tests := map[string]struct {
