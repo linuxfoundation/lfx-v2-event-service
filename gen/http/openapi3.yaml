@@ -32,48 +32,42 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/RegistrationForm'
                             example:
-                                event_uid: Ab dignissimos.
-                                form_revision: Aut quas nihil.
+                                event_uid: Quo veritatis id.
+                                form_revision: Eum inventore.
                                 questions:
                                     - choices:
-                                        - id: Incidunt qui sed nemo ducimus quas nesciunt.
-                                          text: Qui id ipsa iste beatae.
-                                        - id: Incidunt qui sed nemo ducimus quas nesciunt.
-                                          text: Qui id ipsa iste beatae.
-                                      code: Dolor et quod quia molestiae unde eum.
-                                      id: Molestiae quaerat fugiat voluptatem ratione architecto quia.
-                                      tag: Dolore animi explicabo rerum magni.
-                                      text: Facere repellendus.
-                                      type: MultiChoice
+                                        - id: Quo qui fuga libero.
+                                          text: Nam debitis aut sed cumque officia.
+                                        - id: Quo qui fuga libero.
+                                          text: Nam debitis aut sed cumque officia.
+                                      code: Voluptatum eos.
+                                      id: Veritatis ducimus dolor tenetur magni rerum.
+                                      tag: Ut eius veniam fuga sint rerum et.
+                                      text: Id molestiae at ut dolorum ut.
+                                      type: OpenEndedTextOneLine
                                     - choices:
-                                        - id: Incidunt qui sed nemo ducimus quas nesciunt.
-                                          text: Qui id ipsa iste beatae.
-                                        - id: Incidunt qui sed nemo ducimus quas nesciunt.
-                                          text: Qui id ipsa iste beatae.
-                                      code: Dolor et quod quia molestiae unde eum.
-                                      id: Molestiae quaerat fugiat voluptatem ratione architecto quia.
-                                      tag: Dolore animi explicabo rerum magni.
-                                      text: Facere repellendus.
-                                      type: MultiChoice
+                                        - id: Quo qui fuga libero.
+                                          text: Nam debitis aut sed cumque officia.
+                                        - id: Quo qui fuga libero.
+                                          text: Nam debitis aut sed cumque officia.
+                                      code: Voluptatum eos.
+                                      id: Veritatis ducimus dolor tenetur magni rerum.
+                                      tag: Ut eius veniam fuga sint rerum et.
+                                      text: Id molestiae at ut dolorum ut.
+                                      type: OpenEndedTextOneLine
                                 tickets:
-                                    - admission_item_id: Neque molestiae.
+                                    - admission_item_id: Eaque velit.
                                       fee:
                                         amount_minor: 0
                                         currency: USD
-                                      name: Voluptatibus natus officiis.
-                                      registration_type_id: Quibusdam eveniet numquam amet facilis earum.
-                                    - admission_item_id: Neque molestiae.
+                                      name: Sit at occaecati ipsum voluptatem illum.
+                                      registration_type_id: Tempore placeat non.
+                                    - admission_item_id: Eaque velit.
                                       fee:
                                         amount_minor: 0
                                         currency: USD
-                                      name: Voluptatibus natus officiis.
-                                      registration_type_id: Quibusdam eveniet numquam amet facilis earum.
-                                    - admission_item_id: Neque molestiae.
-                                      fee:
-                                        amount_minor: 0
-                                        currency: USD
-                                      name: Voluptatibus natus officiis.
-                                      registration_type_id: Quibusdam eveniet numquam amet facilis earum.
+                                      name: Sit at occaecati ipsum voluptatem illum.
+                                      registration_type_id: Tempore placeat non.
                 "401":
                     description: 'Unauthorized: Missing or invalid token'
                     content:
@@ -117,7 +111,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/RateLimitedError2'
+                                $ref: '#/components/schemas/RateLimitedError'
                             example:
                                 code: rate_limited
                                 message: Too many requests. Try again later.
@@ -149,14 +143,14 @@ components:
                 id:
                     type: string
                     description: Choice ID, only when Cvent has one (the Other choice has none)
-                    example: Aliquam ex.
+                    example: Quo qui fuga libero.
                 text:
                     type: string
                     description: Choice text, which is also the answer value
-                    example: Est praesentium quia vel officia ab.
+                    example: Nam debitis aut sed cumque officia.
             example:
-                id: Illum aut enim molestias nostrum omnis.
-                text: Pariatur cum et culpa illo.
+                id: Quo qui fuga libero.
+                text: Nam debitis aut sed cumque officia.
             required:
                 - text
         FormQuestion:
@@ -168,30 +162,26 @@ components:
                         $ref: '#/components/schemas/FormChoice'
                     description: Available choices; empty for text questions. Answer a choice question with the choice text.
                     example:
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
                 code:
                     type: string
                     description: Question code, only when Cvent has one. Not a rule source.
-                    example: Ex optio dicta perferendis eum.
+                    example: Voluptatum eos.
                 id:
                     type: string
                     description: Cvent question ID
-                    example: Qui animi sapiente et.
+                    example: Veritatis ducimus dolor tenetur magni rerum.
                 tag:
                     type: string
                     description: Question tag, only when Cvent has one. Not a source of requiredness or applicability.
-                    example: Quas mollitia.
+                    example: Ut eius veniam fuga sint rerum et.
                 text:
                     type: string
                     description: Question text
-                    example: Ut cupiditate est ut ipsam assumenda.
+                    example: Id molestiae at ut dolorum ut.
                 type:
                     type: string
                     description: Cvent question type
@@ -202,15 +192,15 @@ components:
                         - MultiChoice
             example:
                 choices:
-                    - id: Soluta mollitia sapiente non et et repellat.
-                      text: Id natus omnis quam nisi ut.
-                    - id: Soluta mollitia sapiente non et et repellat.
-                      text: Id natus omnis quam nisi ut.
-                code: Et molestiae ipsa.
-                id: Deleniti rem voluptate dicta accusantium perferendis.
-                tag: Rerum ea sapiente libero et fuga iusto.
-                text: Ut impedit rerum.
-                type: SingleChoice
+                    - id: Quo qui fuga libero.
+                      text: Nam debitis aut sed cumque officia.
+                    - id: Quo qui fuga libero.
+                      text: Nam debitis aut sed cumque officia.
+                code: Voluptatum eos.
+                id: Veritatis ducimus dolor tenetur magni rerum.
+                tag: Ut eius veniam fuga sint rerum et.
+                text: Id molestiae at ut dolorum ut.
+                type: OpenEndedTextOneLine
             required:
                 - id
                 - text
@@ -222,24 +212,24 @@ components:
                 admission_item_id:
                     type: string
                     description: Cvent admission item ID
-                    example: Laborum nisi dolores.
+                    example: Eaque velit.
                 fee:
                     $ref: '#/components/schemas/TicketFee'
                 name:
                     type: string
                     description: Registration type name
-                    example: Vel adipisci assumenda.
+                    example: Sit at occaecati ipsum voluptatem illum.
                 registration_type_id:
                     type: string
                     description: Cvent registration type ID
-                    example: Laboriosam quod.
+                    example: Tempore placeat non.
             example:
-                admission_item_id: Alias ullam nam mollitia tempore.
+                admission_item_id: Eaque velit.
                 fee:
                     amount_minor: 0
                     currency: USD
-                name: Quam velit.
-                registration_type_id: Aut perspiciatis ut non similique rem.
+                name: Sit at occaecati ipsum voluptatem illum.
+                registration_type_id: Tempore placeat non.
             required:
                 - registration_type_id
                 - admission_item_id
@@ -290,31 +280,6 @@ components:
                     type: string
                     description: Error message
                     example: Too many requests. Try again later.
-                retry_after:
-                    type: integer
-                    description: Seconds to wait before retrying
-                    example: 6
-                    format: int64
-            example:
-                code: rate_limited
-                message: Too many requests. Try again later.
-                retry_after: 6
-            required:
-                - code
-                - message
-                - retry_after
-        RateLimitedError2:
-            type: object
-            properties:
-                code:
-                    type: string
-                    description: Machine-readable error code
-                    example: rate_limited
-                message:
-                    type: string
-                    description: Error message
-                    example: Too many requests. Try again later.
-            description: Too many form reads by this caller; retry after the given delay
             example:
                 code: rate_limited
                 message: Too many requests. Try again later.
@@ -327,11 +292,11 @@ components:
                 event_uid:
                     type: string
                     description: LFX event UID
-                    example: Ullam eum ex labore quia harum sed.
+                    example: Quo veritatis id.
                 form_revision:
                     type: string
                     description: Opaque revision of the questions and choices. Send it back on submit; a different current revision means the form changed and must be reloaded.
-                    example: Nulla eius nesciunt repellat omnis ab ut.
+                    example: Eum inventore.
                 questions:
                     type: array
                     items:
@@ -339,131 +304,81 @@ components:
                     description: The event's questions, in the order Cvent returned them. Requiredness, applicability and display order are not known and are not implied.
                     example:
                         - choices:
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                          code: Sunt corrupti maiores hic natus eveniet culpa.
-                          id: Et nemo.
-                          tag: Eaque dolorem consequatur eum ex illum eos.
-                          text: Omnis occaecati non placeat at eveniet alias.
-                          type: MultiChoice
+                            - id: Quo qui fuga libero.
+                              text: Nam debitis aut sed cumque officia.
+                            - id: Quo qui fuga libero.
+                              text: Nam debitis aut sed cumque officia.
+                          code: Voluptatum eos.
+                          id: Veritatis ducimus dolor tenetur magni rerum.
+                          tag: Ut eius veniam fuga sint rerum et.
+                          text: Id molestiae at ut dolorum ut.
+                          type: OpenEndedTextOneLine
                         - choices:
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                          code: Sunt corrupti maiores hic natus eveniet culpa.
-                          id: Et nemo.
-                          tag: Eaque dolorem consequatur eum ex illum eos.
-                          text: Omnis occaecati non placeat at eveniet alias.
-                          type: MultiChoice
-                        - choices:
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                          code: Sunt corrupti maiores hic natus eveniet culpa.
-                          id: Et nemo.
-                          tag: Eaque dolorem consequatur eum ex illum eos.
-                          text: Omnis occaecati non placeat at eveniet alias.
-                          type: MultiChoice
-                        - choices:
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                            - id: Soluta mollitia sapiente non et et repellat.
-                              text: Id natus omnis quam nisi ut.
-                          code: Sunt corrupti maiores hic natus eveniet culpa.
-                          id: Et nemo.
-                          tag: Eaque dolorem consequatur eum ex illum eos.
-                          text: Omnis occaecati non placeat at eveniet alias.
-                          type: MultiChoice
+                            - id: Quo qui fuga libero.
+                              text: Nam debitis aut sed cumque officia.
+                            - id: Quo qui fuga libero.
+                              text: Nam debitis aut sed cumque officia.
+                          code: Voluptatum eos.
+                          id: Veritatis ducimus dolor tenetur magni rerum.
+                          tag: Ut eius veniam fuga sint rerum et.
+                          text: Id molestiae at ut dolorum ut.
+                          type: OpenEndedTextOneLine
                 tickets:
                     type: array
                     items:
                         $ref: '#/components/schemas/FormTicket'
                     description: Approved tickets that Cvent currently shows open and free
                     example:
-                        - admission_item_id: Saepe eius consequatur necessitatibus maxime molestias.
+                        - admission_item_id: Eaque velit.
                           fee:
                             amount_minor: 0
                             currency: USD
-                          name: Voluptatem fugit optio quisquam.
-                          registration_type_id: Magnam fugiat recusandae.
-                        - admission_item_id: Saepe eius consequatur necessitatibus maxime molestias.
+                          name: Sit at occaecati ipsum voluptatem illum.
+                          registration_type_id: Tempore placeat non.
+                        - admission_item_id: Eaque velit.
                           fee:
                             amount_minor: 0
                             currency: USD
-                          name: Voluptatem fugit optio quisquam.
-                          registration_type_id: Magnam fugiat recusandae.
+                          name: Sit at occaecati ipsum voluptatem illum.
+                          registration_type_id: Tempore placeat non.
             description: An event's registration form, read from Cvent when requested.
             example:
-                event_uid: Consectetur quam voluptas.
-                form_revision: Omnis aut vero omnis voluptatibus deleniti.
+                event_uid: Quo veritatis id.
+                form_revision: Eum inventore.
                 questions:
                     - choices:
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                      code: Sunt corrupti maiores hic natus eveniet culpa.
-                      id: Et nemo.
-                      tag: Eaque dolorem consequatur eum ex illum eos.
-                      text: Omnis occaecati non placeat at eveniet alias.
-                      type: MultiChoice
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
+                      code: Voluptatum eos.
+                      id: Veritatis ducimus dolor tenetur magni rerum.
+                      tag: Ut eius veniam fuga sint rerum et.
+                      text: Id molestiae at ut dolorum ut.
+                      type: OpenEndedTextOneLine
                     - choices:
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                      code: Sunt corrupti maiores hic natus eveniet culpa.
-                      id: Et nemo.
-                      tag: Eaque dolorem consequatur eum ex illum eos.
-                      text: Omnis occaecati non placeat at eveniet alias.
-                      type: MultiChoice
-                    - choices:
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                        - id: Soluta mollitia sapiente non et et repellat.
-                          text: Id natus omnis quam nisi ut.
-                      code: Sunt corrupti maiores hic natus eveniet culpa.
-                      id: Et nemo.
-                      tag: Eaque dolorem consequatur eum ex illum eos.
-                      text: Omnis occaecati non placeat at eveniet alias.
-                      type: MultiChoice
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
+                        - id: Quo qui fuga libero.
+                          text: Nam debitis aut sed cumque officia.
+                      code: Voluptatum eos.
+                      id: Veritatis ducimus dolor tenetur magni rerum.
+                      tag: Ut eius veniam fuga sint rerum et.
+                      text: Id molestiae at ut dolorum ut.
+                      type: OpenEndedTextOneLine
                 tickets:
-                    - admission_item_id: Saepe eius consequatur necessitatibus maxime molestias.
+                    - admission_item_id: Eaque velit.
                       fee:
                         amount_minor: 0
                         currency: USD
-                      name: Voluptatem fugit optio quisquam.
-                      registration_type_id: Magnam fugiat recusandae.
-                    - admission_item_id: Saepe eius consequatur necessitatibus maxime molestias.
+                      name: Sit at occaecati ipsum voluptatem illum.
+                      registration_type_id: Tempore placeat non.
+                    - admission_item_id: Eaque velit.
                       fee:
                         amount_minor: 0
                         currency: USD
-                      name: Voluptatem fugit optio quisquam.
-                      registration_type_id: Magnam fugiat recusandae.
-                    - admission_item_id: Saepe eius consequatur necessitatibus maxime molestias.
-                      fee:
-                        amount_minor: 0
-                        currency: USD
-                      name: Voluptatem fugit optio quisquam.
-                      registration_type_id: Magnam fugiat recusandae.
+                      name: Sit at occaecati ipsum voluptatem illum.
+                      registration_type_id: Tempore placeat non.
             required:
                 - event_uid
                 - form_revision
@@ -488,7 +403,7 @@ components:
                 reason:
                     type: string
                     description: Why native registration is unavailable
-                    example: no_eligible_ticket
+                    example: unsupported_question
                     enum:
                         - event_closed
                         - unsupported_question
@@ -497,28 +412,11 @@ components:
                 code: registration_unavailable
                 fallback_url: https://cvent.me/example
                 message: Native registration is not available for this event.
-                reason: no_eligible_ticket
+                reason: unsupported_question
             required:
                 - code
                 - message
                 - reason
-        ServiceUnavailableError:
-            type: object
-            properties:
-                code:
-                    type: string
-                    description: HTTP status code
-                    example: "503"
-                message:
-                    type: string
-                    description: Error message
-                    example: The service is unavailable.
-            example:
-                code: "503"
-                message: The service is unavailable.
-            required:
-                - code
-                - message
         TicketFee:
             type: object
             properties:
@@ -576,6 +474,7 @@ components:
             type: http
             description: Heimdall authorization
             scheme: bearer
+            bearerFormat: JWT
 tags:
     - name: lfx_v2_event_service
       description: 'LFX V2 Event Service: native registration on Cvent events'

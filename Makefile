@@ -27,7 +27,7 @@ GOLANGCI_LINT_VERSION := v2.2.2
 LINT_TIMEOUT := 10m
 LINT_TOOL=$(shell go env GOPATH)/bin/golangci-lint
 
-GOA_VERSION := v3.25.3
+GOA_VERSION := v3.37.0
 
 ##@ Development
 
