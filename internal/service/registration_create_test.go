@@ -21,6 +21,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/middleware"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
@@ -211,4 +212,17 @@ func TestMalformedRequestsGetTheDesignedErrorWithoutValues(t *testing.T) {
 			assert.Empty(t, r.req.IdempotencyKey, "nothing reaches the registrar")
 		})
 	}
+}
+
+func TestOversizedBodyIsRefusedBeforeDecoding(t *testing.T) {
+	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateStarted}}
+	h := middleware.BodyLimitMiddleware(1024)(createHandler(r))
+	body := `{"registration_type_id": "t", "admission_item_id": "i", "form_revision": "r", "answers": [],
+		"attribution": {"utm_source": "` + strings.Repeat("x", 2048) + `"}}`
+
+	rec, out := post(t, h, "good", "key-1", body)
+
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, "invalid_request", out["code"])
+	assert.Empty(t, r.req.IdempotencyKey, "nothing reaches the registrar")
 }

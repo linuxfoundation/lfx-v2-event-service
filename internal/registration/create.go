@@ -134,9 +134,6 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	if strings.TrimSpace(who.Email) == "" {
 		return nil, ErrNoEmail
 	}
-	if _, err := r.tickets.events.Native(req.EventUID); err != nil {
-		return nil, err
-	}
 	areq := attempts.Request{
 		Principal:          who.Principal,
 		EventUID:           req.EventUID,
@@ -157,6 +154,11 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		return nil, err
 	default:
 		return nil, &StateError{Err: err}
+	}
+	// Checked only for a new submission, so a recorded attempt can still be
+	// recovered after its event is switched off.
+	if _, err := r.tickets.events.Native(req.EventUID); err != nil {
+		return nil, err
 	}
 	if req.Admit != nil {
 		if err := req.Admit(); err != nil {

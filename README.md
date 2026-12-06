@@ -77,7 +77,7 @@ A recorded attempt is returned as `{"registration_uid", "status", "error_code"}`
 
 | Status | `code`                     | Client action                                                                                                       |
 |--------|----------------------------|---------------------------------------------------------------------------------------------------------------------|
-| 400    | `invalid_request`          | Fix the request; the message names at most a question ID. Missing headers, malformed JSON and schema violations get this error too, with a generic message. |
+| 400    | `invalid_request`          | Fix the request; the message names at most a question ID. Missing headers, malformed JSON, schema violations and bodies over 1 MiB get this error too, with a generic message. |
 | 401    | `unauthorized`             | Sign in.                                                                                                            |
 | 403    | `forbidden`                | The ticket is not offered to this user, or the token has no email.                                                  |
 | 404    | `not_found`                | The event does not offer native registration.                                                                       |

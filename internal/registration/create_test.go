@@ -580,3 +580,16 @@ func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
 	assert.Equal(t, contactID, last.ContactID)
 	assert.Len(t, h.writer.contactCreates, 1)
 }
+
+func TestRecordedAttemptIsRecoveredAfterTheEventIsSwitchedOff(t *testing.T) {
+	h := newHarness(t)
+	first := h.register(t, "key-1")
+	off := NewRegistrar(newTickets(t, false, h.reader), h.writer, h.store)
+
+	replay, err := off.Register(context.Background(), who, h.request("key-1"))
+	require.NoError(t, err)
+	assert.Equal(t, first.UID, replay.UID)
+
+	_, err = off.Register(context.Background(), who, h.request("key-2"))
+	assert.ErrorIs(t, err, config.ErrRegistrationDisabled, "a new submission is refused")
+}
