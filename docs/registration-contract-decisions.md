@@ -1,0 +1,101 @@
+# Phase 1 registration contract decisions
+
+Tracking issue: [#2](https://github.com/linuxfoundation/lfx-v2-event-service/issues/2).
+This is a working decision log, not a production approval or an implemented
+API. The Dec 6, 2026 requirements baseline is currently in a local working
+tree and must be published separately. Where older designs or issues differ,
+do not treat them as approval to change that baseline.
+
+## Baseline for discussions
+
+- Cvent is authoritative for event configuration, registrations and check-in.
+  The event service reads the registration form live; event and registration
+  search reads use the LFX indexer and query service.
+- Phase 1 supports signed-in users and approved, eligible $0 tickets. Paid
+  tickets, codes and automatic member pricing are out of scope; guest
+  registration is not established Phase 1 scope. Existing event-site Register
+  buttons remain on Cvent.
+- Read questions again at submission. Do not infer requiredness or
+  applicability from tags, question text or absent API fields. The default
+  leaves a known risk that a required answer is missing; pilot owners must
+  explicitly accept it or approve an alternative.
+- Send answer-bearing create and update requests synchronously, with answers
+  in transient memory only. Do not persist or replay answers in background
+  work. Accessibility, diversity and allergy answers are asked fresh and sent
+  only to Cvent.
+- Create with `sendEmail: false`. Production is blocked until the LFX
+  confirmation-email contract and operational delivery are ready; do not
+  silently switch on Cvent email.
+- Entitlement and registration ownership require approved trusted sources.
+  Free price and email match alone do not establish eligibility or ownership.
+
+## Decisions and evidence still needed
+
+All entries below are **open**. The named groups are parties to consult, not
+confirmed individual owners. Record the decision, approver, date and evidence
+in the tracking issue before enabling the affected capability.
+
+| Topic                              | Consult                             | Decision or evidence needed                                                                                                                                                                                                                       | Gate                                                                |
+|------------------------------------|-------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------|
+| Frontend API                       | Event service and self-serve owners | Agree generated Goa/OpenAPI types and error envelopes, optional fields, versioning, bounded UTM data, configured fallback and client behavior for pending/unknown outcomes. Verify the form and ticket data needed by the screens.                | Before frontend/backend contract is finalized                       |
+| Principal and authorization        | Identity and platform owners        | Verify actual Heimdall claims, owner checks, trusted Cvent-to-LFID linking, confirmation-number access and cross-system duplicate handling. Email alone is not ownership proof.                                                                   | Before protected routes or external-registration access are enabled |
+| Index, FGA and messaging           | Indexer, FGA and NATS owners        | Agree minimized event and registration schemas, subjects, object types/relations, delivery and convergence semantics, KV policies and CAS, and durable work contracts.                                                                            | Before the affected integration is enabled                          |
+| Required and conditional questions | Cvent and events team               | Determine whether authoritative per-event/path rules or pre-validation exist; validate regular-registrant behavior in LF's account. Accept the missing-answer risk for the pilot or approve an alternative. Tags are not an approved rule source. | Pilot/production                                                    |
+| Ticket entitlement                 | Events and eligibility owners       | Identify an authoritative source and server-side enforcement for each entitled ticket. Keep any type without a verified source disabled.                                                                                                          | Before the affected ticket is offered                               |
+| Privacy and retention              | Privacy/legal and operations        | Approve consent, transient processing, personal data and identity handling, retention, observability and protection of operational identifiers. No sensitive-answer storage pending approval.                                                     | Pilot/production                                                    |
+| Confirmation email                 | Manish and events team              | Name the LFX sender/owner and agree content, delivery, retry and monitoring; verify it is operational.                                                                                                                                            | Production                                                          |
+| Pilot and operations               | Events team, Cvent and operations   | Select pilot and owners; confirm LF account behavior, credentials, tier and shared capacity, webhook settings, monitoring, on-call response and rollback. Validate sandbox observations in LF's account.                                          | Pilot/production                                                    |
+| Edit and cancellation              | Events team and Cvent               | Verify update and cancellation semantics, read-back, ambiguous outcomes, already-cancelled behavior and email effects; agree UX.                                                                                                                  | Before each respective route is enabled                             |
+| External-registration backfill     | Platform and events owners          | Decide how to discover Cvent registrations when webhooks are missed. Daily reconciliation of LFX attempts alone does not provide this guarantee.                                                                                                  | Before promising external-registration completeness                 |
+| Wallet and check-in                | Wallet, events and platform owners  | Agree pass ownership and data contract, confirmation-number access, signing/issuer setup and pilot QR, OnArrival and badge configuration.                                                                                                         | Before pass access and pilot check-in                               |
+| PostgreSQL/Snowflake               | Nirav and David                     | Decide separately whether either is needed; neither is an assumed Phase 1 implementation prerequisite.                                                                                                                                            | Separate decision                                                   |
+
+## Frontend contract review
+
+The target routes and minimum JSON examples are described in the Dec 6
+requirements baseline; their precise Goa schema, optionality and client
+integration are still to be agreed. The review should cover:
+
+1. A live form with an opaque revision, eligible ticket identifiers and
+   integer-minor-unit fee, plus available question and choice data. Do not
+   fabricate ticket descriptions, required indicators, ordering or
+   applicability to match a mockup.
+2. Authenticated create using a caller-generated `Idempotency-Key`, the chosen
+   ticket, form revision and answer arrays. Identity comes from the session.
+   The same key recovers the attempt without replaying its answers.
+3. Answer-free status with explicit pending and uncertain states, a safe error
+   code when relevant, and the confirmation number only once confirmed and
+   authorized. A `202` or a Cvent create response is not confirmation.
+4. Stable client handling for invalid requests, forbidden access, changed
+   forms, unavailable dependencies and recorded rejection. A fallback must
+   be configured and verified, not invented.
+5. Edit and cancellation controls remain gated until their individual
+   contracts are verified. Test the $0 Ticket -> Your details -> Done flow,
+   including reload, uncertainty, authorization and pass access.
+
+The existing self-serve issues need owner review against this baseline:
+
+- [Ticket step](https://github.com/linuxfoundation/lfx-self-serve/issues/6531)
+  describes automatic member pricing and email-based registration lookup.
+- [Your details](https://github.com/linuxfoundation/lfx-self-serve/issues/6532)
+  describes inferred requiredness and reuse of accessibility answers.
+- [Create](https://github.com/linuxfoundation/lfx-self-serve/issues/6533)
+  describes background retry after Cvent failures.
+- [My Events](https://github.com/linuxfoundation/lfx-self-serve/issues/6535)
+  describes linking by email.
+
+These are documented discrepancies to resolve with those owners, not new
+implementation decisions. The
+[interface design](https://claude.ai/artifact/LiAiV3G8eCMjr8T63HyegM)
+also includes paid checkout, a registering-someone-else link and saved
+sensitive-answer switches that must not be assumed to be Phase 1 scope.
+
+## Sequencing
+
+Separate decisions needed to design or enable a particular integration from
+pilot/production approvals. For example, identity claims and messaging
+contracts affect infrastructure work, while email operations and risk
+acceptance gate rollout. Work with fakes or behind disabled features can be
+prepared without pretending the corresponding decision is resolved. Issue
+dependencies and acceptance criteria remain authoritative until their owners
+agree to change them.
