@@ -135,7 +135,7 @@ func (f *fakeWriter) creates() int {
 
 // newStore returns an attempt store on a fresh JetStream server, and its
 // bucket.
-func newStore(t *testing.T) (*attempts.Store, jetstream.KeyValue) {
+func newStore(t *testing.T, opts ...attempts.Option) (*attempts.Store, jetstream.KeyValue) {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
@@ -153,7 +153,7 @@ func newStore(t *testing.T) (*attempts.Store, jetstream.KeyValue) {
 	ctx := context.Background()
 	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
 	require.NoError(t, err)
-	store, err := attempts.Open(ctx, js, "registrations", []byte("0123456789abcdef0123456789abcdef"))
+	store, err := attempts.Open(ctx, js, "registrations", []byte("0123456789abcdef0123456789abcdef"), opts...)
 	require.NoError(t, err)
 	return store, kv
 }
@@ -164,12 +164,19 @@ type harness struct {
 	store  *attempts.Store
 	kv     jetstream.KeyValue
 	r      *Registrar
+	// skew moves the store's clock ahead of the real time.
+	skew atomic.Int64
 }
+
+// advance moves the store's clock forward.
+func (h *harness) advance(d time.Duration) { h.skew.Add(int64(d)) }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{reader: newFormFake(), writer: newWriter()}
-	h.store, h.kv = newStore(t)
+	h.store, h.kv = newStore(t, attempts.WithClock(func() time.Time {
+		return time.Now().Add(time.Duration(h.skew.Load()))
+	}))
 	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store)
 	return h
 }
@@ -662,24 +669,34 @@ func TestContactCheckResolvesAnUncertainCreateWithoutThePerson(t *testing.T) {
 	first := h.register(t, "key-1")
 	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
 	checker := NewRegistrar(nil, h.writer, dueStore{Store: h.store, principal: lfid})
+	blocked := func() bool {
+		lock, err := h.store.LockContact(context.Background(), lfid)
+		require.NoError(t, err)
+		defer lock.Release(context.Background())
+		return lock.CreateBlocked()
+	}
+	reads := func() int32 { return h.writer.calls.Load() }
 
+	before := reads()
 	require.NoError(t, checker.CheckContactCreates(context.Background()))
-	lock, err := h.store.LockContact(context.Background(), lfid)
-	require.NoError(t, err)
-	assert.True(t, lock.CreateBlocked(), "a lookup that misses the contact resolves nothing")
-	lock.Release(context.Background())
+	assert.Equal(t, before, reads(), "no lookup is due right after the create")
+
+	h.advance(attempts.ContactLookupSpacing)
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	assert.Equal(t, before+1, reads())
+	assert.True(t, blocked(), "a lookup that misses the contact resolves nothing")
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	assert.Equal(t, before+1, reads(), "another replica does not look again within the spacing")
 
 	// Cvent processed the create after all, under an email the person no
 	// longer uses.
 	h.writer.mu.Lock()
 	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
 	h.writer.mu.Unlock()
+	h.advance(attempts.ContactLookupSpacing)
 	require.NoError(t, checker.CheckContactCreates(context.Background()))
 
-	lock, err = h.store.LockContact(context.Background(), lfid)
-	require.NoError(t, err)
-	assert.False(t, lock.CreateBlocked(), "the contact found by LFID resolves the create")
-	lock.Release(context.Background())
+	assert.False(t, blocked(), "the contact found by LFID resolves the create")
 	assert.Len(t, h.writer.contactCreates, 1, "the check never creates a contact")
 }
 

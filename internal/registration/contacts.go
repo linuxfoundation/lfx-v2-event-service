@@ -65,7 +65,9 @@ func (r *Registrar) checkContactCreate(ctx context.Context, principal string) {
 		return
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	if !lock.CreateBlocked() {
+	// Another replica may have looked, or the create been resolved, since
+	// the principal was listed.
+	if !lock.CheckDue() {
 		return
 	}
 	contacts, err := r.cvent.ListContactsBySourceID(ctx, principal)

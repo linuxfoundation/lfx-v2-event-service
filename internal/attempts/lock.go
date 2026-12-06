@@ -53,6 +53,12 @@ type contactLock struct {
 // must not create the contact.
 var ErrLockLost = errors.New("contact lock lost")
 
+// ErrContactCreateUnresolved means the person has a contact create whose
+// outcome is unknown. Erase refuses until an operator resolves it and calls
+// EraseContactCreate, so erasure is never reported complete while the
+// contact lock still holds their sealed principal.
+var ErrContactCreateUnresolved = errors.New("contact create outcome unresolved")
+
 // ContactLock is a held contact lock.
 type ContactLock struct {
 	s         *Store
@@ -156,19 +162,31 @@ func (l *ContactLock) value(expires time.Time) ([]byte, error) {
 	return json.Marshal(v)
 }
 
+// CheckDue reports whether a background lookup for the unresolved create is
+// due: no operator has been asked and ContactLookupSpacing has passed since
+// the create or the last counted lookup. A holder checks it under the lock, as
+// another replica may have looked since UnresolvedContactCreates listed it.
+func (l *ContactLock) CheckDue() bool {
+	return checkDue(l.creatingSince, l.emptyLookups, l.escalated, l.s.now().UTC())
+}
+
+func checkDue(creatingSince time.Time, emptyLookups []time.Time, escalated bool, now time.Time) bool {
+	if creatingSince.IsZero() || escalated {
+		return false
+	}
+	last := creatingSince
+	if n := len(emptyLookups); n > 0 {
+		last = emptyLookups[n-1]
+	}
+	return !now.Before(last.Add(ContactLookupSpacing))
+}
+
 // RecordEmptyLookup records that a contact lookup made under the lock did not
 // find the contact. It counts towards ContactAbsentLookups only when made
 // ContactLookupSpacing after the unknown create or the previous counted one.
 // The record is saved when the lock is released.
 func (l *ContactLock) RecordEmptyLookup() {
-	if l.creatingSince.IsZero() {
-		return
-	}
-	last := l.creatingSince
-	if n := len(l.emptyLookups); n > 0 {
-		last = l.emptyLookups[n-1]
-	}
-	if now := l.s.now().UTC(); !now.Before(last.Add(ContactLookupSpacing)) {
+	if now := l.s.now().UTC(); checkDue(l.creatingSince, l.emptyLookups, false, now) {
 		l.emptyLookups = append(l.emptyLookups, now)
 	}
 }
@@ -303,15 +321,8 @@ func (s *Store) UnresolvedContactCreates(ctx context.Context) ([]string, error) 
 			return nil, err
 		}
 		var held contactLock
-		if json.Unmarshal(entry.Value(), &held) != nil || held.CreatingSince.IsZero() || held.Escalated ||
-			now.Before(held.Expires) {
-			continue
-		}
-		last := held.CreatingSince
-		if n := len(held.EmptyLookups); n > 0 {
-			last = held.EmptyLookups[n-1]
-		}
-		if now.Before(last.Add(ContactLookupSpacing)) {
+		if json.Unmarshal(entry.Value(), &held) != nil || now.Before(held.Expires) ||
+			!checkDue(held.CreatingSince, held.EmptyLookups, held.Escalated, now) {
 			continue
 		}
 		principal, err := s.p.open(held.Principal, key)
