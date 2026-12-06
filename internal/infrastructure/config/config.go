@@ -5,9 +5,14 @@
 package config
 
 import (
+	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
@@ -18,47 +23,191 @@ type Config struct {
 	Port  string
 	Debug bool
 
-	JWKSUrl  string
+	JWT   JWTConfig
+	NATS  NATSConfig
+	Cvent CventConfig
+
+	Registrations *Registrations
+}
+
+// JWTConfig configures validation of the Heimdall-issued JWT.
+type JWTConfig struct {
+	JWKSURL  string
 	Audience string
 	Issuer   string
+	// MockLocalPrincipal, when set, disables JWT validation and authenticates
+	// every request as this principal. Local development only.
+	MockLocalPrincipal string
+	MockLocalEmail     string
+}
 
-	NATSUrl string
+// NATSConfig configures the NATS connection.
+type NATSConfig struct {
+	URL           string
+	Timeout       time.Duration
+	MaxReconnect  int
+	ReconnectWait time.Duration
+}
+
+// CventConfig configures the Cvent API client.
+type CventConfig struct {
+	// BaseURL is the regional Cvent API host, for example the North America or
+	// Europe platform host of LF's account.
+	BaseURL      string
+	ClientID     string
+	ClientSecret string
+	Timeout      time.Duration
+}
+
+// LogValue keeps the client secret out of logs.
+func (c CventConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("base_url", c.BaseURL),
+		slog.Bool("client_id_set", c.ClientID != ""),
+		slog.Bool("client_secret_set", c.ClientSecret != ""),
+		slog.Duration("timeout", c.Timeout),
+	)
 }
 
 // LoadConfig loads configuration from CLI flags, then environment variables, then defaults.
 // Priority: CLI flags > env vars > defaults.
-func LoadConfig() *Config {
+func LoadConfig() (*Config, error) {
 	slog.Info("loading application configuration")
 
-	defaultPort := os.Getenv(constants.EnvPort)
-	if defaultPort == "" {
-		defaultPort = constants.DefaultHTTPPort
-	}
-	defaultHost := os.Getenv(constants.EnvHost)
-	if defaultHost == "" {
-		defaultHost = constants.DefaultHost
+	cfg, err := loadFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
 	}
 
-	portF := flag.String("p", defaultPort, "listen port")
-	hostF := flag.String("bind", defaultHost, "interface to bind on")
-	dbgF := flag.Bool("d", false, "enable debug logging")
+	portF := flag.String("p", cfg.Port, "listen port")
+	hostF := flag.String("bind", cfg.Host, "interface to bind on")
+	dbgF := flag.Bool("d", cfg.Debug, "enable debug logging")
 	flag.Parse()
 
+	cfg.Port = *portF
+	cfg.Host = *hostF
+	cfg.Debug = *dbgF
+	return cfg, nil
+}
+
+func loadFromEnv(getenv func(string) string) (*Config, error) {
+	env := func(key, def string) string {
+		if v := getenv(key); v != "" {
+			return v
+		}
+		return def
+	}
+
+	var errs []error
+	duration := func(key string, def time.Duration) time.Duration {
+		v := getenv(key)
+		if v == "" {
+			return def
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			errs = append(errs, fmt.Errorf("%s must be a positive duration", key))
+			return def
+		}
+		return d
+	}
+	integer := func(key string, def int) int {
+		v := getenv(key)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < -1 {
+			errs = append(errs, fmt.Errorf("%s must be an integer >= -1", key))
+			return def
+		}
+		return n
+	}
+	boolean := func(key string) bool {
+		v := getenv(key)
+		if v == "" {
+			return false
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s must be a boolean", key))
+		}
+		return b
+	}
+
 	cfg := &Config{
-		Port:     *portF,
-		Host:     *hostF,
-		Debug:    *dbgF,
-		JWKSUrl:  envOrDefault(constants.EnvJWKSURL, constants.DefaultJWKSURL),
-		Audience: envOrDefault(constants.EnvAudience, constants.DefaultAudience),
-		Issuer:   envOrDefault(constants.EnvIssuer, constants.DefaultIssuer),
-		NATSUrl:  envOrDefault(constants.EnvNATSURL, constants.DefaultNATSURL),
+		Host:  env(constants.EnvHost, constants.DefaultHost),
+		Port:  env(constants.EnvPort, constants.DefaultHTTPPort),
+		Debug: getenv(constants.EnvDebug) == "true",
+		JWT: JWTConfig{
+			JWKSURL:            env(constants.EnvJWKSURL, constants.DefaultJWKSURL),
+			Audience:           env(constants.EnvAudience, constants.DefaultAudience),
+			Issuer:             env(constants.EnvIssuer, constants.DefaultIssuer),
+			MockLocalPrincipal: getenv(constants.EnvMockLocalPrincipal),
+			MockLocalEmail:     getenv(constants.EnvMockLocalEmail),
+		},
+		NATS: NATSConfig{
+			URL:           env(constants.EnvNATSURL, constants.DefaultNATSURL),
+			Timeout:       duration(constants.EnvNATSTimeout, constants.DefaultNATSTimeout),
+			MaxReconnect:  integer(constants.EnvNATSMaxReconnect, constants.DefaultNATSMaxReconnect),
+			ReconnectWait: duration(constants.EnvNATSReconnectWait, constants.DefaultNATSReconnectWait),
+		},
+		Cvent: CventConfig{
+			BaseURL:      strings.TrimRight(getenv(constants.EnvCventBaseURL), "/"),
+			ClientID:     getenv(constants.EnvCventClientID),
+			ClientSecret: getenv(constants.EnvCventClientSecret),
+			Timeout:      duration(constants.EnvCventTimeout, constants.DefaultCventTimeout),
+		},
+	}
+	enabled := boolean(constants.EnvRegistrationEnabled)
+
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 
-	if os.Getenv(constants.EnvDebug) == "true" {
-		cfg.Debug = true
+	registrations, err := ParseRegistrations(enabled, getenv(constants.EnvEventRegistrationConfig))
+	if err != nil {
+		return nil, err
 	}
+	cfg.Registrations = registrations
 
-	return cfg
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (c *Config) validate() error {
+	var errs []error
+	if c.JWT.MockLocalPrincipal == "" {
+		if c.JWT.JWKSURL == "" || c.JWT.Audience == "" {
+			errs = append(errs, fmt.Errorf("%s and %s are required", constants.EnvJWKSURL, constants.EnvAudience))
+		} else if err := validateHTTPURL(c.JWT.JWKSURL); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", constants.EnvJWKSURL, err))
+		}
+	}
+	if c.NATS.URL == "" {
+		errs = append(errs, fmt.Errorf("%s is required", constants.EnvNATSURL))
+	}
+	if c.Cvent.BaseURL != "" {
+		if err := validateHTTPSURL(c.Cvent.BaseURL); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", constants.EnvCventBaseURL, err))
+		}
+	}
+	// Cvent is only called for native registration, so its settings are only
+	// required once the global switch is on.
+	if c.Registrations.Enabled() {
+		if c.Cvent.BaseURL == "" || c.Cvent.ClientID == "" || c.Cvent.ClientSecret == "" {
+			errs = append(errs, fmt.Errorf("%s, %s and %s are required when %s is true",
+				constants.EnvCventBaseURL, constants.EnvCventClientID, constants.EnvCventClientSecret,
+				constants.EnvRegistrationEnabled))
+		}
+		if c.JWT.MockLocalPrincipal != "" {
+			errs = append(errs, fmt.Errorf("%s must not be set when %s is true",
+				constants.EnvMockLocalPrincipal, constants.EnvRegistrationEnabled))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ServerAddress returns the address the HTTP server should bind to.
@@ -67,11 +216,4 @@ func (c *Config) ServerAddress() string {
 		return ":" + c.Port
 	}
 	return c.Host + ":" + c.Port
-}
-
-func envOrDefault(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

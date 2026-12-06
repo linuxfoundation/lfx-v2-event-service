@@ -31,7 +31,17 @@ func init() {
 }
 
 func main() {
-	cfg := config.LoadConfig()
+	os.Exit(run())
+}
+
+// run returns the process exit code so deferred cleanup, notably the
+// telemetry flush, completes before main calls os.Exit.
+func run() int {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		slog.With(log.ErrKey, err).Error("invalid configuration")
+		return 1
+	}
 
 	ctx := context.Background()
 	otelConfig := telemetry.OTelConfigFromEnv()
@@ -41,7 +51,7 @@ func main() {
 	otelShutdown, err := telemetry.SetupOTelSDKWithConfig(ctx, otelConfig)
 	if err != nil {
 		slog.With(log.ErrKey, err).Error("error setting up OpenTelemetry SDK")
-		os.Exit(1)
+		return 1
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), gracefulShutdownSeconds*time.Second)
@@ -73,6 +83,7 @@ func main() {
 
 	if err := StartServer(ctx, cfg); err != nil {
 		slog.ErrorContext(ctx, "server exited with error", log.ErrKey, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

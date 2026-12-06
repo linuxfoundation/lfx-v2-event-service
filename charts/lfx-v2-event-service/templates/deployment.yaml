@@ -50,6 +50,10 @@ spec:
               {{- toYaml $config.valueFrom | nindent 14 }}
             {{- end }}
           {{- end }}
+          - name: REGISTRATION_ENABLED
+            value: {{ .Values.eventRegistration.enabled | toString | quote }}
+          - name: EVENT_REGISTRATION_CONFIG
+            value: {{ .Values.eventRegistration.events | toJson | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

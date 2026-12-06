@@ -1,0 +1,128 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+// Package auth validates the Heimdall-issued JWT that identifies the caller.
+package auth
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/auth0/go-jwt-middleware/v2/jwks"
+	"github.com/auth0/go-jwt-middleware/v2/validator"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+)
+
+const (
+	// PS256 is the default algorithm of Heimdall's JWT finalizer.
+	signatureAlgorithm = validator.PS256
+	jwksCacheTTL       = 5 * time.Minute
+	jwksClientTimeout  = 10 * time.Second
+	allowedClockSkew   = 5 * time.Second
+)
+
+// ErrUnauthenticated is returned for a missing or invalid token. The cause is
+// logged, not returned, so callers cannot leak validation details.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Principal identifies the authenticated caller.
+type Principal struct {
+	// Principal is the Heimdall principal (the LFID username for users).
+	Principal string
+	// Email is present when Heimdall resolves it for the user; it is empty for
+	// machine or anonymous tokens and is not proof of registration ownership.
+	Email string
+}
+
+// heimdallClaims are the custom claims Heimdall adds to the JWT.
+type heimdallClaims struct {
+	Principal string `json:"principal"`
+	Email     string `json:"email"`
+}
+
+// Validate requires the principal claim.
+func (c *heimdallClaims) Validate(_ context.Context) error {
+	if c.Principal == "" {
+		return errors.New("principal must be provided")
+	}
+	return nil
+}
+
+// JWTAuth validates Heimdall JWTs against the Heimdall JWKS.
+type JWTAuth struct {
+	validator     *validator.Validator
+	mockPrincipal *Principal
+}
+
+// NewJWTAuth creates the validator. Keys are fetched lazily and cached, so
+// Heimdall does not need to be reachable at startup.
+func NewJWTAuth(cfg config.JWTConfig) (*JWTAuth, error) {
+	if cfg.MockLocalPrincipal != "" {
+		slog.Warn("JWT validation is disabled; every request is authenticated as the mock local principal")
+		return &JWTAuth{mockPrincipal: &Principal{Principal: cfg.MockLocalPrincipal, Email: cfg.MockLocalEmail}}, nil
+	}
+
+	jwksURL, err := url.Parse(cfg.JWKSURL)
+	if err != nil {
+		return nil, err
+	}
+	// The key provider fetches lazily, so an unusable URL would otherwise only
+	// surface when the first token is validated.
+	if (jwksURL.Scheme != "http" && jwksURL.Scheme != "https") || jwksURL.Host == "" {
+		return nil, errors.New("JWKS URL must be an absolute http or https URL")
+	}
+	issuer, err := url.Parse(cfg.Issuer)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Transport: otelhttp.NewTransport(http.DefaultTransport),
+		Timeout:   jwksClientTimeout,
+	}
+	provider := jwks.NewCachingProvider(issuer, jwksCacheTTL,
+		jwks.WithCustomJWKSURI(jwksURL), jwks.WithCustomClient(client))
+
+	v, err := validator.New(
+		provider.KeyFunc,
+		signatureAlgorithm,
+		issuer.String(),
+		[]string{cfg.Audience},
+		validator.WithCustomClaims(func() validator.CustomClaims { return &heimdallClaims{} }),
+		validator.WithAllowedClockSkew(allowedClockSkew),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &JWTAuth{validator: v}, nil
+}
+
+// ParsePrincipal validates the token and returns the caller's identity.
+func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, error) {
+	if j.mockPrincipal != nil {
+		return *j.mockPrincipal, nil
+	}
+	if token == "" {
+		return Principal{}, ErrUnauthenticated
+	}
+
+	parsed, err := j.validator.ValidateToken(ctx, token)
+	if err != nil {
+		slog.WarnContext(ctx, "JWT validation failed", "error", err)
+		return Principal{}, ErrUnauthenticated
+	}
+	claims, ok := parsed.(*validator.ValidatedClaims)
+	if !ok {
+		return Principal{}, ErrUnauthenticated
+	}
+	custom, ok := claims.CustomClaims.(*heimdallClaims)
+	if !ok {
+		return Principal{}, ErrUnauthenticated
+	}
+	return Principal{Principal: custom.Principal, Email: custom.Email}, nil
+}

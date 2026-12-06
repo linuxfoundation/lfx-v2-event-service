@@ -63,6 +63,16 @@ func TestReadyz(t *testing.T) {
 			service:     &Service{ready: false},
 			expectError: true,
 		},
+		{
+			name:         "ready when every dependency is ready",
+			service:      NewService(func() bool { return true }, func() bool { return true }),
+			expectedBody: "OK\n",
+		},
+		{
+			name:        "unavailable dependency returns ServiceUnavailable",
+			service:     NewService(func() bool { return true }, func() bool { return false }),
+			expectError: true,
+		},
 	}
 
 	for _, tt := range tests {

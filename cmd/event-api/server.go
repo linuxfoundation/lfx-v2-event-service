@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -25,7 +26,7 @@ import (
 
 // StartServer initializes and starts the HTTP server.
 func StartServer(ctx context.Context, cfg *config.Config) error {
-	cont, err := container.NewContainer(cfg)
+	cont, err := container.NewContainer(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -90,11 +91,17 @@ func runServerWithContext(ctx context.Context, srv *http.Server, cont *container
 		}
 	}()
 
+	var runErr error
 	select {
 	case err := <-serverErr:
 		return err
 	case <-ctx.Done():
 		slog.InfoContext(ctx, "shutdown initiated")
+	case <-cont.NATS.Lost():
+		// Exit so Kubernetes restarts the pod: the connection cannot recover,
+		// and liveness does not depend on NATS.
+		runErr = errors.New("NATS connection closed permanently")
+		slog.ErrorContext(ctx, "shutting down", log.ErrKey, runErr)
 	}
 
 	var wg sync.WaitGroup
@@ -117,5 +124,5 @@ func runServerWithContext(ctx context.Context, srv *http.Server, cont *container
 	}()
 
 	wg.Wait()
-	return nil
+	return runErr
 }
