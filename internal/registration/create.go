@@ -255,27 +255,22 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // Only a contact whose sourceId is the person's LFID is used: an email match
 // alone is not proof of identity, so a contact found by email alone is never
 // reused, and a new one with the LFID is created instead. Every contact with
-// the email is checked for a registration on the event, which is reported,
-// not linked or duplicated.
+// the email, in every lookup, is checked for a registration on the event,
+// which is reported, not linked or duplicated.
 //
 // The contact is created under the person's contact lock, after listing the
 // contacts again, so two attempts, for this event or another, cannot both
-// create one; that would make every later registration ambiguous.
+// create one; that would make every later registration ambiguous. The lock
+// records the create before it is sent and keeps that record while its
+// outcome is unknown, so no other contact is created for the person until the
+// contact turns up or attempts.ContactCreateSettle has passed.
 func (c *create) contact(ctx context.Context, cventEventID string) (string, *attempts.Attempt, error) {
+	checked := map[string]bool{}
 	contacts, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	for _, contact := range contacts {
-		registered, err := c.registered(ctx, cventEventID, contact.ID)
-		if err != nil {
-			return c.stop(ctx, CodeUpstreamUnavailable, err)
-		}
-		if registered {
-			return c.stop(ctx, CodeAlreadyRegistered, nil)
-		}
-	}
-	if id, stop, done, err := c.pick(ctx, contacts); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
 		return id, stop, err
 	}
 
@@ -288,18 +283,23 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	if id, stop, done, err := c.pick(ctx, contacts); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
+		if id != "" {
+			lock.Resolve()
+		}
 		return id, stop, err
+	}
+	if lock.CreateBlocked() {
+		return c.stop(ctx, CodeContactOutcomeUnknown, nil)
 	}
 	// The attempt may have been superseded while it waited.
 	if err := c.r.store.CheckLease(ctx, c.uid, c.lease); err != nil {
 		a, err := c.leaseOrStateError(ctx, err)
 		return "", a, err
 	}
-
-	// The lookups may have outlasted the lock. Renewing it fails if another
-	// attempt took it over, and the create must end while it is still held.
-	expires, err := lock.Renew(ctx)
+	// The lookups may have outlasted the lock: this fails if another attempt
+	// took it over. The create must end while the lock is still held.
+	expires, err := lock.MarkCreating(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -308,8 +308,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	id, err := c.r.cvent.CreateContact(createCtx, cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal})
 	switch {
 	case err == nil:
+		lock.Resolve()
 		return id, nil, nil
 	case writeNotProcessed(err):
+		lock.Resolve()
 		return c.stop(ctx, refusalCode(err), err)
 	}
 	// The contact may exist: look for it before deciding anything.
@@ -318,10 +320,36 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeContactOutcomeUnknown, err)
 	}
-	if id, stop, done, err := c.pick(ctx, contacts); done {
+	if id, stop, done, err := c.screen(ctx, cventEventID, contacts, checked); done {
+		if id != "" {
+			lock.Resolve()
+		}
 		return id, stop, err
 	}
 	return c.stop(ctx, CodeContactOutcomeUnknown, nil)
+}
+
+// screen checks every contact not checked yet for a registration on the
+// event, then picks the one carrying the person's LFID. done is false when
+// no contact carries it.
+func (c *create) screen(ctx context.Context, cventEventID string, contacts []cvent.Contact,
+	checked map[string]bool) (string, *attempts.Attempt, bool, error) {
+	for _, contact := range contacts {
+		if checked[strings.ToLower(contact.ID)] {
+			continue
+		}
+		registered, err := c.registered(ctx, cventEventID, contact.ID)
+		if err != nil {
+			id, a, err := c.stop(ctx, CodeUpstreamUnavailable, err)
+			return id, a, true, err
+		}
+		if registered {
+			id, a, err := c.stop(ctx, CodeAlreadyRegistered, nil)
+			return id, a, true, err
+		}
+		checked[strings.ToLower(contact.ID)] = true
+	}
+	return c.pick(ctx, contacts)
 }
 
 // pick uses the one contact carrying the person's LFID, or ends the attempt

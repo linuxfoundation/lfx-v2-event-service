@@ -23,6 +23,10 @@ const (
 	// contactLockWait bounds how long LockContact waits for another holder.
 	contactLockWait = time.Minute
 	contactLockPoll = 200 * time.Millisecond
+	// ContactCreateSettle is how long contact creation stays blocked after a
+	// create whose outcome is unknown, unless the contact turns up. Cvent may
+	// still process such a create after the caller gave up.
+	ContactCreateSettle = 10 * time.Minute
 )
 
 // contactLock is the value of a contact lock key. It names no person: the key
@@ -30,6 +34,9 @@ const (
 type contactLock struct {
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires"`
+	// CreatingSince is set before a contact create is sent and kept, past
+	// the lock's expiry, while its outcome is unknown.
+	CreatingSince time.Time `json:"creating_since,omitzero"`
 }
 
 // ErrLockLost means a contact lock expired and was taken over: its holder
@@ -42,6 +49,9 @@ type ContactLock struct {
 	key   string
 	token string
 	rev   uint64
+	// creatingSince is when a contact create whose outcome is not known was
+	// sent, by this holder or an earlier one.
+	creatingSince time.Time
 }
 
 // LockContact takes the person's contact lock, across events and replicas,
@@ -73,10 +83,12 @@ func (s *Store) LockContact(ctx context.Context, principal string) (*ContactLock
 }
 
 // tryLock takes the lock if it is free or expired, or returns nil while
-// another holder has it.
+// another holder has it. Taking over an expired lock keeps its record of a
+// contact create whose outcome is unknown.
 func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
+	now := s.now().UTC()
 	lock := &ContactLock{s: s, key: key, token: uuid.NewString()}
-	value, err := lock.value(s.now().UTC().Add(ContactLockTTL))
+	value, err := lock.value(now.Add(ContactLockTTL))
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +108,17 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 		return nil, err
 	}
 	var held contactLock
-	if json.Unmarshal(entry.Value(), &held) == nil && s.now().Before(held.Expires) {
+	if json.Unmarshal(entry.Value(), &held) != nil {
+		// Unreadable: whether a create was in flight is unknown.
+		held = contactLock{CreatingSince: now}
+	} else if now.Before(held.Expires) {
 		return nil, nil
 	}
-	// Expired, or unreadable: take it over, unless someone else just did.
+	lock.creatingSince = held.CreatingSince
+	if value, err = lock.value(now.Add(ContactLockTTL)); err != nil {
+		return nil, err
+	}
+	// Take it over, unless someone else just did.
 	lock.rev, err = s.kv.Update(ctx, key, value, entry.Revision())
 	if conflict(err) {
 		return nil, nil
@@ -111,37 +130,65 @@ func (s *Store) tryLock(ctx context.Context, key string) (*ContactLock, error) {
 }
 
 func (l *ContactLock) value(expires time.Time) ([]byte, error) {
-	return json.Marshal(contactLock{Token: l.token, Expires: expires})
+	return json.Marshal(contactLock{Token: l.token, Expires: expires, CreatingSince: l.creatingSince})
 }
 
-// Renew extends the lock to ContactLockTTL from now and returns when it then
-// expires. It fails with ErrLockLost if the lock expired and was taken over.
-// The holder renews right before the contact create and finishes it before
-// the returned time.
-func (l *ContactLock) Renew(ctx context.Context) (time.Time, error) {
-	expires := l.s.now().UTC().Add(ContactLockTTL)
-	value, err := l.value(expires)
-	if err != nil {
+// CreateBlocked reports whether a contact create sent less than
+// ContactCreateSettle ago may still take effect. The holder must not create
+// another contact meanwhile; listing contacts again may find it.
+func (l *ContactLock) CreateBlocked() bool {
+	return !l.creatingSince.IsZero() && l.s.now().Before(l.creatingSince.Add(ContactCreateSettle))
+}
+
+// MarkCreating records, before the contact create is sent, that it may take
+// effect, and extends the lock to ContactLockTTL from now. It returns when the
+// lock then expires; the create must end before that. It fails with
+// ErrLockLost if the lock expired and was taken over.
+func (l *ContactLock) MarkCreating(ctx context.Context) (time.Time, error) {
+	now := l.s.now().UTC()
+	l.creatingSince = now
+	expires := now.Add(ContactLockTTL)
+	if err := l.update(ctx, expires); err != nil {
 		return time.Time{}, err
 	}
-	rev, err := l.s.kv.Update(ctx, l.key, value, l.rev)
-	if conflict(err) || errors.Is(err, jetstream.ErrKeyNotFound) {
-		return time.Time{}, ErrLockLost
-	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	l.rev = rev
 	return expires, nil
 }
 
-// Release removes the lock unless it expired and was taken over since. It
-// leaves no marker in the bucket.
+// Resolve records that the outcome of any contact create is known: the
+// contact was found or created, or Cvent refused the create.
+func (l *ContactLock) Resolve() {
+	l.creatingSince = time.Time{}
+}
+
+// Release frees the lock unless it expired and was taken over since. It
+// removes it, leaving no marker, unless a contact create may still take
+// effect: that record is kept, with the lock expired, so the next holder sees
+// it.
 func (l *ContactLock) Release(ctx context.Context) {
+	if !l.creatingSince.IsZero() {
+		_ = l.update(ctx, l.s.now().UTC())
+		return
+	}
 	if err := l.s.kv.Delete(ctx, l.key, jetstream.LastRevision(l.rev)); err != nil {
 		return
 	}
 	_ = l.s.dropMarker(ctx, l.key)
+}
+
+func (l *ContactLock) update(ctx context.Context, expires time.Time) error {
+	value, err := l.value(expires)
+	if err != nil {
+		return err
+	}
+	rev, err := l.s.kv.Update(ctx, l.key, value, l.rev)
+	if conflict(err) || errors.Is(err, jetstream.ErrKeyNotFound) {
+		return ErrLockLost
+	}
+	if err != nil {
+		return err
+	}
+	l.rev = rev
+	return nil
 }
 
 // CheckLease fails with ErrLeaseLost unless the claimant still holds the

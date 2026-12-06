@@ -71,7 +71,7 @@ func post(t *testing.T, h http.Handler, token, key, body string) (*httptest.Resp
 func createHandler(r Registrar) http.Handler {
 	mux := goahttp.NewMuxer()
 	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, nil, r)), mux,
-		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)
+		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, ErrorFormatter)
 	svcsvr.Mount(mux, server)
 	return mux
 }
@@ -184,13 +184,31 @@ func TestCreateRequiresAuthKeyAndRegistration(t *testing.T) {
 	rec, _ := post(t, createHandler(r), "", "key-1", createBody)
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	rec, _ = post(t, createHandler(r), "good", "", createBody)
-	assert.Equal(t, http.StatusBadRequest, rec.Code, "the Idempotency-Key is required")
-
-	rec, _ = post(t, createHandler(r), "good", "key-1", `{"registration_type_id": "type-1", "admission_item_id": "item-1", "form_revision": "rev-1"}`)
-	assert.Equal(t, http.StatusBadRequest, rec.Code, "answers are required, even if empty")
-
 	rec, body := post(t, createHandler(nil), "good", "key-1", createBody)
 	assert.Equal(t, http.StatusNotFound, rec.Code, "native registration is off")
 	assert.Equal(t, "not_found", body["code"])
+}
+
+func TestMalformedRequestsGetTheDesignedErrorWithoutValues(t *testing.T) {
+	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateStarted}}
+	secret := strings.Repeat("s", 201)
+	for name, tc := range map[string]struct{ key, body string }{
+		"missing key":      {"", createBody},
+		"malformed json":   {"key-1", `{"answers": [`},
+		"missing answers":  {"key-1", `{"registration_type_id": "t", "admission_item_id": "i", "form_revision": "r"}`},
+		"too long a value": {"key-1", `{"registration_type_id": "t", "admission_item_id": "i", "form_revision": "r", "answers": [], "attribution": {"utm_source": "` + secret + `"}}`},
+		"null answer":      {"key-1", `{"registration_type_id": "t", "admission_item_id": "i", "form_revision": "r", "answers": [null]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.req = registration.CreateRequest{}
+
+			rec, body := post(t, createHandler(r), "good", tc.key, tc.body)
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Equal(t, "invalid_request", body["code"])
+			assert.NotEmpty(t, body["message"])
+			assert.NotContains(t, rec.Body.String(), secret, "submitted values are not echoed")
+			assert.Empty(t, r.req.IdempotencyKey, "nothing reaches the registrar")
+		})
+	}
 }

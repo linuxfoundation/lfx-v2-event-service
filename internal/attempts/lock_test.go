@@ -50,7 +50,7 @@ func TestExpiredContactLockIsTakenOver(t *testing.T) {
 	lock, err := s.LockContact(ctx, principal)
 	require.NoError(t, err, "a holder that died does not block forever")
 
-	_, err = stale.Renew(ctx)
+	_, err = stale.MarkCreating(ctx)
 	assert.ErrorIs(t, err, ErrLockLost, "a holder whose lock was taken over must not create the contact")
 	stale.Release(ctx)
 	waitCtx, cancel := context.WithTimeout(ctx, 2*contactLockPoll)
@@ -62,7 +62,7 @@ func TestExpiredContactLockIsTakenOver(t *testing.T) {
 	assert.Equal(t, uint64(0), kv.messages(t), "a released lock leaves no marker")
 }
 
-func TestRenewedContactLockIsNotTakenOver(t *testing.T) {
+func TestContactLockMarkedCreatingIsExtended(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 	s := newStore(t, newBucket(t)(), c)
@@ -70,7 +70,7 @@ func TestRenewedContactLockIsNotTakenOver(t *testing.T) {
 	require.NoError(t, err)
 
 	c.Advance(ContactLockTTL - time.Second)
-	expires, err := lock.Renew(ctx)
+	expires, err := lock.MarkCreating(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, c.Now().Add(ContactLockTTL), expires)
 	c.Advance(2 * time.Second)
@@ -78,7 +78,41 @@ func TestRenewedContactLockIsNotTakenOver(t *testing.T) {
 	waitCtx, cancel := context.WithTimeout(ctx, 2*contactLockPoll)
 	defer cancel()
 	_, err = s.LockContact(waitCtx, principal)
-	assert.ErrorIs(t, err, context.DeadlineExceeded, "the renewed lock is still held")
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the extended lock is still held")
+}
+
+func TestUncertainContactCreateBlocksUntilSettledOrResolved(t *testing.T) {
+	for name, end := range map[string]func(*ContactLock){
+		"released with the outcome unknown": func(l *ContactLock) { l.Release(context.Background()) },
+		"holder died":                       func(*ContactLock) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			kv := newBucket(t)()
+			c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+			s := newStore(t, kv, c)
+			first, err := s.LockContact(ctx, principal)
+			require.NoError(t, err)
+			assert.False(t, first.CreateBlocked())
+			_, err = first.MarkCreating(ctx)
+			require.NoError(t, err)
+			end(first)
+			c.Advance(ContactLockTTL)
+
+			next, err := s.LockContact(ctx, principal)
+			require.NoError(t, err, "the lock itself is free")
+			assert.True(t, next.CreateBlocked(), "the next holder must not create another contact yet")
+			next.Release(ctx)
+
+			c.Advance(ContactCreateSettle)
+			later, err := s.LockContact(ctx, principal)
+			require.NoError(t, err)
+			assert.False(t, later.CreateBlocked(), "creation is allowed once the create has settled")
+			later.Resolve()
+			later.Release(ctx)
+			assert.Equal(t, uint64(0), kv.messages(t), "a resolved lock leaves nothing behind")
+		})
+	}
 }
 
 func TestCheckLease(t *testing.T) {

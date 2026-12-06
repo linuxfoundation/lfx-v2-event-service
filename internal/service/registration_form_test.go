@@ -54,7 +54,7 @@ func (f *fakeForms) FallbackURL(string) (string, bool) { return f.fallback, f.fa
 func handler(forms Forms) http.Handler {
 	mux := goahttp.NewMuxer()
 	server := svcsvr.New(svc.NewEndpoints(NewService(fakeAuth{}, forms, nil)), mux,
-		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)
+		goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, ErrorFormatter)
 	svcsvr.Mount(mux, server)
 	return mux
 }

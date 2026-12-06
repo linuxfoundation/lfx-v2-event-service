@@ -1,0 +1,80 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	goahttp "goa.design/goa/v3/http"
+	goa "goa.design/goa/v3/pkg"
+
+	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
+	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// errorBody is an error response body. Goa sets the status of a designed
+// error itself, so status only matters for the others.
+type errorBody struct {
+	body   any
+	status int
+}
+
+func (e errorBody) StatusCode() int { return e.status }
+
+func (e errorBody) MarshalJSON() ([]byte, error) { return json.Marshal(e.body) }
+
+// ErrorFormatter renders every error response. A designed error keeps its
+// designed body. An error raised before a method runs, such as a missing
+// header, a malformed body or a failed validation, becomes the designed
+// invalid_request error: Goa's own messages can quote submitted values, such
+// as answers, so they are never returned.
+func ErrorFormatter(ctx context.Context, err error) goahttp.Statuser {
+	if body, ok := designedBody(err); ok {
+		return errorBody{body: body}
+	}
+	var se *goa.ServiceError
+	if errors.As(err, &se) && !se.Fault && !se.Timeout {
+		body, _ := designedBody(&svc.BadRequestError{Code: "invalid_request",
+			Message: "The request is malformed or misses a required value."})
+		return errorBody{body: body, status: http.StatusBadRequest}
+	}
+	slog.ErrorContext(ctx, "unexpected error response", log.ErrKey, err)
+	body, _ := designedBody(&svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."})
+	return errorBody{body: body, status: http.StatusInternalServerError}
+}
+
+// designedBody returns the generated response body of a designed error. The
+// bodies of one error type are the same for every method.
+func designedBody(err error) (any, bool) {
+	switch e := err.(type) {
+	case *svc.BadRequestError:
+		return svcsvr.NewCreateRegistrationBadRequestResponseBody(e), true
+	case *svc.ConflictError:
+		return svcsvr.NewCreateRegistrationConflictResponseBody(e), true
+	case *svc.ForbiddenError:
+		return svcsvr.NewCreateRegistrationForbiddenResponseBody(e), true
+	case *svc.RegistrationRejectedError:
+		return svcsvr.NewCreateRegistrationRegistrationRejectedResponseBody(e), true
+	case *svc.InternalServerError:
+		return svcsvr.NewGetRegistrationFormInternalServerErrorResponseBody(e), true
+	case *svc.NotFoundError:
+		return svcsvr.NewGetRegistrationFormNotFoundResponseBody(e), true
+	case *svc.RateLimitedError:
+		return svcsvr.NewGetRegistrationFormRateLimitedResponseBody(e), true
+	case *svc.RegistrationUnavailableError:
+		return svcsvr.NewGetRegistrationFormRegistrationUnavailableResponseBody(e), true
+	case *svc.UnauthorizedError:
+		return svcsvr.NewGetRegistrationFormUnauthorizedResponseBody(e), true
+	case *svc.UpstreamUnavailableError:
+		return svcsvr.NewGetRegistrationFormUpstreamUnavailableResponseBody(e), true
+	case *svc.ServiceUnavailableError:
+		return svcsvr.NewReadyzServiceUnavailableResponseBody(e), true
+	}
+	return nil, false
+}

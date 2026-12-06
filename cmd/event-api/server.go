@@ -16,6 +16,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/container"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/middleware"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 
@@ -53,7 +54,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 		goahttp.RequestDecoder,
 		goahttp.ResponseEncoder,
 		eh,
-		nil,
+		service.ErrorFormatter,
 	)
 	svcsvr.Mount(mux, server)
 

@@ -539,3 +539,44 @@ func TestContactLockLostDuringLookupCreatesNoContact(t *testing.T) {
 	assert.Equal(t, CodeUpstreamUnavailable, a.ErrorCode)
 	assert.Empty(t, h.writer.contactCreates)
 }
+
+func TestContactFirstListedUnderTheLockIsCheckedForARegistration(t *testing.T) {
+	h := newHarness(t)
+	lists := 0
+	h.writer.onList = func() {
+		if lists++; lists == 2 {
+			h.writer.contacts = []cvent.Contact{{ID: otherID, Email: email}}
+			h.writer.attendees[otherID] = []cvent.Attendee{{ID: "x", Status: "Accepted"}}
+		}
+	}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeAlreadyRegistered, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	h.writer.createContactErr = nil
+
+	retry := h.register(t, "key-2")
+
+	assert.Equal(t, attempts.StateRejected, retry.State)
+	assert.Equal(t, CodeContactOutcomeUnknown, retry.ErrorCode, "the person waits while the create may still land")
+	assert.Len(t, h.writer.contactCreates, 1, "no second contact is created")
+
+	// Cvent processed the first create after all.
+	h.writer.mu.Lock()
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.mu.Unlock()
+	last := h.register(t, "key-3")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, last.State)
+	assert.Equal(t, contactID, last.ContactID)
+	assert.Len(t, h.writer.contactCreates, 1)
+}

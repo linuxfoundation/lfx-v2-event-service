@@ -45,9 +45,13 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	}
 	answers := make([]cvent.Answer, 0, len(p.Answers))
 	for _, a := range p.Answers {
-		if a != nil {
-			answers = append(answers, cvent.Answer{QuestionID: a.QuestionID, Values: a.Values})
+		// Goa's validation skips null entries; dropping one would send a
+		// different submission than the one made.
+		if a == nil {
+			return nil, &svc.BadRequestError{Code: "invalid_request",
+				Message: "Each answer must be an object with question_id and values."}
 		}
+		answers = append(answers, cvent.Answer{QuestionID: a.QuestionID, Values: a.Values})
 	}
 	attempt, err := s.registrar.Register(ctx,
 		registration.Registrant{Principal: principal.Principal, Email: principal.Email},

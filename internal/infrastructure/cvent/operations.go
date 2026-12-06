@@ -212,9 +212,15 @@ func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string,
 	if contact.Email == "" || hasControlCharacter(contact.Email) {
 		return "", fail(ReasonInvalidInput, 0)
 	}
-	body := map[string]string{"email": contact.Email, "firstName": contact.FirstName, "lastName": contact.LastName}
-	if contact.SourceID != "" {
-		body["sourceId"] = contact.SourceID
+	// Optional fields are left out when empty rather than sent blank: Cvent
+	// may treat a blank name differently from a missing one.
+	body := map[string]string{"email": contact.Email}
+	for key, value := range map[string]string{
+		"firstName": contact.FirstName, "lastName": contact.LastName, "sourceId": contact.SourceID,
+	} {
+		if value != "" {
+			body[key] = value
+		}
 	}
 	return c.createOne(ctx, "/contacts", body)
 }
