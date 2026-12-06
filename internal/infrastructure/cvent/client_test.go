@@ -813,3 +813,39 @@ func TestListRegistrationTypes(t *testing.T) {
 	_, err = c.ListRegistrationTypes(context.Background(), eventID)
 	assert.Equal(t, ReasonBadResponse, reason(t, err), "a type without an id fails the read")
 }
+
+func TestRedirectsAreNeverFollowed(t *testing.T) {
+	redirect := func(w http.ResponseWriter, r *http.Request, _ int) {
+		http.Redirect(w, r, "/ea/elsewhere", http.StatusSeeOther)
+	}
+
+	// newTestClient supplies an http.Client that would follow redirects.
+	reads, readFake, _ := newTestClient(t, redirect)
+	_, err := reads.GetEvent(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err))
+	assert.Equal(t, 1, readFake.callCount(), "the redirect is not followed with the token")
+
+	writes, writeFake, _ := newTestClient(t, redirect)
+	_, err = writes.CreateAttendee(context.Background(), newAttendee())
+	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err), "a redirect after a POST may follow a committed write")
+	assert.Equal(t, 1, writeFake.callCount())
+}
+
+type countingLimiter struct{ waits atomic.Int32 }
+
+func (l *countingLimiter) Wait(context.Context) error {
+	l.waits.Add(1)
+	return nil
+}
+
+func TestTokenRequestsArePaced(t *testing.T) {
+	c, fake, _ := newTestClient(t, event)
+	limiter := &countingLimiter{}
+	c.limiter = limiter
+
+	_, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, fake.tokenCalls.Load())
+	assert.EqualValues(t, 2, limiter.waits.Load(), "the token request and the read are both paced")
+}

@@ -120,19 +120,22 @@ func New(cfg Config) (*Client, error) {
 		clientSecret: cfg.ClientSecret,
 		baseURL:      base,
 		tokenURL:     base + "/oauth2/token",
-		http:         cfg.HTTPClient,
 		tokens:       cfg.Tokens,
 		limiter:      cfg.Limiter,
 		now:          time.Now,
 		sleep:        sleepContext,
 	}
-	if c.http == nil {
-		c.http = &http.Client{
-			Timeout: cfg.Timeout,
-			// Credentials and tokens must never follow a redirect elsewhere.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	// A private copy, so the redirect policy also holds for a supplied client.
+	hc := http.Client{Timeout: cfg.Timeout}
+	if cfg.HTTPClient != nil {
+		hc = *cfg.HTTPClient
+		if hc.Timeout <= 0 {
+			hc.Timeout = cfg.Timeout
 		}
 	}
+	// Credentials and tokens must never follow a redirect, even to the same host.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.http = &hc
 	if c.tokens == nil {
 		c.tokens = &MemoryTokenCache{}
 	}
@@ -218,13 +221,18 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			}
 			log.WarnContext(ctx, "cvent server error", "status", status, "attempts", transient)
 			return fail(ReasonServerError, status)
-		default:
+		case status >= 400:
 			drain(resp)
 			reason := clientErrorReason(status)
 			if reason != ReasonNotFound {
 				log.WarnContext(ctx, "cvent refused a read", "status", status, "reason", reason)
 			}
 			return fail(reason, status)
+		default:
+			// A redirect or other unexpected status: never followed.
+			drain(resp)
+			log.WarnContext(ctx, "cvent returned an unexpected status", "status", status)
+			return fail(ReasonBadResponse, status)
 		}
 	}
 }
@@ -279,11 +287,17 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 		drain(resp)
 		log.ErrorContext(ctx, "cvent write outcome unknown", "status", status, "reason", ReasonOutcomeUnknown)
 		return fail(ReasonOutcomeUnknown, status)
-	default:
+	case status >= 400:
 		drain(resp)
 		reason := clientErrorReason(status)
 		log.WarnContext(ctx, "cvent refused a write", "status", status, "reason", reason)
 		return fail(reason, status)
+	default:
+		// A redirect or other unexpected status may follow a committed write,
+		// so only a 4xx counts as definitively not processed.
+		drain(resp)
+		log.ErrorContext(ctx, "cvent write outcome unknown: unexpected status", "status", status)
+		return fail(ReasonOutcomeUnknown, status)
 	}
 }
 
@@ -339,6 +353,11 @@ func (c *Client) cachedToken(ctx context.Context) (string, bool) {
 
 // fetchToken uses OAuth2 client credentials, as proven on the test event.
 func (c *Client) fetchToken(ctx context.Context) (string, error) {
+	// Token requests are paced too, so repeated auth failures cannot hammer
+	// the token endpoint.
+	if err := c.limiter.Wait(ctx); err != nil {
+		return "", fail(ReasonNetwork, 0)
+	}
 	form := url.Values{"grant_type": {"client_credentials"}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form))
 	if err != nil {
