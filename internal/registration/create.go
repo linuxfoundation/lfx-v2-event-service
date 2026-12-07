@@ -16,13 +16,16 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
-// Writer is the part of the Cvent client that creating a registration uses.
+// Writer is the part of the Cvent client that creating and reconciling a
+// registration use.
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
+	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
+	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
 }
 
 // Attempts is the attempt store that creating a registration uses.
@@ -33,12 +36,18 @@ type Attempts interface {
 	RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*attempts.Attempt, error)
 	MarkCreating(ctx context.Context, uid, leaseToken string) (*attempts.Attempt, error)
 	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
+	Confirm(ctx context.Context, uid, confirmationNumber string) (*attempts.Attempt, error)
+	MarkCancelled(ctx context.Context, uid string) (*attempts.Attempt, error)
 	MarkOutcomeUnknown(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	CheckLease(ctx context.Context, uid, leaseToken string) error
 	LockContact(ctx context.Context, principal string) (*attempts.ContactLock, error)
 	UnresolvedContactCreates(ctx context.Context) ([]string, error)
+	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Attempt, bool, error)
+	RecordMiss(ctx context.Context, uid string) (*attempts.Attempt, error)
+	Unsettled(ctx context.Context) ([]string, error)
+	ReconcilableAttempts(ctx context.Context) ([]string, error)
 }
 
 // Safe error codes recorded on attempts. They are returned to the client.
@@ -112,11 +121,13 @@ type Registrar struct {
 	tickets *Tickets
 	cvent   Writer
 	store   Attempts
+	// rs is the reconciliation schedule and state.
+	rs reconcileState
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts) *Registrar {
-	return &Registrar{tickets: tickets, cvent: writer, store: store}
+	return &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState()}
 }
 
 // FallbackURL returns the event's configured Cvent registration page.

@@ -1,0 +1,488 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+const (
+	// ReconcileInterval is how often attempts whose Cvent outcome is still
+	// being established are looked at. Each follows its own backoff
+	// (attempts.ClaimReconciliation), so most looks do nothing.
+	ReconcileInterval = 15 * time.Second
+	// ReconcileScanInterval is how often every recorded attempt is scanned:
+	// confirmed ones are compared with Cvent while their event is configured,
+	// and unsettled ones whose mark was lost are found.
+	ReconcileScanInterval = 24 * time.Hour
+	// ReconcileEscalateAfter is how many passes in one state may read Cvent
+	// and fail to settle an attempt before an operator is asked. With the
+	// backoff that is about two hours. Passes that cannot read Cvent or the
+	// store count towards the backoff only, never towards escalation.
+	ReconcileEscalateAfter = 8
+
+	// reconcileScanRetry follows a scan that could not read every record.
+	reconcileScanRetry = 5 * time.Minute
+	// reconcileStartDelay bounds the random wait before the first scan.
+	reconcileStartDelay = 5 * time.Minute
+	// reconcilePassTimeout bounds one pass over an attempt.
+	reconcilePassTimeout = time.Minute
+	// reconcileMaxFailures failed passes in a row end a run; the next one
+	// retries.
+	reconcileMaxFailures = 3
+	// confirmedCheckAfterEnd is how long after its event ends a confirmed
+	// registration is still compared with Cvent.
+	confirmedCheckAfterEnd = 7 * 24 * time.Hour
+
+	acceptedStatus = "Accepted"
+)
+
+// Safe error codes of attempts reconciliation could not settle. Each ends in
+// failed_needs_attention; the reservation is kept for an operator.
+const (
+	// CodeAttendeeAmbiguous means several live attendees exist for the
+	// person's contact on the event after an uncertain create.
+	CodeAttendeeAmbiguous = "attendee_ambiguous"
+	// CodeAttendeeNotFound means the attendee Cvent returned could not be
+	// read back.
+	CodeAttendeeNotFound = "attendee_not_found"
+	// CodeAttendeeMismatch means the attendee read back belongs to another
+	// event or contact.
+	CodeAttendeeMismatch = "attendee_mismatch"
+	// CodeAttendeeUnverified means the attendee read back does not say which
+	// event and contact it belongs to.
+	CodeAttendeeUnverified = "attendee_unverified"
+	// CodeAttendeeCancelled means the attendee was cancelled in Cvent before
+	// it was confirmed.
+	CodeAttendeeCancelled = "attendee_cancelled"
+	// CodeAttendeeNotAccepted means the attendee never reached Accepted.
+	CodeAttendeeNotAccepted = "attendee_not_accepted"
+	// CodeBalanceUnknown means no order showed what the attendee owes. A
+	// missing balance is not a zero balance.
+	CodeBalanceUnknown = "balance_unknown"
+	// CodeBalanceNotZero means an order shows an amount ordered, paid or due:
+	// the registration was meant to be free.
+	CodeBalanceNotZero = "balance_not_zero"
+	// CodeConfirmationMissing means Cvent never gave the attendee a
+	// confirmation number.
+	CodeConfirmationMissing = "confirmation_missing"
+	// CodeEventNotConfigured means the attempt's event is no longer
+	// configured, so its Cvent event is unknown.
+	CodeEventNotConfigured = "event_not_configured"
+)
+
+// reconcileState is the schedule of the reconciliation loops and what they
+// learned about Cvent. Its intervals are fields so tests can shorten them.
+type reconcileState struct {
+	interval     time.Duration
+	scanInterval time.Duration
+	// scanRetry follows a scan that could not read every record.
+	scanRetry time.Duration
+	// startDelay bounds the random wait before the first scan, so replicas
+	// started together do not all scan at once.
+	startDelay time.Duration
+	// pausedUntil stops background Cvent reads until Cvent's daily quota
+	// resets, as Unix nanoseconds.
+	pausedUntil atomic.Int64
+	mu          sync.Mutex
+	// ended caches whether events have ended, for the daily comparison.
+	ended map[string]eventEnd
+}
+
+type eventEnd struct {
+	ended   bool
+	checked time.Time
+}
+
+func newReconcileState() reconcileState {
+	return reconcileState{
+		interval: ReconcileInterval, scanInterval: ReconcileScanInterval,
+		scanRetry: reconcileScanRetry, startDelay: reconcileStartDelay,
+		ended: map[string]eventEnd{},
+	}
+}
+
+// RunReconciliation reconciles attempts until ctx ends: those whose outcome
+// is being established every ReconcileInterval, and every attempt shortly
+// after start and every ReconcileScanInterval. The scan runs apart, so a long
+// one does not hold up new attempts; it returns once both loops have stopped.
+// Every replica may run it: each pass over an attempt is claimed by one
+// replica.
+func (r *Registrar) RunReconciliation(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		wait := time.Duration(0)
+		if r.rs.startDelay > 0 {
+			wait = rand.N(r.rs.startDelay)
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = r.rs.scanInterval
+			if err := r.ReconcileAll(ctx); err != nil {
+				r.logReconcileError(ctx, err)
+				wait = r.rs.scanRetry
+			}
+		}
+	}()
+	defer wg.Wait()
+	unsettled := time.NewTicker(r.rs.interval)
+	defer unsettled.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-unsettled.C:
+			r.logReconcileError(ctx, r.ReconcileUnsettled(ctx))
+		}
+	}
+}
+
+func (r *Registrar) logReconcileError(ctx context.Context, err error) {
+	if err != nil && ctx.Err() == nil {
+		slog.ErrorContext(ctx, "reconciliation failed", log.ErrKey, err)
+	}
+}
+
+// ReconcileUnsettled runs a due pass over each attempt whose Cvent outcome is
+// still being established.
+func (r *Registrar) ReconcileUnsettled(ctx context.Context) error {
+	return r.reconcileEach(ctx, r.store.Unsettled)
+}
+
+// ReconcileAll runs a due pass over every attempt reconciliation looks at:
+// unsettled, confirmed and handed to an operator. Records that cannot be read
+// are skipped and reported in the error.
+func (r *Registrar) ReconcileAll(ctx context.Context) error {
+	return r.reconcileEach(ctx, r.store.ReconcilableAttempts)
+}
+
+// reconcileEach passes over the listed attempts. It stops early while Cvent's
+// daily quota is exhausted and after reconcileMaxFailures failed passes in a
+// row, which the next run retries, so an outage costs few calls.
+func (r *Registrar) reconcileEach(ctx context.Context, list func(context.Context) ([]string, error)) error {
+	if r.paused() {
+		return nil
+	}
+	uids, listErr := list(ctx)
+	if listErr != nil && len(uids) == 0 {
+		return listErr
+	}
+	failures := 0
+	for _, uid := range uids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := r.reconcile(ctx, uid)
+		if err == nil {
+			failures = 0
+			continue
+		}
+		var e *cvent.Error
+		if errors.As(err, &e) && e.Reason == cvent.ReasonQuotaExhausted {
+			r.pauseUntilQuotaReset(ctx)
+			return listErr
+		}
+		if failures++; failures >= reconcileMaxFailures {
+			return errors.Join(listErr, fmt.Errorf("reconciliation stopped after %d failed passes in a row: %w", failures, err))
+		}
+	}
+	return listErr
+}
+
+func (r *Registrar) paused() bool {
+	return time.Now().UnixNano() < r.rs.pausedUntil.Load()
+}
+
+// pauseUntilQuotaReset stops background Cvent reads until midnight UTC, when
+// Cvent's daily quota resets.
+func (r *Registrar) pauseUntilQuotaReset(ctx context.Context) {
+	until := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if r.rs.pausedUntil.Swap(until.UnixNano()) < until.UnixNano() {
+		slog.ErrorContext(ctx, "cvent daily quota exhausted; reconciliation paused", "until", until)
+	}
+}
+
+// reconcile runs one pass over the attempt, if one is due. It never writes
+// to Cvent: it reads the attendee the attempt created, or looks for it, and
+// records what it finds. It returns why a pass could not run.
+func (r *Registrar) reconcile(ctx context.Context, uid string) error {
+	ctx, cancel := context.WithTimeout(ctx, reconcilePassTimeout)
+	defer cancel()
+	a, ok, err := r.store.ClaimReconciliation(ctx, uid)
+	if err != nil {
+		slog.WarnContext(ctx, "reconciliation claim failed", "registration_uid", uid, log.ErrKey, err)
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	logger := slog.With("registration_uid", uid, "event_uid", a.EventUID)
+	eventID, configured := r.tickets.events.CventEventID(a.EventUID)
+	if !configured && !unsettled(a.State) {
+		// Confirmed and escalated attempts are looked at only while their
+		// event is configured; removing a past event's configuration ends that.
+		return nil
+	}
+	code := CodeEventNotConfigured
+	if configured {
+		a, code, err = r.pass(ctx, logger, eventID, a)
+	}
+	if err != nil {
+		logger.WarnContext(ctx, "reconciliation pass incomplete", "state", a.State, log.ErrKey, err)
+		return err
+	}
+	if code == "" || !unsettled(a.State) {
+		return nil
+	}
+	if a, err = r.store.RecordMiss(ctx, uid); err != nil {
+		logger.WarnContext(ctx, "reconciliation miss not recorded", log.ErrKey, err)
+		return err
+	}
+	if a.Progress.Misses < ReconcileEscalateAfter {
+		logger.InfoContext(ctx, "registration not settled yet", "state", a.State, "reason", code,
+			"misses", a.Progress.Misses)
+		return nil
+	}
+	if _, _, err := r.escalate(ctx, logger, a, code); err != nil {
+		logger.WarnContext(ctx, "registration escalation not recorded", "reason", code, log.ErrKey, err)
+		return err
+	}
+	return nil
+}
+
+func unsettled(s attempts.State) bool {
+	switch s {
+	case attempts.StateCreatingInCvent, attempts.StateAwaitingConfirmation, attempts.StateOutcomeUnknown:
+		return true
+	}
+	return false
+}
+
+// recheckable are the codes of escalated attempts that Cvent may still
+// settle: they are looked at daily and confirmed if it does.
+var recheckable = map[string]bool{
+	CodeCreateOutcomeUnknown: true, CodeAttendeeNotFound: true, CodeAttendeeUnverified: true,
+	CodeAttendeeNotAccepted: true, CodeBalanceUnknown: true, CodeConfirmationMissing: true,
+	CodeEventNotConfigured: true,
+}
+
+// pass establishes what it can about the attempt. code is why it is not
+// settled yet; err means Cvent or the store could not be used.
+func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+	switch a.State {
+	case attempts.StateCreatingInCvent:
+		// The writer stopped before recording the create's outcome.
+		next, err := r.store.MarkOutcomeUnknown(ctx, a.UID, CodeCreateOutcomeUnknown)
+		if err != nil {
+			return a, "", err
+		}
+		logger.WarnContext(ctx, "attendee create interrupted; outcome unknown")
+		return r.findAttendee(ctx, logger, eventID, next)
+	case attempts.StateOutcomeUnknown:
+		return r.findAttendee(ctx, logger, eventID, a)
+	case attempts.StateAwaitingConfirmation:
+		return r.verify(ctx, logger, eventID, a)
+	case attempts.StateConfirmed:
+		return a, "", r.compare(ctx, logger, eventID, a)
+	case attempts.StateFailedNeedsAttention:
+		if !recheckable[a.ErrorCode] {
+			return a, "", nil
+		}
+		if a.AttendeeID == "" {
+			return r.findAttendee(ctx, logger, eventID, a)
+		}
+		return r.verify(ctx, logger, eventID, a)
+	}
+	return a, "", nil
+}
+
+// findAttendee looks for the attendee an uncertain create may have made, on
+// the person's contact. Before the create no live attendee existed for any of
+// the person's contacts, so one found now is this attempt's. It is never
+// created again.
+func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+	if a.ContactID == "" {
+		return a, CodeCreateOutcomeUnknown, nil
+	}
+	attendees, err := r.cvent.ListAttendeesForContact(ctx, eventID, a.ContactID)
+	if err != nil {
+		return a, "", err
+	}
+	var live []cvent.Attendee
+	for _, at := range attendees {
+		if !strings.EqualFold(at.Status, cancelledStatus) {
+			live = append(live, at)
+		}
+	}
+	switch len(live) {
+	case 0:
+		return a, CodeCreateOutcomeUnknown, nil
+	case 1:
+		next, err := r.store.MarkAwaiting(ctx, a.UID, live[0].ID)
+		if err != nil {
+			return a, "", err
+		}
+		logger.InfoContext(ctx, "attendee of an uncertain create found")
+		return r.verify(ctx, logger, eventID, next)
+	}
+	return r.escalate(ctx, logger, a, CodeAttendeeAmbiguous)
+}
+
+// verify confirms the attempt once Cvent shows its attendee Accepted, with a
+// confirmation number and orders that charge nothing.
+func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+	at, err := r.readAttendee(ctx, eventID, a)
+	if err != nil {
+		return a, "", err
+	}
+	switch {
+	case at == nil:
+		// Cvent can answer 404 for a while after the create.
+		return a, CodeAttendeeNotFound, nil
+	case at.EventID == "" || (a.ContactID != "" && at.ContactID == ""):
+		return a, CodeAttendeeUnverified, nil
+	case !cvent.SameID(at.EventID, eventID) || (a.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID)):
+		return r.escalate(ctx, logger, a, CodeAttendeeMismatch)
+	case strings.EqualFold(at.Status, cancelledStatus):
+		return r.escalate(ctx, logger, a, CodeAttendeeCancelled)
+	case !strings.EqualFold(at.Status, acceptedStatus):
+		return a, CodeAttendeeNotAccepted, nil
+	}
+	orders, err := r.cvent.ListOrdersForAttendee(ctx, eventID, at.ID)
+	if err != nil {
+		return a, "", err
+	}
+	open := 0
+	for _, o := range orders {
+		if o.Cancelled {
+			continue
+		}
+		open++
+		if o.AmountDue != 0 || o.AmountOrdered != 0 || o.AmountPaid != 0 {
+			logger.ErrorContext(ctx, "native registration charged in Cvent; switch native registration off "+
+				"for the event and follow the operations procedure")
+			return r.escalate(ctx, logger, a, CodeBalanceNotZero)
+		}
+	}
+	if open == 0 {
+		return a, CodeBalanceUnknown, nil
+	}
+	if at.ConfirmationNumber == "" {
+		return a, CodeConfirmationMissing, nil
+	}
+	next, err := r.store.Confirm(ctx, a.UID, at.ConfirmationNumber)
+	if err != nil {
+		return a, "", err
+	}
+	logger.InfoContext(ctx, "registration confirmed")
+	return next, "", nil
+}
+
+// readAttendee reads the attempt's attendee, falling back to the attendees
+// of its contact on the event when Cvent does not find it by ID. It returns
+// nil when neither finds it.
+func (r *Registrar) readAttendee(ctx context.Context, eventID string, a *attempts.Attempt) (*cvent.Attendee, error) {
+	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
+	if err == nil {
+		return at, nil
+	}
+	var e *cvent.Error
+	if !errors.As(err, &e) || e.Reason != cvent.ReasonNotFound {
+		return nil, err
+	}
+	if a.ContactID == "" {
+		return nil, nil
+	}
+	attendees, err := r.cvent.ListAttendeesForContact(ctx, eventID, a.ContactID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range attendees {
+		if cvent.SameID(attendees[i].ID, a.AttendeeID) {
+			return &attendees[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// compare records a cancellation made in Cvent of a confirmed registration,
+// until a week after its event ends.
+func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) error {
+	ended, err := r.eventEnded(ctx, eventID)
+	if err != nil || ended {
+		return err
+	}
+	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
+	var e *cvent.Error
+	if errors.As(err, &e) && e.Reason == cvent.ReasonNotFound {
+		logger.WarnContext(ctx, "confirmed attendee not found in Cvent")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(at.Status, cancelledStatus) {
+		return nil
+	}
+	if _, err := r.store.MarkCancelled(ctx, a.UID); err != nil {
+		return err
+	}
+	logger.InfoContext(ctx, "registration cancelled in Cvent")
+	return nil
+}
+
+// eventEnded reports whether the event ended more than
+// confirmedCheckAfterEnd ago, reading it from Cvent at most hourly. An end
+// that cannot be parsed is taken as not ended.
+func (r *Registrar) eventEnded(ctx context.Context, eventID string) (bool, error) {
+	r.rs.mu.Lock()
+	cached, ok := r.rs.ended[eventID]
+	r.rs.mu.Unlock()
+	if ok && time.Since(cached.checked) < time.Hour {
+		return cached.ended, nil
+	}
+	event, err := r.tickets.cvent.GetEvent(ctx, eventID)
+	if err != nil {
+		return false, err
+	}
+	end, err := time.Parse(time.RFC3339, event.EndDate)
+	ended := err == nil && time.Since(end) > confirmedCheckAfterEnd
+	r.rs.mu.Lock()
+	r.rs.ended[eventID] = eventEnd{ended: ended, checked: time.Now()}
+	r.rs.mu.Unlock()
+	return ended, nil
+}
+
+// escalate hands the attempt to an operator. The reservation is kept, and
+// nothing is written to Cvent. An attempt already escalated for the same
+// reason is left as it is.
+func (r *Registrar) escalate(ctx context.Context, logger *slog.Logger, a *attempts.Attempt, code string) (*attempts.Attempt, string, error) {
+	if a.State == attempts.StateFailedNeedsAttention && a.ErrorCode == code {
+		return a, "", nil
+	}
+	next, err := r.store.MarkNeedsAttention(ctx, a.UID, code)
+	if err != nil {
+		return a, "", err
+	}
+	logger.ErrorContext(ctx, "registration needs attention", "error_code", code)
+	return next, "", nil
+}

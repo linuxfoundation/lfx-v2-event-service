@@ -49,13 +49,48 @@ type fakeWriter struct {
 	// onCreateAttendee runs before the attendee create answers.
 	onCreateAttendee func()
 
+	// byID is what reading an attendee by ID returns; orders are keyed by
+	// attendee ID. readErr fails reading an attendee, its orders and a
+	// contact's attendees, as an unavailable Cvent would; ordersErr and
+	// attendeesErr fail only one of them.
+	byID         map[string]cvent.Attendee
+	orders       map[string][]cvent.Order
+	readErr      error
+	ordersErr    error
+	attendeesErr error
+
 	contactCreates  []cvent.NewContact
 	attendeeCreates []cvent.NewAttendee
 	calls           atomic.Int32
 }
 
 func newWriter() *fakeWriter {
-	return &fakeWriter{attendees: map[string][]cvent.Attendee{}}
+	return &fakeWriter{attendees: map[string][]cvent.Attendee{}, byID: map[string]cvent.Attendee{},
+		orders: map[string][]cvent.Order{}}
+}
+
+func (f *fakeWriter) GetAttendee(_ context.Context, id string) (*cvent.Attendee, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	a, ok := f.byID[id]
+	if !ok {
+		return nil, &cvent.Error{Reason: cvent.ReasonNotFound, Status: 404}
+	}
+	return &a, nil
+}
+
+func (f *fakeWriter) ListOrdersForAttendee(_ context.Context, _, id string) ([]cvent.Order, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := errors.Join(f.readErr, f.ordersErr); err != nil {
+		return nil, err
+	}
+	return f.orders[id], nil
 }
 
 func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
@@ -110,6 +145,9 @@ func (f *fakeWriter) ListAttendeesForContact(_ context.Context, _, id string) ([
 	f.calls.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := errors.Join(f.readErr, f.attendeesErr); err != nil {
+		return nil, err
+	}
 	return f.attendees[id], nil
 }
 
