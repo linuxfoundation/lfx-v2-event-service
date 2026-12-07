@@ -348,6 +348,9 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 		return a, CodeCreateOutcomeUnknown, nil
 	}
 	attendees, err := r.cvent.ListAttendeesForContact(ctx, eventID, a.ContactID)
+	if badResponse(err) {
+		return a, CodeCreateOutcomeUnknown, nil
+	}
 	if err != nil {
 		return a, "", err
 	}
@@ -385,6 +388,9 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
 	a := p.Attempt
 	at, err := r.readAttendee(ctx, eventID, a)
+	if badResponse(err) {
+		return a, CodeAttendeeUnverified, nil
+	}
 	if err != nil {
 		return a, "", err
 	}
@@ -402,6 +408,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	// Charges are checked before the status, so one is escalated at once
 	// whatever the attendee's status.
 	orders, err := r.cvent.ListOrdersForAttendee(ctx, eventID, at.ID)
+	if badResponse(err) {
+		// Orders without readable amounts show no balance, not a zero one.
+		return a, CodeBalanceUnknown, nil
+	}
 	if err != nil {
 		return a, "", err
 	}
@@ -432,6 +442,14 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	}
 	logger.InfoContext(ctx, "registration confirmed")
 	return next, "", nil
+}
+
+// badResponse reports whether Cvent answered with data that cannot be read.
+// That is not an outage: a pass that gets it counts as a miss, so the attempt
+// escalates rather than waiting forever.
+func badResponse(err error) bool {
+	var e *cvent.Error
+	return errors.As(err, &e) && e.Reason == cvent.ReasonBadResponse
 }
 
 // readAttendee reads the attempt's attendee, falling back to the attendees

@@ -189,6 +189,34 @@ func TestUnavailableCventNeverEscalates(t *testing.T) {
 	}
 }
 
+func TestUnreadableCventDataEscalatesAfterRepeatedPasses(t *testing.T) {
+	bad := &cvent.Error{Reason: cvent.ReasonBadResponse}
+	for name, tc := range map[string]struct {
+		fail func(*fakeWriter)
+		code string
+	}{
+		"orders without readable amounts": {func(w *fakeWriter) { w.ordersErr = bad }, CodeBalanceUnknown},
+		"unreadable attendee":             {func(w *fakeWriter) { w.readErr = bad }, CodeAttendeeUnverified},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.register(t, "key-1")
+			h.inCvent(nil)
+			tc.fail(h.writer)
+
+			for range ReconcileEscalateAfter - 1 {
+				h.pass(t)
+				require.Equal(t, attempts.StateAwaitingConfirmation, h.attempt(t, a.UID).State)
+			}
+			h.pass(t)
+
+			got := h.attempt(t, a.UID)
+			assert.Equal(t, attempts.StateFailedNeedsAttention, got.State, "unreadable data is not an outage")
+			assert.Equal(t, tc.code, got.ErrorCode)
+		})
+	}
+}
+
 func TestUnavailableCventNeverEscalatesAnUncertainCreate(t *testing.T) {
 	h := newHarness(t)
 	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
