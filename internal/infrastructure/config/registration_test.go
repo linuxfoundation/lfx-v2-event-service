@@ -79,6 +79,17 @@ func TestFallbackURLIsOnlyTheConfiguredValue(t *testing.T) {
 	assert.False(t, ok, "no fallback is invented for an unconfigured event")
 }
 
+func TestCventEventIDIgnoresTheSwitches(t *testing.T) {
+	off, err := ParseRegistrations(false, eventsJSON)
+	require.NoError(t, err)
+
+	id, ok := off.CventEventID("enabled-event")
+	assert.True(t, ok, "attempts already recorded are reconciled after registration is switched off")
+	assert.Equal(t, "cvent-1", id)
+	_, ok = off.CventEventID("unknown-event")
+	assert.False(t, ok)
+}
+
 func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 	tests := []struct {
 		name    string

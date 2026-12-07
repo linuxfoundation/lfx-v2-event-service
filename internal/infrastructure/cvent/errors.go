@@ -29,12 +29,15 @@ const (
 	// ReasonQuotaExhausted means the account's daily quota is used up. Stop
 	// nonessential calls until the quota resets at midnight UTC.
 	ReasonQuotaExhausted Reason = "quota_exhausted"
-	// ReasonServerError means a read failed with a 5xx after the retries.
+	// ReasonServerError means a read failed with a 5xx after the retries, or
+	// the token service answered with a token that cannot be read.
 	ReasonServerError Reason = "server_error"
-	// ReasonNetwork means a read did not complete, after the retries.
+	// ReasonNetwork means a read or a token request did not complete, after
+	// the retries.
 	ReasonNetwork Reason = "network"
-	// ReasonBadResponse means a read answered something this client cannot
-	// use, including an incomplete paginated list.
+	// ReasonBadResponse means a read answered data this client cannot use,
+	// including an incomplete paginated list. Token failures are never
+	// reported with it.
 	ReasonBadResponse Reason = "bad_response"
 	// ReasonItemRejected means a multi-status write answered and its item
 	// failed with a 4xx, so the item was not processed.

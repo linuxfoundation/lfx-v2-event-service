@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
@@ -32,21 +33,46 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if cont.Registrar != nil {
-		go cont.Registrar.RunContactChecks(ctx, registration.ContactCheckInterval)
-	}
+	stopBackground := startBackground(ctx, cont)
+	defer stopBackground()
 
 	endpoints := svc.NewEndpoints(cont.Service)
 	if cfg.Debug {
 		endpoints.Use(debug.LogPayloads(debug.WithFormat(redactedPayload)))
 	}
 
-	return handleHTTPServer(ctx, cfg, endpoints, cont)
+	return handleHTTPServer(ctx, cfg, endpoints, cont, stopBackground)
 }
 
-func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.Endpoints, cont *container.Container) error {
+// startBackground runs reconciliation and contact checks until the returned
+// stop is called. Stop cancels them and waits, bounded by the shutdown
+// timeout, so no pass outlives the dependencies it uses; it may be called
+// more than once.
+func startBackground(ctx context.Context, cont *container.Container) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	if cont.Registrar != nil {
+		wg.Add(2)
+		go func() { defer wg.Done(); cont.Registrar.RunContactChecks(ctx, registration.ContactCheckInterval) }()
+		go func() { defer wg.Done(); cont.Registrar.RunReconciliation(ctx) }()
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			done := make(chan struct{})
+			go func() { wg.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(constants.DefaultShutdownTimeout):
+				slog.WarnContext(ctx, "background work did not stop in time")
+			}
+		})
+	}
+}
+
+func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.Endpoints, cont *container.Container,
+	stopBackground func()) error {
 	mux := goahttp.NewMuxer()
 	if cfg.Debug {
 		debug.MountPprofHandlers(debug.Adapt(mux))
@@ -81,7 +107,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 		IdleTimeout:       constants.DefaultIdleTimeout,
 	}
 
-	return runServerWithContext(ctx, srv, cont)
+	return runServerWithContext(ctx, srv, cont, stopBackground)
 }
 
 func errorHandler(logCtx context.Context) func(context.Context, http.ResponseWriter, error) {
@@ -90,7 +116,7 @@ func errorHandler(logCtx context.Context) func(context.Context, http.ResponseWri
 	}
 }
 
-func runServerWithContext(ctx context.Context, srv *http.Server, cont *container.Container) error {
+func runServerWithContext(ctx context.Context, srv *http.Server, cont *container.Container, stopBackground func()) error {
 	serverErr := make(chan error, 1)
 
 	go func() {
@@ -103,6 +129,7 @@ func runServerWithContext(ctx context.Context, srv *http.Server, cont *container
 	var runErr error
 	select {
 	case err := <-serverErr:
+		stopBackground()
 		return err
 	case <-ctx.Done():
 		slog.InfoContext(ctx, "shutdown initiated")
@@ -127,6 +154,8 @@ func runServerWithContext(ctx context.Context, srv *http.Server, cont *container
 
 	go func() {
 		defer wg.Done()
+		// Background work uses NATS: stop it before closing the connection.
+		stopBackground()
 		if err := cont.Close(); err != nil {
 			slog.ErrorContext(ctx, "container close error", log.ErrKey, err)
 		}

@@ -43,7 +43,13 @@ func (r *Registrar) RunContactChecks(ctx context.Context, interval time.Duration
 // whose outcome is unknown, so it is resolved without waiting for the person
 // to try again. A contact found resolves it; a lookup that misses it counts
 // towards asking an operator. It never creates a contact.
+//
+// It shares reconciliation's quota pause: nothing is read while Cvent's daily
+// quota is exhausted, and a lookup that finds it exhausted pauses both.
 func (r *Registrar) CheckContactCreates(ctx context.Context) error {
+	if r.paused() {
+		return nil
+	}
 	principals, err := r.store.UnresolvedContactCreates(ctx)
 	if err != nil {
 		return err
@@ -51,6 +57,9 @@ func (r *Registrar) CheckContactCreates(ctx context.Context) error {
 	for _, principal := range principals {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if r.paused() {
+			return nil
 		}
 		r.checkContactCreate(ctx, principal)
 	}
@@ -72,7 +81,9 @@ func (r *Registrar) checkContactCreate(ctx context.Context, principal string) {
 	}
 	contacts, err := r.cvent.ListContactsBySourceID(ctx, principal)
 	if err != nil {
-		slog.WarnContext(ctx, "contact create check lookup failed", "contact_lock", lock.Key(), log.ErrKey, err)
+		if !r.quotaExhausted(ctx, err) {
+			slog.WarnContext(ctx, "contact create check lookup failed", "contact_lock", lock.Key(), log.ErrKey, err)
+		}
 		return
 	}
 	if len(contacts) > 0 {

@@ -232,6 +232,11 @@ app:
     CVENT_REQUESTS_PER_SECOND:
       value: '5'
 
+    # CVENT_BACKGROUND_REQUESTS_PER_SECOND paces each replica's background Cvent reads
+    # (reconciliation, contact checks) on their own budget - optional, defaults to 1.
+    CVENT_BACKGROUND_REQUESTS_PER_SECOND:
+      value: '1'
+
     # REGISTRATION_STATE_KEY protects identity in the registration state: 32 random
     # bytes, base64 encoded (for example `openssl rand -base64 32`). Required when
     # eventRegistration.enabled is true. Changing it makes existing state unreadable.
