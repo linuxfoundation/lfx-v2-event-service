@@ -27,9 +27,11 @@ type Container struct {
 	NATS   *nats.Client
 	// Cvent, Tickets and Attempts are nil unless native registration is
 	// enabled.
-	Cvent     cvent.API
-	Tickets   *registration.Tickets
-	Attempts  *attempts.Store
+	Cvent    cvent.API
+	Tickets  *registration.Tickets
+	Attempts *attempts.Store
+	// Registrar runs the background work: reconciliation and contact checks,
+	// on its own Cvent client.
 	Registrar *registration.Registrar
 
 	Service svc.Service
@@ -48,20 +50,21 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
-	var cventClient cvent.API
-	var tickets *registration.Tickets
+	var cventClient, backgroundClient cvent.API
+	var tickets, backgroundTickets *registration.Tickets
 	if cfg.Registrations.Enabled() {
-		cventClient, err = cvent.New(cvent.Config{
-			BaseURL:           cfg.Cvent.BaseURL,
-			ClientID:          cfg.Cvent.ClientID,
-			ClientSecret:      cfg.Cvent.ClientSecret,
-			Timeout:           cfg.Cvent.Timeout,
-			RequestsPerSecond: cfg.Cvent.RequestsPerSecond,
-		})
+		cventClient, err = newCventClient(cfg.Cvent, cfg.Cvent.RequestsPerSecond)
 		if err != nil {
 			return nil, err
 		}
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+		// Background reads have their own, slower pace, so they cannot
+		// crowd out the requests of people registering.
+		backgroundClient, err = newCventClient(cfg.Cvent, cfg.Cvent.BackgroundRequestsPerSecond)
+		if err != nil {
+			return nil, err
+		}
+		backgroundTickets = registration.NewTickets(cfg.Registrations, backgroundClient)
 	}
 
 	natsClient, err := nats.NewClient(ctx, cfg.NATS)
@@ -88,11 +91,11 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	// A nil pointer in an interface would look like a configured reader.
 	var forms service.Forms
 	var registrar service.Registrar
-	var registrations *registration.Registrar
+	var background *registration.Registrar
 	if tickets != nil {
 		forms = tickets
-		registrations = registration.NewRegistrar(tickets, cventClient, attemptStore)
-		registrar = registrations
+		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore)
+		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore)
 	}
 
 	slog.InfoContext(ctx, "dependency container initialized")
@@ -103,7 +106,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Cvent:     cventClient,
 		Tickets:   tickets,
 		Attempts:  attemptStore,
-		Registrar: registrations,
+		Registrar: background,
 		Service:   service.NewService(jwtAuth, forms, registrar, natsClient.Ready),
 	}, nil
 }
@@ -111,4 +114,14 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 // Close releases the resources held by the container.
 func (c *Container) Close() error {
 	return c.NATS.Close()
+}
+
+func newCventClient(c config.CventConfig, requestsPerSecond float64) (cvent.API, error) {
+	return cvent.New(cvent.Config{
+		BaseURL:           c.BaseURL,
+		ClientID:          c.ClientID,
+		ClientSecret:      c.ClientSecret,
+		Timeout:           c.Timeout,
+		RequestsPerSecond: requestsPerSecond,
+	})
 }

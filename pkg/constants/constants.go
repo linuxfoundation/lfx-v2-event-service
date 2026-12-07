@@ -34,6 +34,9 @@ const (
 	EnvCventTimeout      = "CVENT_TIMEOUT"
 	// EnvCventRequestsPerSecond paces the Cvent calls of each replica.
 	EnvCventRequestsPerSecond = "CVENT_REQUESTS_PER_SECOND"
+	// EnvCventBackgroundRequestsPerSecond paces each replica's background
+	// Cvent reads (reconciliation and contact checks), on their own budget.
+	EnvCventBackgroundRequestsPerSecond = "CVENT_BACKGROUND_REQUESTS_PER_SECOND"
 
 	// EnvRegistrationEnabled is the global switch for native registration.
 	EnvRegistrationEnabled = "REGISTRATION_ENABLED"
@@ -67,6 +70,9 @@ const (
 	// the whole account (10/s on the Standard tier), shared with every replica
 	// and other integration on it.
 	DefaultCventRequestsPerSecond = 5.0
+	// DefaultCventBackgroundRequestsPerSecond keeps background reads well
+	// below the user-facing ones.
+	DefaultCventBackgroundRequestsPerSecond = 1.0
 
 	DefaultRegistrationStateBucket = "event-registrations"
 )

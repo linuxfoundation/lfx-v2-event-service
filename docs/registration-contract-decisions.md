@@ -115,6 +115,25 @@ below. They are **open** until the parties above confirm them.
 | Polling                      | Not rate limited: status reads only the state store, never Cvent.                                                                                                                           | Event service and operations        |
 | Gateway route                | The HTTPRoute now also sends `/registrations/` on the shared API host to this service; no other LFX service is known to use that prefix.                                                    | Platform owners                     |
 
+## Provisional choices in reconciliation
+
+[#9](https://github.com/linuxfoundation/lfx-v2-event-service/issues/9)
+confirms and reconciles attempts with the choices below. They are **open**
+until the parties above confirm them.
+
+| Choice                          | Implemented behavior                                                                                                                                                                                                                       | Consult                           |
+|---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------|
+| Zero balance evidence           | Confirmed only when every open order shows nothing ordered, paid or due. No order at all is an unknown balance and escalates (`balance_unknown`). **Whether Cvent creates an order for a $0 registration is not yet verified**: if it does not, every attempt escalates, and this rule needs another authoritative zero source. | Events team and Cvent             |
+| Charged registration            | Any amount ordered, paid or due becomes `failed_needs_attention` (`balance_not_zero`) at once, with an error log saying native registration must be switched off for the event. The switch-off itself, and any cancellation, are manual until an operations procedure is agreed. | Events team and operations        |
+| Escalation timing               | Unsettled outcomes are passed over with backoff (30 s to hourly) and escalate after 8 passes in one state that read Cvent without settling, about two hours; passes that cannot read Cvent or the store never count. Escalations Cvent may still settle are looked at daily and confirmed if it does. | Event service owners and operations |
+| Uncertain create recovery       | The recorded contact's live attendees on the event are listed; exactly one is the attempt's (no live attendee existed before the create). None found is never turned into a new create; it escalates as `create_outcome_unknown`.           | Event service owners              |
+| Interrupted create              | An attempt left `creating_in_cvent` for 5 minutes is taken as interrupted and recovered as an uncertain create.                                                                                                                             | Event service owners              |
+| Cancellation made in Cvent      | Confirmed attempts are read daily while their event is configured, until a week after it ends; a cancelled attendee is recorded `cancelled`, releasing the reservation and forgetting the confirmation number. Other Cvent changes are not compared.                                                                                         | Events team                       |
+| Cvent request budget            | Background reads use their own client at `CVENT_BACKGROUND_REQUESTS_PER_SECOND` (default 1 per replica), stop a run after 3 failed passes in a row and pause until midnight UTC when Cvent reports the daily quota exhausted. Account-wide quota sharing is [#15](https://github.com/linuxfoundation/lfx-v2-event-service/issues/15). | Event service owners and operations |
+| Operator resolution             | **Open.** `failed_needs_attention` keeps the person's reservation, so they cannot register natively for the event, and the status tells the client to `check_status`. No operator command or procedure exists yet to confirm, release or cancel such an attempt; one is needed before the pilot, with the client guidance to match. | Event service owners, operations and self-serve owners |
+| Alerting                        | Escalations are error logs (`registration needs attention`, with UID and code). Dashboards and alerts on them are part of [#15](https://github.com/linuxfoundation/lfx-v2-event-service/issues/15).                                             | Operations                        |
+| Publication                     | Nothing is published to the index or FGA yet; that is [#12](https://github.com/linuxfoundation/lfx-v2-event-service/issues/12).                                                                                                          | Indexer and FGA owners            |
+
 ## Frontend contract review
 
 The target routes and minimum JSON examples are described in the Dec 6

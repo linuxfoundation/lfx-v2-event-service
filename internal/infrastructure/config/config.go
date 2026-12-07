@@ -62,6 +62,9 @@ type CventConfig struct {
 	Timeout      time.Duration
 	// RequestsPerSecond paces the calls of this replica.
 	RequestsPerSecond float64
+	// BackgroundRequestsPerSecond paces this replica's background reads,
+	// apart from user requests.
+	BackgroundRequestsPerSecond float64
 }
 
 // LogValue keeps the client secret out of logs.
@@ -72,6 +75,7 @@ func (c CventConfig) LogValue() slog.Value {
 		slog.Bool("client_secret_set", c.ClientSecret != ""),
 		slog.Duration("timeout", c.Timeout),
 		slog.Float64("requests_per_second", c.RequestsPerSecond),
+		slog.Float64("background_requests_per_second", c.BackgroundRequestsPerSecond),
 	)
 }
 
@@ -195,6 +199,8 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 			Timeout:      duration(constants.EnvCventTimeout, constants.DefaultCventTimeout),
 			RequestsPerSecond: positiveFloat(constants.EnvCventRequestsPerSecond,
 				constants.DefaultCventRequestsPerSecond),
+			BackgroundRequestsPerSecond: positiveFloat(constants.EnvCventBackgroundRequestsPerSecond,
+				constants.DefaultCventBackgroundRequestsPerSecond),
 		},
 	}
 	enabled := boolean(constants.EnvRegistrationEnabled)

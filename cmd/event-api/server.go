@@ -36,6 +36,7 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 	defer cancel()
 	if cont.Registrar != nil {
 		go cont.Registrar.RunContactChecks(ctx, registration.ContactCheckInterval)
+		go cont.Registrar.RunReconciliation(ctx)
 	}
 
 	endpoints := svc.NewEndpoints(cont.Service)
