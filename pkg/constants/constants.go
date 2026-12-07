@@ -67,7 +67,7 @@ const (
 
 	DefaultCventTimeout = 10 * time.Second
 	// DefaultCventRequestsPerSecond is per replica. Cvent's limit applies to
-	// the whole account (10/s on the Standard tier), shared with every replica
+	// the whole account (25/s on LF's Premium tier), shared with every replica
 	// and other integration on it.
 	DefaultCventRequestsPerSecond = 5.0
 	// DefaultCventBackgroundRequestsPerSecond keeps background reads well
