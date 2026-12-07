@@ -66,13 +66,14 @@ func TestReconciliationIsClaimedOncePerDuePass(t *testing.T) {
 	assert.False(t, ok, "the first pass waits for the read-back delay")
 
 	c.Advance(reconcileBackoff[0])
-	got, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	pass, ok, err := s.ClaimReconciliation(ctx, a.UID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, 1, got.Progress.ReconcileCount)
+	assert.Equal(t, 1, pass.Attempt.Progress.ReconcileCount)
 	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
 	require.NoError(t, err)
 	assert.False(t, ok, "another replica does not repeat a claimed pass")
+	pass.End(ctx)
 
 	c.Advance(reconcileBackoff[1] - time.Second)
 	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
@@ -81,7 +82,7 @@ func TestReconciliationIsClaimedOncePerDuePass(t *testing.T) {
 	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
 	assert.True(t, ok)
 
-	got, err = s.MarkOutcomeUnknown(ctx, a.UID, "create_outcome_unknown")
+	got, err := s.MarkOutcomeUnknown(ctx, a.UID, "create_outcome_unknown")
 	require.NoError(t, err)
 	assert.Equal(t, 0, got.Progress.ReconcileCount, "passes count per state")
 }
@@ -212,4 +213,59 @@ func TestScanSkipsAnUnreadableRecord(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, []string{a.UID}, uids, "one bad record does not hide the others")
+}
+
+func TestAPassKeepsTheAttemptAcrossTheStateChangesItMakes(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := creating(t, s, "key-1")
+	_, err := s.MarkOutcomeUnknown(ctx, a.UID, "create_outcome_unknown")
+	require.NoError(t, err)
+	c.Advance(reconcileBackoff[0])
+	pass, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, err = pass.MarkAwaiting(ctx, "attendee-1")
+	require.NoError(t, err)
+	c.Advance(reconcileBackoff[0])
+	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, ok, "the state change does not release the pass in flight")
+
+	pass.End(ctx)
+	c.Advance(reconcileBackoff[0])
+	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, ok, "once ended, the new state's backoff applies")
+}
+
+func TestAStalePassCannotRecordAnything(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := creating(t, s, "key-1")
+	_, err := s.MarkAwaiting(ctx, a.UID, "attendee-1")
+	require.NoError(t, err)
+	c.Advance(reconcileBackoff[0])
+	stale, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// The lease expires and a newer pass escalates the attempt.
+	c.Advance(PassLease)
+	newer, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = newer.MarkNeedsAttention(ctx, "balance_not_zero")
+	require.NoError(t, err)
+
+	_, err = stale.Confirm(ctx, "ABC123")
+	assert.ErrorIs(t, err, ErrPassLost, "an older read cannot undo the newer decision")
+	_, err = stale.RecordMiss(ctx)
+	assert.ErrorIs(t, err, ErrPassLost)
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, StateFailedNeedsAttention, got.State)
 }

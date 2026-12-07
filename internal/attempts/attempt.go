@@ -91,7 +91,11 @@ type Progress struct {
 	ReconcileCount int `json:"reconcile_count,omitempty"`
 	// Misses counts the passes in the current state that read Cvent and could
 	// not settle the attempt. Passes that could not read it do not count.
-	Misses           int       `json:"misses,omitempty"`
+	Misses int `json:"misses,omitempty"`
+	// PassToken and PassExpires are the lease of the reconciliation pass in
+	// flight, kept across the state changes it makes.
+	PassToken        string    `json:"pass_token,omitempty"`
+	PassExpires      time.Time `json:"pass_expires,omitzero"`
 	LastReconciledAt time.Time `json:"last_reconciled_at,omitzero"`
 	// PublishedState is the last state published to the index and FGA.
 	PublishedState State `json:"published_state,omitempty"`
@@ -136,6 +140,9 @@ var (
 	ErrInvalidTransition = errors.New("invalid registration attempt transition")
 	// ErrContention means concurrent updates kept conflicting; retry later.
 	ErrContention = errors.New("registration attempt state is contended")
+	// ErrPassLost means a reconciliation pass's lease expired or was taken
+	// over: what it read may be stale, so it must not record anything.
+	ErrPassLost = errors.New("reconciliation pass lease lost")
 	// ErrInvalidRequest means the request misses a field or is malformed.
 	ErrInvalidRequest = errors.New("invalid registration attempt request")
 )

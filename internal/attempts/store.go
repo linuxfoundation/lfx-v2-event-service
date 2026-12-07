@@ -743,6 +743,9 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 		a := &rec.Attempts[i]
 		from := a.State
 		now := s.now().UTC()
+		if err := checkPass(ctx, a, now); err != nil {
+			return nil, err
+		}
 		if err := change(a, now); err != nil {
 			return nil, err
 		}

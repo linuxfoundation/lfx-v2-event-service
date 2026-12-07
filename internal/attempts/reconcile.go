@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -27,6 +28,10 @@ const (
 	// to an operator is looked at again, in case Cvent now settles it. It is
 	// shorter than a day so a daily scan always finds it due.
 	ConfirmedRecheck = 23 * time.Hour
+	// PassLease is how long a claimed pass keeps the attempt. A pass must end
+	// well within it; until it expires no other pass can be claimed, even
+	// after the pass changes the attempt's state.
+	PassLease = 2 * time.Minute
 )
 
 // reconcileBackoff spaces the passes over an attempt in one state; the last
@@ -63,6 +68,10 @@ func (s State) unsettled() bool {
 // Passes in one state follow reconcileBackoff from when it was entered; a
 // creating_in_cvent attempt is due once stale, a confirmed one daily.
 func reconcileDue(a *stored, now time.Time) bool {
+	if now.Before(a.Progress.PassExpires) {
+		// A pass is in flight.
+		return false
+	}
 	last := a.UpdatedAt
 	if a.Progress.ReconcileCount > 0 && a.Progress.LastReconciledAt.After(last) {
 		last = a.Progress.LastReconciledAt
@@ -79,12 +88,94 @@ func reconcileDue(a *stored, now time.Time) bool {
 	return false
 }
 
+// Pass is a claimed reconciliation pass over one attempt. Everything it
+// records needs its lease, so a pass that outlived it, whose reads may be
+// stale, cannot undo what a newer pass decided.
+type Pass struct {
+	s     *Store
+	token string
+	// Attempt is the attempt as last recorded by the pass.
+	Attempt *Attempt
+}
+
+type passKey struct{}
+
+// ctx makes the store check the pass's lease before each change.
+func (p *Pass) ctx(ctx context.Context) context.Context {
+	return context.WithValue(ctx, passKey{}, p)
+}
+
+// checkPass fails with ErrPassLost when ctx carries a pass on the attempt
+// whose lease is no longer live.
+func checkPass(ctx context.Context, a *stored, now time.Time) error {
+	p, ok := ctx.Value(passKey{}).(*Pass)
+	if !ok || p.Attempt.UID != a.UID {
+		return nil
+	}
+	if a.Progress.PassToken != p.token || !now.Before(a.Progress.PassExpires) {
+		return ErrPassLost
+	}
+	return nil
+}
+
+func (p *Pass) record(a *Attempt, err error) (*Attempt, error) {
+	if err == nil {
+		p.Attempt = a
+	}
+	return a, err
+}
+
+// MarkOutcomeUnknown is Store.MarkOutcomeUnknown within the pass.
+func (p *Pass) MarkOutcomeUnknown(ctx context.Context, code string) (*Attempt, error) {
+	return p.record(p.s.MarkOutcomeUnknown(p.ctx(ctx), p.Attempt.UID, code))
+}
+
+// MarkAwaiting is Store.MarkAwaiting within the pass.
+func (p *Pass) MarkAwaiting(ctx context.Context, attendeeID string) (*Attempt, error) {
+	return p.record(p.s.MarkAwaiting(p.ctx(ctx), p.Attempt.UID, attendeeID))
+}
+
+// Confirm is Store.Confirm within the pass.
+func (p *Pass) Confirm(ctx context.Context, confirmationNumber string) (*Attempt, error) {
+	return p.record(p.s.Confirm(p.ctx(ctx), p.Attempt.UID, confirmationNumber))
+}
+
+// MarkNeedsAttention is Store.MarkNeedsAttention within the pass.
+func (p *Pass) MarkNeedsAttention(ctx context.Context, code string) (*Attempt, error) {
+	return p.record(p.s.MarkNeedsAttention(p.ctx(ctx), p.Attempt.UID, code))
+}
+
+// MarkCancelled is Store.MarkCancelled within the pass.
+func (p *Pass) MarkCancelled(ctx context.Context) (*Attempt, error) {
+	return p.record(p.s.MarkCancelled(p.ctx(ctx), p.Attempt.UID))
+}
+
+// RecordMiss counts the pass as one that read Cvent and could not settle the
+// attempt.
+func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {
+	return p.record(p.s.update(p.ctx(ctx), p.Attempt.UID, func(a *stored, _ time.Time) error {
+		a.Progress.Misses++
+		return nil
+	}))
+}
+
+// End releases the lease, so the next pass follows the backoff alone. A pass
+// that is not ended keeps the attempt until its lease expires.
+func (p *Pass) End(ctx context.Context) {
+	_, _ = p.s.update(p.ctx(ctx), p.Attempt.UID, func(a *stored, _ time.Time) error {
+		a.Progress.PassToken, a.Progress.PassExpires = "", time.Time{}
+		return nil
+	})
+}
+
 // ClaimReconciliation starts a reconciliation pass over the attempt if one is
 // due, counting it. Only one replica wins a due pass: the claim is a
-// compare-and-set of the attempt's record. It returns false, without error,
-// when no pass is due or the attempt is gone.
-func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Attempt, bool, error) {
+// compare-and-set of the attempt's record, and it holds the attempt for
+// PassLease. It returns false, without error, when no pass is due or the
+// attempt is gone.
+func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, bool, error) {
 	var state State
+	token := uuid.NewString()
 	a, err := s.update(ctx, uid, func(a *stored, now time.Time) error {
 		state = a.State
 		if !reconcileDue(a, now) {
@@ -92,6 +183,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Attempt, 
 		}
 		a.Progress.ReconcileCount++
 		a.Progress.LastReconciledAt = now
+		a.Progress.PassToken, a.Progress.PassExpires = token, now.Add(PassLease)
 		return nil
 	})
 	switch {
@@ -112,7 +204,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Attempt, 
 		// once the daily scan finds the attempt.
 		s.ensureReconcileMark(ctx, uid)
 	}
-	return a, true, nil
+	return &Pass{s: s, token: token, Attempt: a}, true, nil
 }
 
 // Unsettled returns the UIDs of the attempts marked for prompt
@@ -121,14 +213,6 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Attempt, 
 // pass over one writes its mark again.
 func (s *Store) Unsettled(ctx context.Context) ([]string, error) {
 	return s.listKeys(ctx, reconcilePrefix)
-}
-
-// RecordMiss counts a pass that read Cvent and could not settle the attempt.
-func (s *Store) RecordMiss(ctx context.Context, uid string) (*Attempt, error) {
-	return s.update(ctx, uid, func(a *stored, _ time.Time) error {
-		a.Progress.Misses++
-		return nil
-	})
 }
 
 // ReconcilableAttempts scans every record and returns the UIDs of the
@@ -230,8 +314,11 @@ func (s *Store) purgeReconcileMarks(ctx context.Context, key string) error {
 		return err
 	}
 	for _, uid := range matched {
-		if !live[uid] {
-			s.unmarkReconcile(ctx, uid)
+		if live[uid] {
+			continue
+		}
+		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
+			return err
 		}
 	}
 	return nil
