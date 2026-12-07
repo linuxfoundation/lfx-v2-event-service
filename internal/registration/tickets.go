@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,9 @@ type Offer struct {
 	// Questions are the questions read with the tickets, so the form is built
 	// from the same read.
 	Questions []cvent.Question
+	// Required are the IDs of the questions the event's configuration
+	// requires, all on the form.
+	Required []string
 }
 
 // Selection is a ticket confirmed eligible from a fresh read at submission.
@@ -59,6 +63,7 @@ type Selection struct {
 	CventEventID string
 	Ticket       Ticket
 	Questions    []cvent.Question
+	Required     []string
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -87,6 +92,10 @@ const (
 	// ReasonUnsupportedTicket means the type is the default type or has no
 	// registration path; neither is a verified free path.
 	ReasonUnsupportedTicket Reason = "unsupported_ticket"
+	// ReasonFormConfigMismatch means a configured required question is not
+	// on the live Cvent form, or a template slot's question is no longer a
+	// choice question. The configuration must be brought back in line.
+	ReasonFormConfigMismatch Reason = "form_config_mismatch"
 )
 
 // UnavailableError means the event or ticket cannot be registered for natively
@@ -187,7 +196,8 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := data.check(); err != nil {
+	required, err := data.check(event.RequiredQuestions())
+	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -213,7 +223,7 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions}, nil
+	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions, Required: required}, nil
 }
 
 // CheckSelection revalidates the selected ticket against a fresh Cvent read,
@@ -251,7 +261,8 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 			return nil, err
 		}
 	}
-	if err := data.check(); err != nil {
+	required, err := data.check(event.RequiredQuestions())
+	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -261,7 +272,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions}, nil
+	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: required}, nil
 }
 
 // cventData is one complete read of what ticket checks need.
@@ -351,19 +362,30 @@ func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, er
 	return &d, nil
 }
 
-// check applies the event-wide conditions: the event is open and every
-// question can be presented.
-func (d *cventData) check() error {
+// check applies the event-wide conditions: the event is open, every question
+// can be presented and every required question is on the form. It returns the
+// required questions' IDs as Cvent spells them.
+func (d *cventData) check(required []config.RequiredQuestion) ([]string, error) {
 	if d.event.Status != activeEventStatus {
-		return &UnavailableError{Reason: ReasonEventClosed}
+		return nil, &UnavailableError{Reason: ReasonEventClosed}
 	}
 	for _, q := range d.questions {
 		needsChoices, ok := supportedQuestionTypes[q.Type]
 		if !ok || (needsChoices && (q.ChoicesNotFound || len(q.Choices) == 0)) {
-			return &UnavailableError{Reason: ReasonUnsupportedQuestion}
+			return nil, &UnavailableError{Reason: ReasonUnsupportedQuestion}
 		}
 	}
-	return nil
+	ids := make([]string, 0, len(required))
+	for _, r := range required {
+		i := slices.IndexFunc(d.questions, func(q cvent.Question) bool { return cvent.SameID(q.ID, r.ID) })
+		// A slot is filled by a choice question in every template; one that
+		// became free text is no longer the question the slot names.
+		if i < 0 || (r.Slot != "" && !supportedQuestionTypes[d.questions[i].Type]) {
+			return nil, &UnavailableError{Reason: ReasonFormConfigMismatch}
+		}
+		ids = append(ids, d.questions[i].ID)
+	}
+	return ids, nil
 }
 
 // evaluate checks one approved ticket and returns it, or why it is not offered.

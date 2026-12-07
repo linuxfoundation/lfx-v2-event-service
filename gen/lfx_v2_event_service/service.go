@@ -20,10 +20,10 @@ type Service interface {
 	// Readiness probe.
 	Readyz(context.Context) (res []byte, err error)
 	// Read an event's registration form live from Cvent: the approved tickets that
-	// are open and free, and the event's questions. Nothing is cached. The form
-	// does not say which questions are required or when they apply: Cvent's API
-	// does not expose those rules, so the form does not reproduce every Cvent form
-	// rule.
+	// are open and free, and the event's questions. Nothing is cached. Cvent's API
+	// does not say which questions are required or when they apply: questions are
+	// marked required from LFX's per-event configuration, and the form does not
+	// reproduce Cvent's conditional rules.
 	GetRegistrationForm(context.Context, *GetRegistrationFormPayload) (res *RegistrationForm, err error)
 	// Register the signed-in user for an approved, free ticket. Identity comes
 	// from the token. The answers are sent to Cvent once, synchronously, and are
@@ -134,6 +134,9 @@ type FormQuestion struct {
 	// Available choices; empty for text questions. Answer a choice question with
 	// the choice text.
 	Choices []*FormChoice
+	// Whether an answer is required. Set by LFX's per-event configuration, not by
+	// Cvent; a submission without it is refused.
+	Required bool
 }
 
 type FormTicket struct {
@@ -227,8 +230,8 @@ type RegistrationForm struct {
 	FormRevision string
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicket
-	// The event's questions, in the order Cvent returned them. Requiredness,
-	// applicability and display order are not known and are not implied.
+	// The event's questions, in the order Cvent returned them. Applicability and
+	// display order are not known and are not implied.
 	Questions []*FormQuestion
 }
 

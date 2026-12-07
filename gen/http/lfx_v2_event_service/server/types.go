@@ -42,8 +42,8 @@ type GetRegistrationFormResponseBody struct {
 	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicketResponseBody `form:"tickets" json:"tickets" xml:"tickets"`
-	// The event's questions, in the order Cvent returned them. Requiredness,
-	// applicability and display order are not known and are not implied.
+	// The event's questions, in the order Cvent returned them. Applicability and
+	// display order are not known and are not implied.
 	Questions []*FormQuestionResponseBody `form:"questions" json:"questions" xml:"questions"`
 }
 
@@ -397,6 +397,9 @@ type FormQuestionResponseBody struct {
 	// Available choices; empty for text questions. Answer a choice question with
 	// the choice text.
 	Choices []*FormChoiceResponseBody `form:"choices" json:"choices" xml:"choices"`
+	// Whether an answer is required. Set by LFX's per-event configuration, not by
+	// Cvent; a submission without it is refused.
+	Required bool `form:"required" json:"required" xml:"required"`
 }
 
 // FormChoiceResponseBody is used to define fields on response body types.

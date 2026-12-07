@@ -23,9 +23,12 @@ type Form struct {
 	// Revision identifies the questions and choices the form was built from.
 	Revision string
 	Tickets  []Ticket
-	// Questions are in the order Cvent returned them. Requiredness,
-	// applicability and display order are not known.
+	// Questions are in the order Cvent returned them. Applicability and
+	// display order are not known.
 	Questions []cvent.Question
+	// Required are the IDs of the questions the event's configuration
+	// requires. Cvent's API does not say which are.
+	Required []string
 }
 
 // Form returns the event's form: the eligible tickets and the questions, from
@@ -40,6 +43,7 @@ func (t *Tickets) Form(ctx context.Context, eventUID string) (*Form, error) {
 		Revision:     Revision(offer.Questions),
 		Tickets:      offer.Tickets,
 		Questions:    offer.Questions,
+		Required:     offer.Required,
 	}, nil
 }
 
@@ -141,9 +145,8 @@ func invalid(format string, args ...any) error {
 // not changed, and every answer fits a current question. It returns the
 // selection and the answers to send to Cvent.
 //
-// A question without an answer is not rejected: Cvent's API does not say
-// which questions are required or when they apply, and no other rule source
-// is approved, so a required answer can be missing.
+// A question the event's configuration requires must be answered. Cvent's
+// API does not say which questions are required, so no other is.
 func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Submission) (*Selection, []cvent.Answer, error) {
 	if sub.FormRevision == "" {
 		return nil, nil, invalid("form_revision is required")
@@ -166,6 +169,11 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	answers, err := matchAnswers(selection.Questions, sub.Answers)
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, id := range selection.Required {
+		if !slices.ContainsFunc(answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, id) }) {
+			return nil, nil, invalid("question %s is required", id)
+		}
 	}
 	return selection, answers, nil
 }

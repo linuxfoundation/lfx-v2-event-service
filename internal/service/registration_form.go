@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"goa.design/goa/v3/security"
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
@@ -99,12 +101,13 @@ func formResult(eventUID string, form *registration.Form) *svc.RegistrationForm 
 	}
 	for _, q := range form.Questions {
 		question := &svc.FormQuestion{
-			ID:      q.ID,
-			Text:    q.Text,
-			Type:    q.Type,
-			Code:    optional(q.Code),
-			Tag:     optional(q.Tag),
-			Choices: make([]*svc.FormChoice, 0, len(q.Choices)),
+			ID:       q.ID,
+			Text:     q.Text,
+			Type:     q.Type,
+			Code:     optional(q.Code),
+			Tag:      optional(q.Tag),
+			Choices:  make([]*svc.FormChoice, 0, len(q.Choices)),
+			Required: slices.ContainsFunc(form.Required, func(id string) bool { return cvent.SameID(id, q.ID) }),
 		}
 		for _, c := range q.Choices {
 			question.Choices = append(question.Choices, &svc.FormChoice{ID: optional(c.ID), Text: c.Text})
