@@ -245,6 +245,13 @@ func (r *Registrar) quotaExhausted(ctx context.Context, err error) bool {
 // records what it finds within the pass's lease. ran is false when no pass
 // was due; err is why a pass could not complete.
 func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err error) {
+	ctx, done := r.metrics.measure(ctx, opReconcilePass)
+	defer func() {
+		// Most looks find the attempt backing off and make no pass.
+		if ran {
+			done()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, reconcilePassTimeout)
 	defer cancel()
 	p, ok, err := r.store.ClaimReconciliation(ctx, uid)
@@ -441,6 +448,7 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 		return a, "", err
 	}
 	logger.InfoContext(ctx, "registration confirmed")
+	r.metrics.recordAttempt(ctx, next)
 	return next, "", nil
 }
 
@@ -541,5 +549,7 @@ func (r *Registrar) escalate(ctx context.Context, logger *slog.Logger, p *attemp
 		return a, "", err
 	}
 	logger.ErrorContext(ctx, "registration needs attention", "error_code", code)
+	r.metrics.recordNeedsAttention(ctx, code)
+	r.metrics.recordAttempt(ctx, next)
 	return next, "", nil
 }

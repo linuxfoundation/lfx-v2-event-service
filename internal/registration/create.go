@@ -141,12 +141,13 @@ type Registrar struct {
 	// created.
 	profiles Profiles
 	// rs is the reconciliation schedule and state.
-	rs reconcileState
+	rs      reconcileState
+	metrics *metrics
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
-	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState()}
+	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil)}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -238,6 +239,8 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		}
 	}
 
+	ctx, done := r.metrics.measure(ctx, opSubmission)
+	defer done()
 	selection, answers, err := r.tickets.CheckSubmission(ctx, req.EventUID, req.Submission)
 	if err != nil {
 		return nil, err
@@ -258,7 +261,9 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		return claim.Attempt, nil
 	}
 	c := &create{r: r, who: who, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
-	return c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
+	a, err := c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
+	r.metrics.recordAttempt(ctx, a)
+	return a, err
 }
 
 // create is one new attempt, from its claim to its attendee write.
@@ -367,7 +372,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	}
 	if lock.CreateBlocked() {
 		lock.RecordEmptyLookup()
-		escalate(ctx, lock)
+		c.r.escalateContact(ctx, lock)
 		return c.blocked(ctx, lock, nil)
 	}
 	// The attempt may have been superseded while it waited.
@@ -597,6 +602,7 @@ func (c *create) needsAttention(ctx context.Context, code string) (*attempts.Att
 	if err != nil {
 		return nil, &StateError{Err: err}
 	}
+	c.r.metrics.recordNeedsAttention(ctx, code)
 	return a, nil
 }
 

@@ -209,8 +209,17 @@ func (l *ContactLock) NeedsAttention() bool {
 	return !l.creatingSince.IsZero() && !l.escalated && len(l.emptyLookups) >= ContactAbsentLookups
 }
 
-// Escalated records that an operator was asked to resolve the create.
-func (l *ContactLock) Escalated() { l.escalated = true }
+// MarkEscalated records that an operator is asked to resolve the create, and
+// saves it at once, so no later check asks again. The caller asks only once
+// it returns nil; on an error nothing is recorded and a later check retries.
+func (l *ContactLock) MarkEscalated(ctx context.Context) error {
+	l.escalated = true
+	if err := l.update(ctx, l.s.now().UTC().Add(ContactLockTTL)); err != nil {
+		l.escalated = false
+		return err
+	}
+	return nil
+}
 
 // Key is the lock's key in the state bucket. It names no person.
 func (l *ContactLock) Key() string { return l.key }

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -153,6 +154,8 @@ type Tickets struct {
 	// readTimeout bounds a shared form read, which no single caller owns.
 	readTimeout time.Duration
 
+	metrics *metrics
+
 	mu sync.Mutex
 	// reads are the form reads in flight, by Cvent event ID.
 	reads map[string]*sharedRead
@@ -180,6 +183,7 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 		events:      events,
 		cvent:       reader,
 		readTimeout: formReadTimeout,
+		metrics:     newMetrics(nil),
 		reads:       map[string]*sharedRead{},
 	}
 }
@@ -307,12 +311,19 @@ type cventData struct {
 func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventData, error) {
 	t.mu.Lock()
 	r, ok := t.reads[cventEventID]
-	if !ok {
-		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.readTimeout)
+	if ok {
+		// A form open joining a read in flight costs no Cvent request.
+		t.metrics.recordCalls(ctx, opFormOpen, &atomic.Int64{})
+	} else {
+		// The read counts its own requests, so all of them are recorded even
+		// if the caller that started it gives up first.
+		readCtx, calls := cvent.WithOperation(context.WithoutCancel(ctx), opFormOpen)
+		readCtx, cancel := context.WithTimeout(readCtx, t.readTimeout)
 		r = &sharedRead{done: make(chan struct{}), cancel: cancel}
 		t.reads[cventEventID] = r
 		go func() {
 			data, err := t.read(readCtx, cventEventID)
+			t.metrics.recordCalls(readCtx, opFormOpen, calls)
 			cancel()
 			t.mu.Lock()
 			t.forget(cventEventID, r)

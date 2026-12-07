@@ -117,6 +117,28 @@ An attendee for another event or contact, not carrying the create's reference, c
 
 Background reads use their own Cvent client, paced by `CVENT_BACKGROUND_REQUESTS_PER_SECOND`, so they cannot crowd out people registering. A run stops after 3 failed passes in a row (the next one retries), each pass is bounded to a minute, and when Cvent reports the daily quota exhausted to either reconciliation or the contact checks, both pause their reads until midnight UTC. On shutdown both loops are stopped before the NATS connection is closed.
 
+## Observability
+
+The service exports OpenTelemetry metrics when `OTEL_METRICS_EXPORTER=otlp` (see `pkg/telemetry`). Their attributes are fixed sets (endpoint templates with IDs replaced, methods, status codes, operations, states and safe error codes); no principal, email, event, answer or token reaches them.
+
+| Metric | Type | Attributes | What it shows |
+|---|---|---|---|
+| `cvent.requests` | counter | `cvent.endpoint`, `http.request.method`, `http.response.status_code` (`0` when no response arrived), `operation` | Every Cvent request, including token requests and every 429, which all count toward the account's usage. |
+| `cvent.request.duration` | histogram (s) | `cvent.endpoint`, `http.request.method`, `operation` | Cvent latency. |
+| `cvent.rate_limited` | counter | `cvent.endpoint`, `cvent.limit` (`per_second` or `daily`) | Cvent 429s by kind; `daily` means the account's daily quota is used up. |
+| `registration.cvent_calls` | histogram | `operation` (`form_open`, `submission`, `reconcile_pass`, `contact_check`) | Cvent API requests per operation, token requests excluded. A form open that joined a read in flight costs 0. Form opens without a submission are the abandoned forms. |
+| `registration.attempts` | counter | `state`, `error_code` | Attempts reaching a state: new submissions as they return, and reconciliation as it confirms or escalates. |
+| `registration.needs_attention` | counter | `error_code` | Registrations and contact creates an operator must look at. |
+
+`operation` is `other` for Cvent requests outside these operations, and for token requests, which are shared between operations and may finish after the one that started them. Cvent's responses carry no quota-remaining or reset headers (checked in the sandbox, Dec 7), so the daily quota is taken to reset at midnight UTC.
+
+Recommended alerts:
+
+- any increase of `registration.needs_attention`: an operator follows the escalation (see Reconciliation);
+- any `cvent.rate_limited` with `cvent.limit="daily"`: the account's daily quota is used up, background work pauses until midnight UTC and registrations fail with `upstream_unavailable` until then;
+- a sustained rate of `cvent.rate_limited` with `cvent.limit="per_second"`: the replicas together, or other integrations on the account, exceed its per-second limit; lower `CVENT_REQUESTS_PER_SECOND`;
+- Cvent unavailable: a rise of `cvent.requests` with `http.response.status_code` `0` (no response) or `5xx`. Most such failures happen at the first read of a submission, before any attempt is recorded, so `registration.attempts` with `error_code="upstream_unavailable"` only shows failures after that point.
+
 ## Registration attempt state
 
 Each registration attempt is recorded in NATS KV before anything is written to Cvent, without question answers or raw request or Cvent bodies. Each person has one reservation record per event; claiming it, replaying an idempotency key and every state change are compare-and-set updates of that one record, so concurrent requests and replicas cannot start two attendee creates through this service. Idempotency keys are scoped to the person and event; a reused key with a different ticket, form revision or reference is a conflict, and answers are never compared. A `started` attempt holds the reservation for a two-minute lease and must record `creating_in_cvent` before the attendee POST; after that, an expired lease never frees the reservation while the outcome is uncertain. Only `rejected` and `cancelled` attempts release it. Registrations made directly in Cvent or by other integrations are outside this guarantee.

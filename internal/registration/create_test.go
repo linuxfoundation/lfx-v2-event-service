@@ -40,8 +40,10 @@ type fakeWriter struct {
 	contacts  []cvent.Contact
 	attendees map[string][]cvent.Attendee
 	listErr   error
-	// onList runs before each contact list answers.
-	onList func()
+	// onList runs before each contact list answers; onSourceIDList before
+	// each list by LFID.
+	onList         func()
+	onSourceIDList func()
 	// createContactErr fails the contact create; created, when set, is
 	// still added, as Cvent may do before a lost response.
 	createContactErr error
@@ -120,6 +122,9 @@ func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.C
 
 func (f *fakeWriter) ListContactsBySourceID(_ context.Context, sourceID string) ([]cvent.Contact, error) {
 	f.calls.Add(1)
+	if f.onSourceIDList != nil {
+		f.onSourceIDList()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listErr != nil {
