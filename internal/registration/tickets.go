@@ -197,12 +197,13 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := data.check(); err != nil {
+	// Drift from the configuration is reported first, as at submission.
+	required, err := data.requiredOnForm(event.RequiredQuestions())
+	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	required, err := data.requiredOnForm(event.RequiredQuestions())
-	if err != nil {
+	if err := data.check(); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -242,7 +243,7 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 // the configuration drift check and before the availability checks, so a
 // submission can detect a changed form first.
 func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
-	beforeChecks func(*cventData) error) (*Selection, error) {
+	beforeChecks func(d *cventData, required []string) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
@@ -270,7 +271,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		return nil, err
 	}
 	if beforeChecks != nil {
-		if err := beforeChecks(data); err != nil {
+		if err := beforeChecks(data, required); err != nil {
 			return nil, err
 		}
 	}

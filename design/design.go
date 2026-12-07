@@ -297,7 +297,7 @@ func nextActionAttributes() {
 var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Description("An event's registration form, read from Cvent when requested.")
 	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
-	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions and choices. "+
+	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices and required questions. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open and free")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+

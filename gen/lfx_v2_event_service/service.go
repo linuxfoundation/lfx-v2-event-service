@@ -225,8 +225,9 @@ type RegistrationAttempt struct {
 type RegistrationForm struct {
 	// LFX event UID
 	EventUID string
-	// Opaque revision of the questions and choices. Send it back on submit; a
-	// different current revision means the form changed and must be reloaded.
+	// Opaque revision of the questions, choices and required questions. Send it
+	// back on submit; a different current revision means the form changed and must
+	// be reloaded.
 	FormRevision string
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicket

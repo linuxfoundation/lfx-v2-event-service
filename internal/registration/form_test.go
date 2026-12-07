@@ -181,7 +181,7 @@ func TestFormFailsWhenQuestionsCannotBeReadCompletely(t *testing.T) {
 
 func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
 	questions := newFormFake().questions
-	base := Revision(questions)
+	base := Revision(questions, nil)
 
 	reordered := []cvent.Question{questions[2], questions[0], questions[1]}
 	reordered[2].Choices = []cvent.Choice{questions[1].Choices[2], questions[1].Choices[0], questions[1].Choices[1]}
@@ -190,13 +190,13 @@ func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
 	require.NotEqual(t, questions[0].ID, reordered[1].ID, "the question ID case really changed")
 	require.NotEqual(t, questions[1].Choices[0].ID, reordered[2].Choices[1].ID, "the choice ID case really changed")
 
-	assert.Equal(t, base, Revision(reordered))
-	assert.Equal(t, base, Revision(newFormFake().questions), "same data, same revision")
+	assert.Equal(t, base, Revision(reordered, nil))
+	assert.Equal(t, base, Revision(newFormFake().questions, nil), "same data, same revision")
 	assert.NotContains(t, base, "Company", "the revision is an opaque digest")
 }
 
 func TestRevisionChangesWithAnyFetchedQuestionData(t *testing.T) {
-	base := Revision(newFormFake().questions)
+	base := Revision(newFormFake().questions, nil)
 	changes := map[string]func(qs []cvent.Question) []cvent.Question{
 		"question text":    func(qs []cvent.Question) []cvent.Question { qs[0].Text = "Employer"; return qs },
 		"question type":    func(qs []cvent.Question) []cvent.Question { qs[1].Type = "MultiChoice"; return qs },
@@ -216,7 +216,7 @@ func TestRevisionChangesWithAnyFetchedQuestionData(t *testing.T) {
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			assert.NotEqual(t, base, Revision(change(newFormFake().questions)))
+			assert.NotEqual(t, base, Revision(change(newFormFake().questions), nil))
 		})
 	}
 }
@@ -317,6 +317,9 @@ func TestRequiredQuestionIDsMatchInAnyLetterCase(t *testing.T) {
 func TestFormThatDriftedFromTheConfigurationIsUnavailable(t *testing.T) {
 	for name, drift := range map[string]func(*fakeCvent){
 		"required question removed": func(f *fakeCvent) { f.questions = f.questions[1:] },
+		"template slot now an unsupported type": func(f *fakeCvent) {
+			f.questions[2] = cvent.Question{ID: topicsQ, Text: "Topics", Type: "FileUpload", ChoicesNotFound: true}
+		},
 		"template slot no longer a choice question": func(f *fakeCvent) {
 			f.questions[2] = cvent.Question{ID: topicsQ, Text: "Topics", Type: "OpenEndedTextOneLine", ChoicesNotFound: true}
 		},
@@ -333,6 +336,25 @@ func TestFormThatDriftedFromTheConfigurationIsUnavailable(t *testing.T) {
 			assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "nor is a submission taken")
 		})
 	}
+}
+
+func TestRevisionCoversTheRequiredQuestions(t *testing.T) {
+	questions := newFormFake().questions
+	base := Revision(questions, []string{companyQ, dietQ})
+
+	assert.Equal(t, base, Revision(questions, []string{strings.ToUpper(dietQ), companyQ}), "order and case do not matter")
+	assert.NotEqual(t, base, Revision(questions, []string{companyQ}))
+	assert.NotEqual(t, Revision(questions, nil), Revision(questions, []string{companyQ}))
+}
+
+func TestConfigurationOnlyChangeReportsAChangedForm(t *testing.T) {
+	fake := newFormFake()
+	sub := validSubmission(t, newTickets(t, true, fake))
+	sub.Answers = sub.Answers[1:]
+
+	_, _, err := newTicketsRequiring(t, true, fake, requiredQuestions).CheckSubmission(context.Background(), eventUID, sub)
+
+	assert.ErrorIs(t, err, ErrFormChanged, "the form the person filled in did not mark the question required")
 }
 
 func TestSubmissionMadeBeforeDriftGetsTheFallbackNotAReload(t *testing.T) {

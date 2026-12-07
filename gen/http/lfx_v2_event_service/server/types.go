@@ -37,8 +37,9 @@ type CreateRegistrationRequestBody struct {
 type GetRegistrationFormResponseBody struct {
 	// LFX event UID
 	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
-	// Opaque revision of the questions and choices. Send it back on submit; a
-	// different current revision means the form changed and must be reloaded.
+	// Opaque revision of the questions, choices and required questions. Send it
+	// back on submit; a different current revision means the form changed and must
+	// be reloaded.
 	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicketResponseBody `form:"tickets" json:"tickets" xml:"tickets"`
