@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/middleware"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
@@ -44,6 +45,19 @@ func TestStatusIsReadForItsOwner(t *testing.T) {
 		"status": "confirmed", "next_action": "none", "confirmation_number": "ABC123"}, body)
 	assert.Equal(t, "jdoe", r.who.Principal, "the owner is checked against the token's principal")
 	assert.Equal(t, statusUID, r.uid)
+}
+
+func TestStatusIsNeverCached(t *testing.T) {
+	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: statusUID, EventUID: "lfx-event",
+		State: attempts.StateConfirmed, ConfirmationNumber: "ABC123"}}
+	h := middleware.NoStoreMiddleware()(createHandler(r))
+
+	for _, token := range []string{"good", ""} {
+		rec, _ := getStatus(t, h, token, statusUID)
+
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"),
+			"the confirmation number must not stay in a browser cache, nor an error replace a later status")
+	}
 }
 
 func TestStatusGuidesTheClientForEachState(t *testing.T) {

@@ -66,6 +66,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 
 	var handler http.Handler = mux
 	handler = middleware.BodyLimitMiddleware(middleware.MaxRequestBodyBytes)(handler)
+	handler = middleware.NoStoreMiddleware()(handler)
 	handler = middleware.RequestIDMiddleware()(handler)
 	if cfg.Debug {
 		handler = debug.HTTP()(handler)
