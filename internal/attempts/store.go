@@ -425,9 +425,12 @@ func (s *Store) MarkNeedsAttention(ctx context.Context, uid, code string) (*Atte
 }
 
 // MarkCancelled records a confirmed Cvent cancellation. It releases the
-// reservation.
+// reservation and forgets the confirmation number, which admits no one now.
 func (s *Store) MarkCancelled(ctx context.Context, uid string) (*Attempt, error) {
-	return s.move(ctx, uid, StateCancelled, "", nil)
+	return s.move(ctx, uid, StateCancelled, "", func(a *stored) error {
+		a.ConfirmationNumber = ""
+		return nil
+	})
 }
 
 // RecordReconciliation counts one reconciliation pass over the attempt.
@@ -540,7 +543,10 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if err := s.dropMarker(ctx, key); err != nil {
 		return err
 	}
-	return s.purgePointers(ctx, key)
+	if err := s.purgePointers(ctx, key); err != nil {
+		return err
+	}
+	return s.purgeReconcileMarks(ctx, key)
 }
 
 // dropMarker removes the delete or purge marker left on a key, and anything
@@ -735,9 +741,14 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			return nil, ErrNotFound
 		}
 		a := &rec.Attempts[i]
+		from := a.State
 		now := s.now().UTC()
 		if err := change(a, now); err != nil {
 			return nil, err
+		}
+		if a.State != from {
+			// Reconciliation passes, and their backoff, count per state.
+			a.Progress.ReconcileCount, a.Progress.Misses = 0, 0
 		}
 		a.UpdatedAt = now
 		if err := s.save(ctx, k, rec, rev); conflict(err) {
@@ -745,6 +756,7 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 		} else if err != nil {
 			return nil, err
 		}
+		s.markReconcile(ctx, k, uid, from, a.State)
 		return s.attempt(k, rec, a)
 	}
 	return nil, ErrContention

@@ -559,7 +559,7 @@ func TestExportAndErase(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, exported, 2)
 	assert.Equal(t, principal, exported[0].Principal)
-	assert.Equal(t, "ABC123", exported[0].ConfirmationNumber)
+	assert.Empty(t, exported[0].ConfirmationNumber, "a cancelled registration's confirmation number is forgotten")
 	assert.Equal(t, StateRejected, exported[1].State)
 
 	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
@@ -726,7 +726,7 @@ func TestClaimDuringEraseKeepsItsPointer(t *testing.T) {
 		assert.NotEqual(t, old.Attempt.UID, fresh.Attempt.UID, "the erased idempotency key is forgotten")
 		_, err = s.MarkCreating(ctx, fresh.Attempt.UID, fresh.LeaseToken)
 		require.NoError(t, err, "the new attempt can still record its progress")
-		assert.Equal(t, uint64(2), b.messages(t), "the new record and its pointer")
+		assert.Equal(t, uint64(3), b.messages(t), "the new record, its pointer and its reconciliation mark")
 	}
 
 	t.Run("saved before the scan", func(t *testing.T) {

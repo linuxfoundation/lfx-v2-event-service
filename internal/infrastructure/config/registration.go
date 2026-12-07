@@ -137,6 +137,17 @@ func (r *Registrations) Native(eventUID string) (EventRegistration, error) {
 	return event, nil
 }
 
+// CventEventID returns the Cvent event of a configured event, whether or not
+// native registration is on for it, so attempts already recorded can still be
+// reconciled after it is switched off.
+func (r *Registrations) CventEventID(eventUID string) (string, bool) {
+	event, ok := r.events[eventUID]
+	if !ok || event.CventEventID == "" {
+		return "", false
+	}
+	return event.CventEventID, true
+}
+
 // FallbackURL returns the event's configured Cvent registration page, if any.
 func (r *Registrations) FallbackURL(eventUID string) (string, bool) {
 	event, ok := r.events[eventUID]

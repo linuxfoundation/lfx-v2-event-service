@@ -87,7 +87,11 @@ type Attempt struct {
 
 // Progress is the answer-free recovery and publication progress.
 type Progress struct {
-	ReconcileCount   int       `json:"reconcile_count,omitempty"`
+	// ReconcileCount counts the reconciliation passes in the current state.
+	ReconcileCount int `json:"reconcile_count,omitempty"`
+	// Misses counts the passes in the current state that read Cvent and could
+	// not settle the attempt. Passes that could not read it do not count.
+	Misses           int       `json:"misses,omitempty"`
 	LastReconciledAt time.Time `json:"last_reconciled_at,omitzero"`
 	// PublishedState is the last state published to the index and FGA.
 	PublishedState State `json:"published_state,omitempty"`

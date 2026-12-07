@@ -1,0 +1,215 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// creating claims an attempt and records creating_in_cvent.
+func creating(t *testing.T, s *Store, key string) *Attempt {
+	t.Helper()
+	c := claimNew(t, s, request(key))
+	_, err := s.RecordContact(context.Background(), c.Attempt.UID, c.LeaseToken, "contact-1")
+	require.NoError(t, err)
+	a, err := s.MarkCreating(context.Background(), c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	return a
+}
+
+func TestUnsettledAttemptsAreMarkedUntilSettled(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	other := request("key-0")
+	other.EventUID = "other-event"
+	started := claimNew(t, s, other)
+	a := creating(t, s, "key-1")
+
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, unsettled, "a started attempt has written nothing to Cvent")
+
+	_, err = s.MarkAwaiting(ctx, a.UID, "attendee-1")
+	require.NoError(t, err)
+	unsettled, err = s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, unsettled)
+
+	_, err = s.Confirm(ctx, a.UID, "ABC123")
+	require.NoError(t, err)
+	unsettled, err = s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled, "a confirmed attempt is settled")
+
+	all, err := s.ReconcilableAttempts(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, all, "confirmed attempts are still compared with Cvent; started ones are not")
+	assert.NotEqual(t, started.Attempt.UID, a.UID)
+}
+
+func TestReconciliationIsClaimedOncePerDuePass(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := creating(t, s, "key-1")
+	_, err := s.MarkAwaiting(ctx, a.UID, "attendee-1")
+	require.NoError(t, err)
+
+	_, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, ok, "the first pass waits for the read-back delay")
+
+	c.Advance(reconcileBackoff[0])
+	got, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, 1, got.Progress.ReconcileCount)
+	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, ok, "another replica does not repeat a claimed pass")
+
+	c.Advance(reconcileBackoff[1] - time.Second)
+	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
+	assert.False(t, ok, "passes back off")
+	c.Advance(time.Second)
+	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
+	assert.True(t, ok)
+
+	got, err = s.MarkOutcomeUnknown(ctx, a.UID, "create_outcome_unknown")
+	require.NoError(t, err)
+	assert.Equal(t, 0, got.Progress.ReconcileCount, "passes count per state")
+}
+
+func TestCreatingIsReconciledOnceStale(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := creating(t, s, "key-1")
+
+	c.Advance(StaleCreating - time.Second)
+	_, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, ok, "the attendee create may still be running")
+
+	c.Advance(time.Second)
+	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
+func TestConfirmedIsReconciledDaily(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := creating(t, s, "key-1")
+	_, err := s.MarkAwaiting(ctx, a.UID, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.Confirm(ctx, a.UID, "ABC123")
+	require.NoError(t, err)
+
+	c.Advance(ConfirmedRecheck - time.Second)
+	_, ok, _ := s.ClaimReconciliation(ctx, a.UID)
+	assert.False(t, ok)
+	c.Advance(time.Second)
+	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
+	assert.True(t, ok)
+	_, ok, _ = s.ClaimReconciliation(ctx, a.UID)
+	assert.False(t, ok, "the next comparison is a day later")
+}
+
+func TestClaimingAMissingAttemptDropsItsMark(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	_, err := kv.Put(ctx, reconcilePrefix+"gone", []byte(recordPrefix+"x"))
+	require.NoError(t, err)
+
+	_, ok, err := s.ClaimReconciliation(ctx, "gone")
+	require.NoError(t, err)
+	assert.False(t, ok)
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled)
+	assert.Equal(t, uint64(0), kv.messages(t), "no marker is left behind")
+}
+
+func TestClaimingAPassRestoresALostMark(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	kv := newBucket(t)()
+	s := newStore(t, kv, c)
+	a := creating(t, s, "key-1")
+	_, err := s.MarkAwaiting(ctx, a.UID, "attendee-1")
+	require.NoError(t, err)
+	require.NoError(t, kv.Purge(ctx, reconcilePrefix+a.UID))
+
+	c.Advance(reconcileBackoff[0])
+	_, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, unsettled, "later passes need not wait for the daily scan")
+}
+
+func TestStaleMarkOfASettledAttemptIsRemoved(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	a := creating(t, s, "key-1")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	_, err = s.Reject(ctx, a.UID, "cvent_rejected")
+	require.NoError(t, err)
+	// The removal failed when it was rejected.
+	_, err = kv.Put(ctx, reconcilePrefix+a.UID, []byte(key))
+	require.NoError(t, err)
+
+	_, ok, err := s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled)
+}
+
+func TestEraseRemovesReconciliationMarks(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	a := creating(t, s, "key-1")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	_, err = s.Reject(ctx, a.UID, "cvent_rejected")
+	require.NoError(t, err)
+	_, err = kv.Put(ctx, reconcilePrefix+a.UID, []byte(key))
+	require.NoError(t, err)
+
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled, "no key holding the erased record's hash is left")
+	assert.Equal(t, uint64(0), kv.messages(t))
+}
+
+func TestScanSkipsAnUnreadableRecord(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	s := newStore(t, kv, nil)
+	a := creating(t, s, "key-1")
+	_, err := kv.Put(ctx, recordPrefix+"bad", []byte("not json"))
+	require.NoError(t, err)
+
+	uids, err := s.ReconcilableAttempts(ctx)
+
+	require.Error(t, err)
+	assert.Equal(t, []string{a.UID}, uids, "one bad record does not hide the others")
+}
