@@ -211,13 +211,16 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 			Email        string `json:"email"`
 			SourceID     string `json:"sourceId"`
 			LastModified string `json:"lastModified"`
+			FirstName    string `json:"firstName"`
+			LastName     string `json:"lastName"`
 		}
 		// A record without its identity cannot be ruled out as a match, so it
 		// fails the lookup rather than making it look empty.
 		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		contact := Contact(raw)
+		contact := Contact{ID: raw.ID, Email: raw.Email, SourceID: raw.SourceID, LastModified: raw.LastModified,
+			Named: strings.TrimSpace(raw.FirstName) != "" && strings.TrimSpace(raw.LastName) != ""}
 		matches, complete := match(contact)
 		if !complete {
 			return nil, fail(ReasonBadResponse, 0)

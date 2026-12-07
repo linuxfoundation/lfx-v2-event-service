@@ -90,6 +90,16 @@ func TestStatusGuidesTheClientForEachState(t *testing.T) {
 			map[string]any{"status": "rejected", "error_code": "already_registered", "next_action": "use_fallback",
 				"fallback_url": "https://cvent.me/example"},
 		},
+		"profile without a usable name": {
+			attempts.Attempt{State: attempts.StateRejected, ErrorCode: registration.CodeProfileIncomplete},
+			map[string]any{"status": "rejected", "error_code": "profile_incomplete", "next_action": "use_fallback",
+				"fallback_url": "https://cvent.me/example"},
+		},
+		"Cvent contact without a name": {
+			attempts.Attempt{State: attempts.StateRejected, ErrorCode: registration.CodeContactIncomplete},
+			map[string]any{"status": "rejected", "error_code": "contact_incomplete", "next_action": "use_fallback",
+				"fallback_url": "https://cvent.me/example"},
+		},
 		"cancelled": {
 			attempts.Attempt{State: attempts.StateCancelled, ConfirmationNumber: "ABC123"},
 			map[string]any{"status": "cancelled", "next_action": "none"},

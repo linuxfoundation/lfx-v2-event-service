@@ -653,6 +653,24 @@ func TestContactsAreListedBySourceID(t *testing.T) {
 	assert.Equal(t, contactID, contacts[0].ID)
 }
 
+func TestContactsSayWhetherTheyHaveBothNames(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": "a", "email": "j@example.org", "sourceId": "jdoe", "firstName": "Jane", "lastName": "Doe"},
+			map[string]any{"id": "b", "email": "j@example.org", "sourceId": "jdoe", "firstName": "Jane"},
+			map[string]any{"id": "c", "email": "j@example.org", "sourceId": "jdoe", "firstName": " ", "lastName": "Doe"},
+		}})
+	})
+
+	contacts, err := c.ListContactsBySourceID(context.Background(), "jdoe")
+
+	require.NoError(t, err)
+	require.Len(t, contacts, 3)
+	assert.True(t, contacts[0].Named)
+	assert.False(t, contacts[1].Named, "Cvent refuses to register a contact without a last name")
+	assert.False(t, contacts[2].Named, "a blank name is no name")
+}
+
 func TestLookupsWithoutIdentityFailInsteadOfLookingEmpty(t *testing.T) {
 	cases := map[string]struct {
 		item   map[string]any
