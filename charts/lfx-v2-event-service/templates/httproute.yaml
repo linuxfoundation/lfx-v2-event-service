@@ -29,6 +29,9 @@ spec:
     - path:
         type: PathPrefix
         value: /_events/
+    - path:
+        type: PathPrefix
+        value: /registrations/
     {{- if .Values.heimdall.enabled }}
     filters:
       - type: ExtensionRef

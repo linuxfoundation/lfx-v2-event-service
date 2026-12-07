@@ -156,7 +156,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 					dsl.Attribute("registration_uid")
 					dsl.Attribute("status")
 					dsl.Attribute("error_code")
-					dsl.Required("registration_uid", "status")
+					dsl.Attribute("next_action")
+					dsl.Attribute("fallback_url")
+					dsl.Required("registration_uid", "status", "next_action")
 				})
 			})
 			dsl.Response(dsl.StatusAccepted, func() {
@@ -171,6 +173,42 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
 				dsl.Header("retry_after:Retry-After")
 			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
+	dsl.Method("get-registration-status", func() {
+		dsl.Description("Read the answer-free status of the signed-in user's registration attempt. Only " +
+			"the person who submitted it may read it. The confirmation number is included only once the " +
+			"registration is confirmed. Status is read from the service's own records, not from Cvent, so " +
+			"it can be polled; it keeps working after the event is switched off.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+			})
+			dsl.Required("registration_uid")
+		})
+		dsl.Result(RegistrationStatus)
+		dsl.Error("BadRequest", BadRequestError, "The registration UID is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else")
+		dsl.Error("NotFound", NotFoundError, "No such registration, or native registration is off")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The attempt store is unavailable; retry")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/registrations/{registration_uid}/status")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
 			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
@@ -196,13 +234,46 @@ var RegistrationAttempt = dsl.Type("RegistrationAttempt", func() {
 		dsl.Enum(registrationStates...)
 	})
 	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
-	dsl.Required("registration_uid", "status")
+	nextActionAttributes()
+	dsl.Required("registration_uid", "status", "next_action")
+})
+
+// RegistrationStatus is the answer-free status of a registration attempt, as
+// its owner may read it.
+var RegistrationStatus = dsl.Type("RegistrationStatus", func() {
+	dsl.Description("The status of a registration attempt. It never contains answers.")
+	dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID")
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
+	dsl.Attribute("status", dsl.String, "Where the attempt is. Only confirmed is a registration.", func() {
+		dsl.Enum(registrationStates...)
+	})
+	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
+	nextActionAttributes()
+	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number, only once confirmed. "+
+		"It admits the person at check-in: do not log or share it.")
+	dsl.Required("registration_uid", "event_uid", "status", "next_action")
 })
 
 // registrationStates are the attempt states a client can see.
 var registrationStates = []any{
 	"started", "creating_in_cvent", "awaiting_confirmation", "confirmed",
 	"rejected", "outcome_unknown", "failed_needs_attention", "cancelled",
+}
+
+// nextActionAttributes tell the client what to do about an attempt.
+func nextActionAttributes() {
+	dsl.Attribute("next_action", dsl.String, "What the client should do: none (finished); check_status "+
+		"(the outcome is being established, read the status again later); submit_again (nothing was "+
+		"created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was "+
+		"created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback "+
+		"(register or check through Cvent, at fallback_url when present).", func() {
+		dsl.Enum("none", "check_status", "submit_again", "retry_later", "use_fallback")
+	})
+	dsl.Attribute("fallback_url", dsl.String, "Operator-configured Cvent registration page, for "+
+		"use_fallback when one is configured", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://cvent.me/example")
+	})
 }
 
 // RegistrationForm is an event's live registration form.
@@ -377,5 +448,6 @@ var RegistrationRejectedError = dsl.Type("RegistrationRejectedError", func() {
 	dsl.Attribute("error_code", dsl.String, "Safe reason the attempt was rejected", func() {
 		dsl.Example("already_registered")
 	})
-	dsl.Required("code", "message", "registration_uid", "status", "error_code")
+	nextActionAttributes()
+	dsl.Required("code", "message", "registration_uid", "status", "error_code", "next_action")
 })

@@ -56,6 +56,16 @@ type CreateRegistrationOKResponseBody struct {
 	Status string `form:"status" json:"status" xml:"status"`
 	// Safe reason, when the status has one
 	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
 }
 
 // CreateRegistrationAcceptedResponseBody is the type of the
@@ -68,6 +78,42 @@ type CreateRegistrationAcceptedResponseBody struct {
 	Status string `form:"status" json:"status" xml:"status"`
 	// Safe reason, when the status has one
 	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// GetRegistrationStatusResponseBody is the type of the "lfx_v2_event_service"
+// service "get-registration-status" endpoint HTTP response body.
+type GetRegistrationStatusResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed. It admits the person at
+	// check-in: do not log or share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
 // ReadyzServiceUnavailableResponseBody is the type of the
@@ -223,6 +269,16 @@ type CreateRegistrationRegistrationRejectedResponseBody struct {
 	Status string `form:"status" json:"status" xml:"status"`
 	// Safe reason the attempt was rejected
 	ErrorCode string `form:"error_code" json:"error_code" xml:"error_code"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
 }
 
 // CreateRegistrationUnauthorizedResponseBody is the type of the
@@ -239,6 +295,66 @@ type CreateRegistrationUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "create-registration" endpoint HTTP response
 // body for the "UpstreamUnavailable" error.
 type CreateRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "BadRequest" error.
+type GetRegistrationStatusBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "Forbidden" error.
+type GetRegistrationStatusForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "InternalServerError" error.
+type GetRegistrationStatusInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "NotFound" error.
+type GetRegistrationStatusNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "Unauthorized" error.
+type GetRegistrationStatusUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetRegistrationStatusUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code string `form:"code" json:"code" xml:"code"`
 	// Error message
@@ -343,6 +459,8 @@ func NewCreateRegistrationOKResponseBody(res *lfxv2eventservice.RegistrationAtte
 		RegistrationUID: res.RegistrationUID,
 		Status:          res.Status,
 		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
 	}
 	return body
 }
@@ -355,6 +473,24 @@ func NewCreateRegistrationAcceptedResponseBody(res *lfxv2eventservice.Registrati
 		RegistrationUID: res.RegistrationUID,
 		Status:          res.Status,
 		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusResponseBody builds the HTTP response body from the
+// result of the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationStatusResponseBody(res *lfxv2eventservice.RegistrationStatus) *GetRegistrationStatusResponseBody {
+	body := &GetRegistrationStatusResponseBody{
+		RegistrationUID:    res.RegistrationUID,
+		EventUID:           res.EventUID,
+		Status:             res.Status,
+		ErrorCode:          res.ErrorCode,
+		NextAction:         res.NextAction,
+		FallbackURL:        res.FallbackURL,
+		ConfirmationNumber: res.ConfirmationNumber,
 	}
 	return body
 }
@@ -515,6 +651,8 @@ func NewCreateRegistrationRegistrationRejectedResponseBody(res *lfxv2eventservic
 		RegistrationUID: res.RegistrationUID,
 		Status:          res.Status,
 		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
 	}
 	return body
 }
@@ -535,6 +673,72 @@ func NewCreateRegistrationUnauthorizedResponseBody(res *lfxv2eventservice.Unauth
 // "lfx_v2_event_service" service.
 func NewCreateRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CreateRegistrationUpstreamUnavailableResponseBody {
 	body := &CreateRegistrationUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusBadRequestResponseBody builds the HTTP response body
+// from the result of the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationStatusBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *GetRegistrationStatusBadRequestResponseBody {
+	body := &GetRegistrationStatusBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusForbiddenResponseBody builds the HTTP response body
+// from the result of the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationStatusForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *GetRegistrationStatusForbiddenResponseBody {
+	body := &GetRegistrationStatusForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusInternalServerErrorResponseBody builds the HTTP
+// response body from the result of the "get-registration-status" endpoint of
+// the "lfx_v2_event_service" service.
+func NewGetRegistrationStatusInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *GetRegistrationStatusInternalServerErrorResponseBody {
+	body := &GetRegistrationStatusInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusNotFoundResponseBody builds the HTTP response body
+// from the result of the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationStatusNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *GetRegistrationStatusNotFoundResponseBody {
+	body := &GetRegistrationStatusNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusUnauthorizedResponseBody builds the HTTP response
+// body from the result of the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetRegistrationStatusUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *GetRegistrationStatusUnauthorizedResponseBody {
+	body := &GetRegistrationStatusUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetRegistrationStatusUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "get-registration-status" endpoint of
+// the "lfx_v2_event_service" service.
+func NewGetRegistrationStatusUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *GetRegistrationStatusUpstreamUnavailableResponseBody {
+	body := &GetRegistrationStatusUpstreamUnavailableResponseBody{
 		Code:    res.Code,
 		Message: res.Message,
 	}
@@ -578,6 +782,16 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 	v.EventUID = eventUID
 	v.BearerToken = bearerToken
 	v.IdempotencyKey = idempotencyKey
+
+	return v
+}
+
+// NewGetRegistrationStatusPayload builds a lfx_v2_event_service service
+// get-registration-status endpoint payload.
+func NewGetRegistrationStatusPayload(registrationUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationStatusPayload {
+	v := &lfxv2eventservice.GetRegistrationStatusPayload{}
+	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
 
 	return v
 }

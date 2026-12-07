@@ -15,20 +15,22 @@ import (
 
 // Client is the "lfx_v2_event_service" service client.
 type Client struct {
-	LivezEndpoint               goa.Endpoint
-	ReadyzEndpoint              goa.Endpoint
-	GetRegistrationFormEndpoint goa.Endpoint
-	CreateRegistrationEndpoint  goa.Endpoint
+	LivezEndpoint                 goa.Endpoint
+	ReadyzEndpoint                goa.Endpoint
+	GetRegistrationFormEndpoint   goa.Endpoint
+	CreateRegistrationEndpoint    goa.Endpoint
+	GetRegistrationStatusEndpoint goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus goa.Endpoint) *Client {
 	return &Client{
-		LivezEndpoint:               livez,
-		ReadyzEndpoint:              readyz,
-		GetRegistrationFormEndpoint: getRegistrationForm,
-		CreateRegistrationEndpoint:  createRegistration,
+		LivezEndpoint:                 livez,
+		ReadyzEndpoint:                readyz,
+		GetRegistrationFormEndpoint:   getRegistrationForm,
+		CreateRegistrationEndpoint:    createRegistration,
+		GetRegistrationStatusEndpoint: getRegistrationStatus,
 	}
 }
 
@@ -94,4 +96,23 @@ func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPa
 		return
 	}
 	return ires.(*RegistrationAttempt), nil
+}
+
+// GetRegistrationStatus calls the "get-registration-status" endpoint of the
+// "lfx_v2_event_service" service.
+// GetRegistrationStatus may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The registration UID is malformed
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else
+//   - "NotFound" (type *NotFoundError): No such registration, or native registration is off
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): The attempt store is unavailable; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationStatusPayload) (res *RegistrationStatus, err error) {
+	var ires any
+	ires, err = c.GetRegistrationStatusEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationStatus), nil
 }

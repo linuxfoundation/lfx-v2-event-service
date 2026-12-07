@@ -73,7 +73,7 @@ Errors have a stable `code` and a safe `message`:
 
 Answers are sent to Cvent in that one request and are never stored or logged. `attribution` keeps only `utm_*` keys, `ref` and common ad click IDs, compacted into Cvent's `referenceId` as sorted `key=value` pairs joined by `|`, at most 100 characters (`lfx` when empty). New submissions are limited to 3 per principal in a burst, then one every 30 seconds, per replica; replays are not limited.
 
-A recorded attempt is returned as `{"registration_uid", "status", "error_code"}`: `200` once `confirmed`, `202` while the outcome is pending, uncertain or needs attention, and `422` with `code: registration_rejected` when nothing was created; the person may then submit again with a new key. Confirming an attendee by read-back is [#9](https://github.com/linuxfoundation/lfx-v2-event-service/issues/9). Errors before an attempt is recorded:
+A recorded attempt is returned as `{"registration_uid", "status", "error_code", "next_action", "fallback_url"}`: `200` once `confirmed`, `202` while the outcome is pending, uncertain or needs attention, and `422` with `code: registration_rejected` when nothing was created. `next_action` says what the client should do (see the status endpoint below). Confirming an attendee by read-back is [#9](https://github.com/linuxfoundation/lfx-v2-event-service/issues/9). Errors before an attempt is recorded:
 
 | Status | `code`                     | Client action                                                                                                       |
 |--------|----------------------------|---------------------------------------------------------------------------------------------------------------------|
@@ -86,6 +86,18 @@ A recorded attempt is returned as `{"registration_uid", "status", "error_code"}`
 | 409    | `idempotency_conflict`     | The key was used for a different submission; use a new key.                                                         |
 | 429    | `rate_limited`             | Wait for the `Retry-After` seconds, then retry.                                                                     |
 | 503    | `upstream_unavailable`     | Cvent or the state store is unavailable; retry with the same key, which returns the attempt if one was recorded.   |
+
+`GET /registrations/{registration_uid}/status` returns `{"registration_uid", "event_uid", "status", "error_code", "next_action", "fallback_url", "confirmation_number"}` to the person who made the attempt; anyone else gets `403 forbidden`. It reads only the service's own records, never Cvent, so it can be polled, works while Cvent is down and keeps working after the event is switched off. It never contains answers. `confirmation_number` is included only while the status is `confirmed`; it admits the person at check-in, so clients must not log or share it.
+
+| `status`                                                      | `next_action`                                                                                                                                         |
+|---------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `started`, `creating_in_cvent`, `awaiting_confirmation`, `outcome_unknown`, `failed_needs_attention` | `check_status`: the outcome is still being established, by the service or an operator. Show that it is being checked and read the status again later. |
+| `confirmed`, `cancelled`                                      | `none`.                                                                                                                                               |
+| `rejected` with `already_registered`                          | `use_fallback`: Cvent has a registration for the email that is not linked to the person; send them to `fallback_url` when present.                    |
+| `rejected` with `contact_outcome_unknown`                     | `retry_later`: nothing was created, but new submissions are refused until an earlier Cvent contact create is resolved.                               |
+| `rejected` with any other code                                | `submit_again`: nothing was created; a new submission with a new `Idempotency-Key` may succeed.                                                       |
+
+Status errors: `400 invalid_request` for a malformed UID, `401 unauthorized`, `403 forbidden` for someone else's attempt, `404 not_found` for an unknown attempt or while native registration is off, and `503 upstream_unavailable` when the state store cannot be read.
 
 ## Registration attempt state
 
