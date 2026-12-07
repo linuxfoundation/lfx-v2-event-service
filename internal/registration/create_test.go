@@ -148,7 +148,8 @@ func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (strin
 	if f.createContactErr != nil && !f.createdOnError {
 		return "", f.createContactErr
 	}
-	f.contacts = append(f.contacts, cvent.Contact{ID: contactID, Email: c.Email, SourceID: c.SourceID})
+	f.contacts = append(f.contacts, cvent.Contact{ID: contactID, Email: c.Email, SourceID: c.SourceID,
+		Named: c.FirstName != "" && c.LastName != ""})
 	return contactID, f.createContactErr
 }
 
@@ -226,7 +227,8 @@ func newHarness(t *testing.T) *harness {
 	h.store, h.kv = newStore(t, attempts.WithClock(func() time.Time {
 		return time.Now().Add(time.Duration(h.skew.Load()))
 	}))
-	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store)
+	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store,
+		WithProfiles(&fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}))
 	return h
 }
 
@@ -267,8 +269,8 @@ func TestRegisterCreatesContactAndAttendee(t *testing.T) {
 	assert.Equal(t, attendee, a.AttendeeID)
 	assert.Equal(t, contactID, a.ContactID)
 	require.Len(t, h.writer.contactCreates, 1, "a contact matched by email alone is not reused")
-	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid}, h.writer.contactCreates[0],
-		"the contact carries the LFID as sourceId and no names")
+	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane", LastName: "Doe"},
+		h.writer.contactCreates[0], "the contact carries the LFID as sourceId and the profile's name")
 	require.Len(t, h.writer.attendeeCreates, 1)
 	assert.Equal(t, cvent.NewAttendee{
 		EventID:            cventEventID,
@@ -289,7 +291,7 @@ func TestRegisterUsesTheContactCarryingTheLFID(t *testing.T) {
 	h := newHarness(t)
 	h.writer.contacts = []cvent.Contact{
 		{ID: otherID, Email: email},
-		{ID: contactID, Email: email, SourceID: lfid},
+		{ID: contactID, Email: email, SourceID: lfid, Named: true},
 	}
 
 	a := h.register(t, "key-1")
@@ -315,8 +317,8 @@ func TestRegisterStopsBeforeAnyAttendeeWrite(t *testing.T) {
 		"several contacts carry the LFID": {
 			setup: func(f *fakeWriter) {
 				f.contacts = []cvent.Contact{
-					{ID: contactID, Email: email, SourceID: lfid},
-					{ID: otherID, Email: email, SourceID: lfid},
+					{ID: contactID, Email: email, SourceID: lfid, Named: true},
+					{ID: otherID, Email: email, SourceID: lfid, Named: true},
 				}
 			},
 			state: attempts.StateFailedNeedsAttention, code: CodeContactAmbiguous,
@@ -349,7 +351,7 @@ func TestRegisterStopsBeforeAnyAttendeeWrite(t *testing.T) {
 
 func TestCancelledRegistrationDoesNotBlock(t *testing.T) {
 	h := newHarness(t)
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 	h.writer.attendees[contactID] = []cvent.Attendee{{ID: "old", Status: "Cancelled"}}
 
 	assert.Equal(t, attempts.StateAwaitingConfirmation, h.register(t, "key-1").State)
@@ -451,7 +453,7 @@ func TestReusedKeyForAnotherTicketConflicts(t *testing.T) {
 
 func TestConcurrentSubmissionsCreateOnce(t *testing.T) {
 	h := newHarness(t)
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 	var wg sync.WaitGroup
 	results := make([]*attempts.Attempt, 8)
 	for i := range results {
@@ -551,7 +553,7 @@ func TestFirstRegistrationsForTwoEventsCreateOneContact(t *testing.T) {
 			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}], "questions": {}}}`)
 	require.NoError(t, err)
 	h := newHarness(t)
-	h.r = NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+	h.r = NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store, WithProfiles(h.r.profiles))
 	h.writer.contactDelay = 100 * time.Millisecond
 
 	var wg sync.WaitGroup
@@ -661,13 +663,38 @@ func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
 
 	// Cvent processed the first create after all.
 	h.writer.mu.Lock()
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 	h.writer.mu.Unlock()
 	last := h.register(t, "key-3")
 
 	assert.Equal(t, attempts.StateAwaitingConfirmation, last.State)
 	assert.Equal(t, contactID, last.ContactID)
 	assert.Len(t, h.writer.contactCreates, 1)
+}
+
+func TestNamelessContactFoundUnderTheLockSettlesAnUncertainCreate(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	require.Equal(t, CodeContactOutcomeUnknown, h.register(t, "key-1").ErrorCode)
+	h.writer.createContactErr = nil
+	// The contact turns up, without a name, once the lock is held.
+	lists := 0
+	h.writer.onList = func() {
+		lists++
+		if lists == 2 {
+			h.writer.mu.Lock()
+			h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+			h.writer.mu.Unlock()
+		}
+	}
+
+	a := h.register(t, "key-2")
+
+	assert.Equal(t, CodeContactIncomplete, a.ErrorCode)
+	lock, err := h.store.LockContact(context.Background(), lfid)
+	require.NoError(t, err)
+	assert.False(t, lock.CreateBlocked(), "the contact with the LFID exists, so the create is settled")
+	lock.Release(context.Background())
 }
 
 // fakeProfiles returns one profile, or fails, counting reads.
@@ -695,20 +722,16 @@ func TestNewContactIsFilledFromTheLFXProfile(t *testing.T) {
 				Title: "Engineer", WorkAddress: cvent.Address{Address1: "1 Main St", Address2: "Suite 2",
 					City: "Springfield", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"}},
 		},
-		"incomplete profile": {
-			profile.Profile{GivenName: "Jane", Country: "Narnia", StateProvince: "Lantern Waste"},
-			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane"},
+		"only the name": {
+			profile.Profile{GivenName: "Jane", FamilyName: "Doe", Country: "Narnia", StateProvince: "Lantern Waste"},
+			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane", LastName: "Doe"},
 		},
 		"over-long values left out, the rest sent": {
-			profile.Profile{GivenName: strings.Repeat("é", 31), FamilyName: "Doe", JobTitle: strings.Repeat("t", 100),
+			profile.Profile{GivenName: "Jane", FamilyName: "Doe", JobTitle: strings.Repeat("t", 100),
 				Organization: strings.Repeat("c", 101), Address: strings.Repeat("a", 41) + "\nSuite 2",
 				City: strings.Repeat("😀", 21), PostalCode: "90210"},
-			cvent.NewContact{Email: email, SourceID: lfid, LastName: "Doe", Title: strings.Repeat("t", 100),
+			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane", LastName: "Doe", Title: strings.Repeat("t", 100),
 				WorkAddress: cvent.Address{Address2: "Suite 2", PostalCode: "90210"}},
-		},
-		"person not in the auth service": {
-			profile.Profile{},
-			cvent.NewContact{Email: email, SourceID: lfid},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -718,11 +741,62 @@ func TestNewContactIsFilledFromTheLFXProfile(t *testing.T) {
 
 			a := h.register(t, "key-1")
 
-			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "an incomplete profile does not block")
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "missing details other than the name do not block")
 			assert.Equal(t, []string{lfid}, profiles.reads, "read by the LFID from the token")
 			assert.Equal(t, []cvent.NewContact{tc.want}, h.writer.contactCreates)
 		})
 	}
+}
+
+// Cvent refuses to register a contact without a first and last name, so a
+// profile without a usable name stops the attempt before any Cvent write.
+func TestProfileWithoutAUsableNameStopsBeforeAnyCventWrite(t *testing.T) {
+	for name, p := range map[string]profile.Profile{
+		"person not in the auth service": {},
+		"no family name":                 {GivenName: "Jane", Organization: "Acme"},
+		"blank given name":               {GivenName: "  ", FamilyName: "Doe"},
+		"given name over Cvent's limit":  {GivenName: strings.Repeat("é", 31), FamilyName: "Doe"},
+		"family name over Cvent's limit": {GivenName: "Jane", FamilyName: strings.Repeat("d", 51)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.r.profiles = &fakeProfiles{profile: p}
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, attempts.StateRejected, a.State)
+			assert.Equal(t, CodeProfileIncomplete, a.ErrorCode)
+			assert.Empty(t, h.writer.contactCreates)
+			assert.Zero(t, h.writer.creates())
+			lock, err := h.store.LockContact(context.Background(), lfid)
+			require.NoError(t, err)
+			assert.False(t, lock.CreateBlocked(), "no contact create was recorded as uncertain")
+			lock.Release(context.Background())
+		})
+	}
+}
+
+func TestExistingContactWithoutANameIsNotRegistered(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: false}}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeContactIncomplete, a.ErrorCode, "Cvent would refuse it; it is never filled from LFX")
+	assert.Empty(t, h.writer.contactCreates)
+	assert.Zero(t, h.writer.creates())
+}
+
+func TestRegistrarWithoutProfilesCreatesNoContact(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = nil
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeUpstreamUnavailable, a.ErrorCode)
+	assert.Empty(t, h.writer.contactCreates, "a contact without a name could never be registered")
 }
 
 func TestUnreadableProfileStopsBeforeAnyCventWrite(t *testing.T) {
@@ -743,7 +817,7 @@ func TestUnreadableProfileStopsBeforeAnyCventWrite(t *testing.T) {
 
 func TestExistingContactIsNeitherReadFromNorOverwritten(t *testing.T) {
 	h := newHarness(t)
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 	profiles := &fakeProfiles{profile: profile.Profile{GivenName: "Jane", Organization: "Acme"}}
 	h.r.profiles = profiles
 
@@ -781,7 +855,8 @@ func TestRefusedProfileDetailsDoNotBlockRegistration(t *testing.T) {
 			assert.Equal(t, tc.state, a.State)
 			require.Len(t, h.writer.contactCreates, 2, "one more create, without the details")
 			assert.True(t, h.writer.contactCreates[0].HasDetails())
-			assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid}, h.writer.contactCreates[1])
+			assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane", LastName: "Doe"},
+				h.writer.contactCreates[1], "the names stay: Cvent registers no contact without them")
 		})
 	}
 }
@@ -830,7 +905,7 @@ func TestProfileIsReadOnlyForAContactAboutToBeCreated(t *testing.T) {
 		lists := 0
 		h.writer.onList = func() {
 			if lists++; lists == 2 {
-				h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+				h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 			}
 		}
 
@@ -890,7 +965,7 @@ func TestProfileDetailsAreNeverLogged(t *testing.T) {
 
 func TestContactCarryingTheLFIDIsFoundAfterAnEmailChange(t *testing.T) {
 	h := newHarness(t)
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid, Named: true}}
 
 	a := h.register(t, "key-1")
 
@@ -907,7 +982,7 @@ func TestUncertainCreateUnderAnOldEmailIsFoundAfterAnEmailChange(t *testing.T) {
 	h.writer.createContactErr = nil
 	// Cvent processed the create after all, under the old email.
 	h.writer.mu.Lock()
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
 	h.writer.mu.Unlock()
 
 	moved := Registrant{Principal: lfid, Email: "new@example.com"}
@@ -958,7 +1033,7 @@ func TestContactCheckResolvesAnUncertainCreateWithoutThePerson(t *testing.T) {
 	// Cvent processed the create after all, under an email the person no
 	// longer uses.
 	h.writer.mu.Lock()
-	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid}}
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.com", SourceID: lfid, Named: true}}
 	h.writer.mu.Unlock()
 	h.advance(attempts.ContactLookupSpacing)
 	require.NoError(t, checker.CheckContactCreates(context.Background()))

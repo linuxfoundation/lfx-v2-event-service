@@ -82,6 +82,9 @@ type Contact struct {
 	Email        string
 	SourceID     string
 	LastModified string
+	// Named is whether the contact has a first and a last name, without
+	// which Cvent refuses to register it. The names themselves are not kept.
+	Named bool
 }
 
 // NewContact is a contact to create.
@@ -98,10 +101,10 @@ type NewContact struct {
 	WorkAddress Address
 }
 
-// HasDetails reports whether the contact carries more than its email and
-// source ID.
+// HasDetails reports whether the contact carries a company, title or work
+// address: the details it can be created without.
 func (c NewContact) HasDetails() bool {
-	return c.FirstName != "" || c.LastName != "" || c.Company != "" || c.Title != "" || c.WorkAddress != Address{}
+	return c.Company != "" || c.Title != "" || c.WorkAddress != Address{}
 }
 
 // Field limits Cvent enforces on a new contact, observed in the sandbox

@@ -87,6 +87,9 @@ func nextAction(a *attempts.Attempt) string {
 		case registration.CodeAlreadyRegistered:
 			// A registration exists in Cvent that is not linked to the person.
 			return actionUseFallback
+		case registration.CodeProfileIncomplete, registration.CodeContactIncomplete:
+			// Cvent needs a name LFX cannot supply; its own form asks for it.
+			return actionUseFallback
 		case registration.CodeContactOutcomeUnknown:
 			// New submissions are refused until the contact create resolves.
 			return actionRetryLater

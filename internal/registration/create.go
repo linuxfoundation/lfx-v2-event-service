@@ -71,7 +71,22 @@ const (
 	// CodeCreateOutcomeUnknown means the attendee create may have taken
 	// effect. It is reconciled, never sent again.
 	CodeCreateOutcomeUnknown = "create_outcome_unknown"
+	// CodeProfileIncomplete means a Cvent contact had to be created but the
+	// person's LFX profile has no given or family name that Cvent accepts.
+	// Cvent refuses to register a contact without both. Nothing was written.
+	CodeProfileIncomplete = "profile_incomplete"
+	// CodeContactIncomplete means the person's Cvent contact has no first or
+	// last name, so Cvent would refuse to register it. Contacts are never
+	// overwritten from LFX. Nothing was written.
+	CodeContactIncomplete = "contact_incomplete"
 )
+
+// errNoProfiles means the Registrar has no profile reader, so it cannot name
+// a new contact. Only a misconfigured Registrar gets it.
+var errNoProfiles = errors.New("registrar has no profile reader")
+
+// errProfileIncomplete means the profile lacks a name Cvent accepts.
+var errProfileIncomplete = errors.New("profile has no usable given and family name")
 
 // contactCreateMargin ends the contact create this long before the contact
 // lock expires, so no other attempt can take the lock while it may still be
@@ -122,8 +137,8 @@ type Registrar struct {
 	tickets *Tickets
 	cvent   Writer
 	store   Attempts
-	// profiles fills new Cvent contacts; nil creates them with email and LFID
-	// only.
+	// profiles names and fills new Cvent contacts; without it no contact is
+	// created.
 	profiles Profiles
 	// rs is the reconciliation schedule and state.
 	rs reconcileState
@@ -345,7 +360,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
-		if id != "" {
+		if id != "" || contactFound(stop) {
 			lock.Resolve()
 		}
 		return id, stop, err
@@ -363,6 +378,9 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	// Read before the create is recorded, so a failure leaves nothing
 	// uncertain and the person can simply submit again.
 	newContact, err := c.newContact(ctx)
+	if errors.Is(err, errProfileIncomplete) {
+		return c.stop(ctx, CodeProfileIncomplete, nil)
+	}
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -370,11 +388,13 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if valuesRefused(err) && newContact.HasDetails() {
 		// Cvent refused it, so nothing was created. Profile details in a
 		// form Cvent does not accept must not stop the person registering:
-		// create the contact once more without them.
+		// create the contact once more without them. The names stay: Cvent
+		// does not register a contact without them.
 		slog.WarnContext(ctx, "cvent refused the contact with profile details; creating it without them",
 			"registration_uid", c.uid, log.ErrKey, err)
 		lock.Resolve()
-		id, err = c.createContact(ctx, lock, cvent.NewContact{Email: newContact.Email, SourceID: newContact.SourceID})
+		id, err = c.createContact(ctx, lock, cvent.NewContact{Email: newContact.Email, SourceID: newContact.SourceID,
+			FirstName: newContact.FirstName, LastName: newContact.LastName})
 	}
 	var lost *lockLostError
 	switch {
@@ -394,12 +414,18 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.blocked(ctx, lock, err)
 	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
-		if id != "" {
+		if id != "" || contactFound(stop) {
 			lock.Resolve()
 		}
 		return id, stop, err
 	}
 	return c.blocked(ctx, lock, nil)
+}
+
+// contactFound reports whether the attempt stopped on a contact carrying the
+// person's LFID, which settles any earlier contact create.
+func contactFound(stop *attempts.Attempt) bool {
+	return stop != nil && stop.ErrorCode == CodeContactIncomplete
 }
 
 // lockLostError means the contact lock could not record the create, which
@@ -421,15 +447,18 @@ func (c *create) createContact(ctx context.Context, lock *attempts.ContactLock, 
 	return c.r.cvent.CreateContact(createCtx, contact)
 }
 
-// newContact is the contact to create for the person: email and LFID, with
-// their name, company, job title and work address from their LFX profile when
-// it has them. An incomplete profile is sent as it is; only a profile that
-// cannot be read fails. Existing contacts are never filled from it: Cvent
-// often holds more accurate details.
+// newContact is the contact to create for the person: email, LFID and name,
+// with their company, job title and work address from their LFX profile when
+// it has them. Cvent registers no contact without a first and last name, so a
+// profile without a given and family name Cvent accepts fails with
+// errProfileIncomplete; any other missing detail is left out. Existing
+// contacts are never filled from it: Cvent often holds more accurate details.
 func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	contact := cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal}
 	if c.r.profiles == nil {
-		return contact, nil
+		// Without names the contact could never be registered, and it would
+		// never be filled in later.
+		return contact, errNoProfiles
 	}
 	p, err := c.r.profiles.Profile(ctx, c.who.Principal)
 	if err != nil {
@@ -442,7 +471,11 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 		Address1: strings.TrimSpace(address1), Address2: strings.TrimSpace(address2), City: p.City,
 		RegionCode: p.RegionCode(), PostalCode: p.PostalCode, CountryCode: p.CountryCode(),
 	}
-	return contact.WithinLimits(), nil
+	contact = contact.WithinLimits()
+	if strings.TrimSpace(contact.FirstName) == "" || strings.TrimSpace(contact.LastName) == "" {
+		return contact, errProfileIncomplete
+	}
+	return contact, nil
 }
 
 // lookup lists the contacts with the person's email and those carrying the
@@ -498,28 +531,34 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 }
 
 // pick uses the one contact carrying the person's LFID, or ends the attempt
-// for an operator when several do. done is false when none does.
+// for an operator when several do. done is false when none does. A contact
+// without a first or last name ends the attempt: Cvent would refuse to
+// register it, and it is never filled from LFX.
 func (c *create) pick(ctx context.Context, contacts []cvent.Contact) (string, *attempts.Attempt, bool, error) {
 	switch owned := c.owned(contacts); len(owned) {
 	case 0:
 		return "", nil, false, nil
 	case 1:
-		return owned[0], nil, true, nil
+		if !owned[0].Named {
+			id, a, err := c.stop(ctx, CodeContactIncomplete, nil)
+			return id, a, true, err
+		}
+		return owned[0].ID, nil, true, nil
 	default:
 		a, err := c.needsAttention(ctx, CodeContactAmbiguous)
 		return "", a, true, err
 	}
 }
 
-// owned returns the IDs of the contacts whose sourceId is the person's LFID.
-func (c *create) owned(contacts []cvent.Contact) []string {
-	var ids []string
+// owned returns the contacts whose sourceId is the person's LFID.
+func (c *create) owned(contacts []cvent.Contact) []cvent.Contact {
+	var out []cvent.Contact
 	for _, contact := range contacts {
 		if contact.SourceID == c.who.Principal {
-			ids = append(ids, contact.ID)
+			out = append(out, contact)
 		}
 	}
-	return ids
+	return out
 }
 
 // registered reports whether the contact has a registration for the event
