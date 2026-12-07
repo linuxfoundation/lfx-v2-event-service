@@ -124,6 +124,27 @@ func (r *Registrar) FallbackURL(eventUID string) (string, bool) {
 	return r.tickets.FallbackURL(eventUID)
 }
 
+// ErrNotOwner means the attempt belongs to someone else.
+var ErrNotOwner = errors.New("registration attempt belongs to someone else")
+
+// Status returns the person's attempt. It reads the attempt store only, so it
+// works while Cvent is down and after the event is switched off. It fails with
+// attempts.ErrNotFound for an unknown attempt, ErrNotOwner for someone else's
+// and *StateError when the store cannot be read.
+func (r *Registrar) Status(ctx context.Context, principal, uid string) (*attempts.Attempt, error) {
+	a, err := r.store.Get(ctx, uid)
+	if errors.Is(err, attempts.ErrNotFound) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, &StateError{Err: err}
+	}
+	if principal == "" || a.Principal != principal {
+		return nil, ErrNotOwner
+	}
+	return a, nil
+}
+
 // Register registers the person, or returns the attempt the idempotency key
 // already recorded, or the attempt that already holds the person's
 // reservation for the event.

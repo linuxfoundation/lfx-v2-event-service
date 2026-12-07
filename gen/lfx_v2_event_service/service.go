@@ -31,6 +31,12 @@ type Service interface {
 	// attempt without contacting Cvent again. A recorded attempt is not a
 	// confirmed registration: 202 means the outcome is still being established.
 	CreateRegistration(context.Context, *CreateRegistrationPayload) (res *RegistrationAttempt, err error)
+	// Read the answer-free status of the signed-in user's registration attempt.
+	// Only the person who submitted it may read it. The confirmation number is
+	// included only once the registration is confirmed. Status is read from the
+	// service's own records, not from Cvent, so it can be polled; it keeps working
+	// after the event is switched off.
+	GetRegistrationStatus(context.Context, *GetRegistrationStatusPayload) (res *RegistrationStatus, err error)
 }
 
 // Auther defines the authorization functions to be implemented by the service.
@@ -53,7 +59,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [4]string{"livez", "readyz", "get-registration-form", "create-registration"}
+var MethodNames = [5]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status"}
 
 type BadRequestError struct {
 	// Machine-readable error code
@@ -150,6 +156,15 @@ type GetRegistrationFormPayload struct {
 	EventUID string
 }
 
+// GetRegistrationStatusPayload is the payload type of the lfx_v2_event_service
+// service get-registration-status method.
+type GetRegistrationStatusPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Registration attempt UID
+	RegistrationUID string
+}
+
 type InternalServerError struct {
 	// Machine-readable error code
 	Code string
@@ -190,6 +205,16 @@ type RegistrationAttempt struct {
 	Status string
 	// Safe reason, when the status has one
 	ErrorCode *string
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string
 }
 
 // RegistrationForm is the result type of the lfx_v2_event_service service
@@ -218,6 +243,42 @@ type RegistrationRejectedError struct {
 	Status string
 	// Safe reason the attempt was rejected
 	ErrorCode string
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string
+}
+
+// RegistrationStatus is the result type of the lfx_v2_event_service service
+// get-registration-status method.
+type RegistrationStatus struct {
+	// Registration attempt UID
+	RegistrationUID string
+	// LFX event UID
+	EventUID string
+	// Where the attempt is. Only confirmed is a registration.
+	Status string
+	// Safe reason, when the status has one
+	ErrorCode *string
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string
+	// Cvent confirmation number, only once confirmed. It admits the person at
+	// check-in: do not log or share it.
+	ConfirmationNumber *string
 }
 
 type RegistrationUnavailableError struct {

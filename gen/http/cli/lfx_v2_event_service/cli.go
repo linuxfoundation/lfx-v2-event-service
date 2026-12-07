@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status)",
 	}
 }
 
@@ -77,6 +77,10 @@ func ParseEndpoint(
 		lfxV2EventServiceCreateRegistrationEventUIDFlag       = new(cliStringFlag)
 		lfxV2EventServiceCreateRegistrationBearerTokenFlag    = new(cliStringFlag)
 		lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag = new(cliStringFlag)
+
+		lfxV2EventServiceGetRegistrationStatusFlags               = flag.NewFlagSet("get-registration-status", flag.ExitOnError)
+		lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag = new(cliStringFlag)
+		lfxV2EventServiceGetRegistrationStatusBearerTokenFlag     = new(cliStringFlag)
 	)
 	lfxV2EventServiceGetRegistrationFormFlags.Var(lfxV2EventServiceGetRegistrationFormEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceGetRegistrationFormFlags.Var(lfxV2EventServiceGetRegistrationFormBearerTokenFlag, "bearer-token", "")
@@ -84,12 +88,15 @@ func ParseEndpoint(
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag, "idempotency-key", "")
+	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
+	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusBearerTokenFlag, "bearer-token", "")
 
 	lfxV2EventServiceFlags.Usage = lfxV2EventServiceUsage
 	lfxV2EventServiceLivezFlags.Usage = lfxV2EventServiceLivezUsage
 	lfxV2EventServiceReadyzFlags.Usage = lfxV2EventServiceReadyzUsage
 	lfxV2EventServiceGetRegistrationFormFlags.Usage = lfxV2EventServiceGetRegistrationFormUsage
 	lfxV2EventServiceCreateRegistrationFlags.Usage = lfxV2EventServiceCreateRegistrationUsage
+	lfxV2EventServiceGetRegistrationStatusFlags.Usage = lfxV2EventServiceGetRegistrationStatusUsage
 
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, nil, err
@@ -137,6 +144,9 @@ func ParseEndpoint(
 			case "create-registration":
 				epf = lfxV2EventServiceCreateRegistrationFlags
 
+			case "get-registration-status":
+				epf = lfxV2EventServiceGetRegistrationStatusFlags
+
 			}
 
 		}
@@ -172,6 +182,9 @@ func ParseEndpoint(
 			case "create-registration":
 				endpoint = c.CreateRegistration()
 				data, err = lfxv2eventservicec.BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBodyFlag.value, lfxV2EventServiceCreateRegistrationEventUIDFlag.value, lfxV2EventServiceCreateRegistrationBearerTokenFlag.value, lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag.value)
+			case "get-registration-status":
+				endpoint = c.GetRegistrationStatus()
+				data, err = lfxv2eventservicec.BuildGetRegistrationStatusPayload(lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag.value, lfxV2EventServiceGetRegistrationStatusBearerTokenFlag.value)
 			}
 		}
 	}
@@ -192,6 +205,7 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    readyz: Readiness probe.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent's API does not expose those rules, so the form does not reproduce every Cvent form rule.`)
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
+	fmt.Fprintln(os.Stderr, `    get-registration-status: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s lfx-v2-event-service COMMAND --help\n", os.Args[0])
@@ -270,4 +284,24 @@ func lfxV2EventServiceCreateRegistrationUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service create-registration --body '{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\" --idempotency-key \"5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60\"")
+}
+
+func lfxV2EventServiceGetRegistrationStatusUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service get-registration-status", os.Args[0])
+	fmt.Fprint(os.Stderr, " -registration-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -registration-uid STRING: Registration attempt UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-registration-status --registration-uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\"")
 }

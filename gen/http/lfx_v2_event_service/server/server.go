@@ -18,11 +18,12 @@ import (
 
 // Server lists the lfx_v2_event_service service endpoint HTTP handlers.
 type Server struct {
-	Mounts              []*MountPoint
-	Livez               http.Handler
-	Readyz              http.Handler
-	GetRegistrationForm http.Handler
-	CreateRegistration  http.Handler
+	Mounts                []*MountPoint
+	Livez                 http.Handler
+	Readyz                http.Handler
+	GetRegistrationForm   http.Handler
+	CreateRegistration    http.Handler
+	GetRegistrationStatus http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -56,11 +57,13 @@ func New(
 			{"Readyz", "GET", "/readyz"},
 			{"GetRegistrationForm", "GET", "/events/{event_uid}/registration-form"},
 			{"CreateRegistration", "POST", "/events/{event_uid}/registrations"},
+			{"GetRegistrationStatus", "GET", "/registrations/{registration_uid}/status"},
 		},
-		Livez:               NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
-		Readyz:              NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationForm: NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
-		CreateRegistration:  NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
+		Livez:                 NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
+		Readyz:                NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationForm:   NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
+		CreateRegistration:    NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationStatus: NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
 	}
 }
 
@@ -73,6 +76,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.Readyz = m(s.Readyz)
 	s.GetRegistrationForm = m(s.GetRegistrationForm)
 	s.CreateRegistration = m(s.CreateRegistration)
+	s.GetRegistrationStatus = m(s.GetRegistrationStatus)
 }
 
 // MethodNames returns the methods served.
@@ -84,6 +88,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountReadyzHandler(mux, h.Readyz)
 	MountGetRegistrationFormHandler(mux, h.GetRegistrationForm)
 	MountCreateRegistrationHandler(mux, h.CreateRegistration)
+	MountGetRegistrationStatusHandler(mux, h.GetRegistrationStatus)
 }
 
 // Mount configures the mux to serve the lfx_v2_event_service endpoints.
@@ -268,6 +273,60 @@ func NewCreateRegistrationHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "create-registration")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountGetRegistrationStatusHandler configures the mux to serve the
+// "lfx_v2_event_service" service "get-registration-status" endpoint.
+func MountGetRegistrationStatusHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/registrations/{registration_uid}/status", f)
+}
+
+// NewGetRegistrationStatusHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service
+// "get-registration-status" endpoint.
+func NewGetRegistrationStatusHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeGetRegistrationStatusRequest(mux, decoder)
+		encodeResponse = EncodeGetRegistrationStatusResponse(encoder)
+		encodeError    = EncodeGetRegistrationStatusError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "get-registration-status")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

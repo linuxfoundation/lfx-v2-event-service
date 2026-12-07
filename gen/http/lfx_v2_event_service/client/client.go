@@ -31,6 +31,10 @@ type Client struct {
 	// create-registration endpoint.
 	CreateRegistrationDoer goahttp.Doer
 
+	// GetRegistrationStatus Doer is the HTTP client used to make requests to the
+	// get-registration-status endpoint.
+	GetRegistrationStatusDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -59,15 +63,16 @@ func NewClient(
 	restoreBody bool,
 ) *Client {
 	return &Client{
-		LivezDoer:               doer,
-		ReadyzDoer:              doer,
-		GetRegistrationFormDoer: doer,
-		CreateRegistrationDoer:  doer,
-		RestoreResponseBody:     restoreBody,
-		scheme:                  scheme,
-		host:                    host,
-		decoder:                 dec,
-		encoder:                 enc,
+		LivezDoer:                 doer,
+		ReadyzDoer:                doer,
+		GetRegistrationFormDoer:   doer,
+		CreateRegistrationDoer:    doer,
+		GetRegistrationStatusDoer: doer,
+		RestoreResponseBody:       restoreBody,
+		scheme:                    scheme,
+		host:                      host,
+		decoder:                   dec,
+		encoder:                   enc,
 	}
 }
 
@@ -152,6 +157,30 @@ func (c *Client) CreateRegistration() goa.Endpoint {
 		resp, err := c.CreateRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "create-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetRegistrationStatus returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-registration-status server.
+func (c *Client) GetRegistrationStatus() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetRegistrationStatusRequest(c.encoder)
+		decodeResponse = DecodeGetRegistrationStatusResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetRegistrationStatusRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetRegistrationStatusDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-registration-status", err)
 		}
 		return decodeResponse(resp)
 	}

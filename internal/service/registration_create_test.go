@@ -31,6 +31,7 @@ type fakeRegistrar struct {
 	fallback string
 	who      registration.Registrant
 	req      registration.CreateRequest
+	uid      string
 }
 
 func (f *fakeRegistrar) Register(_ context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error) {
@@ -38,6 +39,12 @@ func (f *fakeRegistrar) Register(_ context.Context, who registration.Registrant,
 	if err := req.Admit(); err != nil {
 		return nil, err
 	}
+	return f.attempt, f.err
+}
+
+func (f *fakeRegistrar) Status(_ context.Context, principal, uid string) (*attempts.Attempt, error) {
+	f.who = registration.Registrant{Principal: principal}
+	f.uid = uid
 	return f.attempt, f.err
 }
 
@@ -83,7 +90,8 @@ func TestCreateReturnsTheRecordedAttempt(t *testing.T) {
 	rec, body := post(t, createHandler(r), "good", "key-1", createBody)
 
 	assert.Equal(t, http.StatusAccepted, rec.Code, "a created attendee is not yet a registration")
-	assert.Equal(t, map[string]any{"registration_uid": "uid-1", "status": "awaiting_confirmation"}, body)
+	assert.Equal(t, map[string]any{"registration_uid": "uid-1", "status": "awaiting_confirmation",
+		"next_action": "check_status"}, body)
 	assert.Equal(t, "jdoe", r.who.Principal, "identity comes from the token")
 	assert.Equal(t, "key-1", r.req.IdempotencyKey)
 	assert.Equal(t, registration.Submission{
@@ -101,12 +109,13 @@ func TestCreateStatusFollowsTheAttemptState(t *testing.T) {
 	}{
 		"confirmed replay": {
 			attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed}, http.StatusOK,
-			map[string]any{"registration_uid": "uid-1", "status": "confirmed"},
+			map[string]any{"registration_uid": "uid-1", "status": "confirmed", "next_action": "none"},
 		},
 		"uncertain": {
 			attempts.Attempt{UID: "uid-1", State: attempts.StateOutcomeUnknown, ErrorCode: "create_outcome_unknown"},
 			http.StatusAccepted,
-			map[string]any{"registration_uid": "uid-1", "status": "outcome_unknown", "error_code": "create_outcome_unknown"},
+			map[string]any{"registration_uid": "uid-1", "status": "outcome_unknown", "error_code": "create_outcome_unknown",
+				"next_action": "check_status"},
 		},
 		"rejected": {
 			attempts.Attempt{UID: "uid-1", State: attempts.StateRejected, ErrorCode: "already_registered"},
@@ -114,11 +123,14 @@ func TestCreateStatusFollowsTheAttemptState(t *testing.T) {
 			map[string]any{
 				"code": "registration_rejected", "message": "The registration was not created.",
 				"registration_uid": "uid-1", "status": "rejected", "error_code": "already_registered",
+				"next_action": "use_fallback", "fallback_url": "https://cvent.me/example",
 			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec, body := post(t, createHandler(&fakeRegistrar{attempt: &tc.attempt}), "good", "key-1", createBody)
+			r := &fakeRegistrar{attempt: &tc.attempt, fallback: "https://cvent.me/example"}
+
+			rec, body := post(t, createHandler(r), "good", "key-1", createBody)
 
 			assert.Equal(t, tc.status, rec.Code)
 			assert.Equal(t, tc.body, body)

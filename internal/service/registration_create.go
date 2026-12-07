@@ -29,12 +29,13 @@ const (
 // Registrar creates registrations. It is nil while native registration is off.
 type Registrar interface {
 	Register(ctx context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error)
+	Status(ctx context.Context, principal, uid string) (*attempts.Attempt, error)
 	FallbackURL(eventUID string) (string, bool)
 }
 
 // CreateRegistration registers the signed-in user. Identity comes from the
 // token only. A recorded attempt is returned as 200 once confirmed, 422 once
-// rejected and 202 otherwise.
+// rejected and 202 otherwise, with what the client should do next.
 func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrationPayload) (*svc.RegistrationAttempt, error) {
 	principal, ok := auth.PrincipalFrom(ctx)
 	if !ok {
@@ -81,6 +82,7 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	}
 	slog.InfoContext(ctx, "registration attempt", "event_uid", p.EventUID,
 		"registration_uid", attempt.UID, "state", attempt.State, "error_code", attempt.ErrorCode)
+	action, fallback := s.guidance(attempt)
 	if attempt.State == attempts.StateRejected {
 		return nil, &svc.RegistrationRejectedError{
 			Code:            "registration_rejected",
@@ -88,12 +90,16 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 			RegistrationUID: attempt.UID,
 			Status:          string(attempt.State),
 			ErrorCode:       attempt.ErrorCode,
+			NextAction:      action,
+			FallbackURL:     fallback,
 		}
 	}
 	return &svc.RegistrationAttempt{
 		RegistrationUID: attempt.UID,
 		Status:          string(attempt.State),
 		ErrorCode:       optional(attempt.ErrorCode),
+		NextAction:      action,
+		FallbackURL:     fallback,
 	}, nil
 }
 

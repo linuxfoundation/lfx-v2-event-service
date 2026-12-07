@@ -16,10 +16,11 @@ import (
 
 // Endpoints wraps the "lfx_v2_event_service" service endpoints.
 type Endpoints struct {
-	Livez               goa.Endpoint
-	Readyz              goa.Endpoint
-	GetRegistrationForm goa.Endpoint
-	CreateRegistration  goa.Endpoint
+	Livez                 goa.Endpoint
+	Readyz                goa.Endpoint
+	GetRegistrationForm   goa.Endpoint
+	CreateRegistration    goa.Endpoint
+	GetRegistrationStatus goa.Endpoint
 }
 
 // NewEndpoints wraps the methods of the "lfx_v2_event_service" service with
@@ -28,10 +29,11 @@ func NewEndpoints(s Service) *Endpoints {
 	// Casting service to Auther interface
 	a := s.(Auther)
 	return &Endpoints{
-		Livez:               NewLivezEndpoint(s),
-		Readyz:              NewReadyzEndpoint(s),
-		GetRegistrationForm: NewGetRegistrationFormEndpoint(s, a.JWTAuth),
-		CreateRegistration:  NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		Livez:                 NewLivezEndpoint(s),
+		Readyz:                NewReadyzEndpoint(s),
+		GetRegistrationForm:   NewGetRegistrationFormEndpoint(s, a.JWTAuth),
+		CreateRegistration:    NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationStatus: NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
 	}
 }
 
@@ -42,6 +44,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.Readyz = m(e.Readyz)
 	e.GetRegistrationForm = m(e.GetRegistrationForm)
 	e.CreateRegistration = m(e.CreateRegistration)
+	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
 }
 
 // NewLivezEndpoint returns an endpoint function that calls the method "livez"
@@ -103,5 +106,28 @@ func NewCreateRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) go
 			return nil, err
 		}
 		return s.CreateRegistration(ctx, p)
+	}
+}
+
+// NewGetRegistrationStatusEndpoint returns an endpoint function that calls the
+// method "get-registration-status" of service "lfx_v2_event_service".
+func NewGetRegistrationStatusEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetRegistrationStatusPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetRegistrationStatus(ctx, p)
 	}
 }

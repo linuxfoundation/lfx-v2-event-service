@@ -700,6 +700,25 @@ func TestContactCheckResolvesAnUncertainCreateWithoutThePerson(t *testing.T) {
 	assert.Len(t, h.writer.contactCreates, 1, "the check never creates a contact")
 }
 
+func TestStatusIsReadOnlyByItsOwner(t *testing.T) {
+	h := newHarness(t)
+	a := h.register(t, "key-1")
+	calls := h.writer.calls.Load()
+
+	got, err := h.r.Status(context.Background(), lfid, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, a.UID, got.UID)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, got.State)
+	assert.Equal(t, calls, h.writer.calls.Load(), "status does not read Cvent")
+
+	_, err = h.r.Status(context.Background(), "asmith", a.UID)
+	assert.ErrorIs(t, err, ErrNotOwner)
+	_, err = h.r.Status(context.Background(), "", a.UID)
+	assert.ErrorIs(t, err, ErrNotOwner)
+	_, err = h.r.Status(context.Background(), lfid, "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+	assert.ErrorIs(t, err, attempts.ErrNotFound)
+}
+
 func TestRecordedAttemptIsRecoveredAfterTheEventIsSwitchedOff(t *testing.T) {
 	h := newHarness(t)
 	first := h.register(t, "key-1")

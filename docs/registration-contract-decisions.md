@@ -100,6 +100,21 @@ They are **open** until the parties above confirm them.
 | Failures before the create     | After the claim, a Cvent read or contact write failure rejects the attempt (`upstream_unavailable`, `cvent_rejected`, `contact_outcome_unknown`) so the person can retry with a new key at once, instead of waiting for the 2-minute lease.                     | Event service owners                            |
 | Submission rate limit          | `429 rate_limited` after a burst of 3 new submissions per principal, then 1 every 30 seconds, per replica. Replays are not limited.                                                                                                                         | Event service and operations                    |
 
+## Provisional choices in the status endpoint
+
+[#10](https://github.com/linuxfoundation/lfx-v2-event-service/issues/10)
+implements `GET /registrations/{registration_uid}/status` with the choices
+below. They are **open** until the parties above confirm them.
+
+| Choice                       | Implemented behavior                                                                                                                                                                         | Consult                             |
+|------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------|
+| Owner check                  | Only the principal that made the attempt may read it, checked by the service against the JWT; Heimdall allows any signed-in user through, as no OpenFGA relation for registrations is agreed. | Identity and platform owners        |
+| Someone else's attempt       | `403 forbidden`, following the requirements' mapping for authorization failures. Attempt UIDs are random UUIDs, so this reveals only that a guessed UID exists. `404` would hide even that. | Identity and platform owners        |
+| Confirmation number          | Returned to the owner only while the status is `confirmed`, never logged. Wider access (wallet pass, event staff) is part of the open confirmation-number decision above.                 | Identity, wallet and events owners  |
+| Client guidance              | Every attempt response (status, and create's `200`, `202` and `422`) carries `next_action`: `none`, `check_status`, `submit_again`, `retry_later` or `use_fallback`, with `fallback_url` for `use_fallback` when configured. | Event service and self-serve owners |
+| Polling                      | Not rate limited: status reads only the state store, never Cvent.                                                                                                                           | Event service and operations        |
+| Gateway route                | The HTTPRoute now also sends `/registrations/` on the shared API host to this service; no other LFX service is known to use that prefix.                                                    | Platform owners                     |
+
 ## Frontend contract review
 
 The target routes and minimum JSON examples are described in the Dec 6

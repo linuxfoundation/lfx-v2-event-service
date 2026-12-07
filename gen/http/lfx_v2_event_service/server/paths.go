@@ -28,3 +28,8 @@ func GetRegistrationFormLfxV2EventServicePath(eventUID string) string {
 func CreateRegistrationLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registrations", eventUID)
 }
+
+// GetRegistrationStatusLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-registration-status HTTP endpoint.
+func GetRegistrationStatusLfxV2EventServicePath(registrationUID string) string {
+	return fmt.Sprintf("/registrations/%v/status", registrationUID)
+}

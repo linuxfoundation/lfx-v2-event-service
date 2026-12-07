@@ -54,4 +54,25 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # A registration's status is for its owner only. The service checks that
+    # the attempt was made by the JWT's principal and refuses anyone else; no
+    # OpenFGA relation for registrations has been agreed (see
+    # docs/registration-contract-decisions.md).
+    - id: "rule:lfx:lfx-v2-event-service:registrations:status:get"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /registrations/:registration_uid/status
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
 {{- end }}

@@ -197,9 +197,9 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/LfxV2EventServicecreateRegistrationResponseBody'
                             example:
-                                error_code: Veritatis praesentium quidem quisquam.
-                                registration_uid: Necessitatibus qui excepturi ducimus excepturi qui.
-                                status: rejected
+                                next_action: none
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: confirmed
                 "202":
                     description: The attempt is recorded; its outcome is pending, uncertain or needs attention
                     content:
@@ -207,9 +207,9 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/RegistrationAttempt'
                             example:
-                                error_code: Et et qui recusandae illo fugiat.
-                                registration_uid: Neque voluptates.
-                                status: outcome_unknown
+                                next_action: check_status
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: awaiting_confirmation
                 "400":
                     description: 'BadRequest: The request is malformed or does not match the current form'
                     content:
@@ -266,8 +266,10 @@ paths:
                             example:
                                 code: registration_rejected
                                 error_code: already_registered
+                                fallback_url: https://cvent.me/example
                                 message: The registration was not created.
-                                registration_uid: Necessitatibus quasi dolores et.
+                                next_action: use_fallback
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                                 status: rejected
                 "429":
                     description: 'RateLimited: Too many submissions by this caller; retry after the given delay'
@@ -298,6 +300,93 @@ paths:
                                 message: An unexpected error occurred.
                 "503":
                     description: 'UpstreamUnavailable: Cvent or the attempt store is unavailable; retry with the same Idempotency-Key'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpstreamUnavailableError'
+                            example:
+                                code: upstream_unavailable
+                                message: Registration data is temporarily unavailable. Try again.
+            security:
+                - jwt_header_Authorization: []
+    /registrations/{registration_uid}/status:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: get-registration-status lfx_v2_event_service
+            description: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.
+            operationId: lfx_v2_event_service#get-registration-status
+            parameters:
+                - name: registration_uid
+                  in: path
+                  description: Registration attempt UID
+                  required: true
+                  schema:
+                    type: string
+                    description: Registration attempt UID
+                    example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                    format: uuid
+                  example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RegistrationStatus'
+                            example:
+                                confirmation_number: EXAMPLE1234
+                                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                                next_action: none
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: confirmed
+                "400":
+                    description: 'BadRequest: The registration UID is malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "403":
+                    description: 'Forbidden: The registration belongs to someone else'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ForbiddenError'
+                            example:
+                                code: forbidden
+                                message: This ticket is not available to you.
+                "404":
+                    description: 'NotFound: No such registration, or native registration is off'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+                "503":
+                    description: 'UpstreamUnavailable: The attempt store is unavailable; retry'
                     content:
                         application/json:
                             schema:
@@ -572,6 +661,21 @@ components:
                     type: string
                     description: Safe reason, when the status has one
                     example: Veritatis praesentium quidem quisquam.
+                fallback_url:
+                    type: string
+                    description: Operator-configured Cvent registration page, for use_fallback when one is configured
+                    example: https://cvent.me/example
+                    format: uri
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: none
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
                 registration_uid:
                     type: string
                     description: Registration attempt UID
@@ -590,12 +694,13 @@ components:
                         - failed_needs_attention
                         - cancelled
             example:
-                error_code: Veritatis praesentium quidem quisquam.
-                registration_uid: Necessitatibus qui excepturi ducimus excepturi qui.
-                status: rejected
+                next_action: none
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: confirmed
             required:
                 - registration_uid
                 - status
+                - next_action
         NotFoundError:
             type: object
             properties:
@@ -662,6 +767,21 @@ components:
                     type: string
                     description: Safe reason, when the status has one
                     example: Et et qui recusandae illo fugiat.
+                fallback_url:
+                    type: string
+                    description: Operator-configured Cvent registration page, for use_fallback when one is configured
+                    example: https://cvent.me/example
+                    format: uri
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: use_fallback
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
                 registration_uid:
                     type: string
                     description: Registration attempt UID
@@ -681,12 +801,13 @@ components:
                         - cancelled
             description: A recorded registration attempt. It never contains answers.
             example:
-                error_code: Et et qui recusandae illo fugiat.
-                registration_uid: Neque voluptates.
-                status: outcome_unknown
+                next_action: check_status
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: awaiting_confirmation
             required:
                 - registration_uid
                 - status
+                - next_action
         RegistrationForm:
             type: object
             properties:
@@ -796,10 +917,25 @@ components:
                     type: string
                     description: Safe reason the attempt was rejected
                     example: already_registered
+                fallback_url:
+                    type: string
+                    description: Operator-configured Cvent registration page, for use_fallback when one is configured
+                    example: https://cvent.me/example
+                    format: uri
                 message:
                     type: string
                     description: Error message
                     example: The registration was not created.
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: none
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
                 registration_uid:
                     type: string
                     description: Registration attempt UID
@@ -813,8 +949,10 @@ components:
             example:
                 code: registration_rejected
                 error_code: already_registered
+                fallback_url: https://cvent.me/example
                 message: The registration was not created.
-                registration_uid: Necessitatibus quasi dolores et.
+                next_action: use_fallback
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 status: rejected
             required:
                 - code
@@ -822,6 +960,66 @@ components:
                 - registration_uid
                 - status
                 - error_code
+                - next_action
+        RegistrationStatus:
+            type: object
+            properties:
+                confirmation_number:
+                    type: string
+                    description: 'Cvent confirmation number, only once confirmed. It admits the person at check-in: do not log or share it.'
+                    example: Placeat quaerat velit qui.
+                error_code:
+                    type: string
+                    description: Safe reason, when the status has one
+                    example: Necessitatibus hic veniam.
+                event_uid:
+                    type: string
+                    description: LFX event UID
+                    example: Omnis nesciunt nemo ut maiores aut.
+                fallback_url:
+                    type: string
+                    description: Operator-configured Cvent registration page, for use_fallback when one is configured
+                    example: https://cvent.me/example
+                    format: uri
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: retry_later
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
+                registration_uid:
+                    type: string
+                    description: Registration attempt UID
+                    example: Quis fugit odio illum veritatis doloribus.
+                status:
+                    type: string
+                    description: Where the attempt is. Only confirmed is a registration.
+                    example: outcome_unknown
+                    enum:
+                        - started
+                        - creating_in_cvent
+                        - awaiting_confirmation
+                        - confirmed
+                        - rejected
+                        - outcome_unknown
+                        - failed_needs_attention
+                        - cancelled
+            description: The status of a registration attempt. It never contains answers.
+            example:
+                confirmation_number: EXAMPLE1234
+                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                next_action: none
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: confirmed
+            required:
+                - registration_uid
+                - event_uid
+                - status
+                - next_action
         RegistrationUnavailableError:
             type: object
             properties:
