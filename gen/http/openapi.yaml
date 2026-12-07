@@ -723,7 +723,7 @@ definitions:
                 example: Quo veritatis id.
             form_revision:
                 type: string
-                description: Opaque revision of the questions and choices. Send it back on submit; a different current revision means the form changed and must be reloaded.
+                description: Opaque revision of the questions, choices and required questions. Send it back on submit; a different current revision means the form changed and must be reloaded.
                 example: Eum inventore.
             questions:
                 type: array

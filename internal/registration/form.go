@@ -40,7 +40,7 @@ func (t *Tickets) Form(ctx context.Context, eventUID string) (*Form, error) {
 	}
 	return &Form{
 		CventEventID: offer.CventEventID,
-		Revision:     Revision(offer.Questions),
+		Revision:     Revision(offer.Questions, offer.Required),
 		Tickets:      offer.Tickets,
 		Questions:    offer.Questions,
 		Required:     offer.Required,
@@ -54,13 +54,14 @@ func (t *Tickets) FallbackURL(eventUID string) (string, bool) {
 
 // revisionVersion changes whenever the revision's input or encoding does, so
 // a revision from an older release never matches a newer one by accident.
-const revisionVersion = "form-revision/v1"
+const revisionVersion = "form-revision/v2"
 
-// Revision returns an opaque digest of the questions and choices. It depends
-// only on their content, not on the order Cvent returned them in, so every
-// replica computes the same revision from the same data. It holds no answers
-// or identity, and it cannot see Cvent settings the API does not return.
-func Revision(questions []cvent.Question) string {
+// Revision returns an opaque digest of the questions and choices and of which
+// questions the configuration requires. It depends only on their content, not
+// on the order Cvent returned them in, so every replica computes the same
+// revision from the same data. It holds no answers or identity, and it cannot
+// see Cvent settings the API does not return.
+func Revision(questions []cvent.Question, required []string) string {
 	type choice struct {
 		ID   string `json:"id"`
 		Text string `json:"text"`
@@ -99,10 +100,16 @@ func Revision(questions []cvent.Question) string {
 	// Question IDs are unique within a read (see read), so ordering by ID is
 	// total.
 	slices.SortFunc(canonical, func(a, b question) int { return strings.Compare(a.ID, b.ID) })
+	requiredIDs := make([]string, 0, len(required))
+	for _, id := range required {
+		requiredIDs = append(requiredIDs, strings.ToLower(id))
+	}
+	slices.Sort(requiredIDs)
 	data, err := json.Marshal(struct {
 		Version   string     `json:"version"`
 		Questions []question `json:"questions"`
-	}{revisionVersion, canonical})
+		Required  []string   `json:"required"`
+	}{revisionVersion, canonical, requiredIDs})
 	if err != nil {
 		// Marshalling strings, bools and slices of them cannot fail.
 		panic(err)
@@ -158,8 +165,8 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	// offers the fallback, and before the availability checks, so a question
 	// that changed to an unsupported type reports a changed form.
 	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID,
-		func(d *cventData) error {
-			if Revision(d.questions) != sub.FormRevision {
+		func(d *cventData, required []string) error {
+			if Revision(d.questions, required) != sub.FormRevision {
 				return ErrFormChanged
 			}
 			return nil

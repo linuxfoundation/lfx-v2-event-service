@@ -237,7 +237,7 @@ func (h *harness) request(key string) CreateRequest {
 		Submission: Submission{
 			RegistrationTypeID: attendeeType,
 			AdmissionItemID:    itemID,
-			FormRevision:       Revision(h.reader.questions),
+			FormRevision:       Revision(h.reader.questions, nil),
 			Answers: []cvent.Answer{
 				{QuestionID: companyQ, Values: []string{"Acme"}},
 				{QuestionID: dietQ, Values: []string{"Vegetarian"}},
