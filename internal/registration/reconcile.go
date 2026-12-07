@@ -223,16 +223,18 @@ func (r *Registrar) paused() bool {
 	return time.Now().Before(r.quota.PausedUntil())
 }
 
-// quotaExhausted reports whether err says Cvent's daily quota is exhausted,
-// and makes sure background Cvent reads pause until it resets. The Cvent
-// client has normally paused the gate, and logged it, already; this covers a
-// Writer that does not.
+// quotaExhausted reports whether err says Cvent's daily quota is exhausted.
+// A gate shared with the Cvent client is the client's to pause: pausing it
+// here could recreate a pause an operator just lifted. Only the registrar's
+// own gate is paused here.
 func (r *Registrar) quotaExhausted(ctx context.Context, err error) bool {
 	var e *cvent.Error
 	if !errors.As(err, &e) || e.Reason != cvent.ReasonQuotaExhausted {
 		return false
 	}
-	r.quota.Pause(ctx, cvent.QuotaResetAfter(time.Now()))
+	if r.ownedQuota {
+		r.quota.Pause(ctx, cvent.QuotaResetAfter(time.Now()))
+	}
 	return true
 }
 

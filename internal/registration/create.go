@@ -143,14 +143,16 @@ type Registrar struct {
 	// rs is the reconciliation schedule and state.
 	rs      reconcileState
 	metrics *metrics
-	// quota is the Cvent daily-quota pause background work follows.
-	quota cvent.QuotaGate
+	// quota is the Cvent daily-quota pause background work follows. It is
+	// the registrar's own unless WithQuotaGate shares its client's.
+	quota      cvent.QuotaGate
+	ownedQuota bool
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -160,7 +162,7 @@ func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Optio
 // WithQuotaGate makes background work follow the Cvent daily-quota pause its
 // Cvent client shares, rather than one of its own.
 func WithQuotaGate(g cvent.QuotaGate) Option {
-	return func(r *Registrar) { r.quota = g }
+	return func(r *Registrar) { r.quota, r.ownedQuota = g, false }
 }
 
 // Option configures a Registrar.
