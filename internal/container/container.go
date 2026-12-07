@@ -17,6 +17,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 )
@@ -100,7 +101,8 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var background *registration.Registrar
 	if enabled {
 		forms = tickets
-		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore)
+		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
+			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
 	}
 	if recovery {
 		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore)
