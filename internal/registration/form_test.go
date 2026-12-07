@@ -346,6 +346,26 @@ func TestSubmissionMadeBeforeDriftGetsTheFallbackNotAReload(t *testing.T) {
 	assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "reloading the form could not help")
 }
 
+func TestCommentBoxQuestionIsOfferedAndTakesOneValue(t *testing.T) {
+	const commentQ = "e5555555-5555-4555-8555-555555555555"
+	fake := newFormFake()
+	fake.questions = append(fake.questions, cvent.Question{ID: commentQ, Text: "Why can't you attend?",
+		Type: "OpenEndedTextCommentBox", ChoicesNotFound: true})
+	tickets := newTickets(t, true, fake)
+	sub := validSubmission(t, tickets)
+
+	sub.Answers = append(sub.Answers, cvent.Answer{QuestionID: commentQ, Values: []string{"Line one\nLine two"}})
+	_, answers, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+	require.NoError(t, err, "a comment box is free text, like a one-line question")
+	assert.Contains(t, answers, cvent.Answer{QuestionID: commentQ, Values: []string{"Line one\nLine two"}})
+
+	sub.Answers[len(sub.Answers)-1].Values = []string{"one", "two"}
+	_, _, err = tickets.CheckSubmission(context.Background(), eventUID, sub)
+	var invalidErr *InvalidRequestError
+	require.ErrorAs(t, err, &invalidErr)
+	assert.Contains(t, invalidErr.Message, "exactly one value")
+}
+
 func TestChangedFormIsRejectedBeforeAnyWrite(t *testing.T) {
 	fake := newFormFake()
 	tickets := newTickets(t, true, fake)

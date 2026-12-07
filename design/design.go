@@ -326,7 +326,7 @@ var FormQuestion = dsl.Type("FormQuestion", func() {
 	dsl.Attribute("id", dsl.String, "Cvent question ID")
 	dsl.Attribute("text", dsl.String, "Question text")
 	dsl.Attribute("type", dsl.String, "Cvent question type", func() {
-		dsl.Enum("OpenEndedTextOneLine", "SingleChoice", "MultiChoice")
+		dsl.Enum("OpenEndedTextOneLine", "OpenEndedTextCommentBox", "SingleChoice", "MultiChoice")
 	})
 	dsl.Attribute("code", dsl.String, "Question code, only when Cvent has one. Not a rule source.")
 	dsl.Attribute("tag", dsl.String, "Question tag, only when Cvent has one. Not a source of requiredness or applicability.")

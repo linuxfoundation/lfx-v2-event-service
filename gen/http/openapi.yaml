@@ -415,6 +415,7 @@ definitions:
                 example: OpenEndedTextOneLine
                 enum:
                     - OpenEndedTextOneLine
+                    - OpenEndedTextCommentBox
                     - SingleChoice
                     - MultiChoice
         example:
