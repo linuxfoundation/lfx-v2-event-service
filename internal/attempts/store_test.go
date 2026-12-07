@@ -909,3 +909,11 @@ func TestBucketWithTTLIsRefused(t *testing.T) {
 	_, err = Open(ctx, js, "registrations", testKey)
 	assert.NoError(t, err)
 }
+
+func TestOpeningAMissingBucketSaysSo(t *testing.T) {
+	b := newBucket(t)()
+
+	_, err := Open(context.Background(), b.js, "missing", make([]byte, 32))
+
+	assert.ErrorIs(t, err, jetstream.ErrBucketNotFound, "callers tell a missing bucket from a passing failure")
+}

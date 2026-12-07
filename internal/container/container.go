@@ -6,6 +6,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -18,7 +19,6 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
-	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
 // Container holds all application dependencies.
@@ -86,14 +86,17 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if recovery {
 		attemptStore, err = openAttempts(ctx, natsClient, cfg.State)
 		switch {
-		case err != nil && enabled:
-			// The bucket is provisioned by the Helm chart; without it no
-			// attempt can be recorded, so the service does not start.
+		case err != nil && !enabled && errors.Is(err, jetstream.ErrBucketNotFound):
+			// Registration was never on here, so nothing was recorded.
+			slog.InfoContext(ctx, "no registration state bucket; nothing to reconcile")
+			recovery = false
+		case err != nil:
+			// The bucket is provisioned by the Helm chart while registration
+			// is on and kept after. Any other failure may be passing, so the
+			// service does not start and is restarted, rather than running
+			// without recording or reconciling attempts.
 			_ = natsClient.Close()
 			return nil, err
-		case err != nil:
-			slog.WarnContext(ctx, "registration state unavailable; nothing to reconcile", log.ErrKey, err)
-			recovery = false
 		}
 	}
 
