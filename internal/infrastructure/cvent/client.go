@@ -462,8 +462,14 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 		ExpiresIn   *float64 `json:"expires_in"`
 	}
 	if err := decode(resp, &body); err != nil || body.AccessToken == "" {
-		slog.WarnContext(ctx, "cvent token response is not readable", "status", status)
-		return Token{}, fail(ReasonBadResponse, status)
+		// A token that cannot be read is a failure of Cvent's token service,
+		// never of the data a caller asked for.
+		reason := ReasonServerError
+		if errors.Is(err, errBodyInterrupted) {
+			reason = ReasonNetwork
+		}
+		slog.WarnContext(ctx, "cvent token response is not readable", "status", status, "reason", reason)
+		return Token{}, fail(reason, status)
 	}
 	lifetime := defaultTokenLifetime
 	if body.ExpiresIn != nil && *body.ExpiresIn > 0 {

@@ -43,6 +43,8 @@ type fakeCvent struct {
 	auth  []string
 	sent  []time.Time // arrival of every request, token requests included
 	api   func(w http.ResponseWriter, r *http.Request, n int)
+	// tokenBody, when set, answers token requests instead.
+	tokenBody func(w http.ResponseWriter)
 }
 
 func (f *fakeCvent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +54,10 @@ func (f *fakeCvent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/ea/oauth2/token" {
 		n := f.tokenCalls.Add(1)
 		time.Sleep(f.tokenDelay)
+		if f.tokenBody != nil {
+			f.tokenBody(w)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"access_token": "tok-" + string(rune('0'+n)), "expires_in": f.expiresIn})
 		return
 	}
@@ -730,6 +736,33 @@ func TestReadCutOffAfterHeadersIsRetried(t *testing.T) {
 	_, err = malformed.GetEvent(context.Background(), eventID)
 	assert.Equal(t, ReasonBadResponse, reason(t, err), "a complete but malformed body is not retried")
 	assert.Equal(t, 1, malformedFake.callCount())
+}
+
+func TestUnreadableTokenIsAnOutageNotBadData(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body   func(w http.ResponseWriter)
+		reason Reason
+	}{
+		"cut off": {func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "1000")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"access_token":`))
+		}, ReasonNetwork},
+		"malformed": {func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("<html>"))
+		}, ReasonServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, event)
+			fake.tokenBody = tc.body
+
+			_, err := c.GetEvent(context.Background(), eventID)
+
+			assert.Equal(t, tc.reason, reason(t, err), "callers must not take it for unreadable event data")
+			assert.Zero(t, fake.callCount())
+		})
+	}
 }
 
 // lateCache misses on its first read, as for a caller that checked just
