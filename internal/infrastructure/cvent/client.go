@@ -395,6 +395,10 @@ func (c *Client) authorize(ctx context.Context) (Token, error) {
 		if err := c.limiter.Wait(ctx); err != nil {
 			return Token{}, fail(ReasonNetwork, 0)
 		}
+		// The quota may have run out while this request waited its turn.
+		if c.quotaPaused() {
+			return Token{}, fail(ReasonQuotaExhausted, 0)
+		}
 		if c.current(ctx, token) {
 			return token, nil
 		}
@@ -473,6 +477,9 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	// the token endpoint.
 	if err := c.limiter.Wait(ctx); err != nil {
 		return Token{}, fail(ReasonNetwork, 0)
+	}
+	if c.quotaPaused() {
+		return Token{}, fail(ReasonQuotaExhausted, 0)
 	}
 	form := url.Values{"grant_type": {"client_credentials"}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form))

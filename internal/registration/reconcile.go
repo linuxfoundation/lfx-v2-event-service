@@ -223,18 +223,16 @@ func (r *Registrar) paused() bool {
 	return time.Now().Before(r.quota.PausedUntil())
 }
 
-// quotaExhausted pauses background Cvent reads until midnight UTC, when
-// Cvent's daily quota resets, if err says it is exhausted.
+// quotaExhausted reports whether err says Cvent's daily quota is exhausted,
+// and makes sure background Cvent reads pause until it resets. The Cvent
+// client has normally paused the gate, and logged it, already; this covers a
+// Writer that does not.
 func (r *Registrar) quotaExhausted(ctx context.Context, err error) bool {
 	var e *cvent.Error
 	if !errors.As(err, &e) || e.Reason != cvent.ReasonQuotaExhausted {
 		return false
 	}
-	until := cvent.QuotaResetAfter(time.Now())
-	if r.quota.PausedUntil().Before(until) {
-		slog.ErrorContext(ctx, "cvent daily quota exhausted; background reads paused", "until", until)
-		r.quota.Pause(ctx, until)
-	}
+	r.quota.Pause(ctx, cvent.QuotaResetAfter(time.Now()))
 	return true
 }
 

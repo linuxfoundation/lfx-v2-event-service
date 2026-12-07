@@ -33,11 +33,27 @@ func TestQuotaPauseIsSharedBetweenReplicas(t *testing.T) {
 	late, err := newStore(t, connect(), c).QuotaGate(ctx)
 	require.NoError(t, err)
 	defer late.Stop()
-	assert.Eventually(t, func() bool { return late.PausedUntil().Equal(midnight) }, 2*time.Second, 10*time.Millisecond,
-		"a replica starting later finds the pause")
+	assert.Equal(t, midnight, late.PausedUntil(), "a replica starting later has the pause before it calls Cvent")
 
 	one.Pause(ctx, midnight.Add(-time.Hour))
 	assert.Equal(t, midnight, one.PausedUntil(), "an earlier end does not shorten the pause")
+	// A replica that saw the quota run out just before midnight writes the
+	// earlier end late, after another recorded the next day's.
+	next := midnight.Add(24 * time.Hour)
+	two.Pause(ctx, next)
+	require.NoError(t, one.share(ctx, midnight))
+	entry, err := one.kv.Get(ctx, quotaKey)
+	require.NoError(t, err)
+	assert.Equal(t, next.Format(time.RFC3339Nano), string(entry.Value()), "the later pause stays recorded")
+	assert.Eventually(t, func() bool { return one.PausedUntil().Equal(next) }, 2*time.Second, 10*time.Millisecond)
+
+	// A watched value older than this replica's own pause does not shorten it.
+	later := next.Add(24 * time.Hour)
+	two.until.Store(later.UnixNano())
+	_, err = two.kv.Put(ctx, quotaKey, []byte(next.Format(time.RFC3339Nano)))
+	require.NoError(t, err)
+	time.Sleep(100 * time.Millisecond)
+	assert.Equal(t, later, two.PausedUntil())
 
 	require.NoError(t, one.kv.Delete(ctx, quotaKey))
 	assert.Eventually(t, func() bool { return two.PausedUntil().IsZero() && one.PausedUntil().IsZero() },

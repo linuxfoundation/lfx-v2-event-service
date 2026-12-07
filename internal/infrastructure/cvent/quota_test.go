@@ -5,6 +5,7 @@ package cvent
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -72,4 +73,47 @@ func TestLocalQuotaGateKeepsTheLaterPause(t *testing.T) {
 	g.Pause(context.Background(), later)
 	g.Pause(context.Background(), later.Add(-24*time.Hour))
 	assert.Equal(t, later, g.PausedUntil())
+}
+
+// pausingLimiter lets a call through after the quota ran out while it waited.
+type pausingLimiter struct {
+	gate  *LocalQuotaGate
+	pause bool
+}
+
+func (l *pausingLimiter) Wait(ctx context.Context) error {
+	if l.pause {
+		l.gate.Pause(ctx, time.Now().Add(time.Hour))
+	}
+	return nil
+}
+
+func TestCallsQueuedWhenTheQuotaRunsOutAreNotSent(t *testing.T) {
+	for name, call := range map[string]func(c *Client) error{
+		"read": func(c *Client) error { _, err := c.GetEvent(context.Background(), eventID); return err },
+		"write": func(c *Client) error {
+			_, err := c.CreateAttendee(context.Background(), newAttendee())
+			return err
+		},
+	} {
+		for _, cached := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, token cached %v", name, cached), func(t *testing.T) {
+				c, fake, _ := newTestClient(t, event)
+				gate := &LocalQuotaGate{}
+				limiter := &pausingLimiter{gate: gate}
+				c.gate, c.limiter = gate, limiter
+				if cached {
+					_, err := c.GetEvent(context.Background(), eventID)
+					require.NoError(t, err)
+				}
+				sent := len(fake.calls) + int(fake.tokenCalls.Load())
+				limiter.pause = true
+
+				err := call(c)
+
+				assert.Equal(t, fail(ReasonQuotaExhausted, 0), err, "refused unsent, so a write is not uncertain")
+				assert.Equal(t, sent, len(fake.calls)+int(fake.tokenCalls.Load()), "nothing sent after the wait")
+			})
+		}
+	}
 }

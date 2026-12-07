@@ -6,6 +6,7 @@ package attempts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -33,24 +34,49 @@ type QuotaGate struct {
 	done    chan struct{}
 }
 
-// QuotaGate starts following the shared pause. Stop ends it.
+// quotaLoadTimeout bounds waiting for the current pause at startup.
+const quotaLoadTimeout = 10 * time.Second
+
+// quotaWriteRetries bounds retrying a pause that lost a race to another
+// replica's.
+const quotaWriteRetries = 5
+
+// QuotaGate starts following the shared pause. It returns once the current
+// pause, if any, is loaded, so a replica started during a pause never calls
+// Cvent before it knows. Stop ends it.
 func (s *Store) QuotaGate(ctx context.Context) (*QuotaGate, error) {
 	w, err := s.kv.Watch(ctx, quotaKey)
 	if err != nil {
 		return nil, err
 	}
 	g := &QuotaGate{kv: s.kv, watcher: w, done: make(chan struct{})}
+	loaded := make(chan struct{})
 	go func() {
 		defer close(g.done)
+		initial := true
 		for e := range w.Updates() {
 			if e == nil {
 				// The current value, if any, has been delivered.
+				if initial {
+					initial = false
+					close(loaded)
+				}
 				continue
 			}
 			g.apply(e)
 		}
 	}()
-	return g, nil
+	wait, cancel := context.WithTimeout(ctx, quotaLoadTimeout)
+	defer cancel()
+	select {
+	case <-loaded:
+		return g, nil
+	case <-g.done:
+		return nil, errors.New("cvent quota watcher ended before loading the current pause")
+	case <-wait.Done():
+		g.Stop()
+		return nil, fmt.Errorf("loading the cvent quota pause: %w", wait.Err())
+	}
 }
 
 func (g *QuotaGate) apply(e jetstream.KeyValueEntry) {
@@ -63,7 +89,15 @@ func (g *QuotaGate) apply(e jetstream.KeyValueEntry) {
 		slog.Warn("unreadable cvent quota pause ignored")
 		return
 	}
-	g.until.Store(until.UnixNano())
+	// A value written before this replica's own later pause reached the
+	// bucket must not shorten it; only a delete lifts a pause.
+	n := until.UnixNano()
+	for {
+		cur := g.until.Load()
+		if cur >= n || g.until.CompareAndSwap(cur, n) {
+			return
+		}
+	}
 }
 
 // PausedUntil implements cvent.QuotaGate.
@@ -90,9 +124,35 @@ func (g *QuotaGate) Pause(ctx context.Context, until time.Time) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quotaWriteTimeout)
 	defer cancel()
-	if _, err := g.kv.Put(ctx, quotaKey, []byte(until.UTC().Format(time.RFC3339Nano))); err != nil {
+	if err := g.share(ctx, until); err != nil {
 		slog.WarnContext(ctx, "cvent quota pause not shared with other replicas", log.ErrKey, err)
 	}
+}
+
+// share records the pause unless a later one is recorded, with a checked
+// update, so a shorter pause written late never replaces a longer one.
+func (g *QuotaGate) share(ctx context.Context, until time.Time) error {
+	value := []byte(until.UTC().Format(time.RFC3339Nano))
+	var err error
+	for range quotaWriteRetries {
+		var entry jetstream.KeyValueEntry
+		entry, err = g.kv.Get(ctx, quotaKey)
+		switch {
+		case errors.Is(err, jetstream.ErrKeyNotFound):
+			_, err = g.kv.Create(ctx, quotaKey, value)
+		case err != nil:
+			return err
+		default:
+			if stored, perr := time.Parse(time.RFC3339Nano, string(entry.Value())); perr == nil && !stored.Before(until) {
+				return nil
+			}
+			_, err = g.kv.Update(ctx, quotaKey, value, entry.Revision())
+		}
+		if err == nil || !conflict(err) {
+			return err
+		}
+	}
+	return err
 }
 
 // Stop stops following the shared pause and waits for the watcher to end.
