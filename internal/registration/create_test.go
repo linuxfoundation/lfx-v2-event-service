@@ -4,8 +4,10 @@
 package registration
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 )
 
 const (
@@ -43,7 +46,10 @@ type fakeWriter struct {
 	// still added, as Cvent may do before a lost response.
 	createContactErr error
 	createdOnError   bool
-	attendeeErr      error
+	// refuseContact, when set, may refuse a contact create, as Cvent does
+	// with values it does not accept.
+	refuseContact func(cvent.NewContact) error
+	attendeeErr   error
 	// contactDelay holds the contact create, as a slow Cvent would.
 	contactDelay time.Duration
 	// onCreateAttendee runs before the attendee create answers.
@@ -134,6 +140,11 @@ func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (strin
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.contactCreates = append(f.contactCreates, c)
+	if f.refuseContact != nil {
+		if err := f.refuseContact(c); err != nil {
+			return "", err
+		}
+	}
 	if f.createContactErr != nil && !f.createdOnError {
 		return "", f.createContactErr
 	}
@@ -657,6 +668,224 @@ func TestUncertainContactCreateIsNotSentAgainUnderANewKey(t *testing.T) {
 	assert.Equal(t, attempts.StateAwaitingConfirmation, last.State)
 	assert.Equal(t, contactID, last.ContactID)
 	assert.Len(t, h.writer.contactCreates, 1)
+}
+
+// fakeProfiles returns one profile, or fails, counting reads.
+type fakeProfiles struct {
+	profile profile.Profile
+	err     error
+	reads   []string
+}
+
+func (f *fakeProfiles) Profile(_ context.Context, username string) (profile.Profile, error) {
+	f.reads = append(f.reads, username)
+	return f.profile, f.err
+}
+
+func TestNewContactIsFilledFromTheLFXProfile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		profile profile.Profile
+		want    cvent.NewContact
+	}{
+		"full profile": {
+			profile.Profile{GivenName: "Jane", FamilyName: "Doe", JobTitle: "Engineer", Organization: "Acme",
+				Address: "1 Main St\nSuite 2", City: "Springfield", StateProvince: "California", PostalCode: "90210",
+				Country: "United States"},
+			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane", LastName: "Doe", Company: "Acme",
+				Title: "Engineer", WorkAddress: cvent.Address{Address1: "1 Main St", Address2: "Suite 2",
+					City: "Springfield", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"}},
+		},
+		"incomplete profile": {
+			profile.Profile{GivenName: "Jane", Country: "Narnia", StateProvince: "Lantern Waste"},
+			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane"},
+		},
+		"over-long values left out, the rest sent": {
+			profile.Profile{GivenName: strings.Repeat("é", 31), FamilyName: "Doe", JobTitle: strings.Repeat("t", 100),
+				Organization: strings.Repeat("c", 101), Address: strings.Repeat("a", 41) + "\nSuite 2",
+				City: strings.Repeat("😀", 21), PostalCode: "90210"},
+			cvent.NewContact{Email: email, SourceID: lfid, LastName: "Doe", Title: strings.Repeat("t", 100),
+				WorkAddress: cvent.Address{Address2: "Suite 2", PostalCode: "90210"}},
+		},
+		"person not in the auth service": {
+			profile.Profile{},
+			cvent.NewContact{Email: email, SourceID: lfid},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			profiles := &fakeProfiles{profile: tc.profile}
+			h.r.profiles = profiles
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "an incomplete profile does not block")
+			assert.Equal(t, []string{lfid}, profiles.reads, "read by the LFID from the token")
+			assert.Equal(t, []cvent.NewContact{tc.want}, h.writer.contactCreates)
+		})
+	}
+}
+
+func TestUnreadableProfileStopsBeforeAnyCventWrite(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{err: profile.ErrUnavailable}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, CodeUpstreamUnavailable, a.ErrorCode, "the person can submit again")
+	assert.Empty(t, h.writer.contactCreates)
+	assert.Zero(t, h.writer.creates())
+	lock, err := h.store.LockContact(context.Background(), lfid)
+	require.NoError(t, err)
+	assert.False(t, lock.CreateBlocked(), "no contact create was recorded as uncertain")
+	lock.Release(context.Background())
+}
+
+func TestExistingContactIsNeitherReadFromNorOverwritten(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+	profiles := &fakeProfiles{profile: profile.Profile{GivenName: "Jane", Organization: "Acme"}}
+	h.r.profiles = profiles
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Empty(t, profiles.reads, "Cvent's details are kept as they are")
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+var fullProfile = profile.Profile{GivenName: "Jane", FamilyName: "Doe", JobTitle: "Engineer", Organization: "Acme",
+	Address: "1 Main St", City: "Springfield", StateProvince: "California", PostalCode: "90210", Country: "United States"}
+
+func TestRefusedProfileDetailsDoNotBlockRegistration(t *testing.T) {
+	refused := &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}
+	for name, tc := range map[string]struct {
+		refuse func(cvent.NewContact) error
+		state  attempts.State
+	}{
+		"details refused": {func(c cvent.NewContact) error {
+			if c.HasDetails() {
+				return refused
+			}
+			return nil
+		}, attempts.StateAwaitingConfirmation},
+		"contact refused either way": {func(cvent.NewContact) error { return refused }, attempts.StateRejected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.r.profiles = &fakeProfiles{profile: fullProfile}
+			h.writer.refuseContact = tc.refuse
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, tc.state, a.State)
+			require.Len(t, h.writer.contactCreates, 2, "one more create, without the details")
+			assert.True(t, h.writer.contactCreates[0].HasDetails())
+			assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid}, h.writer.contactCreates[1])
+		})
+	}
+}
+
+func TestNonValueRefusalIsNotRetriedWithoutDetails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  *cvent.Error
+		code string
+	}{
+		"401":             {&cvent.Error{Reason: cvent.ReasonUnauthorized, Status: 401}, CodeUpstreamUnavailable},
+		"403":             {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, CodeUpstreamUnavailable},
+		"429":             {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, CodeUpstreamUnavailable},
+		"item 429":        {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 429}, CodeCventRejected},
+		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 403}, CodeUpstreamUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.r.profiles = &fakeProfiles{profile: fullProfile}
+			h.writer.refuseContact = func(cvent.NewContact) error { return tc.err }
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, attempts.StateRejected, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Len(t, h.writer.contactCreates, 1, "fewer values would not change the outcome")
+		})
+	}
+}
+
+func TestUncertainProfileCreateIsNeverRetried(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{profile: fullProfile}
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, CodeContactOutcomeUnknown, a.ErrorCode)
+	assert.Len(t, h.writer.contactCreates, 1, "a create that may have taken effect is not sent again")
+}
+
+func TestProfileIsReadOnlyForAContactAboutToBeCreated(t *testing.T) {
+	t.Run("contact found under the lock", func(t *testing.T) {
+		h := newHarness(t)
+		profiles := &fakeProfiles{profile: fullProfile}
+		h.r.profiles = profiles
+		lists := 0
+		h.writer.onList = func() {
+			if lists++; lists == 2 {
+				h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid}}
+			}
+		}
+
+		a := h.register(t, "key-1")
+
+		assert.Equal(t, contactID, a.ContactID)
+		assert.Empty(t, profiles.reads)
+	})
+	t.Run("creation blocked", func(t *testing.T) {
+		h := newHarness(t)
+		h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+		h.register(t, "key-1")
+		h.writer.createContactErr = nil
+		profiles := &fakeProfiles{profile: fullProfile}
+		h.r.profiles = profiles
+
+		a := h.register(t, "key-2")
+
+		assert.Equal(t, CodeContactOutcomeUnknown, a.ErrorCode)
+		assert.Empty(t, profiles.reads)
+	})
+}
+
+func TestProfileDetailsAreNeverLogged(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	paths := map[string]func(h *harness){
+		"refused, then created without details": func(h *harness) {
+			h.writer.refuseContact = func(c cvent.NewContact) error {
+				if c.HasDetails() {
+					return &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}
+				}
+				return nil
+			}
+		},
+		"outcome unknown": func(h *harness) {
+			h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+		},
+		"profile unreadable": func(h *harness) {
+			h.r.profiles = &fakeProfiles{err: profile.ErrUnavailable}
+		},
+	}
+	for _, setup := range paths {
+		h := newHarness(t)
+		h.r.profiles = &fakeProfiles{profile: fullProfile}
+		setup(h)
+		h.register(t, "key-1")
+	}
+
+	require.NotEmpty(t, logs.String())
+	for _, value := range []string{"Jane", "Doe", "Engineer", "Acme", "1 Main St", "Springfield", "90210", email} {
+		assert.NotContains(t, logs.String(), value)
+	}
 }
 
 func TestContactCarryingTheLFIDIsFoundAfterAnEmailChange(t *testing.T) {

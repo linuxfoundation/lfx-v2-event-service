@@ -239,13 +239,19 @@ func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string,
 	}
 	// Optional fields are left out when empty rather than sent blank: Cvent
 	// may treat a blank name differently from a missing one.
-	body := map[string]string{"email": contact.Email}
-	for key, value := range map[string]string{
+	body := map[string]any{"email": contact.Email}
+	setPresent(body, map[string]string{
 		"firstName": contact.FirstName, "lastName": contact.LastName, "sourceId": contact.SourceID,
-	} {
-		if value != "" {
-			body[key] = value
-		}
+		"company": contact.Company, "title": contact.Title,
+	})
+	a := contact.WorkAddress
+	address := map[string]any{}
+	setPresent(address, map[string]string{
+		"address1": a.Address1, "address2": a.Address2, "city": a.City, "regionCode": a.RegionCode,
+		"postalCode": a.PostalCode, "countryCode": a.CountryCode,
+	})
+	if len(address) > 0 {
+		body["workAddress"] = address
 	}
 	return c.createOne(ctx, "/contacts", body)
 }
@@ -395,6 +401,15 @@ func (c *Client) ListOrdersForAttendee(ctx context.Context, eventID, attendeeID 
 		})
 	}
 	return orders, nil
+}
+
+// setPresent copies the non-empty values into body.
+func setPresent(body map[string]any, values map[string]string) {
+	for key, value := range values {
+		if value != "" {
+			body[key] = value
+		}
+	}
 }
 
 // stringOrEmpty returns a JSON string value, or "" for any other shape.

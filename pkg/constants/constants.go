@@ -76,3 +76,7 @@ const (
 
 	DefaultRegistrationStateBucket = "event-registrations"
 )
+
+// AuthUserMetadataSubject is the platform auth service's NATS request/reply
+// subject that returns a person's LFX profile.
+const AuthUserMetadataSubject = "lfx.auth-service.user_metadata.read"

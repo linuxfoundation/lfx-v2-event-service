@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
@@ -120,13 +122,34 @@ type Registrar struct {
 	tickets *Tickets
 	cvent   Writer
 	store   Attempts
+	// profiles fills new Cvent contacts; nil creates them with email and LFID
+	// only.
+	profiles Profiles
 	// rs is the reconciliation schedule and state.
 	rs reconcileState
 }
 
 // NewRegistrar returns a Registrar.
-func NewRegistrar(tickets *Tickets, writer Writer, store Attempts) *Registrar {
-	return &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState()}
+func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
+	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState()}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
+}
+
+// Option configures a Registrar.
+type Option func(*Registrar)
+
+// Profiles reads a person's LFX profile, by username.
+type Profiles interface {
+	Profile(ctx context.Context, username string) (profile.Profile, error)
+}
+
+// WithProfiles fills each new Cvent contact with the person's name, company,
+// job title and work address from their LFX profile.
+func WithProfiles(p Profiles) Option {
+	return func(r *Registrar) { r.profiles = p }
 }
 
 // FallbackURL returns the event's configured Cvent registration page.
@@ -337,16 +360,26 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		a, err := c.leaseOrStateError(ctx, err)
 		return "", a, err
 	}
-	// The lookups may have outlasted the lock: this fails if another attempt
-	// took it over. The create must end while the lock is still held.
-	expires, err := lock.MarkCreating(ctx)
+	// Read before the create is recorded, so a failure leaves nothing
+	// uncertain and the person can simply submit again.
+	newContact, err := c.newContact(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	createCtx, cancel := context.WithDeadline(ctx, expires.Add(-contactCreateMargin))
-	defer cancel()
-	id, err := c.r.cvent.CreateContact(createCtx, cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal})
+	id, err := c.createContact(ctx, lock, newContact)
+	if valuesRefused(err) && newContact.HasDetails() {
+		// Cvent refused it, so nothing was created. Profile details in a
+		// form Cvent does not accept must not stop the person registering:
+		// create the contact once more without them.
+		slog.WarnContext(ctx, "cvent refused the contact with profile details; creating it without them",
+			"registration_uid", c.uid, log.ErrKey, err)
+		lock.Resolve()
+		id, err = c.createContact(ctx, lock, cvent.NewContact{Email: newContact.Email, SourceID: newContact.SourceID})
+	}
+	var lost *lockLostError
 	switch {
+	case errors.As(err, &lost):
+		return c.stop(ctx, CodeUpstreamUnavailable, lost.err)
 	case err == nil:
 		lock.Resolve()
 		return id, nil, nil
@@ -367,6 +400,49 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return id, stop, err
 	}
 	return c.blocked(ctx, lock, nil)
+}
+
+// lockLostError means the contact lock could not record the create, which
+// was therefore not sent.
+type lockLostError struct{ err error }
+
+func (e *lockLostError) Error() string { return "contact lock: " + e.err.Error() }
+
+// createContact records the create on the lock, then sends it, ending before
+// the lock expires. The lookups may have outlasted the lock: recording fails
+// if another attempt took it over, and nothing is sent.
+func (c *create) createContact(ctx context.Context, lock *attempts.ContactLock, contact cvent.NewContact) (string, error) {
+	expires, err := lock.MarkCreating(ctx)
+	if err != nil {
+		return "", &lockLostError{err: err}
+	}
+	createCtx, cancel := context.WithDeadline(ctx, expires.Add(-contactCreateMargin))
+	defer cancel()
+	return c.r.cvent.CreateContact(createCtx, contact)
+}
+
+// newContact is the contact to create for the person: email and LFID, with
+// their name, company, job title and work address from their LFX profile when
+// it has them. An incomplete profile is sent as it is; only a profile that
+// cannot be read fails. Existing contacts are never filled from it: Cvent
+// often holds more accurate details.
+func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
+	contact := cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal}
+	if c.r.profiles == nil {
+		return contact, nil
+	}
+	p, err := c.r.profiles.Profile(ctx, c.who.Principal)
+	if err != nil {
+		return contact, err
+	}
+	address1, address2, _ := strings.Cut(p.Address, "\n")
+	contact.FirstName, contact.LastName = p.GivenName, p.FamilyName
+	contact.Company, contact.Title = p.Organization, p.JobTitle
+	contact.WorkAddress = cvent.Address{
+		Address1: strings.TrimSpace(address1), Address2: strings.TrimSpace(address2), City: p.City,
+		RegionCode: p.RegionCode(), PostalCode: p.PostalCode, CountryCode: p.CountryCode(),
+	}
+	return contact.WithinLimits(), nil
 }
 
 // lookup lists the contacts with the person's email and those carrying the
@@ -506,6 +582,16 @@ func (c *create) leaseOrStateError(ctx context.Context, err error) (*attempts.At
 func writeNotProcessed(err error) bool {
 	var e *cvent.Error
 	return errors.As(err, &e) && e.Reason != cvent.ReasonOutcomeUnknown
+}
+
+// valuesRefused reports whether Cvent refused a write for the values it
+// carried (400 or 422), as it does for one over a field's limit. Credential,
+// rate and quota failures are not about the values, so sending fewer would
+// not help.
+func valuesRefused(err error) bool {
+	var e *cvent.Error
+	return errors.As(err, &e) && (e.Reason == cvent.ReasonItemRejected || e.Reason == cvent.ReasonRejected) &&
+		(e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity)
 }
 
 // refusalCode is the safe code recorded for a write Cvent did not process.

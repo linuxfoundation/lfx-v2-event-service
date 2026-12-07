@@ -821,8 +821,18 @@ func TestCreateContactSendsOptionalFieldsOnlyWhenSet(t *testing.T) {
 		want    map[string]any
 	}{
 		"all fields": {
-			NewContact{Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: "lfid-user"},
-			map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace", "sourceId": "lfid-user"},
+			NewContact{Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", SourceID: "lfid-user",
+				Company: "Analytical Engines", Title: "Programmer", WorkAddress: Address{Address1: "12 St James's Sq",
+					Address2: "Floor 2", City: "London", RegionCode: "LND", PostalCode: "SW1Y 4JH", CountryCode: "GB"}},
+			map[string]any{"email": "ada@example.org", "firstName": "Ada", "lastName": "Lovelace", "sourceId": "lfid-user",
+				"company": "Analytical Engines", "title": "Programmer", "workAddress": map[string]any{
+					"address1": "12 St James's Sq", "address2": "Floor 2", "city": "London", "regionCode": "LND",
+					"postalCode": "SW1Y 4JH", "countryCode": "GB"}},
+		},
+		"partial address": {
+			NewContact{Email: "ada@example.org", SourceID: "lfid-user", WorkAddress: Address{City: "London", CountryCode: "GB"}},
+			map[string]any{"email": "ada@example.org", "sourceId": "lfid-user",
+				"workAddress": map[string]any{"city": "London", "countryCode": "GB"}},
 		},
 		"email and source id only": {
 			NewContact{Email: "ada@example.org", SourceID: "lfid-user"},
