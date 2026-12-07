@@ -91,6 +91,9 @@ type Config struct {
 	Limiter    Limiter
 	// MeterProvider receives the client's metrics; nil uses the global one.
 	MeterProvider metric.MeterProvider
+	// QuotaGate shares the daily-quota pause between clients and replicas;
+	// nil keeps it to this client.
+	QuotaGate QuotaGate
 }
 
 // Client calls the Cvent REST API.
@@ -111,6 +114,7 @@ type Client struct {
 	rejected   map[string]time.Time
 
 	metrics *metrics
+	gate    QuotaGate
 
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -143,6 +147,7 @@ func New(cfg Config) (*Client, error) {
 		tokens:       cfg.Tokens,
 		limiter:      cfg.Limiter,
 		metrics:      newMetrics(cfg.MeterProvider),
+		gate:         cfg.QuotaGate,
 		now:          time.Now,
 		sleep:        sleepContext,
 	}
@@ -163,7 +168,22 @@ func New(cfg Config) (*Client, error) {
 	if c.limiter == nil {
 		c.limiter = rate.NewLimiter(rate.Limit(cfg.RequestsPerSecond), 1)
 	}
+	if c.gate == nil {
+		c.gate = &LocalQuotaGate{}
+	}
 	return c, nil
+}
+
+// quotaPaused reports whether the account's daily quota is known to be
+// exhausted. No request is sent then: every 429 counts toward the usage.
+func (c *Client) quotaPaused() bool {
+	return c.now().Before(c.gate.PausedUntil())
+}
+
+// quotaExhausted pauses every client sharing the gate until the quota resets.
+func (c *Client) quotaExhausted(ctx context.Context, endpoint string) {
+	c.metrics.recordRateLimited(ctx, endpoint, limitDaily)
+	c.gate.Pause(ctx, QuotaResetAfter(c.now()))
 }
 
 // get reads one resource and decodes it into out.
@@ -183,6 +203,9 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	}
 
 	for {
+		if c.quotaPaused() {
+			return fail(ReasonQuotaExhausted, 0)
+		}
 		attempts++
 		token, err := c.authorize(ctx)
 		if err != nil {
@@ -226,7 +249,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			return fail(ReasonUnauthorized, status)
 		case status == http.StatusTooManyRequests:
 			if isDailyQuota(resp) {
-				c.metrics.recordRateLimited(ctx, pathTemplate(path), limitDaily)
+				c.quotaExhausted(ctx, pathTemplate(path))
 				log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
 				return fail(ReasonQuotaExhausted, status)
 			}
@@ -272,6 +295,9 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 	if err != nil {
 		return fail(ReasonInvalidInput, 0)
 	}
+	if c.quotaPaused() {
+		return fail(ReasonQuotaExhausted, 0)
+	}
 	token, err := c.authorize(ctx)
 	if err != nil {
 		return err
@@ -298,7 +324,7 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 		return fail(ReasonUnauthorized, status)
 	case status == http.StatusTooManyRequests:
 		if isDailyQuota(resp) {
-			c.metrics.recordRateLimited(ctx, pathTemplate(path), limitDaily)
+			c.quotaExhausted(ctx, pathTemplate(path))
 			log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
 			return fail(ReasonQuotaExhausted, status)
 		}
@@ -471,7 +497,7 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 			reason = ReasonUnauthorized
 		case status == http.StatusTooManyRequests && isDailyQuota(resp):
 			reason = ReasonQuotaExhausted
-			c.metrics.recordRateLimited(ctx, tokenEndpoint, limitDaily)
+			c.quotaExhausted(ctx, tokenEndpoint)
 		case status == http.StatusTooManyRequests:
 			reason = ReasonRateLimited
 			c.metrics.recordRateLimited(ctx, tokenEndpoint, limitPerSecond)

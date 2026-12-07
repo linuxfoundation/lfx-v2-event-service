@@ -1,0 +1,104 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// quotaKey holds when the Cvent daily-quota pause ends, as RFC 3339. It names
+// no person or event.
+const quotaKey = "cvent-quota.paused-until"
+
+// quotaWriteTimeout bounds sharing a pause, which runs on a request's path.
+const quotaWriteTimeout = 2 * time.Second
+
+// QuotaGate is the Cvent daily-quota pause, shared by every replica through
+// the state bucket: a pause one replica records stops every replica's Cvent
+// calls until it ends. Deleting the key lifts it, for an operator who knows
+// the quota was reset. It implements cvent.QuotaGate.
+type QuotaGate struct {
+	kv      jetstream.KeyValue
+	until   atomic.Int64
+	watcher jetstream.KeyWatcher
+	done    chan struct{}
+}
+
+// QuotaGate starts following the shared pause. Stop ends it.
+func (s *Store) QuotaGate(ctx context.Context) (*QuotaGate, error) {
+	w, err := s.kv.Watch(ctx, quotaKey)
+	if err != nil {
+		return nil, err
+	}
+	g := &QuotaGate{kv: s.kv, watcher: w, done: make(chan struct{})}
+	go func() {
+		defer close(g.done)
+		for e := range w.Updates() {
+			if e == nil {
+				// The current value, if any, has been delivered.
+				continue
+			}
+			g.apply(e)
+		}
+	}()
+	return g, nil
+}
+
+func (g *QuotaGate) apply(e jetstream.KeyValueEntry) {
+	if e.Operation() != jetstream.KeyValuePut {
+		g.until.Store(0)
+		return
+	}
+	until, err := time.Parse(time.RFC3339Nano, string(e.Value()))
+	if err != nil {
+		slog.Warn("unreadable cvent quota pause ignored")
+		return
+	}
+	g.until.Store(until.UnixNano())
+}
+
+// PausedUntil implements cvent.QuotaGate.
+func (g *QuotaGate) PausedUntil() time.Time {
+	if n := g.until.Load(); n != 0 {
+		return time.Unix(0, n).UTC()
+	}
+	return time.Time{}
+}
+
+// Pause implements cvent.QuotaGate. It takes effect here at once and is
+// shared with the other replicas; if sharing fails, they pause on their own
+// first 429.
+func (g *QuotaGate) Pause(ctx context.Context, until time.Time) {
+	n := until.UnixNano()
+	for {
+		cur := g.until.Load()
+		if cur >= n {
+			return
+		}
+		if g.until.CompareAndSwap(cur, n) {
+			break
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quotaWriteTimeout)
+	defer cancel()
+	if _, err := g.kv.Put(ctx, quotaKey, []byte(until.UTC().Format(time.RFC3339Nano))); err != nil {
+		slog.WarnContext(ctx, "cvent quota pause not shared with other replicas", log.ErrKey, err)
+	}
+}
+
+// Stop stops following the shared pause and waits for the watcher to end.
+func (g *QuotaGate) Stop() {
+	if err := g.watcher.Stop(); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+		slog.Warn("cvent quota watcher did not stop cleanly", log.ErrKey, err)
+	}
+	<-g.done
+}
