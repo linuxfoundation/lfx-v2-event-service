@@ -217,6 +217,25 @@ func TestUnreadableCventDataEscalatesAfterRepeatedPasses(t *testing.T) {
 	}
 }
 
+func TestUnreadableAttendeeListEscalatesAnUncertainCreate(t *testing.T) {
+	h := newHarness(t)
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	a := h.register(t, "key-1")
+	require.Equal(t, attempts.StateOutcomeUnknown, a.State)
+	h.writer.attendeesErr = &cvent.Error{Reason: cvent.ReasonBadResponse}
+
+	for range ReconcileEscalateAfter - 1 {
+		h.pass(t)
+		require.Equal(t, attempts.StateOutcomeUnknown, h.attempt(t, a.UID).State)
+	}
+	h.pass(t)
+
+	got := h.attempt(t, a.UID)
+	assert.Equal(t, attempts.StateFailedNeedsAttention, got.State, "an unreadable list is not an outage")
+	assert.Equal(t, CodeCreateOutcomeUnknown, got.ErrorCode)
+	assert.Equal(t, 1, h.writer.creates())
+}
+
 func TestUnavailableCventNeverEscalatesAnUncertainCreate(t *testing.T) {
 	h := newHarness(t)
 	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
