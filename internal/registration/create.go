@@ -44,8 +44,7 @@ type Attempts interface {
 	CheckLease(ctx context.Context, uid, leaseToken string) error
 	LockContact(ctx context.Context, principal string) (*attempts.ContactLock, error)
 	UnresolvedContactCreates(ctx context.Context) ([]string, error)
-	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Attempt, bool, error)
-	RecordMiss(ctx context.Context, uid string) (*attempts.Attempt, error)
+	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Pass, bool, error)
 	Unsettled(ctx context.Context) ([]string, error)
 	ReconcilableAttempts(ctx context.Context) ([]string, error)
 }

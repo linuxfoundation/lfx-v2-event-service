@@ -175,9 +175,10 @@ func (r *Registrar) ReconcileAll(ctx context.Context) error {
 	return r.reconcileEach(ctx, r.store.ReconcilableAttempts)
 }
 
-// reconcileEach passes over the listed attempts. It stops early while Cvent's
-// daily quota is exhausted and after reconcileMaxFailures failed passes in a
-// row, which the next run retries, so an outage costs few calls.
+// reconcileEach passes over the listed attempts. It stops while Cvent's daily
+// quota is exhausted and after reconcileMaxFailures failed passes in a row,
+// which the next run retries, so an outage costs few calls. Attempts with no
+// pass due neither end nor reset a run of failures.
 func (r *Registrar) reconcileEach(ctx context.Context, list func(context.Context) ([]string, error)) error {
 	if r.paused() {
 		return nil
@@ -191,82 +192,95 @@ func (r *Registrar) reconcileEach(ctx context.Context, list func(context.Context
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := r.reconcile(ctx, uid)
-		if err == nil {
-			failures = 0
-			continue
-		}
-		var e *cvent.Error
-		if errors.As(err, &e) && e.Reason == cvent.ReasonQuotaExhausted {
-			r.pauseUntilQuotaReset(ctx)
+		if r.paused() {
 			return listErr
 		}
-		if failures++; failures >= reconcileMaxFailures {
-			return errors.Join(listErr, fmt.Errorf("reconciliation stopped after %d failed passes in a row: %w", failures, err))
+		ran, err := r.reconcile(ctx, uid)
+		switch {
+		case err == nil && ran:
+			failures = 0
+		case err == nil:
+		case r.quotaExhausted(ctx, err):
+			return listErr
+		default:
+			if failures++; failures >= reconcileMaxFailures {
+				return errors.Join(listErr,
+					fmt.Errorf("reconciliation stopped after %d failed passes in a row: %w", failures, err))
+			}
 		}
 	}
 	return listErr
 }
 
+// paused reports whether background Cvent reads wait for the daily quota to
+// reset. Reconciliation and contact checks share it.
 func (r *Registrar) paused() bool {
 	return time.Now().UnixNano() < r.rs.pausedUntil.Load()
 }
 
-// pauseUntilQuotaReset stops background Cvent reads until midnight UTC, when
-// Cvent's daily quota resets.
-func (r *Registrar) pauseUntilQuotaReset(ctx context.Context) {
+// quotaExhausted pauses background Cvent reads until midnight UTC, when
+// Cvent's daily quota resets, if err says it is exhausted.
+func (r *Registrar) quotaExhausted(ctx context.Context, err error) bool {
+	var e *cvent.Error
+	if !errors.As(err, &e) || e.Reason != cvent.ReasonQuotaExhausted {
+		return false
+	}
 	until := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	if r.rs.pausedUntil.Swap(until.UnixNano()) < until.UnixNano() {
-		slog.ErrorContext(ctx, "cvent daily quota exhausted; reconciliation paused", "until", until)
+		slog.ErrorContext(ctx, "cvent daily quota exhausted; background reads paused", "until", until)
 	}
+	return true
 }
 
 // reconcile runs one pass over the attempt, if one is due. It never writes
 // to Cvent: it reads the attendee the attempt created, or looks for it, and
-// records what it finds. It returns why a pass could not run.
-func (r *Registrar) reconcile(ctx context.Context, uid string) error {
+// records what it finds within the pass's lease. ran is false when no pass
+// was due; err is why a pass could not complete.
+func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, reconcilePassTimeout)
 	defer cancel()
-	a, ok, err := r.store.ClaimReconciliation(ctx, uid)
+	p, ok, err := r.store.ClaimReconciliation(ctx, uid)
 	if err != nil {
 		slog.WarnContext(ctx, "reconciliation claim failed", "registration_uid", uid, log.ErrKey, err)
-		return err
+		return true, err
 	}
 	if !ok {
-		return nil
+		return false, nil
 	}
+	defer p.End(context.WithoutCancel(ctx))
+	a := p.Attempt
 	logger := slog.With("registration_uid", uid, "event_uid", a.EventUID)
 	eventID, configured := r.tickets.events.CventEventID(a.EventUID)
 	if !configured && !unsettled(a.State) {
 		// Confirmed and escalated attempts are looked at only while their
 		// event is configured; removing a past event's configuration ends that.
-		return nil
+		return true, nil
 	}
 	code := CodeEventNotConfigured
 	if configured {
-		a, code, err = r.pass(ctx, logger, eventID, a)
+		a, code, err = r.pass(ctx, logger, eventID, p)
 	}
 	if err != nil {
 		logger.WarnContext(ctx, "reconciliation pass incomplete", "state", a.State, log.ErrKey, err)
-		return err
+		return true, err
 	}
 	if code == "" || !unsettled(a.State) {
-		return nil
+		return true, nil
 	}
-	if a, err = r.store.RecordMiss(ctx, uid); err != nil {
+	if a, err = p.RecordMiss(ctx); err != nil {
 		logger.WarnContext(ctx, "reconciliation miss not recorded", log.ErrKey, err)
-		return err
+		return true, err
 	}
 	if a.Progress.Misses < ReconcileEscalateAfter {
 		logger.InfoContext(ctx, "registration not settled yet", "state", a.State, "reason", code,
 			"misses", a.Progress.Misses)
-		return nil
+		return true, nil
 	}
-	if _, _, err := r.escalate(ctx, logger, a, code); err != nil {
+	if _, _, err := r.escalate(ctx, logger, p, code); err != nil {
 		logger.WarnContext(ctx, "registration escalation not recorded", "reason", code, log.ErrKey, err)
-		return err
+		return true, err
 	}
-	return nil
+	return true, nil
 }
 
 func unsettled(s attempts.State) bool {
@@ -287,30 +301,31 @@ var recheckable = map[string]bool{
 
 // pass establishes what it can about the attempt. code is why it is not
 // settled yet; err means Cvent or the store could not be used.
-func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
+	a := p.Attempt
 	switch a.State {
 	case attempts.StateCreatingInCvent:
 		// The writer stopped before recording the create's outcome.
-		next, err := r.store.MarkOutcomeUnknown(ctx, a.UID, CodeCreateOutcomeUnknown)
+		_, err := p.MarkOutcomeUnknown(ctx, CodeCreateOutcomeUnknown)
 		if err != nil {
 			return a, "", err
 		}
 		logger.WarnContext(ctx, "attendee create interrupted; outcome unknown")
-		return r.findAttendee(ctx, logger, eventID, next)
+		return r.findAttendee(ctx, logger, eventID, p)
 	case attempts.StateOutcomeUnknown:
-		return r.findAttendee(ctx, logger, eventID, a)
+		return r.findAttendee(ctx, logger, eventID, p)
 	case attempts.StateAwaitingConfirmation:
-		return r.verify(ctx, logger, eventID, a)
+		return r.verify(ctx, logger, eventID, p)
 	case attempts.StateConfirmed:
-		return a, "", r.compare(ctx, logger, eventID, a)
+		return a, "", r.compare(ctx, logger, eventID, p)
 	case attempts.StateFailedNeedsAttention:
 		if !recheckable[a.ErrorCode] {
 			return a, "", nil
 		}
 		if a.AttendeeID == "" {
-			return r.findAttendee(ctx, logger, eventID, a)
+			return r.findAttendee(ctx, logger, eventID, p)
 		}
-		return r.verify(ctx, logger, eventID, a)
+		return r.verify(ctx, logger, eventID, p)
 	}
 	return a, "", nil
 }
@@ -319,7 +334,8 @@ func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID strin
 // the person's contact. Before the create no live attendee existed for any of
 // the person's contacts, so one found now is this attempt's. It is never
 // created again.
-func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
+	a := p.Attempt
 	if a.ContactID == "" {
 		return a, CodeCreateOutcomeUnknown, nil
 	}
@@ -337,19 +353,20 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 	case 0:
 		return a, CodeCreateOutcomeUnknown, nil
 	case 1:
-		next, err := r.store.MarkAwaiting(ctx, a.UID, live[0].ID)
+		_, err := p.MarkAwaiting(ctx, live[0].ID)
 		if err != nil {
 			return a, "", err
 		}
 		logger.InfoContext(ctx, "attendee of an uncertain create found")
-		return r.verify(ctx, logger, eventID, next)
+		return r.verify(ctx, logger, eventID, p)
 	}
-	return r.escalate(ctx, logger, a, CodeAttendeeAmbiguous)
+	return r.escalate(ctx, logger, p, CodeAttendeeAmbiguous)
 }
 
 // verify confirms the attempt once Cvent shows its attendee Accepted, with a
 // confirmation number and orders that charge nothing.
-func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) (*attempts.Attempt, string, error) {
+func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
+	a := p.Attempt
 	at, err := r.readAttendee(ctx, eventID, a)
 	if err != nil {
 		return a, "", err
@@ -361,9 +378,9 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	case at.EventID == "" || (a.ContactID != "" && at.ContactID == ""):
 		return a, CodeAttendeeUnverified, nil
 	case !cvent.SameID(at.EventID, eventID) || (a.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID)):
-		return r.escalate(ctx, logger, a, CodeAttendeeMismatch)
+		return r.escalate(ctx, logger, p, CodeAttendeeMismatch)
 	case strings.EqualFold(at.Status, cancelledStatus):
-		return r.escalate(ctx, logger, a, CodeAttendeeCancelled)
+		return r.escalate(ctx, logger, p, CodeAttendeeCancelled)
 	case !strings.EqualFold(at.Status, acceptedStatus):
 		return a, CodeAttendeeNotAccepted, nil
 	}
@@ -380,7 +397,7 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 		if o.AmountDue != 0 || o.AmountOrdered != 0 || o.AmountPaid != 0 {
 			logger.ErrorContext(ctx, "native registration charged in Cvent; switch native registration off "+
 				"for the event and follow the operations procedure")
-			return r.escalate(ctx, logger, a, CodeBalanceNotZero)
+			return r.escalate(ctx, logger, p, CodeBalanceNotZero)
 		}
 	}
 	if open == 0 {
@@ -389,7 +406,7 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	if at.ConfirmationNumber == "" {
 		return a, CodeConfirmationMissing, nil
 	}
-	next, err := r.store.Confirm(ctx, a.UID, at.ConfirmationNumber)
+	next, err := p.Confirm(ctx, at.ConfirmationNumber)
 	if err != nil {
 		return a, "", err
 	}
@@ -426,7 +443,8 @@ func (r *Registrar) readAttendee(ctx context.Context, eventID string, a *attempt
 
 // compare records a cancellation made in Cvent of a confirmed registration,
 // until a week after its event ends.
-func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, a *attempts.Attempt) error {
+func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) error {
+	a := p.Attempt
 	ended, err := r.eventEnded(ctx, eventID)
 	if err != nil || ended {
 		return err
@@ -443,7 +461,7 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if !strings.EqualFold(at.Status, cancelledStatus) {
 		return nil
 	}
-	if _, err := r.store.MarkCancelled(ctx, a.UID); err != nil {
+	if _, err := p.MarkCancelled(ctx); err != nil {
 		return err
 	}
 	logger.InfoContext(ctx, "registration cancelled in Cvent")
@@ -475,11 +493,12 @@ func (r *Registrar) eventEnded(ctx context.Context, eventID string) (bool, error
 // escalate hands the attempt to an operator. The reservation is kept, and
 // nothing is written to Cvent. An attempt already escalated for the same
 // reason is left as it is.
-func (r *Registrar) escalate(ctx context.Context, logger *slog.Logger, a *attempts.Attempt, code string) (*attempts.Attempt, string, error) {
+func (r *Registrar) escalate(ctx context.Context, logger *slog.Logger, p *attempts.Pass, code string) (*attempts.Attempt, string, error) {
+	a := p.Attempt
 	if a.State == attempts.StateFailedNeedsAttention && a.ErrorCode == code {
 		return a, "", nil
 	}
-	next, err := r.store.MarkNeedsAttention(ctx, a.UID, code)
+	next, err := p.MarkNeedsAttention(ctx, code)
 	if err != nil {
 		return a, "", err
 	}

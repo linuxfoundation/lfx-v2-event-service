@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -501,9 +502,60 @@ func (f failingClaims) Unsettled(context.Context) ([]string, error) {
 	return []string{"bad", f.good}, nil
 }
 
-func (f failingClaims) ClaimReconciliation(ctx context.Context, uid string) (*attempts.Attempt, bool, error) {
+func (f failingClaims) ClaimReconciliation(ctx context.Context, uid string) (*attempts.Pass, bool, error) {
 	if uid == "bad" {
 		return nil, false, errors.New("store down")
 	}
 	return f.Attempts.ClaimReconciliation(ctx, uid)
+}
+
+func TestAttemptsWithNoPassDueDoNotKeepAFailingRunGoing(t *testing.T) {
+	h := newHarness(t)
+	store := &scriptedClaims{Attempts: h.store}
+	r := NewRegistrar(h.r.tickets, h.writer, store)
+	store.uids = []string{"fail-1", "not-due", "fail-2", "not-due", "fail-3", "not-due", "fail-4"}
+
+	err := r.ReconcileUnsettled(context.Background())
+
+	require.Error(t, err)
+	assert.Equal(t, []string{"fail-1", "not-due", "fail-2", "not-due", "fail-3"}, store.claimed,
+		"the run stops after three failed passes, however many attempts had no pass due")
+}
+
+// scriptedClaims lists uids and fails claiming those named fail-*; others
+// have no pass due.
+type scriptedClaims struct {
+	Attempts
+	uids    []string
+	claimed []string
+}
+
+func (s *scriptedClaims) Unsettled(context.Context) ([]string, error) { return s.uids, nil }
+
+func (s *scriptedClaims) ClaimReconciliation(_ context.Context, uid string) (*attempts.Pass, bool, error) {
+	s.claimed = append(s.claimed, uid)
+	if strings.HasPrefix(uid, "fail") {
+		return nil, false, errors.New("store down")
+	}
+	return nil, false, nil
+}
+
+func TestQuotaExhaustedInContactChecksPausesReconciliation(t *testing.T) {
+	h := newHarness(t)
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	first := h.register(t, "key-1")
+	require.Equal(t, CodeContactOutcomeUnknown, first.ErrorCode)
+	h.writer.createContactErr = nil
+	checker := NewRegistrar(h.r.tickets, h.writer, dueStore{Store: h.store, principal: lfid})
+	h.writer.listErr = &cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}
+	h.advance(attempts.ContactLookupSpacing)
+
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	h.writer.listErr = nil
+	calls := h.writer.calls.Load()
+	require.NoError(t, checker.CheckContactCreates(context.Background()))
+	h.advance(time.Hour)
+	require.NoError(t, checker.ReconcileUnsettled(context.Background()))
+
+	assert.Equal(t, calls, h.writer.calls.Load(), "neither loop reads Cvent until the quota resets")
 }
