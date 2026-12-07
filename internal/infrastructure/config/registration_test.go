@@ -168,6 +168,18 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: `not_required slot "diet"`,
 		},
 		{
+			name:    "opted-out slot mapped to a label",
+			raw:     `{"e": {"enabled": false, "questions": {"template": "lf-standard", "slots": {"shirt_size": "T-shirt size"}, "not_required": ["industry", "job_function", "areas_of_interest", "shirt_size"]}}}`,
+			wantErr: "not a Cvent question ID",
+		},
+		{
+			name: "opted-out slot reusing another slot's ID",
+			raw: `{"e": {"enabled": false, "questions": {"template": "lf-standard",
+				"slots": {"industry": "` + q1 + `", "job_function": "` + q2 + `", "areas_of_interest": "` + q3 + `", "shirt_size": "` + q1 + `"},
+				"not_required": ["shirt_size"]}}}`,
+			wantErr: "listed twice",
+		},
+		{
 			name:    "label instead of an ID",
 			raw:     `{"e": {"enabled": false, "questions": {"required": ["T-shirt size"]}}}`,
 			wantErr: "not a Cvent question ID",

@@ -335,6 +335,17 @@ func TestFormThatDriftedFromTheConfigurationIsUnavailable(t *testing.T) {
 	}
 }
 
+func TestSubmissionMadeBeforeDriftGetsTheFallbackNotAReload(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTicketsRequiring(t, true, fake, requiredQuestions)
+	sub := validSubmission(t, tickets)
+	fake.questions = fake.questions[1:]
+
+	_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "reloading the form could not help")
+}
+
 func TestChangedFormIsRejectedBeforeAnyWrite(t *testing.T) {
 	fake := newFormFake()
 	tickets := newTickets(t, true, fake)

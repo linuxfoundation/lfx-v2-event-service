@@ -134,11 +134,13 @@ func validateQuestions(q *Questions) error {
 		return nil
 	}
 	for _, slot := range slots {
+		// An opted-out slot may be left unmapped, but a mapping given is
+		// checked, so it is valid once the slot is required again.
 		id, mapped := q.Slots[slot]
-		switch {
-		case slices.Contains(q.NotRequired, slot):
-			continue
-		case !mapped:
+		if !mapped {
+			if slices.Contains(q.NotRequired, slot) {
+				continue
+			}
 			return fmt.Errorf("questions: slot %q needs a question ID", slot)
 		}
 		if err := add(id); err != nil {

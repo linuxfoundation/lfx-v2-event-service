@@ -154,7 +154,8 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	if err := checkAnswerShape(sub.Answers); err != nil {
 		return nil, nil, err
 	}
-	// The revision is compared before the availability checks, so a question
+	// The revision is compared after the configuration drift check, which
+	// offers the fallback, and before the availability checks, so a question
 	// that changed to an unsupported type reports a changed form.
 	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID,
 		func(d *cventData) error {

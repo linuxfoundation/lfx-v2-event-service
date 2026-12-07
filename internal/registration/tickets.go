@@ -196,7 +196,11 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	if err != nil {
 		return nil, err
 	}
-	required, err := data.check(event.RequiredQuestions())
+	if err := data.check(); err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
+	required, err := data.requiredOnForm(event.RequiredQuestions())
 	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
@@ -233,8 +237,9 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
 }
 
-// checkSelection is CheckSelection with a hook that sees the fresh read before
-// any availability check, so a submission can detect a changed form first.
+// checkSelection is CheckSelection with a hook that sees the fresh read after
+// the configuration drift check and before the availability checks, so a
+// submission can detect a changed form first.
 func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
 	beforeChecks func(*cventData) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
@@ -256,13 +261,19 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	if err != nil {
 		return nil, err
 	}
+	// Drift from the configuration is reported before the form revision, so a
+	// submission gets the fallback rather than a reload that cannot help.
+	required, err := data.requiredOnForm(event.RequiredQuestions())
+	if err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
 	if beforeChecks != nil {
 		if err := beforeChecks(data); err != nil {
 			return nil, err
 		}
 	}
-	required, err := data.check(event.RequiredQuestions())
-	if err != nil {
+	if err := data.check(); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -362,19 +373,25 @@ func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, er
 	return &d, nil
 }
 
-// check applies the event-wide conditions: the event is open, every question
-// can be presented and every required question is on the form. It returns the
-// required questions' IDs as Cvent spells them.
-func (d *cventData) check(required []config.RequiredQuestion) ([]string, error) {
+// check applies the event-wide conditions: the event is open and every
+// question can be presented.
+func (d *cventData) check() error {
 	if d.event.Status != activeEventStatus {
-		return nil, &UnavailableError{Reason: ReasonEventClosed}
+		return &UnavailableError{Reason: ReasonEventClosed}
 	}
 	for _, q := range d.questions {
 		needsChoices, ok := supportedQuestionTypes[q.Type]
 		if !ok || (needsChoices && (q.ChoicesNotFound || len(q.Choices) == 0)) {
-			return nil, &UnavailableError{Reason: ReasonUnsupportedQuestion}
+			return &UnavailableError{Reason: ReasonUnsupportedQuestion}
 		}
 	}
+	return nil
+}
+
+// requiredOnForm checks that every required question is on the form and that
+// each template slot is still a choice question. It returns the required
+// questions' IDs as Cvent spells them.
+func (d *cventData) requiredOnForm(required []config.RequiredQuestion) ([]string, error) {
 	ids := make([]string, 0, len(required))
 	for _, r := range required {
 		i := slices.IndexFunc(d.questions, func(q cvent.Question) bool { return cvent.SameID(q.ID, r.ID) })
