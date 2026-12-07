@@ -786,6 +786,31 @@ func TestRefusedProfileDetailsDoNotBlockRegistration(t *testing.T) {
 	}
 }
 
+func TestNonValueRefusalIsNotRetriedWithoutDetails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  *cvent.Error
+		code string
+	}{
+		"401":             {&cvent.Error{Reason: cvent.ReasonUnauthorized, Status: 401}, CodeUpstreamUnavailable},
+		"403":             {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, CodeUpstreamUnavailable},
+		"429":             {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, CodeUpstreamUnavailable},
+		"item 429":        {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 429}, CodeCventRejected},
+		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 403}, CodeUpstreamUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.r.profiles = &fakeProfiles{profile: fullProfile}
+			h.writer.refuseContact = func(cvent.NewContact) error { return tc.err }
+
+			a := h.register(t, "key-1")
+
+			assert.Equal(t, attempts.StateRejected, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Len(t, h.writer.contactCreates, 1, "fewer values would not change the outcome")
+		})
+	}
+}
+
 func TestUncertainProfileCreateIsNeverRetried(t *testing.T) {
 	h := newHarness(t)
 	h.r.profiles = &fakeProfiles{profile: fullProfile}

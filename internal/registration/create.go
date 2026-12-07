@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -366,7 +367,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	id, err := c.createContact(ctx, lock, newContact)
-	if writeNotProcessed(err) && newContact.HasDetails() {
+	if valuesRefused(err) && newContact.HasDetails() {
 		// Cvent refused it, so nothing was created. Profile details in a
 		// form Cvent does not accept must not stop the person registering:
 		// create the contact once more without them.
@@ -581,6 +582,16 @@ func (c *create) leaseOrStateError(ctx context.Context, err error) (*attempts.At
 func writeNotProcessed(err error) bool {
 	var e *cvent.Error
 	return errors.As(err, &e) && e.Reason != cvent.ReasonOutcomeUnknown
+}
+
+// valuesRefused reports whether Cvent refused a write for the values it
+// carried (400 or 422), as it does for one over a field's limit. Credential,
+// rate and quota failures are not about the values, so sending fewer would
+// not help.
+func valuesRefused(err error) bool {
+	var e *cvent.Error
+	return errors.As(err, &e) && (e.Reason == cvent.ReasonItemRejected || e.Reason == cvent.ReasonRejected) &&
+		(e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity)
 }
 
 // refusalCode is the safe code recorded for a write Cvent did not process.
