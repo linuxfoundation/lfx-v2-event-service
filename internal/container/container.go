@@ -39,6 +39,9 @@ type Container struct {
 	Registrar *registration.Registrar
 
 	Service svc.Service
+
+	// quotaGate follows the shared Cvent quota pause until Close.
+	quotaGate *attempts.QuotaGate
 }
 
 // NewContainer creates and wires all application dependencies.
@@ -59,25 +62,6 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	// switched off, as long as Cvent and the state are configured.
 	recovery := enabled || cfg.RecoveryConfigured()
 
-	var cventClient, backgroundClient cvent.API
-	var tickets, backgroundTickets *registration.Tickets
-	if enabled {
-		cventClient, err = newCventClient(cfg.Cvent, cfg.Cvent.RequestsPerSecond)
-		if err != nil {
-			return nil, err
-		}
-		tickets = registration.NewTickets(cfg.Registrations, cventClient)
-	}
-	if recovery {
-		// Background reads have their own, slower pace, so they cannot
-		// crowd out the requests of people registering.
-		backgroundClient, err = newCventClient(cfg.Cvent, cfg.Cvent.BackgroundRequestsPerSecond)
-		if err != nil {
-			return nil, err
-		}
-		backgroundTickets = registration.NewTickets(cfg.Registrations, backgroundClient)
-	}
-
 	natsClient, err := nats.NewClient(ctx, cfg.NATS)
 	if err != nil {
 		return nil, err
@@ -95,6 +79,44 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 	}
 
+	// Every client of every replica stops calling Cvent once its daily
+	// quota is exhausted: the pause is shared through the state bucket.
+	var gate cvent.QuotaGate = &cvent.LocalQuotaGate{}
+	var sharedGate *attempts.QuotaGate
+	if attemptStore != nil {
+		if sharedGate, err = attemptStore.QuotaGate(ctx); err != nil {
+			_ = natsClient.Close()
+			return nil, err
+		}
+		gate = sharedGate
+	}
+	fail := func(err error) (*Container, error) {
+		if sharedGate != nil {
+			sharedGate.Stop()
+		}
+		_ = natsClient.Close()
+		return nil, err
+	}
+
+	var cventClient, backgroundClient cvent.API
+	var tickets, backgroundTickets *registration.Tickets
+	if enabled {
+		cventClient, err = newCventClient(cfg.Cvent, cfg.Cvent.RequestsPerSecond, gate)
+		if err != nil {
+			return fail(err)
+		}
+		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+	}
+	if recovery {
+		// Background reads have their own, slower pace, so they cannot
+		// crowd out the requests of people registering.
+		backgroundClient, err = newCventClient(cfg.Cvent, cfg.Cvent.BackgroundRequestsPerSecond, gate)
+		if err != nil {
+			return fail(err)
+		}
+		backgroundTickets = registration.NewTickets(cfg.Registrations, backgroundClient)
+	}
+
 	// A nil pointer in an interface would look like a configured reader.
 	var forms service.Forms
 	var registrar service.Registrar
@@ -105,7 +127,8 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
 	}
 	if recovery {
-		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore)
+		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore,
+			registration.WithQuotaGate(gate))
 	}
 
 	slog.InfoContext(ctx, "dependency container initialized")
@@ -118,21 +141,26 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Attempts:  attemptStore,
 		Registrar: background,
 		Service:   service.NewService(jwtAuth, forms, registrar, natsClient.Ready),
+		quotaGate: sharedGate,
 	}, nil
 }
 
 // Close releases the resources held by the container.
 func (c *Container) Close() error {
+	if c.quotaGate != nil {
+		c.quotaGate.Stop()
+	}
 	return c.NATS.Close()
 }
 
-func newCventClient(c config.CventConfig, requestsPerSecond float64) (cvent.API, error) {
+func newCventClient(c config.CventConfig, requestsPerSecond float64, gate cvent.QuotaGate) (cvent.API, error) {
 	return cvent.New(cvent.Config{
 		BaseURL:           c.BaseURL,
 		ClientID:          c.ClientID,
 		ClientSecret:      c.ClientSecret,
 		Timeout:           c.Timeout,
 		RequestsPerSecond: requestsPerSecond,
+		QuotaGate:         gate,
 	})
 }
 

@@ -646,3 +646,51 @@ func TestQuotaExhaustedInContactChecksPausesReconciliation(t *testing.T) {
 
 	assert.Equal(t, calls, h.writer.calls.Load(), "neither loop reads Cvent until the quota resets")
 }
+
+// liftableGate is a quota gate an operator can lift, as deleting the shared
+// key does.
+type liftableGate struct{ cvent.LocalQuotaGate }
+
+func (g *liftableGate) lift() { g.LocalQuotaGate = cvent.LocalQuotaGate{} }
+
+func TestLiftingTheQuotaPauseResumesBackgroundWork(t *testing.T) {
+	h := newHarness(t)
+	a := h.register(t, "key-1")
+	h.inCvent(nil)
+	gate := &liftableGate{}
+	WithQuotaGate(gate)(h.r)
+	gate.Pause(context.Background(), time.Now().Add(time.Hour))
+	calls := h.writer.calls.Load()
+
+	h.pass(t)
+	assert.Equal(t, calls, h.writer.calls.Load(), "no Cvent read while the quota is paused")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, h.attempt(t, a.UID).State)
+
+	gate.lift()
+	h.pass(t)
+	assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "lifting the shared pause resumes reconciliation")
+}
+
+func TestQuotaExhaustedPausesTheRegistrarsOwnGate(t *testing.T) {
+	h := newHarness(t)
+	h.register(t, "key-1")
+	h.writer.readErr = &cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}
+
+	h.pass(t)
+
+	assert.True(t, h.r.paused(), "a Writer that keeps no pause still stops background reads")
+}
+
+// A gate shared with the Cvent client is paused by the client. A pause an
+// operator lifted after the client refused a read is not recreated.
+func TestLiftedSharedPauseIsNotRecreatedByTheRegistrar(t *testing.T) {
+	h := newHarness(t)
+	h.register(t, "key-1")
+	gate := &cvent.LocalQuotaGate{}
+	WithQuotaGate(gate)(h.r)
+	h.writer.readErr = &cvent.Error{Reason: cvent.ReasonQuotaExhausted}
+
+	h.pass(t)
+
+	assert.True(t, gate.PausedUntil().IsZero())
+}

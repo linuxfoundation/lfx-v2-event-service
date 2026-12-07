@@ -11,7 +11,6 @@ import (
 	"math/rand/v2"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -102,10 +101,7 @@ type reconcileState struct {
 	// startDelay bounds the random wait before the first scan, so replicas
 	// started together do not all scan at once.
 	startDelay time.Duration
-	// pausedUntil stops background Cvent reads until Cvent's daily quota
-	// resets, as Unix nanoseconds.
-	pausedUntil atomic.Int64
-	mu          sync.Mutex
+	mu sync.Mutex
 	// ended caches whether events have ended, for the daily comparison.
 	ended map[string]eventEnd
 }
@@ -221,21 +217,23 @@ func (r *Registrar) reconcileEach(ctx context.Context, list func(context.Context
 }
 
 // paused reports whether background Cvent reads wait for the daily quota to
-// reset. Reconciliation and contact checks share it.
+// reset. Reconciliation and contact checks follow the quota gate, which the
+// Cvent clients share, so lifting it resumes them too.
 func (r *Registrar) paused() bool {
-	return time.Now().UnixNano() < r.rs.pausedUntil.Load()
+	return time.Now().Before(r.quota.PausedUntil())
 }
 
-// quotaExhausted pauses background Cvent reads until midnight UTC, when
-// Cvent's daily quota resets, if err says it is exhausted.
+// quotaExhausted reports whether err says Cvent's daily quota is exhausted.
+// A gate shared with the Cvent client is the client's to pause: pausing it
+// here could recreate a pause an operator just lifted. Only the registrar's
+// own gate is paused here.
 func (r *Registrar) quotaExhausted(ctx context.Context, err error) bool {
 	var e *cvent.Error
 	if !errors.As(err, &e) || e.Reason != cvent.ReasonQuotaExhausted {
 		return false
 	}
-	until := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	if r.rs.pausedUntil.Swap(until.UnixNano()) < until.UnixNano() {
-		slog.ErrorContext(ctx, "cvent daily quota exhausted; background reads paused", "until", until)
+	if r.ownedQuota {
+		r.quota.Pause(ctx, cvent.QuotaResetAfter(time.Now()))
 	}
 	return true
 }
