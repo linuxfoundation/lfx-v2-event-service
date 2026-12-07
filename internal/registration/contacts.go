@@ -105,8 +105,13 @@ func (r *Registrar) escalateContact(ctx context.Context, lock *attempts.ContactL
 	if !lock.NeedsAttention() {
 		return
 	}
+	// Recorded first, so a failed save cannot make a later check ask again.
+	if err := lock.MarkEscalated(ctx); err != nil {
+		slog.WarnContext(ctx, "contact create escalation not recorded; a later check retries",
+			"contact_lock", lock.Key(), log.ErrKey, err)
+		return
+	}
 	r.metrics.recordNeedsAttention(ctx, CodeContactOutcomeUnknown)
 	slog.ErrorContext(ctx, "contact create needs attention: not found after spaced lookups",
 		"contact_lock", lock.Key(), "error_code", CodeContactOutcomeUnknown)
-	lock.Escalated()
 }

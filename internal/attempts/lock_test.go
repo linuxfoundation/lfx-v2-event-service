@@ -135,7 +135,7 @@ func TestSpacedEmptyLookupsAskAnOperatorOnce(t *testing.T) {
 		l.RecordEmptyLookup()
 		needsAttention = l.NeedsAttention()
 		if needsAttention {
-			l.Escalated()
+			require.NoError(t, l.MarkEscalated(ctx))
 		}
 		return needsAttention, l.CreateBlocked()
 	}
@@ -156,6 +156,46 @@ func TestSpacedEmptyLookupsAskAnOperatorOnce(t *testing.T) {
 	needsAttention, blocked = lookup()
 	assert.False(t, needsAttention, "an operator is asked once")
 	assert.True(t, blocked)
+}
+
+func TestEscalationIsSavedBeforeTheOperatorIsAsked(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	first, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	_, err = first.MarkCreating(ctx)
+	require.NoError(t, err)
+	first.Release(ctx)
+	due := func() *ContactLock {
+		c.Advance(ContactLookupSpacing)
+		l, err := s.LockContact(ctx, principal)
+		require.NoError(t, err)
+		for range ContactAbsentLookups {
+			l.emptyLookups = append(l.emptyLookups, c.now)
+		}
+		require.True(t, l.NeedsAttention())
+		return l
+	}
+
+	// The record changed under the holder: nothing is saved.
+	l := due()
+	entry, err := s.kv.Get(ctx, l.Key())
+	require.NoError(t, err)
+	_, err = s.kv.Put(ctx, l.Key(), entry.Value())
+	require.NoError(t, err)
+	assert.ErrorIs(t, l.MarkEscalated(ctx), ErrLockLost)
+	assert.True(t, l.NeedsAttention(), "a failed save leaves the escalation to a later check")
+
+	// Saved, it holds even if the holder dies without releasing.
+	c.Advance(ContactLockTTL)
+	require.NoError(t, due().MarkEscalated(ctx))
+	c.Advance(ContactLockTTL + time.Second)
+	next, err := s.LockContact(ctx, principal)
+	require.NoError(t, err)
+	defer next.Release(ctx)
+	next.emptyLookups = append(next.emptyLookups, c.now, c.now, c.now)
+	assert.False(t, next.NeedsAttention(), "the operator is not asked again")
 }
 
 func TestUnresolvedContactCreatesAreDueAfterTheSpacing(t *testing.T) {
@@ -185,7 +225,7 @@ func TestUnresolvedContactCreatesAreDueAfterTheSpacing(t *testing.T) {
 
 	escalated, err := s.LockContact(ctx, principal)
 	require.NoError(t, err)
-	escalated.Escalated()
+	require.NoError(t, escalated.MarkEscalated(ctx))
 	escalated.Release(ctx)
 	c.Advance(ContactLookupSpacing)
 	due, err = s.UnresolvedContactCreates(ctx)

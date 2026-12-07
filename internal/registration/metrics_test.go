@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -188,4 +189,63 @@ func TestUnrecordedEscalationIsNotCounted(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Empty(t, collected(t, reader)[MetricNeedsAttention], "nothing was escalated, so no alert")
+}
+
+func TestEscalationThatCouldNotBeSavedIsCountedOnRetry(t *testing.T) {
+	// setup is a contact create of unknown outcome and a checker; interfere
+	// makes the lock record change under its holder during the next check,
+	// so nothing that check records is saved.
+	setup := func(t *testing.T) (check func(), interfere func(), escalations func() int64) {
+		h := newHarness(t)
+		h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+		require.Equal(t, CodeContactOutcomeUnknown, h.register(t, "key-1").ErrorCode)
+		reader := sdkmetric.NewManualReader()
+		checker := NewRegistrar(nil, h.writer, dueStore{Store: h.store, principal: lfid},
+			WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))))
+		once := false
+		h.writer.onSourceIDList = func() {
+			if !once {
+				return
+			}
+			once = false
+			keys, err := h.kv.ListKeys(context.Background())
+			require.NoError(t, err)
+			for key := range keys.Keys() {
+				if strings.HasPrefix(key, "contact-locks.") {
+					entry, err := h.kv.Get(context.Background(), key)
+					require.NoError(t, err)
+					_, err = h.kv.Put(context.Background(), key, entry.Value())
+					require.NoError(t, err)
+				}
+			}
+		}
+		check = func() {
+			h.advance(attempts.ContactLookupSpacing)
+			require.NoError(t, checker.CheckContactCreates(context.Background()))
+		}
+		escalations = func() int64 {
+			return collected(t, reader)[MetricNeedsAttention][attrs(attribute.String("error_code", CodeContactOutcomeUnknown))]
+		}
+		return check, func() { once = true }, escalations
+	}
+
+	// Find the check that escalates.
+	check, _, escalations := setup(t)
+	due := 0
+	for escalations() == 0 {
+		require.Less(t, due, 10)
+		check()
+		due++
+	}
+
+	check, interfere, escalations := setup(t)
+	for range due - 1 {
+		check()
+	}
+	interfere()
+	check()
+	assert.Zero(t, escalations(), "an escalation that was not saved is not counted")
+	check()
+	check()
+	assert.EqualValues(t, 1, escalations(), "a later check asks once")
 }
