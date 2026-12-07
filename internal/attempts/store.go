@@ -127,6 +127,10 @@ type stored struct {
 	AdmissionItemID    string `json:"admission_item_id"`
 	ContactID          string `json:"contact_id,omitempty"`
 	AttendeeID         string `json:"attendee_id,omitempty"`
+	// ReferenceID is the attribution sent with the attendee create, which
+	// identifies its attendee when the create's outcome is unknown. It can
+	// hold ad click IDs, so it is sealed.
+	ReferenceID string `json:"reference_id,omitempty"`
 	// ConfirmationNumber is sealed.
 	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
 	LeaseToken         string    `json:"lease_token,omitempty"`
@@ -265,6 +269,10 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 				return nil, &BusyError{Attempt: busy}
 			}
 		}
+		reference, err := s.p.seal(req.ReferenceID, key+"/"+uid+"/reference")
+		if err != nil {
+			return nil, err
+		}
 		if !pointerWritten {
 			if _, err := s.kv.Create(ctx, pointerPrefix+uid, []byte(key)); err != nil {
 				return nil, err
@@ -279,6 +287,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			State:              StateStarted,
 			RegistrationTypeID: req.RegistrationTypeID,
 			AdmissionItemID:    req.AdmissionItemID,
+			ReferenceID:        reference,
 			LeaseToken:         token,
 			LeaseExpires:       now.Add(s.lease),
 			CreatedAt:          now,
@@ -862,6 +871,10 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
+	reference, err := s.p.open(a.ReferenceID, key+"/"+a.UID+"/reference")
+	if err != nil {
+		return nil, err
+	}
 	state, code, lease := a.State, a.ErrorCode, a.LeaseExpires
 	if state == StateStarted && !a.leaseLive(s.now().UTC()) {
 		// Not yet closed in KV; reads report what the next claim will record.
@@ -877,6 +890,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		AdmissionItemID:    a.AdmissionItemID,
 		ContactID:          a.ContactID,
 		AttendeeID:         a.AttendeeID,
+		ReferenceID:        reference,
 		ConfirmationNumber: confirmation,
 		CreatedAt:          a.CreatedAt,
 		UpdatedAt:          a.UpdatedAt,

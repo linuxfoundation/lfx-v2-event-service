@@ -65,6 +65,10 @@ const (
 	// CodeAttendeeUnverified means the attendee read back does not say which
 	// event and contact it belongs to.
 	CodeAttendeeUnverified = "attendee_unverified"
+	// CodeAttendeeUnmatched means the only live attendee found after an
+	// uncertain create does not carry the reference the create sent, so it
+	// may not be this attempt's.
+	CodeAttendeeUnmatched = "attendee_unmatched"
 	// CodeAttendeeCancelled means the attendee was cancelled in Cvent before
 	// it was confirmed.
 	CodeAttendeeCancelled = "attendee_cancelled"
@@ -332,8 +336,8 @@ func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID strin
 
 // findAttendee looks for the attendee an uncertain create may have made, on
 // the person's contact. Before the create no live attendee existed for any of
-// the person's contacts, so one found now is this attempt's. It is never
-// created again.
+// the person's contacts, so a single one found now, carrying the reference the
+// create sent, is this attempt's. It is never created again.
 func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
 	a := p.Attempt
 	if a.ContactID == "" {
@@ -349,10 +353,16 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 			live = append(live, at)
 		}
 	}
-	switch len(live) {
-	case 0:
+	switch {
+	case len(live) == 0:
 		return a, CodeCreateOutcomeUnknown, nil
-	case 1:
+	case len(live) > 1:
+		return r.escalate(ctx, logger, p, CodeAttendeeAmbiguous)
+	case a.ReferenceID == "" || live[0].ReferenceID != a.ReferenceID:
+		// Not proven to be this create's attendee: it may have been made in
+		// Cvent directly or by another integration.
+		return r.escalate(ctx, logger, p, CodeAttendeeUnmatched)
+	default:
 		_, err := p.MarkAwaiting(ctx, live[0].ID)
 		if err != nil {
 			return a, "", err
@@ -360,7 +370,6 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 		logger.InfoContext(ctx, "attendee of an uncertain create found")
 		return r.verify(ctx, logger, eventID, p)
 	}
-	return r.escalate(ctx, logger, p, CodeAttendeeAmbiguous)
 }
 
 // verify confirms the attempt once Cvent shows its attendee Accepted, with a
@@ -381,9 +390,9 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 		return r.escalate(ctx, logger, p, CodeAttendeeMismatch)
 	case strings.EqualFold(at.Status, cancelledStatus):
 		return r.escalate(ctx, logger, p, CodeAttendeeCancelled)
-	case !strings.EqualFold(at.Status, acceptedStatus):
-		return a, CodeAttendeeNotAccepted, nil
 	}
+	// Charges are checked before the status, so one is escalated at once
+	// whatever the attendee's status.
 	orders, err := r.cvent.ListOrdersForAttendee(ctx, eventID, at.ID)
 	if err != nil {
 		return a, "", err
@@ -400,7 +409,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 			return r.escalate(ctx, logger, p, CodeBalanceNotZero)
 		}
 	}
-	if open == 0 {
+	switch {
+	case !strings.EqualFold(at.Status, acceptedStatus):
+		return a, CodeAttendeeNotAccepted, nil
+	case open == 0:
 		return a, CodeBalanceUnknown, nil
 	}
 	if at.ConfirmationNumber == "" {

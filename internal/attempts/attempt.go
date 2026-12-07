@@ -76,6 +76,8 @@ type Attempt struct {
 	AdmissionItemID    string
 	ContactID          string
 	AttendeeID         string
+	// ReferenceID is the attribution sent with the attendee create.
+	ReferenceID string
 	// ConfirmationNumber is set once confirmed. Protect it like identity.
 	ConfirmationNumber string
 	CreatedAt          time.Time

@@ -24,7 +24,7 @@ const confirmation = "EXAMPLE1234"
 // Accepted, with a confirmation number and an order that charges nothing.
 func (h *harness) inCvent(change func(*cvent.Attendee)) cvent.Attendee {
 	a := cvent.Attendee{ID: attendee, EventID: cventEventID, ContactID: contactID, Status: "Accepted",
-		ConfirmationNumber: confirmation}
+		ConfirmationNumber: confirmation, ReferenceID: ReferenceID(h.request("").Attribution)}
 	if change != nil {
 		change(&a)
 	}
@@ -98,7 +98,9 @@ func TestAttendeesThatCannotBeConfirmedGoToAnOperator(t *testing.T) {
 		orders   []cvent.Order
 		code     string
 	}{
-		"amount due":    {orders: []cvent.Order{{ID: "o", AmountDue: 25}}, code: CodeBalanceNotZero},
+		"amount due": {orders: []cvent.Order{{ID: "o", AmountDue: 25}}, code: CodeBalanceNotZero},
+		"charged while pending": {attendee: func(a *cvent.Attendee) { a.Status = "Pending" },
+			orders: []cvent.Order{{ID: "o", AmountDue: 25}}, code: CodeBalanceNotZero},
 		"amount paid":   {orders: []cvent.Order{{ID: "o", AmountOrdered: 25, AmountPaid: 25}}, code: CodeBalanceNotZero},
 		"overpaid":      {orders: []cvent.Order{{ID: "o", AmountDue: -100}}, code: CodeBalanceNotZero},
 		"other event":   {attendee: func(a *cvent.Attendee) { a.EventID = "e2e2e2e2-0000-4000-8000-000000000002" }, code: CodeAttendeeMismatch},
@@ -238,6 +240,22 @@ func TestUncertainCreateThatNeverAppearsGoesToAnOperator(t *testing.T) {
 	assert.Equal(t, 1, h.writer.creates())
 }
 
+func TestAnAttendeeWithoutTheCreatesReferenceIsNotAdopted(t *testing.T) {
+	h := newHarness(t)
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	a := h.register(t, "key-1")
+	// Made in Cvent directly, not by this create.
+	at := h.inCvent(func(a *cvent.Attendee) { a.ReferenceID = "" })
+	h.writer.attendees[contactID] = []cvent.Attendee{at}
+
+	h.pass(t)
+
+	got := h.attempt(t, a.UID)
+	assert.Equal(t, attempts.StateFailedNeedsAttention, got.State, "never confirmed as this attempt's")
+	assert.Equal(t, CodeAttendeeUnmatched, got.ErrorCode)
+	assert.Empty(t, got.AttendeeID)
+}
+
 func TestSeveralLiveAttendeesAfterAnUncertainCreateGoToAnOperator(t *testing.T) {
 	h := newHarness(t)
 	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
@@ -263,7 +281,7 @@ func TestInterruptedCreateIsReconciledOnceStale(t *testing.T) {
 	_, err = h.store.MarkCreating(ctx, claim.Attempt.UID, claim.LeaseToken)
 	require.NoError(t, err)
 	// The writer died after Cvent created the attendee.
-	at := h.inCvent(nil)
+	at := h.inCvent(func(a *cvent.Attendee) { a.ReferenceID = "lfx" })
 	h.writer.attendees[contactID] = []cvent.Attendee{at}
 
 	require.NoError(t, h.r.ReconcileUnsettled(ctx))
