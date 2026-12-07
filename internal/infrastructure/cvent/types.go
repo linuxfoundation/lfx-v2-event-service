@@ -3,6 +3,8 @@
 
 package cvent
 
+import "unicode/utf16"
+
 // The types below carry only the fields registration needs. Field names follow
 // the live responses recorded in linuxfoundation/lfx-self-serve#6525 and
 // linuxfoundation/lfx-self-serve#6565. Staff fields such as createdBy are never read.
@@ -100,6 +102,39 @@ type NewContact struct {
 // source ID.
 func (c NewContact) HasDetails() bool {
 	return c.FirstName != "" || c.LastName != "" || c.Company != "" || c.Title != "" || c.WorkAddress != Address{}
+}
+
+// Field limits Cvent enforces on a new contact, observed in the sandbox
+// (Dec 7). Cvent refuses a longer value rather than truncating it.
+const (
+	maxFirstName  = 30
+	maxLastName   = 50
+	maxCompany    = 100
+	maxTitle      = 100
+	maxAddress    = 40
+	maxCity       = 40
+	maxPostalCode = 25
+)
+
+// WithinLimits returns the contact with each optional detail longer than
+// Cvent allows left out, so one long value does not get the contact refused.
+// Values are never truncated. Email and source ID are left as they are.
+func (c NewContact) WithinLimits() NewContact {
+	fit := func(s *string, max int) {
+		// Cvent measures UTF-16 units, which are never fewer than characters.
+		if len(utf16.Encode([]rune(*s))) > max {
+			*s = ""
+		}
+	}
+	fit(&c.FirstName, maxFirstName)
+	fit(&c.LastName, maxLastName)
+	fit(&c.Company, maxCompany)
+	fit(&c.Title, maxTitle)
+	fit(&c.WorkAddress.Address1, maxAddress)
+	fit(&c.WorkAddress.Address2, maxAddress)
+	fit(&c.WorkAddress.City, maxCity)
+	fit(&c.WorkAddress.PostalCode, maxPostalCode)
+	return c
 }
 
 // Address is a contact address. CountryCode is an ISO 3166-1 alpha-2 code and

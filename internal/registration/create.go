@@ -367,9 +367,9 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	}
 	id, err := c.createContact(ctx, lock, newContact)
 	if writeNotProcessed(err) && newContact.HasDetails() {
-		// Cvent refused it, so nothing was created. Profile details, whose
-		// lengths and formats Cvent may not accept, must not stop the person
-		// registering: create the contact once more without them.
+		// Cvent refused it, so nothing was created. Profile details in a
+		// form Cvent does not accept must not stop the person registering:
+		// create the contact once more without them.
 		slog.WarnContext(ctx, "cvent refused the contact with profile details; creating it without them",
 			"registration_uid", c.uid, log.ErrKey, err)
 		lock.Resolve()
@@ -441,7 +441,7 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 		Address1: strings.TrimSpace(address1), Address2: strings.TrimSpace(address2), City: p.City,
 		RegionCode: p.RegionCode(), PostalCode: p.PostalCode, CountryCode: p.CountryCode(),
 	}
-	return contact, nil
+	return contact.WithinLimits(), nil
 }
 
 // lookup lists the contacts with the person's email and those carrying the

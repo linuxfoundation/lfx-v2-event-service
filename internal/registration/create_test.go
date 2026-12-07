@@ -699,6 +699,13 @@ func TestNewContactIsFilledFromTheLFXProfile(t *testing.T) {
 			profile.Profile{GivenName: "Jane", Country: "Narnia", StateProvince: "Lantern Waste"},
 			cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Jane"},
 		},
+		"over-long values left out, the rest sent": {
+			profile.Profile{GivenName: strings.Repeat("é", 31), FamilyName: "Doe", JobTitle: strings.Repeat("t", 100),
+				Organization: strings.Repeat("c", 101), Address: strings.Repeat("a", 41) + "\nSuite 2",
+				City: strings.Repeat("😀", 21), PostalCode: "90210"},
+			cvent.NewContact{Email: email, SourceID: lfid, LastName: "Doe", Title: strings.Repeat("t", 100),
+				WorkAddress: cvent.Address{Address2: "Suite 2", PostalCode: "90210"}},
+		},
 		"person not in the auth service": {
 			profile.Profile{},
 			cvent.NewContact{Email: email, SourceID: lfid},
