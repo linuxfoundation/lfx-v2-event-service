@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 )
@@ -98,6 +100,8 @@ func TestFormOpenGivingUpDoesNotFailOthersSharingTheRead(t *testing.T) {
 	fake := newFormFake()
 	fake.block = make(chan struct{})
 	tickets := newTickets(t, true, fake)
+	reader := sdkmetric.NewManualReader()
+	tickets.metrics = newMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -117,6 +121,8 @@ func TestFormOpenGivingUpDoesNotFailOthersSharingTheRead(t *testing.T) {
 	assert.True(t, errors.As(firstErr, &upstream), "the caller that gave up gets a retryable error")
 	assert.NoError(t, secondErr)
 	assert.EqualValues(t, 5, fake.reads.Load())
+	assert.Equal(t, map[attribute.Distinct]int64{attrs(attribute.String("operation", opFormOpen)): 2},
+		collected(t, reader)[MetricCventCalls], "one point per open: the read's own, recorded when it ends, and the joiner's")
 }
 
 func TestFormReadIsCancelledOnceEveryCallerGivesUp(t *testing.T) {

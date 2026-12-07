@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
@@ -88,6 +89,8 @@ type Config struct {
 	HTTPClient *http.Client
 	Tokens     TokenCache
 	Limiter    Limiter
+	// MeterProvider receives the client's metrics; nil uses the global one.
+	MeterProvider metric.MeterProvider
 }
 
 // Client calls the Cvent REST API.
@@ -106,6 +109,8 @@ type Client struct {
 	// cache could not drop it or 401s arrive out of order.
 	rejectedMu sync.Mutex
 	rejected   map[string]time.Time
+
+	metrics *metrics
 
 	now   func() time.Time
 	sleep func(ctx context.Context, d time.Duration) error
@@ -137,6 +142,7 @@ func New(cfg Config) (*Client, error) {
 		tokenURL:     base + "/oauth2/token",
 		tokens:       cfg.Tokens,
 		limiter:      cfg.Limiter,
+		metrics:      newMetrics(cfg.MeterProvider),
 		now:          time.Now,
 		sleep:        sleepContext,
 	}
@@ -220,9 +226,11 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 			return fail(ReasonUnauthorized, status)
 		case status == http.StatusTooManyRequests:
 			if isDailyQuota(resp) {
+				c.metrics.recordRateLimited(ctx, pathTemplate(path), limitDaily)
 				log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
 				return fail(ReasonQuotaExhausted, status)
 			}
+			c.metrics.recordRateLimited(ctx, pathTemplate(path), limitPerSecond)
 			limited++
 			if attempts < readMaxAttempts && c.sleep(ctx, rateLimitDelay(limited)) == nil {
 				continue
@@ -290,9 +298,11 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 		return fail(ReasonUnauthorized, status)
 	case status == http.StatusTooManyRequests:
 		if isDailyQuota(resp) {
+			c.metrics.recordRateLimited(ctx, pathTemplate(path), limitDaily)
 			log.ErrorContext(ctx, "cvent daily quota exhausted", "status", status)
 			return fail(ReasonQuotaExhausted, status)
 		}
+		c.metrics.recordRateLimited(ctx, pathTemplate(path), limitPerSecond)
 		log.WarnContext(ctx, "cvent rate limited a write", "status", status)
 		return fail(ReasonRateLimited, status)
 	case status >= 500:
@@ -327,7 +337,19 @@ func (c *Client) send(ctx context.Context, method, path, token string, payload [
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return c.http.Do(req)
+	return c.do(ctx, req, pathTemplate(path))
+}
+
+// do sends a request and records it under endpoint, a template naming no ID.
+func (c *Client) do(ctx context.Context, req *http.Request, endpoint string) (*http.Response, error) {
+	start := time.Now()
+	resp, err := c.http.Do(req)
+	status := 0
+	if err == nil {
+		status = resp.StatusCode
+	}
+	c.metrics.recordRequest(ctx, req.Method, endpoint, status, time.Since(start))
+	return resp, err
 }
 
 // authorize waits for this request's turn at the limiter and returns a token
@@ -434,7 +456,7 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.http.Do(req)
+	resp, err := c.do(ctx, req, tokenEndpoint)
 	if err != nil {
 		slog.WarnContext(ctx, "cvent token request failed", "reason", ReasonNetwork)
 		return Token{}, fail(ReasonNetwork, 0)
@@ -447,8 +469,10 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 			reason = ReasonUnauthorized
 		case status == http.StatusTooManyRequests && isDailyQuota(resp):
 			reason = ReasonQuotaExhausted
+			c.metrics.recordRateLimited(ctx, tokenEndpoint, limitDaily)
 		case status == http.StatusTooManyRequests:
 			reason = ReasonRateLimited
+			c.metrics.recordRateLimited(ctx, tokenEndpoint, limitPerSecond)
 		case status >= 500:
 			reason = ReasonServerError
 		}
