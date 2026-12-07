@@ -47,7 +47,7 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 - the registration type is open and has a registration path;
 - every active fee on the admission item is exactly zero in one currency.
 
-A missing or ambiguous fee is never taken for zero. An event with a question type the service does not support offers no native path. A `fallback_url` is offered only when configured.
+A missing or ambiguous fee is never taken for zero. The supported question types are one-line text, comment box (multi-line text), single choice and multi choice; an event with any other type, such as a file upload or matrix, offers no native path. A `fallback_url` is offered only when configured.
 
 ## API
 

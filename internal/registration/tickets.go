@@ -135,13 +135,14 @@ func UnavailableReason(err error) (Reason, bool) {
 // registration. Any other value is treated as closed.
 const activeEventStatus = "Active"
 
-// supportedQuestionTypes are the question types observed on the test event
+// supportedQuestionTypes are the question types observed on the test events
 // and handled by this service, with whether each needs choices. Any other
 // type, including file upload and matrix, makes the native path unavailable.
 var supportedQuestionTypes = map[string]bool{
-	"OpenEndedTextOneLine": false,
-	"SingleChoice":         true,
-	"MultiChoice":          true,
+	"OpenEndedTextOneLine":    false,
+	"OpenEndedTextCommentBox": false,
+	"SingleChoice":            true,
+	"MultiChoice":             true,
 }
 
 // Tickets decides which approved tickets an event offers natively, from

@@ -1294,8 +1294,8 @@ func ValidateFormQuestionResponseBody(body *FormQuestionResponseBody) (err error
 		err = goa.MergeErrors(err, goa.MissingFieldError("required", "body"))
 	}
 	if body.Type != nil {
-		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.type", *body.Type, []any{"OpenEndedTextOneLine", "SingleChoice", "MultiChoice"}))
+		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "OpenEndedTextCommentBox" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.type", *body.Type, []any{"OpenEndedTextOneLine", "OpenEndedTextCommentBox", "SingleChoice", "MultiChoice"}))
 		}
 	}
 	for _, e := range body.Choices {
@@ -1327,8 +1327,8 @@ func validateFormQuestionResponseBody(body *FormQuestionResponseBody, path strin
 		err = goa.MergeErrors(err, goa.MissingFieldError("required", path))
 	}
 	if body.Type != nil {
-		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".type", *body.Type, []any{"OpenEndedTextOneLine", "SingleChoice", "MultiChoice"}))
+		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "OpenEndedTextCommentBox" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".type", *body.Type, []any{"OpenEndedTextOneLine", "OpenEndedTextCommentBox", "SingleChoice", "MultiChoice"}))
 		}
 	}
 	for _, e := range body.Choices {
