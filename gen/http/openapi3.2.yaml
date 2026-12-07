@@ -198,11 +198,9 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/LfxV2EventServicecreateRegistrationResponseBody'
                             example:
-                                error_code: Veritatis praesentium quidem quisquam.
-                                fallback_url: https://cvent.me/example
                                 next_action: none
-                                registration_uid: Necessitatibus qui excepturi ducimus excepturi qui.
-                                status: rejected
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: confirmed
                 "202":
                     description: The attempt is recorded; its outcome is pending, uncertain or needs attention
                     content:
@@ -210,11 +208,9 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/RegistrationAttempt'
                             example:
-                                error_code: Et et qui recusandae illo fugiat.
-                                fallback_url: https://cvent.me/example
-                                next_action: use_fallback
-                                registration_uid: Neque voluptates.
-                                status: outcome_unknown
+                                next_action: check_status
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: awaiting_confirmation
                 "400":
                     description: 'BadRequest: The request is malformed or does not match the current form'
                     content:
@@ -273,8 +269,8 @@ paths:
                                 error_code: already_registered
                                 fallback_url: https://cvent.me/example
                                 message: The registration was not created.
-                                next_action: none
-                                registration_uid: Necessitatibus quasi dolores et.
+                                next_action: use_fallback
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                                 status: rejected
                 "429":
                     description: 'RateLimited: Too many submissions by this caller; retry after the given delay'
@@ -340,13 +336,11 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/RegistrationStatus'
                             example:
-                                confirmation_number: Placeat quaerat velit qui.
-                                error_code: Necessitatibus hic veniam.
-                                event_uid: Omnis nesciunt nemo ut maiores aut.
-                                fallback_url: https://cvent.me/example
-                                next_action: retry_later
-                                registration_uid: Quis fugit odio illum veritatis doloribus.
-                                status: outcome_unknown
+                                confirmation_number: EXAMPLE1234
+                                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                                next_action: none
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: confirmed
                 "400":
                     description: 'BadRequest: The registration UID is malformed'
                     content:
@@ -701,11 +695,9 @@ components:
                         - failed_needs_attention
                         - cancelled
             example:
-                error_code: Veritatis praesentium quidem quisquam.
-                fallback_url: https://cvent.me/example
                 next_action: none
-                registration_uid: Necessitatibus qui excepturi ducimus excepturi qui.
-                status: rejected
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: confirmed
             required:
                 - registration_uid
                 - status
@@ -810,11 +802,9 @@ components:
                         - cancelled
             description: A recorded registration attempt. It never contains answers.
             example:
-                error_code: Et et qui recusandae illo fugiat.
-                fallback_url: https://cvent.me/example
-                next_action: use_fallback
-                registration_uid: Neque voluptates.
-                status: outcome_unknown
+                next_action: check_status
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: awaiting_confirmation
             required:
                 - registration_uid
                 - status
@@ -962,8 +952,8 @@ components:
                 error_code: already_registered
                 fallback_url: https://cvent.me/example
                 message: The registration was not created.
-                next_action: none
-                registration_uid: Necessitatibus quasi dolores et.
+                next_action: use_fallback
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 status: rejected
             required:
                 - code
@@ -1021,13 +1011,11 @@ components:
                         - cancelled
             description: The status of a registration attempt. It never contains answers.
             example:
-                confirmation_number: Placeat quaerat velit qui.
-                error_code: Necessitatibus hic veniam.
-                event_uid: Omnis nesciunt nemo ut maiores aut.
-                fallback_url: https://cvent.me/example
-                next_action: retry_later
-                registration_uid: Quis fugit odio illum veritatis doloribus.
-                status: outcome_unknown
+                confirmation_number: EXAMPLE1234
+                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                next_action: none
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: confirmed
             required:
                 - registration_uid
                 - event_uid

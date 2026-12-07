@@ -159,6 +159,11 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 					dsl.Attribute("next_action")
 					dsl.Attribute("fallback_url")
 					dsl.Required("registration_uid", "status", "next_action")
+					dsl.Example("Confirmed", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":           "confirmed",
+						"next_action":      "none",
+					})
 				})
 			})
 			dsl.Response(dsl.StatusAccepted, func() {
@@ -236,6 +241,11 @@ var RegistrationAttempt = dsl.Type("RegistrationAttempt", func() {
 	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
 	nextActionAttributes()
 	dsl.Required("registration_uid", "status", "next_action")
+	dsl.Example("Awaiting confirmation", map[string]any{
+		"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+		"status":           "awaiting_confirmation",
+		"next_action":      "check_status",
+	})
 })
 
 // RegistrationStatus is the answer-free status of a registration attempt, as
@@ -252,6 +262,13 @@ var RegistrationStatus = dsl.Type("RegistrationStatus", func() {
 	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number, only once confirmed. "+
 		"It admits the person at check-in: do not log or share it.")
 	dsl.Required("registration_uid", "event_uid", "status", "next_action")
+	dsl.Example("Confirmed", map[string]any{
+		"registration_uid":    "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+		"event_uid":           "7cad5a8d-19d0-41a4-81a6-043453daf9ee",
+		"status":              "confirmed",
+		"next_action":         "none",
+		"confirmation_number": "EXAMPLE1234",
+	})
 })
 
 // registrationStates are the attempt states a client can see.
@@ -450,4 +467,13 @@ var RegistrationRejectedError = dsl.Type("RegistrationRejectedError", func() {
 	})
 	nextActionAttributes()
 	dsl.Required("code", "message", "registration_uid", "status", "error_code", "next_action")
+	dsl.Example("Already registered in Cvent", map[string]any{
+		"code":             "registration_rejected",
+		"message":          "The registration was not created.",
+		"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+		"status":           "rejected",
+		"error_code":       "already_registered",
+		"next_action":      "use_fallback",
+		"fallback_url":     "https://cvent.me/example",
+	})
 })
