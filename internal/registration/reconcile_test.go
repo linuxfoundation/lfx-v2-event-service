@@ -256,6 +256,28 @@ func TestAnAttendeeWithoutTheCreatesReferenceIsNotAdopted(t *testing.T) {
 	assert.Empty(t, got.AttendeeID)
 }
 
+func TestAnAttemptRecordedWithoutAReferenceIsNotMatchedBlindly(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	// As recorded before the reference was kept.
+	claim, err := h.store.Claim(ctx, attempts.Request{Principal: lfid, EventUID: eventUID, IdempotencyKey: "key-1",
+		RegistrationTypeID: attendeeType, AdmissionItemID: itemID, FormRevision: "rev"})
+	require.NoError(t, err)
+	_, err = h.store.RecordContact(ctx, claim.Attempt.UID, claim.LeaseToken, contactID)
+	require.NoError(t, err)
+	_, err = h.store.MarkCreating(ctx, claim.Attempt.UID, claim.LeaseToken)
+	require.NoError(t, err)
+	_, err = h.store.MarkOutcomeUnknown(ctx, claim.Attempt.UID, CodeCreateOutcomeUnknown)
+	require.NoError(t, err)
+	h.writer.attendees[contactID] = []cvent.Attendee{h.inCvent(nil)}
+
+	h.pass(t)
+
+	got := h.attempt(t, claim.Attempt.UID)
+	assert.Equal(t, attempts.StateFailedNeedsAttention, got.State, "an operator decides; it is not confirmed")
+	assert.Equal(t, CodeReferenceUnknown, got.ErrorCode)
+}
+
 func TestSeveralLiveAttendeesAfterAnUncertainCreateGoToAnOperator(t *testing.T) {
 	h := newHarness(t)
 	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}

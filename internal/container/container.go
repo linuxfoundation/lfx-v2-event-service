@@ -85,18 +85,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var attemptStore *attempts.Store
 	if recovery {
 		attemptStore, err = openAttempts(ctx, natsClient, cfg.State)
-		switch {
-		case err != nil && !enabled && errors.Is(err, jetstream.ErrBucketNotFound):
-			// Registration was never on here, so nothing was recorded.
-			slog.InfoContext(ctx, "no registration state bucket; nothing to reconcile")
-			recovery = false
-		case err != nil:
-			// The bucket is provisioned by the Helm chart while registration
-			// is on and kept after. Any other failure may be passing, so the
-			// service does not start and is restarted, rather than running
-			// without recording or reconciling attempts.
+		if recovery, err = stateOpened(err, enabled); err != nil {
 			_ = natsClient.Close()
 			return nil, err
+		}
+		if !recovery {
+			slog.InfoContext(ctx, "no registration state bucket; nothing to reconcile")
 		}
 	}
 
@@ -138,6 +132,23 @@ func newCventClient(c config.CventConfig, requestsPerSecond float64) (cvent.API,
 		Timeout:           c.Timeout,
 		RequestsPerSecond: requestsPerSecond,
 	})
+}
+
+// stateOpened decides what a failure to open the state bucket means: whether
+// reconciliation can run, or an error that stops startup. A bucket that does
+// not exist while registration is off means it was never on, so nothing was
+// recorded. The Helm chart provisions the bucket while registration is on and
+// keeps it after, so any other failure may be passing: the service does not
+// start and is restarted, rather than running without recording or
+// reconciling attempts.
+func stateOpened(err error, enabled bool) (bool, error) {
+	switch {
+	case err == nil:
+		return true, nil
+	case !enabled && errors.Is(err, jetstream.ErrBucketNotFound):
+		return false, nil
+	}
+	return false, err
 }
 
 func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig) (*attempts.Store, error) {

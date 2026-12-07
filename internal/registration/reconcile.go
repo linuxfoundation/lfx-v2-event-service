@@ -69,6 +69,10 @@ const (
 	// uncertain create does not carry the reference the create sent, so it
 	// may not be this attempt's.
 	CodeAttendeeUnmatched = "attendee_unmatched"
+	// CodeReferenceUnknown means an attendee was found after an uncertain
+	// create recorded before the create's reference was kept, so it cannot
+	// be matched to the attempt.
+	CodeReferenceUnknown = "reference_unknown"
 	// CodeAttendeeCancelled means the attendee was cancelled in Cvent before
 	// it was confirmed.
 	CodeAttendeeCancelled = "attendee_cancelled"
@@ -358,9 +362,13 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 		return a, CodeCreateOutcomeUnknown, nil
 	case len(live) > 1:
 		return r.escalate(ctx, logger, p, CodeAttendeeAmbiguous)
-	case a.ReferenceID == "" || live[0].ReferenceID != a.ReferenceID:
-		// Not proven to be this create's attendee: it may have been made in
-		// Cvent directly or by another integration.
+	case a.ReferenceID == "":
+		// Recorded before the reference was kept: the attendee cannot be
+		// proven to be this create's.
+		return r.escalate(ctx, logger, p, CodeReferenceUnknown)
+	case live[0].ReferenceID != a.ReferenceID:
+		// Not this create's attendee: it may have been made in Cvent
+		// directly or by another integration.
 		return r.escalate(ctx, logger, p, CodeAttendeeUnmatched)
 	default:
 		_, err := p.MarkAwaiting(ctx, live[0].ID)

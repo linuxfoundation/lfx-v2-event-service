@@ -148,3 +148,26 @@ func TestCventConfigLogValueOmitsSecret(t *testing.T) {
 	assert.NotContains(t, out.String(), "s3cret")
 	assert.Contains(t, out.String(), "client_secret_set=true")
 }
+
+func TestRecoveryNeedsCventAndTheStateKey(t *testing.T) {
+	complete := func() *Config {
+		return &Config{
+			Cvent: CventConfig{BaseURL: "https://api.example.com/ea", ClientID: "id", ClientSecret: "secret"},
+			State: StateConfig{Key: make([]byte, StateKeyLength)},
+		}
+	}
+	assert.True(t, complete().RecoveryConfigured())
+	for name, drop := range map[string]func(*Config){
+		"no base URL":      func(c *Config) { c.Cvent.BaseURL = "" },
+		"no client ID":     func(c *Config) { c.Cvent.ClientID = "" },
+		"no client secret": func(c *Config) { c.Cvent.ClientSecret = "" },
+		"no state key":     func(c *Config) { c.State.Key = nil },
+		"short state key":  func(c *Config) { c.State.Key = make([]byte, StateKeyLength-1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := complete()
+			drop(c)
+			assert.False(t, c.RecoveryConfigured())
+		})
+	}
+}
