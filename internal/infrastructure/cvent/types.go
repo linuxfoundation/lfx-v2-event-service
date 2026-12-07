@@ -90,6 +90,27 @@ type NewContact struct {
 	// SourceID is the approved LFID reference. Setting it on create has not
 	// been proven on the test event yet.
 	SourceID string
+	Company  string
+	Title    string
+	// WorkAddress is sent only when one of its fields is set.
+	WorkAddress Address
+}
+
+// HasDetails reports whether the contact carries more than its email and
+// source ID.
+func (c NewContact) HasDetails() bool {
+	return c.FirstName != "" || c.LastName != "" || c.Company != "" || c.Title != "" || c.WorkAddress != Address{}
+}
+
+// Address is a contact address. CountryCode is an ISO 3166-1 alpha-2 code and
+// RegionCode the state, province or region abbreviation, as Cvent requires.
+type Address struct {
+	Address1    string
+	Address2    string
+	City        string
+	RegionCode  string
+	PostalCode  string
+	CountryCode string
 }
 
 // Attendee is a registration of one contact for one event.

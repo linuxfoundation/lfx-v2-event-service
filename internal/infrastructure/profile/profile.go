@@ -1,0 +1,143 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+// Package profile reads a person's LFX profile from the platform auth service.
+// The details are personal data: callers use them for the request at hand
+// only, never store or log them.
+package profile
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
+)
+
+// readTimeout bounds one profile read.
+const readTimeout = 5 * time.Second
+
+// ErrUnavailable means the profile could not be read: the auth service did
+// not answer, or answered unreadably. It is not the same as an empty profile.
+var ErrUnavailable = errors.New("lfx profile unavailable")
+
+// Profile is what the LFX profile holds about a person, as they entered it.
+// Any field may be empty.
+type Profile struct {
+	GivenName     string
+	FamilyName    string
+	JobTitle      string
+	Organization  string
+	Address       string
+	City          string
+	StateProvince string
+	PostalCode    string
+	Country       string
+}
+
+// CountryCode returns the profile's country as an ISO 3166-1 alpha-2 code, or
+// "" when it is not one the LFX profile form offers.
+func (p Profile) CountryCode() string {
+	country := strings.TrimSpace(p.Country)
+	if code, ok := countryCodes[country]; ok {
+		return code
+	}
+	upper := strings.ToUpper(country)
+	for _, code := range countryCodes {
+		if code == upper {
+			return code
+		}
+	}
+	return ""
+}
+
+// RegionCode returns the profile's state as a two-letter code, which the LFX
+// profile form only offers for the United States, or "".
+func (p Profile) RegionCode() string {
+	if p.CountryCode() != "US" {
+		return ""
+	}
+	state := strings.TrimSpace(p.StateProvince)
+	if code, ok := usStateCodes[state]; ok {
+		return code
+	}
+	upper := strings.ToUpper(state)
+	for _, code := range usStateCodes {
+		if code == upper {
+			return code
+		}
+	}
+	return ""
+}
+
+// Requester sends a NATS request and waits for its reply.
+type Requester interface {
+	RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error)
+}
+
+// Reader reads profiles from the auth service over NATS.
+type Reader struct {
+	nc Requester
+}
+
+// NewReader returns a Reader that sends its requests on nc.
+func NewReader(nc Requester) *Reader {
+	return &Reader{nc: nc}
+}
+
+// reply is the auth service's user_metadata.read reply.
+type reply struct {
+	Success *bool  `json:"success"`
+	Error   string `json:"error,omitempty"`
+	Data    struct {
+		GivenName     string `json:"given_name"`
+		FamilyName    string `json:"family_name"`
+		JobTitle      string `json:"job_title"`
+		Organization  string `json:"organization"`
+		Address       string `json:"address"`
+		City          string `json:"city"`
+		StateProvince string `json:"state_province"`
+		PostalCode    string `json:"postal_code"`
+		Country       string `json:"country"`
+	} `json:"data"`
+}
+
+// Profile returns the person's profile, read by username. A person the auth
+// service does not find has an empty profile. It fails with ErrUnavailable
+// when the profile cannot be read.
+func (r *Reader) Profile(ctx context.Context, username string) (Profile, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return Profile{}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	msg, err := r.nc.RequestWithContext(ctx, constants.AuthUserMetadataSubject, []byte(username))
+	if err != nil {
+		return Profile{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	var rep reply
+	if err := json.Unmarshal(msg.Data, &rep); err != nil || rep.Success == nil {
+		return Profile{}, fmt.Errorf("%w: unreadable reply", ErrUnavailable)
+	}
+	if !*rep.Success {
+		if strings.Contains(strings.ToLower(rep.Error), "not found") {
+			return Profile{}, nil
+		}
+		// The auth service's own error text may name the user; it is not kept.
+		return Profile{}, fmt.Errorf("%w: auth service refused the read", ErrUnavailable)
+	}
+	d := rep.Data
+	return Profile{
+		GivenName: strings.TrimSpace(d.GivenName), FamilyName: strings.TrimSpace(d.FamilyName),
+		JobTitle: strings.TrimSpace(d.JobTitle), Organization: strings.TrimSpace(d.Organization),
+		Address: strings.TrimSpace(d.Address), City: strings.TrimSpace(d.City),
+		StateProvince: strings.TrimSpace(d.StateProvince), PostalCode: strings.TrimSpace(d.PostalCode),
+		Country: strings.TrimSpace(d.Country),
+	}, nil
+}
