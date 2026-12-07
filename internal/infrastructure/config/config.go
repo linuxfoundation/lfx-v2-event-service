@@ -229,6 +229,14 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	return cfg, nil
 }
 
+// RecoveryConfigured reports whether Cvent and the state key are set, so
+// attempts already recorded can still be reconciled while native registration
+// is switched off.
+func (c *Config) RecoveryConfigured() bool {
+	return c.Cvent.BaseURL != "" && c.Cvent.ClientID != "" && c.Cvent.ClientSecret != "" &&
+		len(c.State.Key) == StateKeyLength
+}
+
 func (c *Config) validate() error {
 	var errs []error
 	if c.JWT.MockLocalPrincipal == "" {

@@ -18,6 +18,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
 // Container holds all application dependencies.
@@ -25,13 +26,15 @@ type Container struct {
 	Config *config.Config
 	Auth   *auth.JWTAuth
 	NATS   *nats.Client
-	// Cvent, Tickets and Attempts are nil unless native registration is
-	// enabled.
+	// Cvent and Tickets are nil unless native registration is enabled.
+	// Attempts is also set while it is off but Cvent and the state are
+	// configured, for reconciliation.
 	Cvent    cvent.API
 	Tickets  *registration.Tickets
 	Attempts *attempts.Store
 	// Registrar runs the background work: reconciliation and contact checks,
-	// on its own Cvent client.
+	// on its own Cvent client. It is set while native registration is on, and
+	// while it is off but Cvent and the state are configured.
 	Registrar *registration.Registrar
 
 	Service svc.Service
@@ -50,14 +53,21 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		return nil, err
 	}
 
+	enabled := cfg.Registrations.Enabled()
+	// Attempts already recorded are reconciled while native registration is
+	// switched off, as long as Cvent and the state are configured.
+	recovery := enabled || cfg.RecoveryConfigured()
+
 	var cventClient, backgroundClient cvent.API
 	var tickets, backgroundTickets *registration.Tickets
-	if cfg.Registrations.Enabled() {
+	if enabled {
 		cventClient, err = newCventClient(cfg.Cvent, cfg.Cvent.RequestsPerSecond)
 		if err != nil {
 			return nil, err
 		}
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+	}
+	if recovery {
 		// Background reads have their own, slower pace, so they cannot
 		// crowd out the requests of people registering.
 		backgroundClient, err = newCventClient(cfg.Cvent, cfg.Cvent.BackgroundRequestsPerSecond)
@@ -73,18 +83,17 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 
 	var attemptStore *attempts.Store
-	if cfg.Registrations.Enabled() {
-		js, err := jetstream.New(natsClient.Conn())
-		if err != nil {
+	if recovery {
+		attemptStore, err = openAttempts(ctx, natsClient, cfg.State)
+		switch {
+		case err != nil && enabled:
+			// The bucket is provisioned by the Helm chart; without it no
+			// attempt can be recorded, so the service does not start.
 			_ = natsClient.Close()
 			return nil, err
-		}
-		// The bucket is provisioned by the Helm chart; without it no attempt
-		// can be recorded, so the service does not start.
-		attemptStore, err = attempts.Open(ctx, js, cfg.State.Bucket, cfg.State.Key)
-		if err != nil {
-			_ = natsClient.Close()
-			return nil, err
+		case err != nil:
+			slog.WarnContext(ctx, "registration state unavailable; nothing to reconcile", log.ErrKey, err)
+			recovery = false
 		}
 	}
 
@@ -92,9 +101,11 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var forms service.Forms
 	var registrar service.Registrar
 	var background *registration.Registrar
-	if tickets != nil {
+	if enabled {
 		forms = tickets
 		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore)
+	}
+	if recovery {
 		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore)
 	}
 
@@ -124,4 +135,12 @@ func newCventClient(c config.CventConfig, requestsPerSecond float64) (cvent.API,
 		Timeout:           c.Timeout,
 		RequestsPerSecond: requestsPerSecond,
 	})
+}
+
+func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig) (*attempts.Store, error) {
+	js, err := jetstream.New(natsClient.Conn())
+	if err != nil {
+		return nil, err
+	}
+	return attempts.Open(ctx, js, state.Bucket, state.Key)
 }
