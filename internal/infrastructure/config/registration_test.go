@@ -4,6 +4,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,7 +16,8 @@ const eventsJSON = `{
     "enabled": true,
     "cvent_event_id": "cvent-1",
     "tickets": [{"registration_type_id": "type-1", "admission_item_id": "item-1", "eligibility": "public"}],
-    "fallback_url": "https://cvent.example.com/register"
+    "fallback_url": "https://cvent.example.com/register",
+    "questions": {}
   },
   "disabled-event": {
     "enabled": false,
@@ -141,6 +143,55 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: "eligibility must be",
 		},
 		{
+			name:    "enabled without questions",
+			raw:     `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]}}`,
+			wantErr: "questions is required",
+		},
+		{
+			name:    "unknown template",
+			raw:     `{"e": {"enabled": false, "questions": {"template": "lf-other"}}}`,
+			wantErr: "unknown template",
+		},
+		{
+			name:    "template slot without a question",
+			raw:     `{"e": {"enabled": false, "questions": {"template": "lf-standard", "slots": {"industry": "` + q1 + `", "job_function": "` + q2 + `", "areas_of_interest": "` + q3 + `"}}}}`,
+			wantErr: `slot "shirt_size" needs a question ID`,
+		},
+		{
+			name:    "slot not in the template",
+			raw:     `{"e": {"enabled": false, "questions": {"slots": {"industry": "` + q1 + `"}}}}`,
+			wantErr: `slot "industry" is not in the template`,
+		},
+		{
+			name:    "not_required slot not in the template",
+			raw:     `{"e": {"enabled": false, "questions": {"template": "lf-standard", "not_required": ["diet"]}}}`,
+			wantErr: `not_required slot "diet"`,
+		},
+		{
+			name:    "opted-out slot mapped to a label",
+			raw:     `{"e": {"enabled": false, "questions": {"template": "lf-standard", "slots": {"shirt_size": "T-shirt size"}, "not_required": ["industry", "job_function", "areas_of_interest", "shirt_size"]}}}`,
+			wantErr: "not a Cvent question ID",
+		},
+		{
+			name: "opted-out slot reusing another slot's ID",
+			raw: `{"e": {"enabled": false, "questions": {"template": "lf-standard",
+				"slots": {"industry": "` + q1 + `", "job_function": "` + q2 + `", "areas_of_interest": "` + q3 + `", "shirt_size": "` + q1 + `"},
+				"not_required": ["shirt_size"]}}}`,
+			wantErr: "listed twice",
+		},
+		{
+			name:    "label instead of an ID",
+			raw:     `{"e": {"enabled": false, "questions": {"required": ["T-shirt size"]}}}`,
+			wantErr: "not a Cvent question ID",
+		},
+		{
+			name: "question listed twice",
+			raw: `{"e": {"enabled": false, "questions": {"template": "lf-standard",
+				"slots": {"industry": "` + q1 + `"}, "not_required": ["job_function", "areas_of_interest", "shirt_size"],
+				"required": ["` + strings.ToUpper(q1) + `"]}}}`,
+			wantErr: "listed twice",
+		},
+		{
 			name:    "plain-HTTP fallback",
 			raw:     `{"e": {"enabled": false, "fallback_url": "http://cvent.example.com"}}`,
 			wantErr: "fallback_url",
@@ -178,4 +229,26 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
+}
+
+const (
+	q1 = "a1111111-1111-4111-8111-111111111111"
+	q2 = "b2222222-2222-4222-8222-222222222222"
+	q3 = "c3333333-3333-4333-8333-333333333333"
+	q4 = "d4444444-4444-4444-8444-444444444444"
+)
+
+func TestRequiredQuestionsResolveTheTemplateAndOverrides(t *testing.T) {
+	regs, err := ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c",
+		"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}],
+		"questions": {"template": "lf-standard",
+			"slots": {"industry": "`+q1+`", "job_function": "`+q2+`", "areas_of_interest": "`+q3+`"},
+			"not_required": ["shirt_size"], "required": ["`+q4+`"]}}}`)
+	require.NoError(t, err)
+	event, err := regs.Native("e")
+	require.NoError(t, err)
+
+	assert.Equal(t, []RequiredQuestion{
+		{ID: q1, Slot: "industry"}, {ID: q2, Slot: "job_function"}, {ID: q3, Slot: "areas_of_interest"}, {ID: q4},
+	}, event.RequiredQuestions(), "the slots not opted out, in template order, then the event's own")
 }

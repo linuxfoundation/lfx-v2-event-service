@@ -96,6 +96,7 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 			{ID: "q-2", Text: "Diet", Type: "SingleChoice", Tag: "required", Code: "DIET",
 				Choices: []cvent.Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}},
 		},
+		Required: []string{"q-1"},
 	}}
 
 	status, body := serve(t, forms, "good")
@@ -107,11 +108,12 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 		"tickets": [{"registration_type_id": "type-1", "admission_item_id": "item-1", "name": "Attendee",
 			"fee": {"amount_minor": 0, "currency": "USD"}}],
 		"questions": [
-			{"id": "q-1", "text": "Company", "type": "OpenEndedTextOneLine", "choices": []},
+			{"id": "q-1", "text": "Company", "type": "OpenEndedTextOneLine", "choices": [], "required": true},
 			{"id": "q-2", "text": "Diet", "type": "SingleChoice", "tag": "required", "code": "DIET",
-				"choices": [{"id": "c-1", "text": "Vegan"}, {"text": "Other"}]}
+				"choices": [{"id": "c-1", "text": "Vegan"}, {"text": "Other"}], "required": false}
 		]
-	}`, mustJSON(t, body), "absent tag, code and choice IDs are omitted, not invented; the path ID stays internal")
+	}`, mustJSON(t, body), "absent tag, code and choice IDs are omitted, not invented; the path ID stays internal; "+
+		"required comes from the configuration, never from Cvent's tag")
 }
 
 func TestRegistrationFormErrors(t *testing.T) {

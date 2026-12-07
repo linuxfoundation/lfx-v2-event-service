@@ -44,9 +44,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 
 	dsl.Method("get-registration-form", func() {
 		dsl.Description("Read an event's registration form live from Cvent: the approved tickets " +
-			"that are open and free, and the event's questions. Nothing is cached. The form does not " +
-			"say which questions are required or when they apply: Cvent's API does not expose those " +
-			"rules, so the form does not reproduce every Cvent form rule.")
+			"that are open and free, and the event's questions. Nothing is cached. Cvent's API does not " +
+			"say which questions are required or when they apply: questions are marked required from " +
+			"LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.")
 		dsl.Security(JWTAuth)
 		dsl.Payload(func() {
 			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
@@ -301,7 +301,7 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open and free")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
-		"Requiredness, applicability and display order are not known and are not implied.")
+		"Applicability and display order are not known and are not implied.")
 	dsl.Required("event_uid", "form_revision", "tickets", "questions")
 })
 
@@ -321,7 +321,7 @@ var TicketFee = dsl.Type("TicketFee", func() {
 	dsl.Required("amount_minor", "currency")
 })
 
-// FormQuestion is a question as Cvent returned it.
+// FormQuestion is a question as Cvent returned it, with whether LFX requires it.
 var FormQuestion = dsl.Type("FormQuestion", func() {
 	dsl.Attribute("id", dsl.String, "Cvent question ID")
 	dsl.Attribute("text", dsl.String, "Question text")
@@ -332,7 +332,9 @@ var FormQuestion = dsl.Type("FormQuestion", func() {
 	dsl.Attribute("tag", dsl.String, "Question tag, only when Cvent has one. Not a source of requiredness or applicability.")
 	dsl.Attribute("choices", dsl.ArrayOf(FormChoice), "Available choices; empty for text questions. "+
 		"Answer a choice question with the choice text.")
-	dsl.Required("id", "text", "type", "choices")
+	dsl.Attribute("required", dsl.Boolean, "Whether an answer is required. Set by LFX's per-event "+
+		"configuration, not by Cvent; a submission without it is refused.")
+	dsl.Required("id", "text", "type", "choices", "required")
 })
 
 // FormChoice is one choice of a choice question.
@@ -374,7 +376,7 @@ var RegistrationUnavailableError = dsl.Type("RegistrationUnavailableError", func
 		dsl.Example("Native registration is not available for this event.")
 	})
 	dsl.Attribute("reason", dsl.String, "Why native registration is unavailable", func() {
-		dsl.Enum("event_closed", "unsupported_question", "no_eligible_ticket")
+		dsl.Enum("event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket")
 	})
 	dsl.Attribute("fallback_url", dsl.String, "Operator-configured Cvent registration page, when one is configured", func() {
 		dsl.Format(dsl.FormatURI)
@@ -442,7 +444,7 @@ var ConflictError = dsl.Type("ConflictError", func() {
 		dsl.Example("The registration form changed. Reload it and try again.")
 	})
 	dsl.Attribute("reason", dsl.String, "Why native registration is unavailable, for registration_unavailable", func() {
-		dsl.Enum("event_closed", "unsupported_question", "no_eligible_ticket", "ticket_unavailable")
+		dsl.Enum("event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable")
 	})
 	dsl.Attribute("fallback_url", dsl.String, "Operator-configured Cvent registration page, for "+
 		"registration_unavailable when one is configured", func() {

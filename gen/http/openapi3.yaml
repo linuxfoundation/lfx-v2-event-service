@@ -11,7 +11,7 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: get-registration-form lfx_v2_event_service
-            description: 'Read an event''s registration form live from Cvent: the approved tickets that are open and free, and the event''s questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent''s API does not expose those rules, so the form does not reproduce every Cvent form rule.'
+            description: 'Read an event''s registration form live from Cvent: the approved tickets that are open and free, and the event''s questions. Nothing is cached. Cvent''s API does not say which questions are required or when they apply: questions are marked required from LFX''s per-event configuration, and the form does not reproduce Cvent''s conditional rules.'
             operationId: lfx_v2_event_service#get-registration-form
             parameters:
                 - name: event_uid
@@ -42,6 +42,7 @@ paths:
                                           text: Nam debitis aut sed cumque officia.
                                       code: Voluptatum eos.
                                       id: Veritatis ducimus dolor tenetur magni rerum.
+                                      required: false
                                       tag: Ut eius veniam fuga sint rerum et.
                                       text: Id molestiae at ut dolorum ut.
                                       type: OpenEndedTextOneLine
@@ -52,6 +53,7 @@ paths:
                                           text: Nam debitis aut sed cumque officia.
                                       code: Voluptatum eos.
                                       id: Veritatis ducimus dolor tenetur magni rerum.
+                                      required: false
                                       tag: Ut eius veniam fuga sint rerum et.
                                       text: Id molestiae at ut dolorum ut.
                                       type: OpenEndedTextOneLine
@@ -96,7 +98,7 @@ paths:
                                 code: registration_unavailable
                                 fallback_url: https://cvent.me/example
                                 message: Native registration is not available for this event.
-                                reason: unsupported_question
+                                reason: no_eligible_ticket
                 "429":
                     description: 'RateLimited: Too many form reads by this caller; retry after the given delay'
                     headers:
@@ -256,7 +258,7 @@ paths:
                                 code: form_changed
                                 fallback_url: https://cvent.me/example
                                 message: The registration form changed. Reload it and try again.
-                                reason: no_eligible_ticket
+                                reason: ticket_unavailable
                 "422":
                     description: 'RegistrationRejected: The recorded attempt was rejected; no registration was created'
                     content:
@@ -438,17 +440,18 @@ components:
                 reason:
                     type: string
                     description: Why native registration is unavailable, for registration_unavailable
-                    example: no_eligible_ticket
+                    example: ticket_unavailable
                     enum:
                         - event_closed
                         - unsupported_question
+                        - form_config_mismatch
                         - no_eligible_ticket
                         - ticket_unavailable
             example:
                 code: form_changed
                 fallback_url: https://cvent.me/example
                 message: The registration form changed. Reload it and try again.
-                reason: no_eligible_ticket
+                reason: ticket_unavailable
             required:
                 - code
                 - message
@@ -576,6 +579,10 @@ components:
                     type: string
                     description: Cvent question ID
                     example: Veritatis ducimus dolor tenetur magni rerum.
+                required:
+                    type: boolean
+                    description: Whether an answer is required. Set by LFX's per-event configuration, not by Cvent; a submission without it is refused.
+                    example: false
                 tag:
                     type: string
                     description: Question tag, only when Cvent has one. Not a source of requiredness or applicability.
@@ -600,6 +607,7 @@ components:
                       text: Nam debitis aut sed cumque officia.
                 code: Voluptatum eos.
                 id: Veritatis ducimus dolor tenetur magni rerum.
+                required: false
                 tag: Ut eius veniam fuga sint rerum et.
                 text: Id molestiae at ut dolorum ut.
                 type: OpenEndedTextOneLine
@@ -608,6 +616,7 @@ components:
                 - text
                 - type
                 - choices
+                - required
         FormTicket:
             type: object
             properties:
@@ -823,7 +832,7 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/FormQuestion'
-                    description: The event's questions, in the order Cvent returned them. Requiredness, applicability and display order are not known and are not implied.
+                    description: The event's questions, in the order Cvent returned them. Applicability and display order are not known and are not implied.
                     example:
                         - choices:
                             - id: Quo qui fuga libero.
@@ -832,6 +841,7 @@ components:
                               text: Nam debitis aut sed cumque officia.
                           code: Voluptatum eos.
                           id: Veritatis ducimus dolor tenetur magni rerum.
+                          required: false
                           tag: Ut eius veniam fuga sint rerum et.
                           text: Id molestiae at ut dolorum ut.
                           type: OpenEndedTextOneLine
@@ -842,6 +852,7 @@ components:
                               text: Nam debitis aut sed cumque officia.
                           code: Voluptatum eos.
                           id: Veritatis ducimus dolor tenetur magni rerum.
+                          required: false
                           tag: Ut eius veniam fuga sint rerum et.
                           text: Id molestiae at ut dolorum ut.
                           type: OpenEndedTextOneLine
@@ -875,6 +886,7 @@ components:
                           text: Nam debitis aut sed cumque officia.
                       code: Voluptatum eos.
                       id: Veritatis ducimus dolor tenetur magni rerum.
+                      required: false
                       tag: Ut eius veniam fuga sint rerum et.
                       text: Id molestiae at ut dolorum ut.
                       type: OpenEndedTextOneLine
@@ -885,6 +897,7 @@ components:
                           text: Nam debitis aut sed cumque officia.
                       code: Voluptatum eos.
                       id: Veritatis ducimus dolor tenetur magni rerum.
+                      required: false
                       tag: Ut eius veniam fuga sint rerum et.
                       text: Id molestiae at ut dolorum ut.
                       type: OpenEndedTextOneLine
@@ -1039,16 +1052,17 @@ components:
                 reason:
                     type: string
                     description: Why native registration is unavailable
-                    example: unsupported_question
+                    example: no_eligible_ticket
                     enum:
                         - event_closed
                         - unsupported_question
+                        - form_config_mismatch
                         - no_eligible_ticket
             example:
                 code: registration_unavailable
                 fallback_url: https://cvent.me/example
                 message: Native registration is not available for this event.
-                reason: unsupported_question
+                reason: no_eligible_ticket
             required:
                 - code
                 - message

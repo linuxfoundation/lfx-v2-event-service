@@ -161,7 +161,8 @@ func (s *Service) createError(ctx context.Context, eventUID string, err error) e
 // shows what is offered now.
 func conflictReason(reason registration.Reason) string {
 	switch reason {
-	case registration.ReasonEventClosed, registration.ReasonUnsupportedQuestion, registration.ReasonNoEligibleTicket:
+	case registration.ReasonEventClosed, registration.ReasonUnsupportedQuestion, registration.ReasonFormConfigMismatch,
+		registration.ReasonNoEligibleTicket:
 		return string(reason)
 	}
 	return "ticket_unavailable"

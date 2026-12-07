@@ -42,8 +42,8 @@ type GetRegistrationFormResponseBody struct {
 	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicketResponseBody `form:"tickets,omitempty" json:"tickets,omitempty" xml:"tickets,omitempty"`
-	// The event's questions, in the order Cvent returned them. Requiredness,
-	// applicability and display order are not known and are not implied.
+	// The event's questions, in the order Cvent returned them. Applicability and
+	// display order are not known and are not implied.
 	Questions []*FormQuestionResponseBody `form:"questions,omitempty" json:"questions,omitempty" xml:"questions,omitempty"`
 }
 
@@ -397,6 +397,9 @@ type FormQuestionResponseBody struct {
 	// Available choices; empty for text questions. Answer a choice question with
 	// the choice text.
 	Choices []*FormChoiceResponseBody `form:"choices,omitempty" json:"choices,omitempty" xml:"choices,omitempty"`
+	// Whether an answer is required. Set by LFX's per-event configuration, not by
+	// Cvent; a submission without it is refused.
+	Required *bool `form:"required,omitempty" json:"required,omitempty" xml:"required,omitempty"`
 }
 
 // FormChoiceResponseBody is used to define fields on response body types.
@@ -953,8 +956,8 @@ func ValidateGetRegistrationFormRegistrationUnavailableResponseBody(body *GetReg
 		err = goa.MergeErrors(err, goa.MissingFieldError("reason", "body"))
 	}
 	if body.Reason != nil {
-		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "no_eligible_ticket") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "no_eligible_ticket"}))
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket"}))
 		}
 	}
 	if body.FallbackURL != nil {
@@ -1014,8 +1017,8 @@ func ValidateCreateRegistrationConflictResponseBody(body *CreateRegistrationConf
 		}
 	}
 	if body.Reason != nil {
-		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "no_eligible_ticket", "ticket_unavailable"}))
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
 		}
 	}
 	if body.FallbackURL != nil {
@@ -1287,6 +1290,9 @@ func ValidateFormQuestionResponseBody(body *FormQuestionResponseBody) (err error
 	if body.Choices == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("choices", "body"))
 	}
+	if body.Required == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("required", "body"))
+	}
 	if body.Type != nil {
 		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.type", *body.Type, []any{"OpenEndedTextOneLine", "SingleChoice", "MultiChoice"}))
@@ -1316,6 +1322,9 @@ func validateFormQuestionResponseBody(body *FormQuestionResponseBody, path strin
 	}
 	if body.Choices == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("choices", path))
+	}
+	if body.Required == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("required", path))
 	}
 	if body.Type != nil {
 		if !(*body.Type == "OpenEndedTextOneLine" || *body.Type == "SingleChoice" || *body.Type == "MultiChoice") {

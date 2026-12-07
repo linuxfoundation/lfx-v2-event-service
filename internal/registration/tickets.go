@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,9 @@ type Offer struct {
 	// Questions are the questions read with the tickets, so the form is built
 	// from the same read.
 	Questions []cvent.Question
+	// Required are the IDs of the questions the event's configuration
+	// requires, all on the form.
+	Required []string
 }
 
 // Selection is a ticket confirmed eligible from a fresh read at submission.
@@ -59,6 +63,7 @@ type Selection struct {
 	CventEventID string
 	Ticket       Ticket
 	Questions    []cvent.Question
+	Required     []string
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -87,6 +92,10 @@ const (
 	// ReasonUnsupportedTicket means the type is the default type or has no
 	// registration path; neither is a verified free path.
 	ReasonUnsupportedTicket Reason = "unsupported_ticket"
+	// ReasonFormConfigMismatch means a configured required question is not
+	// on the live Cvent form, or a template slot's question is no longer a
+	// choice question. The configuration must be brought back in line.
+	ReasonFormConfigMismatch Reason = "form_config_mismatch"
 )
 
 // UnavailableError means the event or ticket cannot be registered for natively
@@ -191,6 +200,11 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
+	required, err := data.requiredOnForm(event.RequiredQuestions())
+	if err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
 	var tickets []Ticket
 	for _, approved := range event.Tickets {
 		if approved.Eligibility != config.EligibilityPublic {
@@ -213,7 +227,7 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions}, nil
+	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions, Required: required}, nil
 }
 
 // CheckSelection revalidates the selected ticket against a fresh Cvent read,
@@ -223,8 +237,9 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
 }
 
-// checkSelection is CheckSelection with a hook that sees the fresh read before
-// any availability check, so a submission can detect a changed form first.
+// checkSelection is CheckSelection with a hook that sees the fresh read after
+// the configuration drift check and before the availability checks, so a
+// submission can detect a changed form first.
 func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
 	beforeChecks func(*cventData) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
@@ -246,6 +261,13 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	if err != nil {
 		return nil, err
 	}
+	// Drift from the configuration is reported before the form revision, so a
+	// submission gets the fallback rather than a reload that cannot help.
+	required, err := data.requiredOnForm(event.RequiredQuestions())
+	if err != nil {
+		logUnavailable(ctx, eventUID, err)
+		return nil, err
+	}
 	if beforeChecks != nil {
 		if err := beforeChecks(data); err != nil {
 			return nil, err
@@ -261,7 +283,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions}, nil
+	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: required}, nil
 }
 
 // cventData is one complete read of what ticket checks need.
@@ -364,6 +386,23 @@ func (d *cventData) check() error {
 		}
 	}
 	return nil
+}
+
+// requiredOnForm checks that every required question is on the form and that
+// each template slot is still a choice question. It returns the required
+// questions' IDs as Cvent spells them.
+func (d *cventData) requiredOnForm(required []config.RequiredQuestion) ([]string, error) {
+	ids := make([]string, 0, len(required))
+	for _, r := range required {
+		i := slices.IndexFunc(d.questions, func(q cvent.Question) bool { return cvent.SameID(q.ID, r.ID) })
+		// A slot is filled by a choice question in every template; one that
+		// became free text is no longer the question the slot names.
+		if i < 0 || (r.Slot != "" && !supportedQuestionTypes[d.questions[i].Type]) {
+			return nil, &UnavailableError{Reason: ReasonFormConfigMismatch}
+		}
+		ids = append(ids, d.questions[i].ID)
+	}
+	return ids, nil
 }
 
 // evaluate checks one approved ticket and returns it, or why it is not offered.

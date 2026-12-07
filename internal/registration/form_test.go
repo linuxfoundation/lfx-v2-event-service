@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -250,9 +251,8 @@ func TestSubmissionReturnsAnswersForCvent(t *testing.T) {
 	}, answers, "Cvent's question IDs, and choice answers as choice text")
 }
 
-// Cvent's API does not say which questions are required, and no rule source
-// is approved, so a missing answer is accepted even for a question tagged or
-// worded as required. This is a known risk tracked in #2, not an oversight.
+// Cvent's API does not say which questions are required, so only the event's
+// configuration makes one required: not a tag, not the question's wording.
 func TestMissingAnswersAreNotRejectedOnGuessedRequiredness(t *testing.T) {
 	fake := newFormFake()
 	fake.questions[1].Text = "Dietary needs (required)"
@@ -264,6 +264,86 @@ func TestMissingAnswersAreNotRejectedOnGuessedRequiredness(t *testing.T) {
 
 	require.NoError(t, err, "the required tag and question text are not rule sources")
 	assert.Empty(t, answers)
+}
+
+// requiredQuestions uses the lf-standard template with two of its slots
+// mapped and two not required, plus an event-specific text question.
+const requiredQuestions = `{"template": "lf-standard",
+	"slots": {"industry": "` + dietQ + `", "areas_of_interest": "` + topicsQ + `"},
+	"not_required": ["job_function", "shirt_size"],
+	"required": ["` + companyQ + `"]}`
+
+func TestFormMarksTheConfiguredRequiredQuestions(t *testing.T) {
+	fake := newFormFake()
+	fake.questions = append(fake.questions, cvent.Question{ID: "d4444444-4444-4444-8444-444444444444",
+		Text: "Shirt size", Type: "OpenEndedTextOneLine", ChoicesNotFound: true})
+	tickets := newTicketsRequiring(t, true, fake, requiredQuestions)
+
+	form, err := tickets.Form(context.Background(), eventUID)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{dietQ, topicsQ, companyQ}, form.Required,
+		"template slots that are not opted out, and the event's own; nothing else")
+}
+
+func TestMissingRequiredAnswerIsRefusedNamingTheQuestion(t *testing.T) {
+	for _, missing := range []string{companyQ, dietQ, topicsQ} {
+		t.Run(missing, func(t *testing.T) {
+			tickets := newTicketsRequiring(t, true, newFormFake(), requiredQuestions)
+			sub := validSubmission(t, tickets)
+			sub.Answers = slices.DeleteFunc(sub.Answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, missing) })
+
+			_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+			var invalidErr *InvalidRequestError
+			require.ErrorAs(t, err, &invalidErr)
+			assert.Equal(t, "question "+missing+" is required", invalidErr.Message, "names the ID only, never a value")
+		})
+	}
+}
+
+func TestRequiredQuestionIDsMatchInAnyLetterCase(t *testing.T) {
+	upper := `{"required": ["` + strings.ToUpper(companyQ) + `"]}`
+	tickets := newTicketsRequiring(t, true, newFormFake(), upper)
+
+	form, err := tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{companyQ}, form.Required, "as Cvent spells the ID")
+
+	_, _, err = tickets.CheckSubmission(context.Background(), eventUID, validSubmission(t, tickets))
+	require.NoError(t, err)
+}
+
+func TestFormThatDriftedFromTheConfigurationIsUnavailable(t *testing.T) {
+	for name, drift := range map[string]func(*fakeCvent){
+		"required question removed": func(f *fakeCvent) { f.questions = f.questions[1:] },
+		"template slot no longer a choice question": func(f *fakeCvent) {
+			f.questions[2] = cvent.Question{ID: topicsQ, Text: "Topics", Type: "OpenEndedTextOneLine", ChoicesNotFound: true}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFormFake()
+			drift(fake)
+			tickets := newTicketsRequiring(t, true, fake, requiredQuestions)
+
+			_, err := tickets.Form(context.Background(), eventUID)
+			assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "the form is not offered")
+
+			_, err = tickets.CheckSelection(context.Background(), eventUID, attendeeType, itemID)
+			assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "nor is a submission taken")
+		})
+	}
+}
+
+func TestSubmissionMadeBeforeDriftGetsTheFallbackNotAReload(t *testing.T) {
+	fake := newFormFake()
+	tickets := newTicketsRequiring(t, true, fake, requiredQuestions)
+	sub := validSubmission(t, tickets)
+	fake.questions = fake.questions[1:]
+
+	_, _, err := tickets.CheckSubmission(context.Background(), eventUID, sub)
+
+	assert.Equal(t, ReasonFormConfigMismatch, reason(t, err), "reloading the form could not help")
 }
 
 func TestChangedFormIsRejectedBeforeAnyWrite(t *testing.T) {

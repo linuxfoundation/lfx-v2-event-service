@@ -621,11 +621,12 @@ func marshalLfxv2eventserviceTicketFeeToTicketFeeResponseBody(v *lfxv2eventservi
 // *lfxv2eventservice.FormQuestion.
 func marshalLfxv2eventserviceFormQuestionToFormQuestionResponseBody(v *lfxv2eventservice.FormQuestion) *FormQuestionResponseBody {
 	res := &FormQuestionResponseBody{
-		ID:   v.ID,
-		Text: v.Text,
-		Type: v.Type,
-		Code: v.Code,
-		Tag:  v.Tag,
+		ID:       v.ID,
+		Text:     v.Text,
+		Type:     v.Type,
+		Code:     v.Code,
+		Tag:      v.Tag,
+		Required: v.Required,
 	}
 	if v.Choices != nil {
 		res.Choices = make([]*FormChoiceResponseBody, len(v.Choices))

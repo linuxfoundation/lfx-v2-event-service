@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 )
 
 // Errors returned when an event cannot be registered for natively.
@@ -49,6 +51,108 @@ type EventRegistration struct {
 	// FallbackURL is the operator-provided Cvent registration page offered when
 	// the event cannot be registered for natively. It is never constructed.
 	FallbackURL string `json:"fallback_url,omitempty"`
+	// Questions says which of the event's Cvent questions must be answered,
+	// since Cvent's API does not. Required when enabled; an empty object
+	// means none.
+	Questions *Questions `json:"questions,omitempty"`
+}
+
+// Questions is an event's required-question configuration: an optional
+// template, whose slots are mapped to this event's Cvent question IDs, plus
+// event-specific required questions. Questions are named by Cvent ID, never
+// by label, because labels differ between events.
+type Questions struct {
+	// Template names a template in QuestionTemplates; empty for none.
+	Template string `json:"template,omitempty"`
+	// Slots maps each template slot to the event's Cvent question ID.
+	Slots map[string]string `json:"slots,omitempty"`
+	// NotRequired lists the template slots this event does not require.
+	NotRequired []string `json:"not_required,omitempty"`
+	// Required lists the event's other required question IDs.
+	Required []string `json:"required,omitempty"`
+}
+
+// QuestionTemplates are the required-question templates, by name, listing
+// their slots. Every slot is a choice question.
+var QuestionTemplates = map[string][]string{
+	// lf-standard holds the custom questions LF-run events require. Contact
+	// details come from the LFX profile, not the form.
+	"lf-standard": {"industry", "job_function", "areas_of_interest", "shirt_size"},
+}
+
+// RequiredQuestion is a question an event requires.
+type RequiredQuestion struct {
+	ID string
+	// Slot is the template slot the question fills, or empty for an
+	// event-specific question.
+	Slot string
+}
+
+// RequiredQuestions resolves the event's required questions.
+func (e EventRegistration) RequiredQuestions() []RequiredQuestion {
+	q := e.Questions
+	if q == nil {
+		return nil
+	}
+	var out []RequiredQuestion
+	for _, slot := range QuestionTemplates[q.Template] {
+		if !slices.Contains(q.NotRequired, slot) {
+			out = append(out, RequiredQuestion{ID: q.Slots[slot], Slot: slot})
+		}
+	}
+	for _, id := range q.Required {
+		out = append(out, RequiredQuestion{ID: id})
+	}
+	return out
+}
+
+func validateQuestions(q *Questions) error {
+	slots, ok := QuestionTemplates[q.Template]
+	if q.Template != "" && !ok {
+		return fmt.Errorf("questions: unknown template %q", q.Template)
+	}
+	for slot := range q.Slots {
+		if !slices.Contains(slots, slot) {
+			return fmt.Errorf("questions: slot %q is not in the template", slot)
+		}
+	}
+	for _, slot := range q.NotRequired {
+		if !slices.Contains(slots, slot) {
+			return fmt.Errorf("questions: not_required slot %q is not in the template", slot)
+		}
+	}
+	seen := map[string]bool{}
+	add := func(id string) error {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: %q is not a Cvent question ID", id)
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			return fmt.Errorf("questions: question %s is listed twice", id)
+		}
+		seen[key] = true
+		return nil
+	}
+	for _, slot := range slots {
+		// An opted-out slot may be left unmapped, but a mapping given is
+		// checked, so it is valid once the slot is required again.
+		id, mapped := q.Slots[slot]
+		if !mapped {
+			if slices.Contains(q.NotRequired, slot) {
+				continue
+			}
+			return fmt.Errorf("questions: slot %q needs a question ID", slot)
+		}
+		if err := add(id); err != nil {
+			return err
+		}
+	}
+	for _, id := range q.Required {
+		if err := add(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Registrations holds the native registration settings of every configured
@@ -89,6 +193,11 @@ func validateEvent(uid string, event EventRegistration) error {
 			return fmt.Errorf("event %s: fallback_url: %w", uid, err)
 		}
 	}
+	if event.Questions != nil {
+		if err := validateQuestions(event.Questions); err != nil {
+			return fmt.Errorf("event %s: %w", uid, err)
+		}
+	}
 	if !event.Enabled {
 		return nil
 	}
@@ -111,6 +220,9 @@ func validateEvent(uid string, event EventRegistration) error {
 			return fmt.Errorf("event %s: duplicate ticket", uid)
 		}
 		seen[key] = true
+	}
+	if event.Questions == nil {
+		return fmt.Errorf("event %s: questions is required when enabled; use {} for none", uid)
 	}
 	return nil
 }

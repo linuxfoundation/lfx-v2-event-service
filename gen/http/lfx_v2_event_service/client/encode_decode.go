@@ -878,11 +878,12 @@ func unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(v *TicketFeeResp
 // *FormQuestionResponseBody.
 func unmarshalFormQuestionResponseBodyToLfxv2eventserviceFormQuestion(v *FormQuestionResponseBody) *lfxv2eventservice.FormQuestion {
 	res := &lfxv2eventservice.FormQuestion{
-		ID:   *v.ID,
-		Text: *v.Text,
-		Type: *v.Type,
-		Code: v.Code,
-		Tag:  v.Tag,
+		ID:       *v.ID,
+		Text:     *v.Text,
+		Type:     *v.Type,
+		Code:     v.Code,
+		Tag:      v.Tag,
+		Required: *v.Required,
 	}
 	res.Choices = make([]*lfxv2eventservice.FormChoice, len(v.Choices))
 	for i, val := range v.Choices {

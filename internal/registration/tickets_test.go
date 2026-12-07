@@ -104,7 +104,14 @@ func newFake() *fakeCvent {
 
 func newTickets(t *testing.T, enabled bool, fake *fakeCvent) *Tickets {
 	t.Helper()
+	return newTicketsRequiring(t, enabled, fake, `{}`)
+}
+
+// newTicketsRequiring is newTickets with the given questions configuration.
+func newTicketsRequiring(t *testing.T, enabled bool, fake *fakeCvent, questions string) *Tickets {
+	t.Helper()
 	regs, err := config.ParseRegistrations(enabled, `{"`+eventUID+`": {
+		"questions": `+questions+`,
 		"enabled": true,
 		"cvent_event_id": "`+cventEventID+`",
 		"tickets": [
@@ -218,7 +225,7 @@ func TestDefaultTypeIsNeverOffered(t *testing.T) {
 	fake := newFake()
 	fake.types[0].PathID = pathID
 	regs, err := config.ParseRegistrations(true, `{"`+eventUID+`": {"enabled": true, "cvent_event_id": "`+cventEventID+`",
-		"tickets": [{"registration_type_id": "`+cvent.DefaultRegistrationTypeID+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}]}}`)
+		"tickets": [{"registration_type_id": "`+cvent.DefaultRegistrationTypeID+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}], "questions": {}}}`)
 	require.NoError(t, err)
 
 	_, err = NewTickets(regs, fake).CheckSelection(context.Background(), eventUID, cvent.DefaultRegistrationTypeID, itemID)

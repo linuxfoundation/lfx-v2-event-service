@@ -282,6 +282,20 @@ eventRegistration:
   #     # Optional Cvent registration page offered when native registration is
   #     # unavailable. Must be https; never constructed by the service.
   #     fallback_url: https://...
+  #     # Required questions, by Cvent question ID (Cvent's API does not say
+  #     # which are required). Required when enabled; {} means none.
+  #     questions:
+  #       # lf-standard slots: industry, job_function, areas_of_interest,
+  #       # shirt_size, each mapped to this event's choice question.
+  #       template: lf-standard
+  #       slots:
+  #         industry: <Cvent question ID>
+  #         job_function: <Cvent question ID>
+  #         areas_of_interest: <Cvent question ID>
+  #       # Template slots this event does not require.
+  #       not_required: [shirt_size]
+  #       # The event's other required questions.
+  #       required: [<Cvent question ID>]
   events: {}
 
 # serviceAccount is the configuration for the Kubernetes service account (used by multiple components)

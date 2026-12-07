@@ -203,7 +203,7 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, "COMMAND:")
 	fmt.Fprintln(os.Stderr, `    livez: Liveness probe.`)
 	fmt.Fprintln(os.Stderr, `    readyz: Readiness probe.`)
-	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent's API does not expose those rules, so the form does not reproduce every Cvent form rule.`)
+	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-status: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
 	fmt.Fprintln(os.Stderr)
@@ -251,7 +251,7 @@ func lfxV2EventServiceGetRegistrationFormUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. The form does not say which questions are required or when they apply: Cvent's API does not expose those rules, so the form does not reproduce every Cvent form rule.`)
+	fmt.Fprintln(os.Stderr, `Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)

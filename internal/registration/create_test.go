@@ -546,9 +546,9 @@ func TestRegistrantNeedsAnEmail(t *testing.T) {
 func TestFirstRegistrationsForTwoEventsCreateOneContact(t *testing.T) {
 	regs, err := config.ParseRegistrations(true, `{
 		"`+eventUID+`": {"enabled": true, "cvent_event_id": "`+cventEventID+`", "tickets": [
-			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}]},
+			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}], "questions": {}},
 		"lfx-event-2": {"enabled": true, "cvent_event_id": "e2e2e2e2-0000-4000-8000-000000000002", "tickets": [
-			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}]}}`)
+			{"registration_type_id": "`+attendeeType+`", "admission_item_id": "`+itemID+`", "eligibility": "public"}], "questions": {}}}`)
 	require.NoError(t, err)
 	h := newHarness(t)
 	h.r = NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
