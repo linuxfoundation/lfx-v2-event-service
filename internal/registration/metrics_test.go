@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -164,4 +165,27 @@ func TestLooksThatMakeNoPassAreNotMeasured(t *testing.T) {
 	assert.Equal(t, map[attribute.Distinct]int64{
 		attrs(attribute.String("operation", opReconcilePass)): 1,
 	}, collected(t, reader)[MetricCventCalls])
+}
+
+// failingEscalation cannot record an escalation, as a store outage would.
+type failingEscalation struct{ *attempts.Store }
+
+func (failingEscalation) MarkNeedsAttention(context.Context, string, string) (*attempts.Attempt, error) {
+	return nil, errors.New("store down")
+}
+
+func TestUnrecordedEscalationIsNotCounted(t *testing.T) {
+	h := newHarness(t)
+	reader := sdkmetric.NewManualReader()
+	WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))(h.r)
+	h.r.store = failingEscalation{h.store}
+	h.writer.contacts = []cvent.Contact{
+		{ID: contactID, Email: email, SourceID: lfid, Named: true},
+		{ID: otherID, Email: email, SourceID: lfid, Named: true},
+	}
+
+	_, err := h.r.Register(context.Background(), who, h.request("key-1"))
+
+	require.Error(t, err)
+	assert.Empty(t, collected(t, reader)[MetricNeedsAttention], "nothing was escalated, so no alert")
 }

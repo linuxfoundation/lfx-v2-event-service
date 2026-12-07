@@ -598,11 +598,11 @@ func (c *create) stop(ctx context.Context, code string, cause error) (string, *a
 // write.
 func (c *create) needsAttention(ctx context.Context, code string) (*attempts.Attempt, error) {
 	slog.ErrorContext(ctx, "registration needs attention", "registration_uid", c.uid, "error_code", code)
-	c.r.metrics.recordNeedsAttention(ctx, code)
 	a, err := c.r.store.MarkNeedsAttention(ctx, c.uid, code)
 	if err != nil {
 		return nil, &StateError{Err: err}
 	}
+	c.r.metrics.recordNeedsAttention(ctx, code)
 	return a, nil
 }
 

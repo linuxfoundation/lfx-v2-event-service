@@ -88,15 +88,21 @@ func (o *operation) label() string {
 	return o.name
 }
 
+// withoutOperation returns ctx with no operation.
+func withoutOperation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, operationKey{}, (*operation)(nil))
+}
+
 func operationOf(ctx context.Context) *operation {
 	op, _ := ctx.Value(operationKey{}).(*operation)
 	return op
 }
 
-// WithOperation returns a context in which every Cvent request, including
-// token requests, is labelled with the operation, one of a fixed set of
-// names, and counted into the returned counter, so callers can measure the
-// requests one operation costs.
+// WithOperation returns a context in which every Cvent API request is
+// labelled with the operation, one of a fixed set of names, and counted into
+// the returned counter, so callers can measure the requests one operation
+// costs. Token requests are shared between operations and may finish after
+// the one that started them, so they are labelled "other" and not counted.
 func WithOperation(ctx context.Context, name string) (context.Context, *atomic.Int64) {
 	op := &operation{name: name}
 	return context.WithValue(ctx, operationKey{}, op), &op.calls

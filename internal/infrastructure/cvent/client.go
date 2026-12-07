@@ -401,7 +401,9 @@ func (c *Client) token(ctx context.Context) (Token, error) {
 		if t, ok := c.cachedToken(ctx); ok {
 			return t, nil
 		}
-		return c.fetchToken(context.WithoutCancel(ctx))
+		// The fetch is shared and may outlive its caller, so it belongs to
+		// no operation.
+		return c.fetchToken(withoutOperation(context.WithoutCancel(ctx)))
 	})
 	select {
 	case <-ctx.Done():

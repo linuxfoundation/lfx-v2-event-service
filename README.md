@@ -126,18 +126,18 @@ The service exports OpenTelemetry metrics when `OTEL_METRICS_EXPORTER=otlp` (see
 | `cvent.requests` | counter | `cvent.endpoint`, `http.request.method`, `http.response.status_code` (`0` when no response arrived), `operation` | Every Cvent request, including token requests and every 429, which all count toward the account's usage. |
 | `cvent.request.duration` | histogram (s) | `cvent.endpoint`, `http.request.method`, `operation` | Cvent latency. |
 | `cvent.rate_limited` | counter | `cvent.endpoint`, `cvent.limit` (`per_second` or `daily`) | Cvent 429s by kind; `daily` means the account's daily quota is used up. |
-| `registration.cvent_calls` | histogram | `operation` (`form_open`, `submission`, `reconcile_pass`, `contact_check`) | Cvent requests per operation. A form open that joined a read in flight costs 0. Form opens without a submission are the abandoned forms. |
+| `registration.cvent_calls` | histogram | `operation` (`form_open`, `submission`, `reconcile_pass`, `contact_check`) | Cvent API requests per operation, token requests excluded. A form open that joined a read in flight costs 0. Form opens without a submission are the abandoned forms. |
 | `registration.attempts` | counter | `state`, `error_code` | Attempts reaching a state: new submissions as they return, and reconciliation as it confirms or escalates. |
 | `registration.needs_attention` | counter | `error_code` | Registrations and contact creates an operator must look at. |
 
-`operation` is `other` for Cvent requests outside these operations. Cvent's responses carry no quota-remaining or reset headers (checked in the sandbox, Dec 7), so the daily quota is taken to reset at midnight UTC.
+`operation` is `other` for Cvent requests outside these operations, and for token requests, which are shared between operations and may finish after the one that started them. Cvent's responses carry no quota-remaining or reset headers (checked in the sandbox, Dec 7), so the daily quota is taken to reset at midnight UTC.
 
 Recommended alerts:
 
 - any increase of `registration.needs_attention`: an operator follows the escalation (see Reconciliation);
 - any `cvent.rate_limited` with `cvent.limit="daily"`: the account's daily quota is used up, background work pauses until midnight UTC and registrations fail with `upstream_unavailable` until then;
 - a sustained rate of `cvent.rate_limited` with `cvent.limit="per_second"`: the replicas together, or other integrations on the account, exceed its per-second limit; lower `CVENT_REQUESTS_PER_SECOND`;
-- a rise of `registration.attempts` with `error_code="upstream_unavailable"`.
+- Cvent unavailable: a rise of `cvent.requests` with `http.response.status_code` `0` (no response) or `5xx`. Most such failures happen at the first read of a submission, before any attempt is recorded, so `registration.attempts` with `error_code="upstream_unavailable"` only shows failures after that point.
 
 ## Registration attempt state
 
