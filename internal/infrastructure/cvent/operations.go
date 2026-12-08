@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net/http"
 	"net/url"
 	"strings"
 )
@@ -271,6 +272,47 @@ func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string,
 		body["workAddress"] = address
 	}
 	return c.createOne(ctx, "/contacts", body)
+}
+
+// UpdateContact writes the fields set in u to the contact, and only those,
+// with a PATCH. Cvent merges a partial work address into the stored one and
+// leaves a field sent blank as it is; null clears a field. A PUT, single or
+// bulk, replaces the whole contact instead, erasing every field it leaves
+// out, email and source ID included (sandbox, Dec 8), so it is never used.
+//
+// Sending the same update again changes nothing, so it can be retried.
+func (c *Client) UpdateContact(ctx context.Context, id string, u ContactUpdate) error {
+	n := u.contact()
+	if !IsID(id) || u.IsZero() || n.Overlong() != "" {
+		return fail(ReasonInvalidInput, 0)
+	}
+	a := u.WorkAddress
+	for _, v := range []string{u.FirstName, u.LastName, u.Company, u.Title, a.Address1, a.Address2, a.City,
+		a.RegionCode, a.PostalCode, a.CountryCode} {
+		if hasControlCharacter(v) {
+			return fail(ReasonInvalidInput, 0)
+		}
+	}
+	if u.ClearRegionCode && a.RegionCode != "" {
+		return fail(ReasonInvalidInput, 0)
+	}
+	// Cvent requires the id in the body as well as the path.
+	body := map[string]any{"id": id}
+	setPresent(body, map[string]string{
+		"firstName": u.FirstName, "lastName": u.LastName, "company": u.Company, "title": u.Title,
+	})
+	address := map[string]any{}
+	setPresent(address, map[string]string{
+		"address1": a.Address1, "address2": a.Address2, "city": a.City, "regionCode": a.RegionCode,
+		"postalCode": a.PostalCode, "countryCode": a.CountryCode,
+	})
+	if u.ClearRegionCode {
+		address["regionCode"] = nil
+	}
+	if len(address) > 0 {
+		body["workAddress"] = address
+	}
+	return c.write(ctx, http.MethodPatch, "/contacts/"+id, body, nil)
 }
 
 // CreateAttendee creates an attendee with status Accepted and returns its id.

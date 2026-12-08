@@ -178,17 +178,170 @@ func TestInvalidContactDetailsStopBeforeAnythingIsRecorded(t *testing.T) {
 	assert.Len(t, h.writer.contactCreates, 1)
 }
 
-func TestSubmittedDetailsAreNotUsedForAnExistingContact(t *testing.T) {
+// prefilled is what the form shows for fullProfile.
+var prefilled = ContactDetails{FirstName: "Jane", LastName: "Doe", Company: "Acme", JobTitle: "Engineer",
+	Address1: "1 Main St", City: "Springfield", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"}
+
+// existing is a harness whose person has a named Cvent contact.
+func existing(t *testing.T) *harness {
+	t.Helper()
 	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{profile: fullProfile}
 	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
-	req := h.request("key-1")
-	req.Contact = &submitted
+	return h
+}
 
+func (h *harness) submit(t *testing.T, key string, d ContactDetails) *attempts.Attempt {
+	t.Helper()
+	req := h.request(key)
+	req.Contact = &d
 	a, err := h.r.Register(context.Background(), who, req)
-
 	require.NoError(t, err)
+	return a
+}
+
+func TestChangedDetailsUpdateTheExistingContact(t *testing.T) {
+	h := existing(t)
+	d := prefilled
+	d.JobTitle, d.City = "Director", "Los Angeles"
+
+	a := h.submit(t, "key-1", d)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
 	assert.Equal(t, contactID, a.ContactID)
 	assert.Empty(t, h.writer.contactCreates)
+	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director", WorkAddress: cvent.Address{City: "Los Angeles"}}},
+		h.writer.contactUpdates, "only what the person changed from the prefill")
+}
+
+func TestUnchangedDetailsLeaveTheExistingContactAlone(t *testing.T) {
+	h := existing(t)
+
+	a := h.submit(t, "key-1", prefilled)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Empty(t, h.writer.contactUpdates, "values from LFX never overwrite Cvent's")
+}
+
+func TestClearedDetailsAreNotClearedInCvent(t *testing.T) {
+	h := existing(t)
+	d := prefilled
+	d.Company, d.Address1, d.JobTitle = "", "", "Director"
+
+	h.submit(t, "key-1", d)
+
+	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director"}}, h.writer.contactUpdates)
+}
+
+func TestCountryChangeWritesTheRegionWithIt(t *testing.T) {
+	h := existing(t)
+	d := prefilled
+	d.CountryCode, d.RegionCode, d.City = "GB", "", "London"
+
+	h.submit(t, "key-1", d)
+
+	assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{City: "London", CountryCode: "GB"},
+		ClearRegionCode: true}}, h.writer.contactUpdates, "a region of the old country is not left behind")
+
+	h = existing(t)
+	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe", Country: "Canada"}}
+	d = ContactDetails{FirstName: "Jane", LastName: "Doe", CountryCode: "US", RegionCode: "TX"}
+	h.submit(t, "key-1", d)
+	assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{CountryCode: "US", RegionCode: "TX"}}},
+		h.writer.contactUpdates)
+
+	h = existing(t)
+	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe", Country: "United Kingdom"}}
+	d = ContactDetails{FirstName: "Jane", LastName: "Doe", CountryCode: "GB", JobTitle: "Director"}
+	h.submit(t, "key-1", d)
+	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director"}}, h.writer.contactUpdates,
+		"an unchanged country keeps its region")
+}
+
+func TestUnreadableProfileLeavesTheExistingContactAlone(t *testing.T) {
+	h := existing(t)
+	h.r.profiles = &fakeProfiles{err: profile.ErrUnavailable}
+
+	a := h.submit(t, "key-1", submitted)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "registration does not wait on the profile")
+	assert.Empty(t, h.writer.contactUpdates, "without the prefill no change can be told")
+}
+
+func TestRefusedUpdateDoesNotBlockRegistration(t *testing.T) {
+	refused := &cvent.Error{Reason: cvent.ReasonRejected, Status: 422}
+	h := existing(t)
+	h.writer.refuseUpdate = func(u cvent.ContactUpdate) error {
+		if u.HasDetails() {
+			return refused
+		}
+		return nil
+	}
+	d := prefilled
+	d.FirstName, d.JobTitle = "Janet", strings.Repeat("x", 10)
+
+	a := h.submit(t, "key-1", d)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, []cvent.ContactUpdate{{FirstName: "Janet"}}, h.writer.contactUpdates,
+		"the names are written alone when the details are refused")
+
+	h = existing(t)
+	h.writer.refuseUpdate = func(cvent.ContactUpdate) error { return &cvent.Error{Reason: cvent.ReasonOutcomeUnknown} }
+	a = h.submit(t, "key-1", d)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "an update is never required to register")
+}
+
+func TestSubmittedNamesCompleteAnUnnamedContact(t *testing.T) {
+	h := existing(t)
+	h.writer.contacts[0].Named = false
+
+	a := h.submit(t, "key-1", prefilled)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Equal(t, []cvent.ContactUpdate{{FirstName: "Jane", LastName: "Doe"}}, h.writer.contactUpdates,
+		"the names the person confirmed are written, though they match the profile")
+}
+
+func TestUnnamedContactThatCannotBeCompletedIsNotRegistered(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		code string
+	}{
+		"refused":     {&cvent.Error{Reason: cvent.ReasonRejected, Status: 400}, CodeContactIncomplete},
+		"unavailable": {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, CodeUpstreamUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := existing(t)
+			h.writer.contacts[0].Named = false
+			h.writer.refuseUpdate = func(cvent.ContactUpdate) error { return tc.err }
+
+			a := h.submit(t, "key-1", prefilled)
+
+			assert.Equal(t, attempts.StateRejected, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Zero(t, h.writer.creates())
+		})
+	}
+}
+
+func TestContactUpdateLogsFieldsNeverValues(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := existing(t)
+	d := prefilled
+	d.JobTitle, d.PostalCode = "Chief Wizard", "73301"
+
+	h.submit(t, "key-1", d)
+
+	require.Len(t, h.writer.contactUpdates, 1)
+	assert.Contains(t, logs.String(), "fields=\"[job_title postal_code]\"")
+	for _, value := range []string{"Chief Wizard", "73301", "Jane", "Springfield"} {
+		assert.NotContains(t, logs.String(), value)
+	}
 }
 
 func TestSubmittedDetailsAreNeverLogged(t *testing.T) {

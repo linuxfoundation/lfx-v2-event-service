@@ -114,6 +114,40 @@ type NewContact struct {
 	WorkAddress Address
 }
 
+// ContactUpdate is a change to an existing contact: only the fields set are
+// written, and a blank one is left as it is. Email and source ID are never
+// changed.
+type ContactUpdate struct {
+	FirstName   string
+	LastName    string
+	Company     string
+	Title       string
+	WorkAddress Address
+	// ClearRegionCode removes the work address's region code, which a
+	// country change would otherwise leave pointing at a region of the old
+	// country.
+	ClearRegionCode bool
+}
+
+// IsZero reports whether the update changes nothing.
+func (u ContactUpdate) IsZero() bool { return u == ContactUpdate{} }
+
+// HasDetails reports whether the update changes a company, title or work
+// address: the details a contact can do without.
+func (u ContactUpdate) HasDetails() bool {
+	return u.Company != "" || u.Title != "" || u.WorkAddress != Address{} || u.ClearRegionCode
+}
+
+// Names returns the update's name changes alone.
+func (u ContactUpdate) Names() ContactUpdate {
+	return ContactUpdate{FirstName: u.FirstName, LastName: u.LastName}
+}
+
+func (u ContactUpdate) contact() NewContact {
+	return NewContact{FirstName: u.FirstName, LastName: u.LastName, Company: u.Company, Title: u.Title,
+		WorkAddress: u.WorkAddress}
+}
+
 // HasDetails reports whether the contact carries a company, title or work
 // address: the details it can be created without.
 func (c NewContact) HasDetails() bool {
