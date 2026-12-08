@@ -92,11 +92,6 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
 			}
 		}
-		if body.Contact != nil {
-			if err2 := validateContactDetailsRequestBody(body.Contact, "body.contact"); err2 != nil {
-				err = goa.MergeErrors(err, err2)
-			}
-		}
 		if err != nil {
 			return nil, err
 		}

@@ -24,8 +24,17 @@ func redactedPayload(ctx context.Context, v any) string {
 		safe := *v
 		safe.BearerToken = nil
 		return debug.FormatJSON(ctx, &safe)
-	case []byte, *svc.RegistrationForm:
-		// Health results, and forms, which hold only Cvent event data.
+	case *svc.RegistrationForm:
+		if v == nil {
+			return debug.FormatJSON(ctx, v)
+		}
+		// The form is Cvent event data, apart from the person's contact
+		// details, which are personal data.
+		safe := *v
+		safe.Contact = nil
+		return debug.FormatJSON(ctx, &safe)
+	case []byte:
+		// Health results.
 		return debug.FormatJSON(ctx, v)
 	default:
 		return "<redacted>"

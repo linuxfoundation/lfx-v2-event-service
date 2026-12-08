@@ -5,8 +5,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,4 +140,69 @@ func TestInvalidContactIsABadRequestNamingTheField(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Equal(t, "invalid_request", out["code"])
 	assert.Equal(t, "contact.first_name is required", out["message"])
+}
+
+// stalledPrefiller never answers until its read is cancelled.
+type stalledPrefiller struct{ cancelled chan struct{} }
+
+func (s stalledPrefiller) Prefill(ctx context.Context, _ string) (*registration.ContactDetails, error) {
+	<-ctx.Done()
+	close(s.cancelled)
+	return nil, ctx.Err()
+}
+
+func TestStalledProfileDoesNotHoldAReadyForm(t *testing.T) {
+	p := stalledPrefiller{cancelled: make(chan struct{})}
+	service := NewService(fakeAuth{}, simpleForm(), nil).WithPrefill(p)
+	service.prefillWait = 50 * time.Millisecond
+	mux := goahttp.NewMuxer()
+	svcsvr.Mount(mux, svcsvr.New(svc.NewEndpoints(service), mux,
+		goahttp.RequestDecoder, ResponseEncoder, nil, ErrorFormatter))
+
+	start := time.Now()
+	rec, body := get(t, mux, "good")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Less(t, time.Since(start), time.Second, "the form waited only the prefill budget")
+	assert.NotContains(t, body, "contact")
+	select {
+	case <-p.cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("the abandoned profile read was not cancelled")
+	}
+}
+
+// checkingRegistrar runs the real contact check, as the registrar does
+// before anything is recorded.
+type checkingRegistrar struct{ *fakeRegistrar }
+
+func (c checkingRegistrar) Register(ctx context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error) {
+	if req.Contact != nil {
+		if _, err := registration.CheckContact(*req.Contact); err != nil {
+			return nil, err
+		}
+	}
+	return c.fakeRegistrar.Register(ctx, who, req)
+}
+
+func TestOverlongContactValuesAreRefusedByFieldOverHTTP(t *testing.T) {
+	for field, value := range map[string]string{
+		"first_name":   strings.Repeat("a", 201),
+		"address1":     strings.Repeat("b", 500),
+		"country_code": strings.Repeat("C", 50),
+	} {
+		t.Run(field, func(t *testing.T) {
+			contact := map[string]string{"first_name": "Janet", "last_name": "Doe", field: value}
+			raw, err := json.Marshal(map[string]any{"registration_type_id": "type-1", "admission_item_id": "item-1",
+				"form_revision": "rev-1", "answers": []any{}, "contact": contact})
+			require.NoError(t, err)
+
+			rec, out := post(t, createHandler(checkingRegistrar{&fakeRegistrar{}}), "good", "key-1", string(raw))
+
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Equal(t, "invalid_request", out["code"])
+			assert.Contains(t, out["message"], "contact."+field, "the field is named")
+			assert.NotContains(t, out["message"], value, "never its value")
+		})
+	}
 }

@@ -30,3 +30,17 @@ func TestDebugPayloadLogsRedactUnreviewedTypes(t *testing.T) {
 
 	assert.Equal(t, "<redacted>", logged)
 }
+
+func TestDebugPayloadLogsNeverCarryContactDetails(t *testing.T) {
+	name, company, street := "Jane", "Acme", "1 Main St"
+	form := &svc.RegistrationForm{EventUID: "lfx-event", FormRevision: "rev-1",
+		Contact: &svc.ContactDetails{FirstName: &name, Company: &company, Address1: &street}}
+
+	logged := redactedPayload(context.Background(), form)
+
+	for _, value := range []string{name, company, street} {
+		assert.NotContains(t, logged, value)
+	}
+	assert.Contains(t, logged, "rev-1", "the event's form is still logged")
+	assert.NotNil(t, form.Contact, "the response itself is untouched")
+}

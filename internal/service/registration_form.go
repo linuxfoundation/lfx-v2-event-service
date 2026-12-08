@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 
 	"goa.design/goa/v3/security"
 
@@ -48,19 +49,30 @@ func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistratio
 			RetryAfter: retryAfter,
 		}
 	}
-	// The profile is read alongside the form, so a slow auth service does
-	// not add its wait to every form open.
+	// The profile is read alongside the form, and is optional: once the
+	// form is ready it gets at most prefillWait more, so a slow auth service
+	// never holds a ready form.
+	prefillCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	contact := make(chan *svc.ContactDetails, 1)
-	go func() { contact <- s.prefill(ctx, principal.Principal) }()
+	go func() { contact <- s.prefill(prefillCtx, principal.Principal) }()
 	form, err := s.forms.Form(ctx, p.EventUID)
 	if err != nil {
-		// The channel is buffered, so the profile read ends on its own.
 		return nil, s.formError(ctx, p.EventUID, err)
 	}
 	res := formResult(p.EventUID, form)
-	res.Contact = <-contact
+	timer := time.NewTimer(s.prefillWait)
+	defer timer.Stop()
+	select {
+	case res.Contact = <-contact:
+	case <-timer.C:
+		slog.WarnContext(ctx, "registration form sent without contact details: profile read too slow")
+	}
 	return res, nil
 }
+
+// defaultPrefillWait is how long a ready form waits for the profile.
+const defaultPrefillWait = time.Second
 
 // Prefiller reads a person's contact details for the form to prefill.
 type Prefiller interface {

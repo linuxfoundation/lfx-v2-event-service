@@ -381,45 +381,36 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 // ContactDetails are a person's contact details for their Cvent contact.
 var ContactDetails = dsl.Type("ContactDetails", func() {
 	dsl.Description("Contact details for the person's Cvent contact. Cvent's limits, in characters: first_name " +
-		"30, last_name 50, company and job_title 100, address1, address2 and city 40, postal_code 25.")
+		"30, last_name 50, company and job_title 100, address1, address2 and city 40, postal_code 25. A " +
+		"longer value gets 400 invalid_request naming the field; the request body as a whole is capped at 1 MiB.")
 	dsl.Attribute("first_name", dsl.String, "First name; required on submit", func() {
-		dsl.MaxLength(200)
 		dsl.Example("Jane")
 	})
 	dsl.Attribute("last_name", dsl.String, "Last name; required on submit", func() {
-		dsl.MaxLength(200)
 		dsl.Example("Doe")
 	})
 	dsl.Attribute("company", dsl.String, "Company or organization", func() {
-		dsl.MaxLength(200)
 		dsl.Example("Example Corp")
 	})
 	dsl.Attribute("job_title", dsl.String, "Job title", func() {
-		dsl.MaxLength(200)
 		dsl.Example("Software Engineer")
 	})
 	dsl.Attribute("address1", dsl.String, "Work address, first line", func() {
-		dsl.MaxLength(200)
 		dsl.Example("1 Example Street")
 	})
 	dsl.Attribute("address2", dsl.String, "Work address, second line", func() {
-		dsl.MaxLength(200)
 		dsl.Example("Suite 100")
 	})
 	dsl.Attribute("city", dsl.String, "Work city", func() {
-		dsl.MaxLength(200)
 		dsl.Example("San Francisco")
 	})
 	dsl.Attribute("region_code", dsl.String, "US state code; only with country_code US", func() {
-		dsl.MaxLength(10)
 		dsl.Example("CA")
 	})
 	dsl.Attribute("postal_code", dsl.String, "Work postal code", func() {
-		dsl.MaxLength(200)
 		dsl.Example("94105")
 	})
 	dsl.Attribute("country_code", dsl.String, "ISO 3166-1 alpha-2 country code", func() {
-		dsl.MaxLength(10)
 		dsl.Example("US")
 	})
 })

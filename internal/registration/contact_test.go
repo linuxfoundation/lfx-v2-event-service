@@ -99,17 +99,19 @@ func TestCheckContact(t *testing.T) {
 		details ContactDetails
 		message string
 	}{
-		"no first name":      {with(func(d *ContactDetails) { d.FirstName = " " }), "contact.first_name is required"},
-		"no last name":       {with(func(d *ContactDetails) { d.LastName = "" }), "contact.last_name is required"},
-		"long first name":    {with(func(d *ContactDetails) { d.FirstName = strings.Repeat("é", 31) }), "contact.first_name is longer than Cvent accepts"},
-		"long address":       {with(func(d *ContactDetails) { d.Address1 = strings.Repeat("a", 41) }), "contact.address1 is longer than Cvent accepts"},
-		"long postal code":   {with(func(d *ContactDetails) { d.PostalCode = strings.Repeat("1", 26) }), "contact.postal_code is longer than Cvent accepts"},
-		"line break":         {with(func(d *ContactDetails) { d.Address1 = "2 Elm St\nSuite 5" }), "contact.address1 must not contain control characters"},
-		"unknown country":    {with(func(d *ContactDetails) { d.CountryCode = "XX" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
-		"country name":       {with(func(d *ContactDetails) { d.CountryCode = "United States" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
-		"unknown state":      {with(func(d *ContactDetails) { d.RegionCode = "ZZ" }), "contact.region_code must be a US state code, with country_code US"},
-		"region outside US":  {with(func(d *ContactDetails) { d.CountryCode = "CA" }), "contact.region_code must be a US state code, with country_code US"},
-		"region, no country": {with(func(d *ContactDetails) { d.CountryCode = "" }), "contact.region_code must be a US state code, with country_code US"},
+		"no first name":       {with(func(d *ContactDetails) { d.FirstName = " " }), "contact.first_name is required"},
+		"no last name":        {with(func(d *ContactDetails) { d.LastName = "" }), "contact.last_name is required"},
+		"long first name":     {with(func(d *ContactDetails) { d.FirstName = strings.Repeat("é", 31) }), "contact.first_name is longer than Cvent accepts"},
+		"long address":        {with(func(d *ContactDetails) { d.Address1 = strings.Repeat("a", 41) }), "contact.address1 is longer than Cvent accepts"},
+		"long postal code":    {with(func(d *ContactDetails) { d.PostalCode = strings.Repeat("1", 26) }), "contact.postal_code is longer than Cvent accepts"},
+		"line break":          {with(func(d *ContactDetails) { d.Address1 = "2 Elm St\nSuite 5" }), "contact.address1 must not contain control characters"},
+		"trailing line break": {with(func(d *ContactDetails) { d.FirstName = "Janet\n" }), "contact.first_name must not contain control characters"},
+		"leading tab":         {with(func(d *ContactDetails) { d.City = "\tAustin" }), "contact.city must not contain control characters"},
+		"unknown country":     {with(func(d *ContactDetails) { d.CountryCode = "XX" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
+		"country name":        {with(func(d *ContactDetails) { d.CountryCode = "United States" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
+		"unknown state":       {with(func(d *ContactDetails) { d.RegionCode = "ZZ" }), "contact.region_code must be a US state code, with country_code US"},
+		"region outside US":   {with(func(d *ContactDetails) { d.CountryCode = "CA" }), "contact.region_code must be a US state code, with country_code US"},
+		"region, no country":  {with(func(d *ContactDetails) { d.CountryCode = "" }), "contact.region_code must be a US state code, with country_code US"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := CheckContact(tc.details)

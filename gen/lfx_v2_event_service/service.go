@@ -120,7 +120,9 @@ type ConflictError struct {
 
 // Contact details for the person's Cvent contact. Cvent's limits, in
 // characters: first_name 30, last_name 50, company and job_title 100,
-// address1, address2 and city 40, postal_code 25.
+// address1, address2 and city 40, postal_code 25. A longer value gets 400
+// invalid_request naming the field; the request body as a whole is capped at 1
+// MiB.
 type ContactDetails struct {
 	// First name; required on submit
 	FirstName *string
