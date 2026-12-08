@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -120,7 +121,10 @@ func newHandler(cfg *config.Config, endpoints *svc.Endpoints) http.Handler {
 	if cfg.Debug {
 		handler = debug.HTTP()(handler)
 	}
-	return otelhttp.NewHandler(handler, "lfx-v2-event-service")
+	// A fixed server name: otherwise the caller's Host header becomes
+	// server.address in spans and metric attributes.
+	return otelhttp.NewHandler(handler, "lfx-v2-event-service",
+		otelhttp.WithServerName(net.JoinHostPort("lfx-v2-event-service", cfg.Port)))
 }
 
 func errorHandler() func(context.Context, http.ResponseWriter, error) {

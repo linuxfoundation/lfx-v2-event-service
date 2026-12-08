@@ -32,7 +32,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -83,6 +82,10 @@ const (
 	canaryBaggage        = "zq7canarybaggage"
 	canaryClientIP       = "203.0.113.77"
 	canaryRequestID      = "zq7canary-request-id"
+	canaryUserAgent      = "zq7canary-user-agent"
+	canaryTraceState     = "zq7canarytracestate"
+	canaryHost           = "zq7canary-host.example.test"
+	canaryPath           = "zq7canary-path@example.test"
 	canaryGCLID          = "zq7canarygclid123"
 	canaryInviteeEmail   = "zq7canary-invitee@example.test"
 	canaryInviteeFirst   = "Zq7canaryInviteeFirst"
@@ -205,8 +208,7 @@ func newHarness(t *testing.T) *harness {
 		otel.GetTextMapPropagator(), slog.Default()
 	otel.SetTracerProvider(tp)
 	otel.SetMeterProvider(mp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{},
-		propagation.Baggage{}))
+	otel.SetTextMapPropagator(telemetry.NewPropagator("tracecontext,baggage"))
 	slog.SetDefault(slog.New(log.NewHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	// The fake Cvent is https; the client uses the default transport.
@@ -292,6 +294,10 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("baggage", canaryBaggage)
 	h.addCanary("client IP", canaryClientIP)
 	h.addCanary("request ID", canaryRequestID)
+	h.addCanary("user agent", canaryUserAgent)
+	h.addCanary("tracestate", canaryTraceState)
+	h.addCanary("host", canaryHost)
+	h.addCanary("path", canaryPath)
 	for name, v := range map[string]string{
 		"free-text answer": canaryFreeText, "accessibility answer": canaryAccessibility,
 		"profile given name": canaryGiven, "profile family name": canaryFamily, "profile company": canaryOrg,
@@ -405,6 +411,10 @@ func (h *harness) call(t *testing.T, method, path, token string, body any, heade
 	req.Header.Set("X-Forwarded-For", canaryClientIP)
 	req.Header.Set("Baggage", "lfx.session="+canaryBaggage)
 	req.Header.Set("X-Request-ID", canaryRequestID)
+	req.Header.Set("User-Agent", canaryUserAgent)
+	req.Header.Set("Traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	req.Header.Set("Tracestate", "lfx="+canaryTraceState)
+	req.Host = canaryHost
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -766,6 +776,9 @@ func (h *harness) retry(t *testing.T) {
 
 	code, _ = h.call(t, http.MethodGet, "/registrations/not-a-uuid/status", p.token, nil, nil)
 	assert.Equal(t, http.StatusBadRequest, code)
+	// A path a caller made up, carrying personal data.
+	code, _ = h.call(t, http.MethodGet, "/registrations/"+url.PathEscape(canaryPath)+"/status", p.token, nil, nil)
+	assert.Equal(t, http.StatusBadRequest, code)
 
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -868,7 +881,12 @@ func (h *harness) checkSinks(t *testing.T) {
 	require.NoError(t, h.cont.Registrar.ReconcileAll(h.ctx))
 	require.NoError(t, h.cont.Registrar.CheckContactCreates(h.ctx))
 	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
-	require.NoError(t, h.capture.Unsubscribe())
+	// Every publication reaches the server, then the capture: draining
+	// hands each message already delivered to the callback before it ends.
+	require.NoError(t, h.cont.NATS.Conn().Flush())
+	require.NoError(t, h.capture.Drain())
+	require.Eventually(t, func() bool { return !h.capture.IsValid() }, 10*time.Second, 10*time.Millisecond,
+		"the capture drained")
 
 	sinks := map[string][]entry{}
 	for i, line := range strings.Split(h.logs.String(), "\n") {
@@ -996,7 +1014,8 @@ func (h *harness) spanEntries() []entry {
 	var out []entry
 	for _, s := range h.spans.GetSpans() {
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s kind=%s status=%s %q", s.Name, s.SpanKind, s.Status.Code, s.Status.Description)
+		fmt.Fprintf(&b, "%s kind=%s status=%s %q tracestate=%s parent_tracestate=%s", s.Name, s.SpanKind, s.Status.Code,
+			s.Status.Description, s.SpanContext.TraceState().String(), s.Parent.TraceState().String())
 		writeAttrs(&b, s.Attributes)
 		for _, e := range s.Events {
 			b.WriteString(" event=" + e.Name)

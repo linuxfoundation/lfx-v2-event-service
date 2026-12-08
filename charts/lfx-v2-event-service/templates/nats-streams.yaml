@@ -3,8 +3,8 @@
 ---
 {{- if .Values.cventWebhook.enabled }}
 {{- $token := index .Values.app.environment "CVENT_WEBHOOK_TOKEN" }}
-{{- if or (not (and $token $token.valueFrom)) $token.value }}
-{{- fail "cventWebhook.enabled needs app.environment.CVENT_WEBHOOK_TOKEN with valueFrom: the token comes from a secret, never a plain value" }}
+{{- if or (not (and $token $token.valueFrom $token.valueFrom.secretKeyRef)) $token.value }}
+{{- fail "cventWebhook.enabled needs app.environment.CVENT_WEBHOOK_TOKEN with valueFrom.secretKeyRef: the token comes from a Secret, never a plain value" }}
 {{- end }}
 {{- with .Values.cventWebhook.stream }}
 {{- if .creation }}

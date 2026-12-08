@@ -17,8 +17,12 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 ## Controls by sink
 
 - **Logs.** Fields are IDs, states, error codes, counts and field names, never values. Cvent paths are logged as templates without the query, so a contact lookup by email is never logged. Cvent errors carry only a reason and a status; response bodies, including 207 item messages that may repeat submitted values, are never read into an error or a log. Configuration redacts its secrets when logged. Request baggage is not copied into records (`pkg/log`).
-- **Traces.** Server spans are recorded by `otelhttp`, without headers or query strings; the client address is blanked before export (`telemetry.RedactingProcessor`). Log records are not copied into spans. The Cvent client has no HTTP client instrumentation, so no span records a Cvent URL.
-- **Metrics.** Every attribute is bounded: endpoint templates, methods, operations, states, error codes, status codes, outcomes and known message types.
+- **Traces.** Server spans are recorded by `otelhttp`. It records the method, the scheme, the status, the protocol, the server address, the path, the client address and the user agent, but no other header and no query string. Before export (`telemetry.RedactingProcessor`):
+  - the client address and user agent are blanked;
+  - the path is kept as a template, with IDs as `{id}` and any segment that is not a word of the service's routes as `{redacted}`.
+
+  The server address is fixed, never the caller's `Host`. A caller's `tracestate` is dropped when the trace context is extracted. Log records are not copied into spans. The Cvent client has no HTTP client instrumentation, so no span records a Cvent URL.
+- **Metrics.** Every attribute is bounded: endpoint templates, methods, operations, states, error codes, status codes, outcomes and known message types. The HTTP server metrics carry the fixed server address, not the caller's `Host`.
 - **Error responses.** Goa decoding and validation errors become a fixed `invalid_request` message, so a submitted value is never echoed. Other errors use fixed codes and messages; a question is named by its ID only.
 - **State (NATS KV).** A record holds IDs, states, timestamps, counters and leases; see the table above for what is encrypted or hashed. The idempotency fingerprint leaves answers out, since a hash of answers could confirm a guess about them. A retried or replayed submission is answered from the state and never resends answers, which the service no longer holds.
 - **Webhook queue (JetStream).** The receiver decodes only the message type, its ID and time, and the attendee and event IDs; everything else in Cvent's payload, names and emails included, is dropped before it is queued. A failed item is retried with growing delays for about 30 hours, then removed; there is no dead-letter queue, and nothing is kept of it but a log line naming its subject.
@@ -34,7 +38,10 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 ## Deployment controls in this chart
 
 - The pod runs as non-root (65532) with a read-only root filesystem, all capabilities dropped, the RuntimeDefault seccomp profile, no privilege escalation and no service-account token.
-- The Cvent client secret, the state key and the webhook token must come from a secret (`valueFrom`, from ExternalSecrets); the chart refuses to render a plain value.
+- The Cvent client secret, the state key and the webhook token must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
+  - a plain value;
+  - a ConfigMap or other reference;
+  - any of these names in `app.extraEnv`.
 - Every API route is authenticated by Heimdall (OIDC) and checked against the owning principal in the service. Only the health checks and the Cvent webhook are not; the webhook's token is checked by the service in constant time.
 - The network policy limits ingress to the configured peers and, with `networkPolicy.egress.to`, egress to the listed destinations plus DNS. It is off by default for local development.
 - The Cvent base URL and fallback URLs must be https.
@@ -43,7 +50,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 These run in CI with synthetic data:
 
-- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
+- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
 - Unit checks for each control: log records without baggage or span copies (`pkg/log`), client address blanked in exported spans (`pkg/telemetry`), configuration redaction (`internal/infrastructure/config`), answer-free queue items and receiver logs (`internal/webhook`), answer-free index documents (`internal/indexing`) and profile details never logged (`internal/registration`).
 
 ## To confirm outside this repository before production

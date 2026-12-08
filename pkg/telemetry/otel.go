@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/propagators/jaeger"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -29,6 +30,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // OTel protocol and exporter identifiers.
@@ -183,7 +185,28 @@ func newPropagator(cfg OTelConfig) propagation.TextMapPropagator {
 	if len(props) == 0 {
 		props = []propagation.TextMapPropagator{propagation.TraceContext{}, propagation.Baggage{}}
 	}
-	return propagation.NewCompositeTextMapPropagator(props...)
+	return withoutTraceState{propagation.NewCompositeTextMapPropagator(props...)}
+}
+
+// withoutTraceState drops the tracestate a caller sent: it is free text the
+// SDK keeps in every span context it exports.
+type withoutTraceState struct {
+	propagation.TextMapPropagator
+}
+
+// Extract extracts the context, then clears the remote span's tracestate.
+func (p withoutTraceState) Extract(ctx context.Context, carrier propagation.TextMapCarrier) context.Context {
+	ctx = p.TextMapPropagator.Extract(ctx, carrier)
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() && sc.TraceState().Len() > 0 {
+		ctx = trace.ContextWithRemoteSpanContext(ctx, sc.WithTraceState(trace.TraceState{}))
+	}
+	return ctx
+}
+
+// NewPropagator returns the propagator the service installs for the
+// comma-separated propagator names, as OTEL_PROPAGATORS gives them.
+func NewPropagator(names string) propagation.TextMapPropagator {
+	return newPropagator(OTelConfig{Propagators: names})
 }
 
 // normalizeEndpointURL ensures the endpoint has a URL scheme for the OTel SDK url.Parse call.
@@ -304,21 +327,50 @@ func newLoggerProvider(ctx context.Context, cfg OTelConfig, res *resource.Resour
 	), nil
 }
 
-// redactedAttributes are the span attributes that identify the person behind
-// a request: their address, as HTTP instrumentation records it.
-var redactedAttributes = []attribute.Key{"client.address", "client.port", "network.peer.address", "network.peer.port", "http.client_ip", "net.sock.peer.addr"}
+// redactedAttributes are the span attributes a caller controls, which could
+// identify them or carry anything they put there: their address and user
+// agent, as HTTP instrumentation records them.
+var redactedAttributes = []attribute.Key{"client.address", "client.port", "network.peer.address", "network.peer.port",
+	"http.client_ip", "net.sock.peer.addr", "user_agent.original", "http.user_agent"}
 
-// RedactingProcessor blanks the attributes that identify the person behind a
-// request when a span starts, before any exporter sees it. Registered before
-// the exporter's processor, it runs first.
+// pathAttributes hold the request path, which is kept as a template.
+var pathAttributes = []attribute.Key{"url.path", "http.target"}
+
+// pathWords are the literal segments of the service's routes (design/design.go).
+var pathWords = []string{"livez", "readyz", "events", "registration-form", "registrations", "registration",
+	"status", "webhooks", "cvent"}
+
+// PathTemplate returns path with each UUID replaced by {id} and every other
+// segment that is not a literal of the service's routes by {redacted}, so a
+// path a caller made up keeps nothing they put in it.
+func PathTemplate(path string) string {
+	segments := strings.Split(path, "/")
+	for i, s := range segments {
+		switch {
+		case s == "" || slices.Contains(pathWords, s):
+		case uuid.Validate(s) == nil:
+			segments[i] = "{id}"
+		default:
+			segments[i] = "{redacted}"
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// RedactingProcessor blanks the attributes a caller controls when a span
+// starts, and keeps the request path as a template, before any exporter sees
+// them. Registered before the exporter's processor, it runs first.
 type RedactingProcessor struct{}
 
 // OnStart blanks the identifying attributes set when the span started.
 func (RedactingProcessor) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
 	var blank []attribute.KeyValue
 	for _, kv := range s.Attributes() {
-		if slices.Contains(redactedAttributes, kv.Key) {
+		switch {
+		case slices.Contains(redactedAttributes, kv.Key):
 			blank = append(blank, kv.Key.String("redacted"))
+		case slices.Contains(pathAttributes, kv.Key):
+			blank = append(blank, kv.Key.String(PathTemplate(kv.Value.AsString())))
 		}
 	}
 	if len(blank) > 0 {
