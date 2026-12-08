@@ -18,10 +18,23 @@ spec:
       app: {{ .Chart.Name }}
   policyTypes:
     - Ingress
+    {{- if .Values.networkPolicy.egress.to }}
+    - Egress
+    {{- end }}
   ingress:
     - from:
         {{- toYaml .Values.networkPolicy.ingress.from | nindent 8 }}
       ports:
         - protocol: TCP
           port: {{ .Values.service.port }}
+  {{- with .Values.networkPolicy.egress.to }}
+  egress:
+    # DNS.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- end }}

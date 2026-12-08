@@ -24,15 +24,15 @@ func RequestIDFrom(ctx context.Context) (string, bool) {
 	return id, ok
 }
 
-// RequestIDMiddleware injects a request ID into the context and response headers.
-// It reads an existing X-Request-ID header if present, otherwise generates a new UUID.
+// RequestIDMiddleware puts a request ID, generated here, in the context and
+// the response headers. An incoming X-Request-ID is never used: the ID is put
+// on every log line, and nothing tells an ID a gateway generated from a value
+// a caller sent, such as a token. Traces join upstream ones through the trace
+// context instead.
 func RequestIDMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			requestID := r.Header.Get(constants.RequestIDHeader)
-			if requestID == "" {
-				requestID = uuid.New().String()
-			}
+			requestID := uuid.New().String()
 
 			w.Header().Set(constants.RequestIDHeader, requestID)
 

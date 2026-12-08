@@ -1,5 +1,20 @@
 # Copyright The Linux Foundation and each contributor to LFX.
 # SPDX-License-Identifier: MIT
+{{- /* The secrets come from a Secret, never a plain value or a ConfigMap,
+     whichever way they are given. */}}
+{{- $secrets := list "CVENT_CLIENT_SECRET" "REGISTRATION_STATE_KEY" "CVENT_WEBHOOK_TOKEN" }}
+{{- range $name := $secrets }}
+{{- with index $.Values.app.environment $name }}
+{{- if or .value (not (and .valueFrom .valueFrom.secretKeyRef)) (gt (len .valueFrom) 1) }}
+{{- fail (printf "app.environment.%s must come from a Secret, with valueFrom.secretKeyRef only" $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $env := .Values.app.extraEnv }}
+{{- if has $env.name $secrets }}
+{{- fail (printf "%s must be set in app.environment with valueFrom.secretKeyRef, not in app.extraEnv" $env.name) }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -30,6 +45,11 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name | default .Chart.Name }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with .Values.topologySpreadConstraints }}
       topologySpreadConstraints:
         {{- toYaml . | nindent 8 }}
@@ -37,8 +57,10 @@ spec:
       containers:
         - name: app
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          {{- with .Values.securityContext }}
           securityContext:
-            allowPrivilegeEscalation: false
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
           {{- range $name, $config := .Values.app.environment }}

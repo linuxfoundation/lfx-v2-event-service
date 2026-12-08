@@ -6,6 +6,7 @@ package log
 
 import (
 	"context"
+	"io"
 	"log"
 	"log/slog"
 	"os"
@@ -66,6 +67,14 @@ func InitStructureLogConfig() {
 	opts.AddSource = os.Getenv("LOG_ADD_SOURCE") == "true"
 
 	log.SetFlags(log.Llongfile)
-	h := slog.NewJSONHandler(os.Stdout, opts)
-	slog.SetDefault(slog.New(contextHandler{slogotel.OtelHandler{Next: h}}))
+	slog.SetDefault(slog.New(NewHandler(os.Stdout, opts)))
+}
+
+// NewHandler writes JSON records to w, with the trace and span IDs of the
+// record's context. Context baggage, which a caller can send, is not added to
+// records, and records are not copied into spans as events: logs and traces
+// keep separate retention, and neither should gain fields from the other.
+func NewHandler(w io.Writer, opts *slog.HandlerOptions) slog.Handler {
+	return contextHandler{slogotel.New(slog.NewJSONHandler(w, opts),
+		slogotel.WithNoBaggage(true), slogotel.WithNoTraceEvents(true))}
 }

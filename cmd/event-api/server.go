@@ -7,9 +7,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
@@ -81,13 +85,28 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 
 func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.Endpoints, cont *container.Container,
 	stopBackground func()) error {
+	srv := &http.Server{
+		Addr:              cfg.ServerAddress(),
+		Handler:           newHandler(cfg, endpoints),
+		ReadHeaderTimeout: constants.DefaultReadHeaderTimeout,
+		WriteTimeout:      constants.DefaultWriteTimeout,
+		IdleTimeout:       constants.DefaultIdleTimeout,
+	}
+
+	return runServerWithContext(ctx, srv, cont, stopBackground)
+}
+
+// newHandler builds the service's HTTP handler stack: the Goa routes with
+// their encoders and error formatting, then the body limit, no-store, request
+// ID and OpenTelemetry middleware.
+func newHandler(cfg *config.Config, endpoints *svc.Endpoints) http.Handler {
 	mux := goahttp.NewMuxer()
 	if cfg.Debug {
 		debug.MountPprofHandlers(debug.Adapt(mux))
 		debug.MountDebugLogEnabler(debug.Adapt(mux))
 	}
 
-	eh := errorHandler(ctx)
+	eh := errorHandler()
 	server := svcsvr.New(
 		endpoints,
 		mux,
@@ -105,23 +124,44 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 	if cfg.Debug {
 		handler = debug.HTTP()(handler)
 	}
-	handler = otelhttp.NewHandler(handler, "lfx-v2-event-service")
-
-	srv := &http.Server{
-		Addr:              cfg.ServerAddress(),
-		Handler:           handler,
-		ReadHeaderTimeout: constants.DefaultReadHeaderTimeout,
-		WriteTimeout:      constants.DefaultWriteTimeout,
-		IdleTimeout:       constants.DefaultIdleTimeout,
-	}
-
-	return runServerWithContext(ctx, srv, cont, stopBackground)
+	// A fixed server name: otherwise the caller's Host header becomes
+	// server.address in spans and metric attributes.
+	return otelhttp.NewHandler(handler, "lfx-v2-event-service",
+		otelhttp.WithServerName(net.JoinHostPort("lfx-v2-event-service", cfg.Port)))
 }
 
-func errorHandler(logCtx context.Context) func(context.Context, http.ResponseWriter, error) {
+// errorHandler logs a response that could not be encoded or written. Only
+// the kind of failure is logged, never the error's text: a write error names
+// the client's address and port.
+func errorHandler() func(context.Context, http.ResponseWriter, error) {
 	return func(ctx context.Context, _ http.ResponseWriter, err error) {
-		slog.ErrorContext(ctx, "HTTP error occurred", log.ErrKey, err, "outer_context", logCtx)
+		kind := responseFailure(err)
+		if kind == failureClientGone || kind == failureCanceled {
+			slog.WarnContext(ctx, "HTTP response not delivered", "failure", kind)
+			return
+		}
+		slog.ErrorContext(ctx, "HTTP response could not be encoded", "failure", kind, "error_type", fmt.Sprintf("%T", err))
 	}
+}
+
+// Kinds of response failure, as logged.
+const (
+	failureClientGone = "client_disconnected"
+	failureCanceled   = "canceled"
+	failureEncoding   = "encoding_failed"
+)
+
+// responseFailure classifies why a response failed, without its text.
+func responseFailure(err error) string {
+	var opErr *net.OpError
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return failureCanceled
+	case errors.As(err, &opErr), errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, http.ErrHandlerTimeout), errors.Is(err, io.ErrShortWrite):
+		return failureClientGone
+	}
+	return failureEncoding
 }
 
 func runServerWithContext(ctx context.Context, srv *http.Server, cont *container.Container, stopBackground func()) error {

@@ -235,6 +235,10 @@ Recommended alerts:
 - a sustained rate of `cvent.rate_limited` with `cvent.limit="per_second"`: the replicas together, or other integrations on the account, exceed its per-second limit; lower `CVENT_REQUESTS_PER_SECOND`;
 - Cvent unavailable: a rise of `cvent.requests` with `http.response.status_code` `0` (no response) or `5xx`. Most such failures happen at the first read of a submission, before any attempt is recorded, so `registration.attempts` with `error_code="upstream_unavailable"` only shows failures after that point.
 
+## Privacy
+
+No answer, token, email or other personal data reaches logs, traces, metrics, error responses, the state, the webhook queue or the index; sensitive answers are sent to Cvent and kept nowhere. Logs carry trace and span IDs but neither request baggage nor copies in spans, and exported spans have the client address blanked. [docs/privacy.md](docs/privacy.md) lists the controls by sink, the retention, the chart's deployment controls, the automated checks, and what must be confirmed outside this repository and by LF privacy before production ([#16](https://github.com/linuxfoundation/lfx-v2-event-service/issues/16)).
+
 ## Registration attempt state
 
 Each registration attempt is recorded in NATS KV before anything is written to Cvent, without question answers or raw request or Cvent bodies. Each person has one reservation record per event; claiming it, replaying an idempotency key and every state change are compare-and-set updates of that one record, so concurrent requests and replicas cannot start two attendee creates through this service. Idempotency keys are scoped to the person and event; a reused key with a different ticket, form revision or reference is a conflict, and answers are never compared. A `started` attempt holds the reservation for a two-minute lease and must record `creating_in_cvent` before the attendee POST; after that, an expired lease never frees the reservation while the outcome is uncertain. Only `rejected` and `cancelled` attempts release it. Registrations made directly in Cvent or by other integrations are outside this guarantee.

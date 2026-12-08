@@ -1,0 +1,79 @@
+# Privacy and operational controls
+
+This is how the service keeps the data minimization rules of [requirement-specs.md §9](requirement-specs.md#9-privacy-and-security) ([#16](https://github.com/linuxfoundation/lfx-v2-event-service/issues/16)), what checks them automatically, and what must be confirmed outside this repository before production.
+
+## What the service handles
+
+| Data | Comes from | Goes to | Kept by this service |
+| --- | --- | --- | --- |
+| Question answers, including accessibility, diversity and allergy answers | The person's submission | Cvent's attendee create, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. Not prefilled or reused. |
+| Email | The verified JWT (Heimdall's OIDC contextualizer) | Cvent's contact lookup and create | Never. |
+| Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update | Never. |
+| LFID (principal) | The verified JWT | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. |
+| Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints | Encrypted in the state. |
+| Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. They name no one without Cvent credentials. |
+| Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
+
+## Controls by sink
+
+- **Logs.** Fields are IDs, states, error codes, counts and field names, never values. Cvent paths are logged as templates without the query, so a contact lookup by email is never logged. Cvent errors carry only a reason and a status; response bodies, including 207 item messages that may repeat submitted values, are never read into an error or a log. Configuration redacts its secrets when logged. Request baggage is not copied into records (`pkg/log`).
+- **Traces.** Server spans are recorded by `otelhttp`. It records the method, the scheme, the status, the protocol, the server address, the path, the client address and the user agent, but no other header and no query string. Before export (`telemetry.RedactingProcessor`):
+  - the client address, the user agent and a nonstandard method (`http.request.method_original`) are blanked;
+  - the path is kept as a template, with IDs as `{id}` and any segment that is not a word of the service's routes as `{redacted}`.
+
+  The server address is fixed, never the caller's `Host`. A caller's `tracestate` is dropped when the trace context is extracted. Log records are not copied into spans. The Cvent client has no HTTP client instrumentation, so no span records a Cvent URL.
+- **Metrics.** Every attribute is bounded: endpoint templates, methods, operations, states, error codes, status codes, outcomes and known message types. The HTTP server metrics carry the fixed server address, not the caller's `Host`.
+- **Error responses.** Goa decoding and validation errors become a fixed `invalid_request` message, so a submitted value is never echoed. Other errors use fixed codes and messages; a question is named by its ID only.
+- **State (NATS KV).** A record holds IDs, states, timestamps, counters and leases; see the table above for what is encrypted or hashed. The idempotency fingerprint leaves answers out, since a hash of answers could confirm a guess about them. A retried or replayed submission is answered from the state and never resends answers, which the service no longer holds.
+- **Webhook queue (JetStream).** The receiver decodes only the message type, its ID and time, and the attendee and event IDs; everything else in Cvent's payload, names and emails included, is dropped before it is queued. A failed item is retried with growing delays for about 30 hours, then removed; there is no dead-letter queue, and nothing is kept of it but a log line naming its subject.
+- **Index and FGA.** The registration document holds its UID, event UID, state, ticket IDs and timestamps: no answers, contact details, Cvent IDs or confirmation number. FGA messages carry the LFID as the owner.
+- **Request middleware.** Bodies are capped at 1 MiB and never buffered or logged. The request ID put on every log line is always generated here; an incoming `X-Request-ID` is never used, since nothing tells a gateway's ID from a token a caller sent. A response that cannot be written is logged by kind of failure only, since a write error names the client's address and port. Debug payload logging, only with `DEBUG=true`, removes the bearer token and contact details and redacts everything else.
+
+## Retention
+
+- **State records** are purged by the service ([#27](https://github.com/linuxfoundation/lfx-v2-event-service/issues/27)): 90 days after their event ends, 30 days after the last change for a record holding no reservation, and 400 days after the last change for a record whose event cannot be found. A reserved record of an event still open for registration is kept. The bucket keeps one revision and has no TTL; the chart and the service refuse one.
+- **Webhook items** are removed once processed or given up (work-queue retention, no max age).
+- **Logs, traces and metrics** follow the platform's retention.
+
+## Deployment controls in this chart
+
+- The pod runs as non-root (65532) with a read-only root filesystem, all capabilities dropped, the RuntimeDefault seccomp profile, no privilege escalation and no service-account token.
+- The Cvent client secret, the state key and the webhook token must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
+  - a plain value;
+  - a ConfigMap or other reference;
+  - any of these names in `app.extraEnv`.
+- Every API route is authenticated by Heimdall (OIDC) and checked against the owning principal in the service. Only the health checks and the Cvent webhook are not; the webhook's token is checked by the service in constant time.
+- The network policy limits ingress to the configured peers and, with `networkPolicy.egress.to`, egress to the listed destinations plus DNS. It is off by default for local development.
+- The Cvent base URL and fallback URLs must be https.
+
+## Regression checks
+
+These run in CI with synthetic data:
+
+- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
+- Unit checks for each control: log records without baggage or span copies (`pkg/log`), client address blanked in exported spans (`pkg/telemetry`), configuration redaction (`internal/infrastructure/config`), answer-free queue items and receiver logs (`internal/webhook`), answer-free index documents (`internal/indexing`) and profile details never logged (`internal/registration`).
+
+## To confirm outside this repository before production
+
+| Control | Owner |
+| --- | --- |
+| `networkPolicy.enabled: true` with the gateway as ingress peer and egress to NATS, the JWKS endpoint, Cvent (443) and the OTLP collector | Deployed values (ArgoCD) |
+| The ExternalSecrets `lfx-v2-event-service-cvent` and `lfx-v2-event-service-registration` exist with the expected keys | Deployed values, secret manager |
+| `DEBUG` is never set in a deployed environment: it mounts pprof, whose heap dumps hold requests in memory | Deployed values |
+| TLS at the gateway for the API host; encryption of in-cluster hops (NATS, JWKS, Heimdall, OTLP), which are plaintext in the chart's defaults | Platform (lfx-v2-helm, mesh or CNI) |
+| Heimdall's default rule for paths this chart routes without a rule of its own (`/events`, `/events/*`, `/_events/*`), and the settings of the body-forwarding middleware | lfx-v2-helm |
+| NATS authentication and TLS, JetStream encryption at rest, Kubernetes Secret encryption at rest, Pod Security Admission level | Platform |
+| Retention of logs, traces and metrics, and of operational identifiers (LFID, Cvent IDs) | Platform, LF privacy |
+| The Cvent webhook uses token authentication and an https URL | Cvent account administrators |
+
+## Outstanding approvals
+
+LF privacy/legal still has to confirm ([requirement-specs.md §13](requirement-specs.md#13-release-gates-and-open-decisions)):
+
+- the handling of sensitive and other personal answers, and their transient processing;
+- identity references kept in the state (encrypted LFID, plain Cvent IDs) and in FGA;
+- the retention periods above;
+- observability: what logs, traces and metrics hold, and their retention;
+- consent.
+
+Until then no sensitive answer is stored, and other answers are treated the same way.
