@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -108,14 +109,18 @@ func (r *Receiver) Authorized(ctx context.Context, header string) bool {
 // ErrTooLarge, ErrMissingIdentifier or ErrQueueUnavailable when the message
 // is not handed off; each is logged as an error, for alerting, since Cvent
 // does not send it again. Nothing from the body but the message type and
-// ID is logged.
-func (r *Receiver) Receive(ctx context.Context, body io.Reader) error {
+// ID is logged. route is what Cvent appended to the path, <EventType>/<ID>:
+// when the body cannot be read, its type and ID, if valid, are logged
+// instead, so the failed delivery can be found and sent again.
+func (r *Receiver) Receive(ctx context.Context, route string, body io.Reader) error {
 	m, err := Parse(body, r.now())
 	if err != nil {
 		logger := slog.With("reason", reason(err))
-		var msgType, msgID string
+		msgType, msgID := routeMessage(route)
 		if m != nil {
 			msgType, msgID = m.Type, m.MessageID
+		}
+		if msgType != "" || msgID != "" {
 			logger = logger.With("message_type", msgType, "message_id", msgID)
 		}
 		logger.ErrorContext(ctx, "cvent webhook not handed off")
@@ -141,6 +146,22 @@ func (r *Receiver) Receive(ctx context.Context, body io.Reader) error {
 	logger.InfoContext(ctx, "cvent webhook handed off", "entries", len(m.Items))
 	r.count(ctx, outcomeHandedOff, m.Type, "")
 	return nil
+}
+
+// routeMessage returns the message type and ID Cvent appended to the path,
+// each only if valid: the path is not otherwise trusted or logged.
+func routeMessage(route string) (msgType, msgID string) {
+	parts := strings.Split(strings.Trim(route, "/"), "/")
+	if len(parts) != 2 {
+		return "", ""
+	}
+	if plainName(parts[0]) {
+		msgType = parts[0]
+	}
+	if validID(parts[1]) {
+		msgID = strings.ToLower(parts[1])
+	}
+	return msgType, msgID
 }
 
 func reason(err error) string {

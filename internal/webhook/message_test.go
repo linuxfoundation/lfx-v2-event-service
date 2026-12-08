@@ -71,7 +71,8 @@ func TestARegistrationMessageKeepsOnlyIdentifiers(t *testing.T) {
 
 func TestEveryRegistrationTypeIsHandedOff(t *testing.T) {
 	for _, typ := range []string{"InviteeOrGuestAccepted", "InviteeOrGuestModified", "InviteeOrGuestCancelled",
-		"InviteeOrGuestMarkedAsParticipant", "InviteeSubstitutedInAnEvent", "AttendeeManualSynced"} {
+		"InviteeOrGuestMarkedAsParticipant", "InviteeOrGuestUnmarkedAsParticipant", "InviteeSubstitutedInAnEvent",
+		"AttendeeManualSynced"} {
 		m, err := Parse(strings.NewReader(registrationBody(typ)), now)
 		require.NoError(t, err, typ)
 		assert.True(t, m.Registration, typ)

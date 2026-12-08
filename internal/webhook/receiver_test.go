@@ -100,7 +100,7 @@ func TestOnlyTheConfiguredTokenIsAuthorized(t *testing.T) {
 func TestARegistrationMessageIsHandedOffBeforeItIsAcknowledged(t *testing.T) {
 	h := newHarness(t)
 
-	err := h.r.Receive(context.Background(), strings.NewReader(registrationBody("InviteeOrGuestAccepted",
+	err := h.r.Receive(context.Background(), "", strings.NewReader(registrationBody("InviteeOrGuestAccepted",
 		entryJSON(inviteeA, eventStub), entryJSON(inviteeB, eventStub))))
 
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestAHandOffIsNotCutShortWhenCventStopsWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	require.NoError(t, h.r.Receive(ctx, strings.NewReader(registrationBody("InviteeOrGuestAccepted"))))
+	require.NoError(t, h.r.Receive(ctx, "", strings.NewReader(registrationBody("InviteeOrGuestAccepted"))))
 	assert.NoError(t, h.queue.ctxErr, "queueing does not inherit the request's cancellation")
 	assert.Len(t, h.queue.items, 1)
 }
@@ -126,7 +126,7 @@ func TestAFailedHandOffIsAnAlertedError(t *testing.T) {
 	h := newHarness(t)
 	h.queue.fail = true
 
-	err := h.r.Receive(context.Background(), strings.NewReader(registrationBody("InviteeOrGuestCancelled",
+	err := h.r.Receive(context.Background(), "", strings.NewReader(registrationBody("InviteeOrGuestCancelled",
 		entryJSON(inviteeA, eventStub), entryJSON(inviteeB, eventStub))))
 
 	require.ErrorIs(t, err, ErrQueueUnavailable)
@@ -152,7 +152,7 @@ func TestARefusedMessageIsAnAlertedError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			err := h.r.Receive(context.Background(), strings.NewReader(tc.body))
+			err := h.r.Receive(context.Background(), "", strings.NewReader(tc.body))
 			require.ErrorIs(t, err, tc.err)
 			assert.Empty(t, h.queue.items, "nothing is handed off")
 			assert.Equal(t, map[[3]string]int64{tc.key: 1}, h.counted(t))
@@ -166,7 +166,7 @@ func TestARefusedMessageIsAnAlertedError(t *testing.T) {
 func TestAnotherMessageIsAcknowledgedWithoutHandOff(t *testing.T) {
 	h := newHarness(t)
 
-	err := h.r.Receive(context.Background(), strings.NewReader(`{"eventType":"EventModified","messageStub":"`+
+	err := h.r.Receive(context.Background(), "", strings.NewReader(`{"eventType":"EventModified","messageStub":"`+
 		messageStub+`","message":[{"eventStub":"`+eventStub+`","eventTitle":"Jane's party"}]}`))
 
 	require.NoError(t, err)
@@ -174,4 +174,33 @@ func TestAnotherMessageIsAcknowledgedWithoutHandOff(t *testing.T) {
 	assert.Equal(t, map[[3]string]int64{{outcomeIgnored, "other", ""}: 1}, h.counted(t))
 	assert.Contains(t, h.logs.String(), "message_type=EventModified")
 	assert.NotContains(t, h.logs.String(), "Jane")
+}
+
+func TestAnUnreadableDeliveryIsLoggedWithItsPathIdentifiers(t *testing.T) {
+	h := newHarness(t)
+
+	err := h.r.Receive(context.Background(), "InviteeOrGuestAccepted/"+messageStub,
+		strings.NewReader(registrationBody("InviteeOrGuestAccepted")+"{}"))
+
+	require.ErrorIs(t, err, ErrMalformed)
+	assert.Contains(t, h.logs.String(), "message_type=InviteeOrGuestAccepted")
+	assert.Contains(t, h.logs.String(), "message_id="+strings.ToLower(messageStub),
+		"the failed delivery can be found in Cvent's reports and sent again")
+	assert.Equal(t, map[[3]string]int64{{outcomeRejected, "InviteeOrGuestAccepted", "malformed"}: 1}, h.counted(t))
+}
+
+func TestOnlyValidPathIdentifiersAreLogged(t *testing.T) {
+	for _, route := range []string{"", "Invitee.Accepted/jdoe@example.com", "InviteeOrGuestAccepted",
+		"a/b/c", "Invitee Accepted/" + nilID} {
+		h := newHarness(t)
+		require.ErrorIs(t, h.r.Receive(context.Background(), route, strings.NewReader(`{`)), ErrMalformed)
+		assert.NotContains(t, h.logs.String(), "jdoe", "%q", route)
+		assert.NotContains(t, h.logs.String(), "Invitee.Accepted", "%q", route)
+		assert.NotContains(t, h.logs.String(), nilID, "%q", route)
+		assert.NotContains(t, h.logs.String(), "message_type=", "nothing from an invalid path: %q", route)
+	}
+	h := newHarness(t)
+	require.ErrorIs(t, h.r.Receive(context.Background(), "/Invitee.Accepted/"+messageStub+"/", strings.NewReader(`{`)), ErrMalformed)
+	assert.Contains(t, h.logs.String(), "message_id="+strings.ToLower(messageStub), "a valid ID is kept beside an invalid type")
+	assert.Contains(t, h.logs.String(), "message_type=\"\"", "the invalid type is not")
 }

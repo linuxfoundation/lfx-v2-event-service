@@ -20,15 +20,17 @@ import (
 )
 
 // Registration message types: a registration made, changed, cancelled,
-// checked in, substituted, or sent again by a manual sync. Each entry names
+// checked in or marked a no-show, substituted, or sent again by a manual
+// sync. Each entry names
 // its attendee (inviteeStub, the REST attendee ID) and event (eventStub).
 var registrationTypes = map[string]bool{
-	"InviteeOrGuestAccepted":            true,
-	"InviteeOrGuestModified":            true,
-	"InviteeOrGuestCancelled":           true,
-	"InviteeOrGuestMarkedAsParticipant": true,
-	"InviteeSubstitutedInAnEvent":       true,
-	"AttendeeManualSynced":              true,
+	"InviteeOrGuestAccepted":              true,
+	"InviteeOrGuestModified":              true,
+	"InviteeOrGuestCancelled":             true,
+	"InviteeOrGuestMarkedAsParticipant":   true,
+	"InviteeOrGuestUnmarkedAsParticipant": true,
+	"InviteeSubstitutedInAnEvent":         true,
+	"AttendeeManualSynced":                true,
 }
 
 // maxTypeLength bounds a message type: Cvent's are short words.

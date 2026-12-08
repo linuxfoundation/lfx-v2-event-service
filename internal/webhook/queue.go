@@ -28,6 +28,13 @@ type QueueOption func(*queueOptions)
 
 type queueOptions struct {
 	ackTimeout time.Duration
+	maxPending int
+}
+
+// WithMaxPending sets how many publishes may await acknowledgement at once,
+// across concurrent deliveries; beyond it, a publish waits for a slot.
+func WithMaxPending(n int) QueueOption {
+	return func(o *queueOptions) { o.maxPending = n }
 }
 
 // WithAckTimeout sets how long a publish waits for JetStream's
@@ -42,11 +49,12 @@ func WithAckTimeout(d time.Duration) QueueOption {
 // acknowledgement never comes is then released, rather than held until the
 // client's limit on pending publishes blocks every later delivery.
 func OpenQueue(ctx context.Context, nc *nats.Conn, stream string, opts ...QueueOption) (*Queue, error) {
-	o := queueOptions{ackTimeout: handOffTimeout}
+	o := queueOptions{ackTimeout: handOffTimeout, maxPending: defaultMaxPending}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	js, err := jetstream.New(nc, jetstream.WithPublishAsyncTimeout(o.ackTimeout))
+	js, err := jetstream.New(nc, jetstream.WithPublishAsyncTimeout(o.ackTimeout),
+		jetstream.WithPublishAsyncMaxPending(o.maxPending))
 	if err != nil {
 		return nil, err
 	}
@@ -71,13 +79,22 @@ func OpenQueue(ctx context.Context, nc *nats.Conn, stream string, opts ...QueueO
 		return nil, fmt.Errorf("webhook stream %s must discard new messages when full", stream)
 	case cfg.MaxAge != 0:
 		return nil, fmt.Errorf("webhook stream %s must not expire messages", stream)
+	case cfg.MaxMsgsPerSubject > 0 && !cfg.DiscardNewPerSubject:
+		// A per-subject limit replaces older items of the same type,
+		// whatever Discard says, unless it too discards new ones.
+		return nil, fmt.Errorf("webhook stream %s must discard new messages at its per-subject limit", stream)
 	}
 	return &Queue{js: js}, nil
 }
 
-// publishWindow bounds the publishes awaiting JetStream's acknowledgement,
-// well below the client's limit on pending asynchronous publishes.
-const publishWindow = 256
+const (
+	// publishWindow bounds one delivery's publishes awaiting JetStream's
+	// acknowledgement, well below defaultMaxPending.
+	publishWindow = 256
+	// defaultMaxPending bounds the publishes awaiting acknowledgement
+	// across concurrent deliveries.
+	defaultMaxPending = 4000
+)
 
 // PublishAll stores items and returns once JetStream has acknowledged every
 // one, or the first failure. Items are published asynchronously, a window at
@@ -89,11 +106,20 @@ func (q *Queue) PublishAll(ctx context.Context, items []Item) error {
 		window := items[start:min(start+publishWindow, len(items))]
 		acks := make([]jetstream.PubAckFuture, 0, len(window))
 		for _, item := range window {
+			// When every pending slot is taken, a publish waits for one:
+			// never past the caller's deadline.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var opts []jetstream.PublishOpt
+			if deadline, ok := ctx.Deadline(); ok {
+				opts = append(opts, jetstream.WithStallWait(max(time.Until(deadline), time.Millisecond)))
+			}
 			msg, err := message(item)
 			if err != nil {
 				return err
 			}
-			ack, err := q.js.PublishMsgAsync(msg)
+			ack, err := q.js.PublishMsgAsync(msg, opts...)
 			if err != nil {
 				return err
 			}

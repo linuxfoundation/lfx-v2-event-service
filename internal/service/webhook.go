@@ -15,7 +15,7 @@ import (
 // Webhooks authenticates and receives Cvent webhook messages.
 type Webhooks interface {
 	Authorized(ctx context.Context, header string) bool
-	Receive(ctx context.Context, body io.Reader) error
+	Receive(ctx context.Context, route string, body io.Reader) error
 }
 
 // WithWebhooks enables the Cvent webhook endpoints; without it they answer
@@ -36,7 +36,11 @@ func (s *Service) ReceiveCventWebhook(ctx context.Context, p *svc.ReceiveCventWe
 	if err := s.authorizeWebhook(ctx, p.Token); err != nil {
 		return err
 	}
-	err := s.webhooks.Receive(ctx, body)
+	route := ""
+	if p.Route != nil {
+		route = *p.Route
+	}
+	err := s.webhooks.Receive(ctx, route, body)
 	switch {
 	case err == nil:
 		return nil

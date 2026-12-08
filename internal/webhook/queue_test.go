@@ -76,6 +76,8 @@ func TestTheQueueNeedsAStreamThatKeepsEveryItem(t *testing.T) {
 		"memory":           {func(c *jetstream.StreamConfig) { c.Storage = jetstream.MemoryStorage }, "must use file storage"},
 		"discard old":      {func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }, "must discard new"},
 		"expiring":         {func(c *jetstream.StreamConfig) { c.MaxAge = 720 * time.Hour }, "must not expire"},
+		"per-subject limit": {func(c *jetstream.StreamConfig) { c.MaxMsgsPerSubject = 1 },
+			"must discard new messages at its per-subject limit"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			js, nc, _ := newJetStream(t)
@@ -211,4 +213,65 @@ func TestAPublishWhoseAckNeverComesIsReleased(t *testing.T) {
 	createStream(t, js)
 	require.NoError(t, q.PublishAll(ctx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}}),
 		"deliveries succeed again once JetStream answers")
+}
+
+func TestAPerSubjectLimitThatDiscardsNewIsAccepted(t *testing.T) {
+	js, nc, _ := newJetStream(t)
+	ctx := context.Background()
+	_, err := js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: streamName, Subjects: []string{SubjectPrefix + ".>"}, Retention: jetstream.WorkQueuePolicy,
+		Storage: jetstream.FileStorage, Discard: jetstream.DiscardNew, MaxMsgsPerSubject: 1000,
+		DiscardNewPerSubject: true,
+	})
+	require.NoError(t, err)
+	_, err = OpenQueue(ctx, nc, streamName)
+	assert.NoError(t, err)
+}
+
+// stalledQueue returns a queue whose single pending slot is taken by a
+// publish no one acknowledges.
+func stalledQueue(t *testing.T) *Queue {
+	t.Helper()
+	js, nc, _ := newJetStream(t)
+	ctx := context.Background()
+	createStream(t, js)
+	q, err := OpenQueue(ctx, nc, streamName, WithMaxPending(1), WithAckTimeout(time.Minute))
+	require.NoError(t, err)
+	require.NoError(t, js.DeleteStream(ctx, streamName))
+	_, err = nc.Subscribe(SubjectPrefix+".>", func(*nats.Msg) {})
+	require.NoError(t, err)
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	require.Error(t, q.PublishAll(short, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}}))
+	require.Equal(t, 1, q.js.PublishAsyncPending(), "the slot stays taken")
+	return q
+}
+
+func TestAPublishWaitingForASlotStopsAtTheDeadline(t *testing.T) {
+	q := stalledQueue(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err := q.PublishAll(ctx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "b", EventID: "e"}})
+
+	require.ErrorIs(t, err, jetstream.ErrTooManyStalledMsgs, "it waited for a slot")
+	assert.Less(t, time.Since(start), 150*time.Millisecond,
+		"the wait for a slot is bounded by the deadline, not the client's 200 ms stall wait")
+}
+
+func TestNothingIsPublishedPastTheDeadline(t *testing.T) {
+	js, nc, _ := newJetStream(t)
+	stream := createStream(t, js)
+	q, err := OpenQueue(context.Background(), nc, streamName)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.ErrorIs(t, q.PublishAll(ctx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}}),
+		context.Canceled)
+
+	info, err := stream.Info(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, info.State.Msgs)
 }
