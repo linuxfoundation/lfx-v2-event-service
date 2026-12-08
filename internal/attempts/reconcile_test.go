@@ -393,3 +393,53 @@ func TestARefusedCancellationIsNoLongerReadBack(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, claimed, "it may be claimed again at once")
 }
+
+// A cancellation claimed between a removal deciding that the attempt needs
+// no prompt reconciliation and the removal itself keeps its mark.
+func TestACancellationClaimedDuringAMarkRemovalKeepsItsMark(t *testing.T) {
+	for name, remove := range map[string]func(t *testing.T, s *Store, h *eraseHooks, c *clock) *Attempt{
+		"a scan of a confirmed attempt not due": func(t *testing.T, s *Store, h *eraseHooks, c *clock) *Attempt {
+			a := confirmed(t, s, "key-1", "lfx-event")
+			c.Advance(time.Second)
+			claimCancelOnDelete(t, s, h, a.UID)
+			_, ok, err := s.ClaimReconciliation(context.Background(), a.UID)
+			require.NoError(t, err)
+			require.False(t, ok)
+			return a
+		},
+		"the confirmation": func(t *testing.T, s *Store, h *eraseHooks, _ *clock) *Attempt {
+			a := awaiting(t, s, "key-1", "attendee-1")
+			claimCancelOnDelete(t, s, h, a.UID)
+			_, err := s.Confirm(context.Background(), a.UID, "ABC123")
+			require.NoError(t, err)
+			return a
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &clock{now: retentionStart}
+			h := &eraseHooks{bucket: newBucket(t)()}
+			s := newStore(t, h, c)
+
+			a := remove(t, s, h, c)
+
+			require.True(t, cancelPendingAt(t, s, a.UID, c.Now()), "the cancellation was claimed")
+			unsettled, err := s.Unsettled(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, []string{a.UID}, unsettled, "read back every minute, not only daily")
+		})
+	}
+}
+
+// claimCancelOnDelete claims the attempt's cancellation just before its
+// reconcile mark is next deleted.
+func claimCancelOnDelete(t *testing.T, s *Store, h *eraseHooks, uid string) {
+	t.Helper()
+	h.onDelete = func(key string) {
+		if key != reconcilePrefix+uid {
+			return
+		}
+		_, claimed, err := s.ClaimCancel(context.Background(), uid)
+		require.NoError(t, err)
+		require.True(t, claimed)
+	}
+}

@@ -236,7 +236,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 	case errors.Is(err, errNotDue):
 		if !state.unsettled() && !pending {
 			// A mark left by a failed removal.
-			s.unmarkReconcile(ctx, uid)
+			s.dropReconcileMark(ctx, uid)
 		}
 		return nil, false, nil
 	case errors.Is(err, ErrNotFound):
@@ -400,12 +400,20 @@ func (s *Store) markReconcile(ctx context.Context, key, uid string, from, to Sta
 	case from.unsettled(), to == StateCancelled:
 		// Also the mark of a confirmed attempt whose cancellation was read
 		// back: a cancelled attempt is not reconciled.
-		s.unmarkReconcile(ctx, uid)
-		// A concurrent change may have made the attempt unsettled again and
-		// written its mark just before this removed it.
-		if a, err := s.Get(ctx, uid); err == nil && a.State.unsettled() {
-			_, _ = s.kv.Put(ctx, reconcilePrefix+uid, []byte(key))
-		}
+		s.dropReconcileMark(ctx, uid)
+	}
+}
+
+// dropReconcileMark removes the attempt's reconcile mark, then restores it
+// when the attempt, read again, still needs prompt reconciliation: a
+// concurrent change, such as one making it unsettled again or a cancellation
+// claimed, may have written its mark just before the removal, from a state
+// read before it.
+func (s *Store) dropReconcileMark(ctx context.Context, uid string) {
+	s.unmarkReconcile(ctx, uid)
+	a, err := s.Get(ctx, uid)
+	if err == nil && (a.State.unsettled() || a.State == StateConfirmed && a.Progress.CancelPending(s.now())) {
+		s.ensureReconcileMark(ctx, uid)
 	}
 }
 

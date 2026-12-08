@@ -670,6 +670,16 @@ type eraseHooks struct {
 	onGet  func() error
 	// onUpdate runs before the next update of the record key.
 	onUpdate func()
+	// onDelete runs once, before the next delete of a key.
+	onDelete func(key string)
+}
+
+func (h *eraseHooks) Delete(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
+	if hook := h.onDelete; hook != nil {
+		h.onDelete = nil
+		hook(key)
+	}
+	return h.bucket.Delete(ctx, key, opts...)
 }
 
 func (h *eraseHooks) Update(ctx context.Context, key string, value []byte, rev uint64) (uint64, error) {
