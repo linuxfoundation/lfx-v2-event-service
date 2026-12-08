@@ -25,18 +25,26 @@ func published(t *testing.T, s *Store, uid string) *Publication {
 
 // claimDue claims every deletion due, as one replica's run does.
 func (s *Store) claimDue(ctx context.Context) ([]string, error) {
+	claimed, _, err := s.claimDueWith(ctx)
+	return claimed, err
+}
+
+// claimDueWith is claimDue, which also returns each claim.
+func (s *Store) claimDueWith(ctx context.Context) ([]string, map[string]uint64, error) {
 	due, err := s.DueUnpublications(ctx)
 	var claimed []string
+	claims := map[string]uint64{}
 	for _, uid := range due {
-		ok, claimErr := s.ClaimUnpublication(ctx, uid)
+		claim, ok, claimErr := s.ClaimUnpublication(ctx, uid)
 		if claimErr != nil {
-			return nil, claimErr
+			return nil, nil, claimErr
 		}
 		if ok {
 			claimed = append(claimed, uid)
+			claims[uid] = claim
 		}
 	}
-	return claimed, err
+	return claimed, claims, err
 }
 
 func (s *Store) marked(t *testing.T, prefix string) []string {
@@ -293,20 +301,20 @@ func TestAnErasedRegistrationIsDeletedOnceInFlightPublicationsEnd(t *testing.T) 
 	require.NoError(t, err)
 	assert.Empty(t, due, "claimed by one replica")
 	c.Advance(PublishLease)
-	due, err = s.claimDue(ctx)
+	due, claims, err := s.claimDueWith(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{a.UID}, due, "due again while not done")
 
-	require.NoError(t, s.UnpublishDone(ctx, a.UID))
+	require.NoError(t, s.UnpublishDone(ctx, a.UID, claims[a.UID]))
 	c.Advance(UnpublishRecheck - time.Second)
 	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, due, "applied")
 	c.Advance(time.Second)
-	due, err = s.claimDue(ctx)
+	due, claims, err = s.claimDueWith(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{a.UID}, due, "sent once more, after a publication held in the indexer's queue")
-	require.NoError(t, s.UnpublishDone(ctx, a.UID))
+	require.NoError(t, s.UnpublishDone(ctx, a.UID, claims[a.UID]))
 	c.Advance(UnpublishRecheck)
 	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
@@ -314,7 +322,7 @@ func TestAnErasedRegistrationIsDeletedOnceInFlightPublicationsEnd(t *testing.T) 
 	assert.Empty(t, s.marked(t, unpublishPrefix))
 }
 
-func TestAnUnpublishMarkOfAnAttemptThatStillExistsIsDropped(t *testing.T) {
+func TestAnUnpublishMarkIsKeptWhileItsAttemptExists(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: retentionStart}
 	s := newStore(t, newBucket(t)(), c)
@@ -332,8 +340,47 @@ func TestAnUnpublishMarkOfAnAttemptThatStillExistsIsDropped(t *testing.T) {
 	due, err := s.claimDue(ctx)
 
 	require.NoError(t, err)
-	assert.Empty(t, due)
-	assert.Empty(t, s.marked(t, unpublishPrefix))
+	assert.Empty(t, due, "not deleted while the attempt exists")
+	assert.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix), "kept for when the removal completes")
+
+	// The erase resumes, past any lease, and removes the record.
+	c.Advance(PublishLease)
+	require.NoError(t, s.kv.Purge(ctx, key))
+	due, err = s.claimDue(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, due)
+}
+
+func TestAnExpiredDeletionClaimRecordsNothing(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := awaiting(t, s, "key-1", "attendee-1")
+	_, err := s.Confirm(ctx, a.UID, "ABC123")
+	require.NoError(t, err)
+	published(t, s, a.UID)
+	_, err = s.MarkCancelled(ctx, a.UID)
+	require.NoError(t, err)
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+	c.Advance(PublishLease)
+	_, stale, err := s.claimDueWith(ctx)
+	require.NoError(t, err)
+	require.Contains(t, stale, a.UID)
+	// The claim expires; another replica sends the deletion and records it.
+	c.Advance(PublishLease)
+	other := newStore(t, s.kv, c)
+	due, claims, err := other.claimDueWith(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{a.UID}, due)
+	require.NoError(t, other.UnpublishDone(ctx, a.UID, claims[a.UID]))
+
+	require.NoError(t, s.UnpublishDone(ctx, a.UID, stale[a.UID]))
+
+	assert.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix), "the recheck is kept")
+	c.Advance(UnpublishRecheck)
+	due, err = s.claimDue(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, due, "sent once more")
 }
 
 func TestAnUnreadableUnpublishMarkIsReported(t *testing.T) {

@@ -617,9 +617,9 @@ type failingClaims struct {
 	uid string
 }
 
-func (f failingClaims) ClaimUnpublication(ctx context.Context, uid string) (bool, error) {
+func (f failingClaims) ClaimUnpublication(ctx context.Context, uid string) (uint64, bool, error) {
 	if uid == f.uid {
-		return false, errors.New("nats unavailable")
+		return 0, false, errors.New("nats unavailable")
 	}
 	return f.Store.ClaimUnpublication(ctx, uid)
 }

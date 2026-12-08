@@ -230,30 +230,33 @@ func (s *Store) DueUnpublications(ctx context.Context) ([]string, error) {
 // ClaimUnpublication claims the deletion of the attempt's document and
 // access for this replica to send now, holding it for PublishLease: after
 // that, one not recorded done is due again, so a deletion that may still be
-// applied is not sent twice at once. It returns false when the deletion is
-// not due, is done, or another replica claimed it.
-func (s *Store) ClaimUnpublication(ctx context.Context, uid string) (bool, error) {
+// applied is not sent twice at once. It returns the claim, to pass to
+// UnpublishDone, and false when the deletion is not due, is done, or
+// another replica claimed it.
+func (s *Store) ClaimUnpublication(ctx context.Context, uid string) (uint64, bool, error) {
 	entry, m, ok, err := s.dueUnpublication(ctx, uid)
 	if err != nil || !ok {
-		return false, err
+		return 0, false, err
 	}
 	held, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease), Record: m.Record, Again: m.Again})
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	if _, err := s.kv.Update(ctx, unpublishPrefix+uid, held, entry.Revision()); err != nil {
+	claim, err := s.kv.Update(ctx, unpublishPrefix+uid, held, entry.Revision())
+	if err != nil {
 		// Claimed by another replica, or written anew by a removal.
 		if conflict(err) {
-			return false, nil
+			return 0, false, nil
 		}
-		return false, fmt.Errorf("claim unpublish mark: %w", err)
+		return 0, false, fmt.Errorf("claim unpublish mark: %w", err)
 	}
-	return true, nil
+	return claim, true, nil
 }
 
 // dueUnpublication reads the attempt's unpublish mark and reports whether
-// its deletion is due. A mark of an attempt still in its record, left by a
-// removal that did not complete, is dropped. The record is read, not the
+// its deletion is due. It is not while the attempt is still in its record:
+// the removal that wrote the mark may yet complete, or the attempt be
+// removed later, when the mark is due. The record is read, not the
 // attempt's pointer, which a removal deletes first.
 func (s *Store) dueUnpublication(ctx context.Context, uid string) (jetstream.KeyValueEntry, unpublishMark, bool, error) {
 	var m unpublishMark
@@ -275,22 +278,25 @@ func (s *Store) dueUnpublication(ctx context.Context, uid string) (jetstream.Key
 		return nil, m, false, err
 	}
 	if rec != nil && slices.ContainsFunc(rec.Attempts, func(a stored) bool { return a.UID == uid }) {
-		_ = s.forgetRevision(ctx, unpublishPrefix+uid, entry.Revision())
 		return nil, m, false, nil
 	}
 	return entry, m, true, nil
 }
 
-// UnpublishDone records that the attempt's deletion was applied: the first
+// UnpublishDone records that the deletion claimed was applied: the first
 // time, it is due once more after UnpublishRecheck; the second, its mark is
-// removed.
-func (s *Store) UnpublishDone(ctx context.Context, uid string) error {
+// removed. A claim that has since expired, and been taken by another
+// replica, records nothing.
+func (s *Store) UnpublishDone(ctx context.Context, uid string, claim uint64) error {
 	entry, err := s.kv.Get(ctx, unpublishPrefix+uid)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if entry.Revision() != claim {
+		return nil
 	}
 	var m unpublishMark
 	if err := json.Unmarshal(entry.Value(), &m); err != nil || m.Again {

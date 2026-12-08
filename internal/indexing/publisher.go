@@ -61,8 +61,8 @@ type Store interface {
 	ToPublish(ctx context.Context) ([]string, error)
 	ClaimPublication(ctx context.Context, uid string) (*attempts.Publication, bool, error)
 	DueUnpublications(ctx context.Context) ([]string, error)
-	ClaimUnpublication(ctx context.Context, uid string) (bool, error)
-	UnpublishDone(ctx context.Context, uid string) error
+	ClaimUnpublication(ctx context.Context, uid string) (uint64, bool, error)
+	UnpublishDone(ctx context.Context, uid string, claim uint64) error
 }
 
 // Sender sends one request to the indexer and classifies its reply.
@@ -207,7 +207,7 @@ func (p *Publisher) unpublishDue(ctx context.Context) error {
 			return ctx.Err()
 		}
 		// Claimed just before it is sent, so the claim covers the request.
-		ok, err := p.store.ClaimUnpublication(ctx, uid)
+		claim, ok, err := p.store.ClaimUnpublication(ctx, uid)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -220,7 +220,7 @@ func (p *Publisher) unpublishDue(ctx context.Context) error {
 		switch outcome {
 		case types.Success:
 			p.count(ctx, "delete", "published")
-			if err := p.store.UnpublishDone(context.WithoutCancel(ctx), uid); err != nil {
+			if err := p.store.UnpublishDone(context.WithoutCancel(ctx), uid, claim); err != nil {
 				logger.WarnContext(ctx, "registration deletion not recorded", log.ErrKey, err)
 			}
 			retries = 0
