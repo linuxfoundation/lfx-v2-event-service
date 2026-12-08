@@ -264,6 +264,52 @@ app:
     #         name: lfx-v2-event-service-cvent
     #         key: client_secret
 
+    # CVENT_WEBHOOK_TOKEN is the token configured for the Cvent webhook, which Cvent
+    # sends in the Authorization header: 32 to 150 printable ASCII characters without
+    # spaces. Required when cventWebhook.enabled is true; unset, the webhook endpoints
+    # answer not found. Never set it as a plain value: reference the Kubernetes secret
+    # provisioned by ExternalSecrets, for example
+    #   CVENT_WEBHOOK_TOKEN:
+    #     valueFrom:
+    #       secretKeyRef:
+    #         name: lfx-v2-event-service-cvent
+    #         key: webhook_token
+
+# cventWebhook configures the Cvent webhook endpoints: GET /webhooks/cvent, Cvent's
+# check of the endpoint, and POST /webhooks/cvent/<EventType>/<messageId>, its
+# deliveries. Configure the Cvent webhook with the URL https://lfx-api.<domain>/webhooks/cvent
+# and token-based authentication.
+cventWebhook:
+  # enabled routes /webhooks/cvent to the service and provisions the stream. The
+  # route is not behind Heimdall, which would replace the Authorization header that
+  # carries Cvent's token: the service checks the token itself. It also needs
+  # CVENT_WEBHOOK_TOKEN in app.environment, from a secret.
+  enabled: false
+  # stream queues the answer-free work of each registration message (CVENT_WEBHOOK_STREAM):
+  # its attendee, event and message IDs only, never the message itself.
+  stream:
+    # creation is a boolean to determine if the stream should be created via the helm
+    # chart, with the NACK Stream resource, while cventWebhook.enabled is true. An existing
+    # stream must be a work queue on file storage that discards new messages when full and
+    # never expires them, or the service does not start.
+    creation: true
+    # keep preserves the stream, and work not yet processed, during helm uninstall.
+    keep: true
+    name: event-cvent-webhooks
+    # replicas: Cvent does not resend a delivery the stream loses, so use 3 where the
+    # NATS cluster has 3 servers.
+    replicas: 1
+    # Work is never expired, since that would drop it without notice: the stream has no
+    # maxAge, and the service refuses one that has. Unprocessed work stays until processed
+    # (alert on pending work; see the README).
+    # maxBytes bounds the stream. When full, new work is refused, so the delivery fails
+    # with an alert rather than silently dropping older work.
+    maxBytes: 268435456  # 256MiB
+    # maxMsgSize bounds one work item; each is a few hundred bytes.
+    maxMsgSize: 4096
+    # duplicateWindow is how long a redelivered message is recognized and stored once.
+    duplicateWindow: 1h
+
 # eventRegistration configures native LFX registration on Cvent events.
 eventRegistration:
   # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is

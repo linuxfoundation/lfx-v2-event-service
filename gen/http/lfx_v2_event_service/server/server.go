@@ -25,6 +25,8 @@ type Server struct {
 	CreateRegistration    http.Handler
 	GetRegistrationStatus http.Handler
 	GetMyRegistration     http.Handler
+	ValidateCventWebhook  http.Handler
+	ReceiveCventWebhook   http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -60,6 +62,8 @@ func New(
 			{"CreateRegistration", "POST", "/events/{event_uid}/registrations"},
 			{"GetRegistrationStatus", "GET", "/registrations/{registration_uid}/status"},
 			{"GetMyRegistration", "GET", "/events/{event_uid}/registration"},
+			{"ValidateCventWebhook", "GET", "/webhooks/cvent"},
+			{"ReceiveCventWebhook", "POST", "/webhooks/cvent/{*route}"},
 		},
 		Livez:                 NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
 		Readyz:                NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
@@ -67,6 +71,8 @@ func New(
 		CreateRegistration:    NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
 		GetRegistrationStatus: NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
 		GetMyRegistration:     NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
+		ValidateCventWebhook:  NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		ReceiveCventWebhook:   NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
 	}
 }
 
@@ -81,6 +87,8 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.CreateRegistration = m(s.CreateRegistration)
 	s.GetRegistrationStatus = m(s.GetRegistrationStatus)
 	s.GetMyRegistration = m(s.GetMyRegistration)
+	s.ValidateCventWebhook = m(s.ValidateCventWebhook)
+	s.ReceiveCventWebhook = m(s.ReceiveCventWebhook)
 }
 
 // MethodNames returns the methods served.
@@ -94,6 +102,8 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountCreateRegistrationHandler(mux, h.CreateRegistration)
 	MountGetRegistrationStatusHandler(mux, h.GetRegistrationStatus)
 	MountGetMyRegistrationHandler(mux, h.GetMyRegistration)
+	MountValidateCventWebhookHandler(mux, h.ValidateCventWebhook)
+	MountReceiveCventWebhookHandler(mux, h.ReceiveCventWebhook)
 }
 
 // Mount configures the mux to serve the lfx_v2_event_service endpoints.
@@ -395,6 +405,115 @@ func NewGetMyRegistrationHandler(
 			return
 		}
 		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountValidateCventWebhookHandler configures the mux to serve the
+// "lfx_v2_event_service" service "validate-cvent-webhook" endpoint.
+func MountValidateCventWebhookHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/webhooks/cvent", f)
+}
+
+// NewValidateCventWebhookHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service
+// "validate-cvent-webhook" endpoint.
+func NewValidateCventWebhookHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeValidateCventWebhookRequest(mux, decoder)
+		encodeResponse = EncodeValidateCventWebhookResponse(encoder)
+		encodeError    = EncodeValidateCventWebhookError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "validate-cvent-webhook")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountReceiveCventWebhookHandler configures the mux to serve the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint.
+func MountReceiveCventWebhookHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/webhooks/cvent/{*route}", f)
+}
+
+// NewReceiveCventWebhookHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service "receive-cvent-webhook"
+// endpoint.
+func NewReceiveCventWebhookHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeReceiveCventWebhookRequest(mux, decoder)
+		encodeResponse = EncodeReceiveCventWebhookResponse(encoder)
+		encodeError    = EncodeReceiveCventWebhookError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "receive-cvent-webhook")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		data := &lfxv2eventservice.ReceiveCventWebhookRequestData{Payload: payload, Body: r.Body}
+		res, err := endpoint(ctx, data)
 		if err != nil {
 			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
 				errhandler(ctx, w, err)

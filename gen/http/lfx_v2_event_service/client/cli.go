@@ -223,3 +223,41 @@ func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *s
 
 	return v, nil
 }
+
+// BuildValidateCventWebhookPayload builds the payload for the
+// lfx_v2_event_service validate-cvent-webhook endpoint from CLI flags.
+func BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookToken *string) (*lfxv2eventservice.ValidateCventWebhookPayload, error) {
+	var token *string
+	{
+		if lfxV2EventServiceValidateCventWebhookToken != nil {
+			token = lfxV2EventServiceValidateCventWebhookToken
+		}
+	}
+	v := &lfxv2eventservice.ValidateCventWebhookPayload{}
+	v.Token = token
+
+	return v, nil
+}
+
+// BuildReceiveCventWebhookPayload builds the payload for the
+// lfx_v2_event_service receive-cvent-webhook endpoint from CLI flags.
+func BuildReceiveCventWebhookPayload(lfxV2EventServiceReceiveCventWebhookRoute *string, lfxV2EventServiceReceiveCventWebhookToken *string) (*lfxv2eventservice.ReceiveCventWebhookPayload, error) {
+	var route string
+	{
+		if lfxV2EventServiceReceiveCventWebhookRoute == nil {
+			return nil, fmt.Errorf("missing required flag --route")
+		}
+		route = *lfxV2EventServiceReceiveCventWebhookRoute
+	}
+	var token *string
+	{
+		if lfxV2EventServiceReceiveCventWebhookToken != nil {
+			token = lfxV2EventServiceReceiveCventWebhookToken
+		}
+	}
+	v := &lfxv2eventservice.ReceiveCventWebhookPayload{}
+	v.Route = &route
+	v.Token = token
+
+	return v, nil
+}

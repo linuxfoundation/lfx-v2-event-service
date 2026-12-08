@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|get-my-registration)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|get-my-registration|validate-cvent-webhook|receive-cvent-webhook)",
 	}
 }
 
@@ -85,6 +85,14 @@ func ParseEndpoint(
 		lfxV2EventServiceGetMyRegistrationFlags           = flag.NewFlagSet("get-my-registration", flag.ExitOnError)
 		lfxV2EventServiceGetMyRegistrationEventUIDFlag    = new(cliStringFlag)
 		lfxV2EventServiceGetMyRegistrationBearerTokenFlag = new(cliStringFlag)
+
+		lfxV2EventServiceValidateCventWebhookFlags     = flag.NewFlagSet("validate-cvent-webhook", flag.ExitOnError)
+		lfxV2EventServiceValidateCventWebhookTokenFlag = new(cliStringFlag)
+
+		lfxV2EventServiceReceiveCventWebhookFlags      = flag.NewFlagSet("receive-cvent-webhook", flag.ExitOnError)
+		lfxV2EventServiceReceiveCventWebhookRouteFlag  = new(cliStringFlag)
+		lfxV2EventServiceReceiveCventWebhookTokenFlag  = new(cliStringFlag)
+		lfxV2EventServiceReceiveCventWebhookStreamFlag = new(cliStringFlag)
 	)
 	lfxV2EventServiceGetRegistrationFormFlags.Var(lfxV2EventServiceGetRegistrationFormEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceGetRegistrationFormFlags.Var(lfxV2EventServiceGetRegistrationFormBearerTokenFlag, "bearer-token", "")
@@ -96,6 +104,10 @@ func ParseEndpoint(
 	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceValidateCventWebhookFlags.Var(lfxV2EventServiceValidateCventWebhookTokenFlag, "token", "")
+	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookRouteFlag, "route", "The event type and message ID Cvent appends to the path; ignored")
+	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookTokenFlag, "token", "")
+	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookStreamFlag, "stream", "path to file containing the streamed request body")
 
 	lfxV2EventServiceFlags.Usage = lfxV2EventServiceUsage
 	lfxV2EventServiceLivezFlags.Usage = lfxV2EventServiceLivezUsage
@@ -104,6 +116,8 @@ func ParseEndpoint(
 	lfxV2EventServiceCreateRegistrationFlags.Usage = lfxV2EventServiceCreateRegistrationUsage
 	lfxV2EventServiceGetRegistrationStatusFlags.Usage = lfxV2EventServiceGetRegistrationStatusUsage
 	lfxV2EventServiceGetMyRegistrationFlags.Usage = lfxV2EventServiceGetMyRegistrationUsage
+	lfxV2EventServiceValidateCventWebhookFlags.Usage = lfxV2EventServiceValidateCventWebhookUsage
+	lfxV2EventServiceReceiveCventWebhookFlags.Usage = lfxV2EventServiceReceiveCventWebhookUsage
 
 	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
 		return nil, nil, err
@@ -157,6 +171,12 @@ func ParseEndpoint(
 			case "get-my-registration":
 				epf = lfxV2EventServiceGetMyRegistrationFlags
 
+			case "validate-cvent-webhook":
+				epf = lfxV2EventServiceValidateCventWebhookFlags
+
+			case "receive-cvent-webhook":
+				epf = lfxV2EventServiceReceiveCventWebhookFlags
+
 			}
 
 		}
@@ -198,6 +218,19 @@ func ParseEndpoint(
 			case "get-my-registration":
 				endpoint = c.GetMyRegistration()
 				data, err = lfxv2eventservicec.BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUIDFlag.value, lfxV2EventServiceGetMyRegistrationBearerTokenFlag.value)
+			case "validate-cvent-webhook":
+				endpoint = c.ValidateCventWebhook()
+				data, err = lfxv2eventservicec.BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookTokenFlag.value)
+			case "receive-cvent-webhook":
+				endpoint = c.ReceiveCventWebhook()
+				data, err = lfxv2eventservicec.BuildReceiveCventWebhookPayload(lfxV2EventServiceReceiveCventWebhookRouteFlag.value, lfxV2EventServiceReceiveCventWebhookTokenFlag.value)
+				if err == nil {
+					if lfxV2EventServiceReceiveCventWebhookStreamFlag.value == nil {
+						err = fmt.Errorf("missing required flag --stream")
+					} else {
+						data, err = lfxv2eventservicec.BuildReceiveCventWebhookStreamPayload(data, *lfxV2EventServiceReceiveCventWebhookStreamFlag.value)
+					}
+				}
 			}
 		}
 	}
@@ -220,6 +253,8 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-status: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
 	fmt.Fprintln(os.Stderr, `    get-my-registration: Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.`)
+	fmt.Fprintln(os.Stderr, `    validate-cvent-webhook: Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
+	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook: A Cvent webhook message. Cvent appends the event type and message ID to the configured path. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Additional help:")
 	fmt.Fprintf(os.Stderr, "    %s lfx-v2-event-service COMMAND --help\n", os.Args[0])
@@ -338,4 +373,44 @@ func lfxV2EventServiceGetMyRegistrationUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-my-registration --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceValidateCventWebhookUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service validate-cvent-webhook", os.Args[0])
+	fmt.Fprint(os.Stderr, " -token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service validate-cvent-webhook --token \"Sit est tempora fuga velit aut rerum.\"")
+}
+
+func lfxV2EventServiceReceiveCventWebhookUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service receive-cvent-webhook", os.Args[0])
+	fmt.Fprint(os.Stderr, " -route STRING")
+	fmt.Fprint(os.Stderr, " -token STRING")
+	fmt.Fprint(os.Stderr, " -stream STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `A Cvent webhook message. Cvent appends the event type and message ID to the configured path. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -route STRING: The event type and message ID Cvent appends to the path; ignored`)
+	fmt.Fprintln(os.Stderr, `    -token STRING: `)
+	fmt.Fprintln(os.Stderr, `    -stream STRING: path to file containing the streamed request body`)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service receive-cvent-webhook --route \"Quidem itaque commodi.\" --token \"Ut explicabo.\" --stream \"goa.png\"")
 }

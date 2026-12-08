@@ -38,3 +38,13 @@ func GetRegistrationStatusLfxV2EventServicePath(registrationUID string) string {
 func GetMyRegistrationLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registration", eventUID)
 }
+
+// ValidateCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service validate-cvent-webhook HTTP endpoint.
+func ValidateCventWebhookLfxV2EventServicePath() string {
+	return "/webhooks/cvent"
+}
+
+// ReceiveCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service receive-cvent-webhook HTTP endpoint.
+func ReceiveCventWebhookLfxV2EventServicePath(route string) string {
+	return fmt.Sprintf("/webhooks/cvent/%v", route)
+}

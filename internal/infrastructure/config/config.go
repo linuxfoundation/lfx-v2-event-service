@@ -29,6 +29,8 @@ type Config struct {
 	NATS  NATSConfig
 	Cvent CventConfig
 	State StateConfig
+	// Webhook configures the Cvent webhook endpoints.
+	Webhook WebhookConfig
 
 	Registrations *Registrations
 }
@@ -87,6 +89,31 @@ type StateConfig struct {
 	// encrypts the principal and confirmation number. It is StateKeyLength
 	// bytes and comes from the approved secret store.
 	Key []byte
+}
+
+// WebhookConfig configures the Cvent webhook endpoints.
+type WebhookConfig struct {
+	// Token is the token Cvent sends in the Authorization header. Empty
+	// turns the endpoints off.
+	Token string
+	// Stream is the JetStream stream webhook work is queued in, provisioned
+	// by the Helm chart.
+	Stream string
+}
+
+// Webhook token bounds: Cvent accepts at most 150 characters, and a shorter
+// token than 32 would be guessable.
+const (
+	minWebhookTokenLength = 32
+	maxWebhookTokenLength = 150
+)
+
+// Enabled reports whether the webhook endpoints are on.
+func (c WebhookConfig) Enabled() bool { return c.Token != "" }
+
+// LogValue keeps the webhook token out of logs.
+func (c WebhookConfig) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("enabled", c.Enabled()), slog.String("stream", c.Stream))
 }
 
 // StateKeyLength is the length in bytes of the registration state key.
@@ -211,6 +238,16 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 			errs = append(errs, fmt.Errorf("%s must be %d bytes, base64 encoded", constants.EnvRegistrationStateKey, StateKeyLength))
 		}
 		cfg.State.Key = key
+	}
+
+	cfg.Webhook = WebhookConfig{
+		Token:  getenv(constants.EnvCventWebhookToken),
+		Stream: env(constants.EnvCventWebhookStream, constants.DefaultCventWebhookStream),
+	}
+	if t := cfg.Webhook.Token; t != "" && (len(t) < minWebhookTokenLength || len(t) > maxWebhookTokenLength ||
+		strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r >= 0x7f })) {
+		errs = append(errs, fmt.Errorf("%s must be %d to %d printable ASCII characters without spaces",
+			constants.EnvCventWebhookToken, minWebhookTokenLength, maxWebhookTokenLength))
 	}
 
 	if len(errs) > 0 {
