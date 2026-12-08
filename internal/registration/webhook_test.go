@@ -161,3 +161,24 @@ func TestAWebhookThatHitsTheQuotaPausesBackgroundReads(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, h.r.paused())
 }
+
+func TestAWebhookForARegistrationOfAnEventNoLongerConfiguredReadsNothing(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	req := attempts.Request{Principal: lfid, EventUID: "removed-event", IdempotencyKey: "key-1",
+		RegistrationTypeID: attendeeType, AdmissionItemID: itemID, FormRevision: "rev-1"}
+	c, err := h.store.Claim(ctx, req)
+	require.NoError(t, err)
+	_, err = h.store.RecordContact(ctx, c.Attempt.UID, c.LeaseToken, contactID)
+	require.NoError(t, err)
+	_, err = h.store.MarkCreating(ctx, c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	_, err = h.store.MarkAwaiting(ctx, c.Attempt.UID, attendee)
+	require.NoError(t, err)
+	_, err = h.store.Confirm(ctx, c.Attempt.UID, confirmation)
+	require.NoError(t, err)
+	calls := h.writer.calls.Load()
+
+	assert.Equal(t, WebhookSkipped, h.webhook(t, "InviteeOrGuestCancelled"), "Cvent was not read")
+	assert.Equal(t, calls, h.writer.calls.Load())
+}

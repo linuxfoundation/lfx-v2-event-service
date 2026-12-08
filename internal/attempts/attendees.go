@@ -76,24 +76,51 @@ func recorded(rec *record, attendeeID string) *stored {
 // entries.
 func (s *Store) indexAttendee(ctx context.Context, key, attendeeID string) {
 	k := s.attendeeKey(attendeeID)
-	if _, err := s.kv.Put(ctx, k, []byte(key)); err != nil {
+	rev, err := s.kv.Put(ctx, k, []byte(key))
+	if err != nil {
 		return
 	}
-	if rec, _, err := s.load(ctx, key); err == nil && recorded(rec, attendeeID) == nil {
-		_ = s.forgetPointer(ctx, k)
+	_ = s.recheckAttendee(ctx, k, rev, key, attendeeID)
+}
+
+// recheckAttendee removes the entry written at rev unless the record still
+// holds the attendee: an erasure or purge may have removed the record, and
+// swept its entries, since the record was read.
+func (s *Store) recheckAttendee(ctx context.Context, k string, rev uint64, key, attendeeID string) error {
+	rec, _, err := s.load(ctx, key)
+	if err != nil {
+		return err
 	}
+	if recorded(rec, attendeeID) == nil {
+		return s.forgetRevision(ctx, k, rev)
+	}
+	return nil
+}
+
+// forgetRevision removes an index entry up to the revision read, without
+// leaving a marker. A newer write, made after that read, is kept.
+func (s *Store) forgetRevision(ctx context.Context, k string, rev uint64) error {
+	return s.stream.Purge(ctx, jetstream.WithPurgeSubject(s.subjects+k), jetstream.WithPurgeSequence(rev+1))
 }
 
 // ensureAttendees writes the missing index entries of the record's attempts,
 // such as those of attempts recorded before the index existed. An entry that
-// exists is left as it is.
+// exists is left as it is. rec may be stale, so each entry written is
+// checked against the record as it now is.
 func (s *Store) ensureAttendees(ctx context.Context, key string, rec *record) error {
 	for _, a := range rec.Attempts {
 		if a.AttendeeID == "" {
 			continue
 		}
-		_, err := s.kv.Create(ctx, s.attendeeKey(a.AttendeeID), []byte(key))
-		if err != nil && !errors.Is(err, jetstream.ErrKeyExists) {
+		k := s.attendeeKey(a.AttendeeID)
+		rev, err := s.kv.Create(ctx, k, []byte(key))
+		if errors.Is(err, jetstream.ErrKeyExists) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.recheckAttendee(ctx, k, rev, key, a.AttendeeID); err != nil {
 			return err
 		}
 	}
@@ -101,13 +128,21 @@ func (s *Store) ensureAttendees(ctx context.Context, key string, rec *record) er
 }
 
 // forgetAttendees removes the index entries of the purged record's attempts
-// that still point at it.
+// that still point at it, unless a record claimed since at the same key
+// holds the attendee.
 func (s *Store) forgetAttendees(ctx context.Context, key string, rec *record) error {
+	held, err := s.heldAttendees(ctx, key)
+	if err != nil {
+		return err
+	}
 	for _, a := range rec.Attempts {
 		if a.AttendeeID == "" {
 			continue
 		}
 		k := s.attendeeKey(a.AttendeeID)
+		if held[k] {
+			continue
+		}
 		entry, err := s.kv.Get(ctx, k)
 		if errors.Is(err, jetstream.ErrKeyNotFound) {
 			continue
@@ -118,7 +153,7 @@ func (s *Store) forgetAttendees(ctx context.Context, key string, rec *record) er
 		if string(entry.Value()) != key {
 			continue
 		}
-		if err := s.forgetPointer(ctx, k); err != nil {
+		if err := s.forgetRevision(ctx, k, entry.Revision()); err != nil {
 			return err
 		}
 	}
@@ -178,10 +213,18 @@ func (s *Store) sweepAttendees(ctx context.Context, selected func(jetstream.KeyV
 			}
 			held[key] = h
 		}
+		if !h[k] {
+			// A record recreated since the cached read may hold it now.
+			if h, err = s.heldAttendees(ctx, key); err != nil {
+				errs = append(errs, fmt.Errorf("read %s: %w", key, err))
+				continue
+			}
+			held[key] = h
+		}
 		if h[k] {
 			continue
 		}
-		if err := s.forgetPointer(ctx, k); err != nil {
+		if err := s.forgetRevision(ctx, k, entry.Revision()); err != nil {
 			errs = append(errs, fmt.Errorf("remove attendee index entry: %w", err))
 		}
 	}

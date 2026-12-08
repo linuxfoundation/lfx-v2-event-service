@@ -17,8 +17,9 @@ const (
 	// registration was compared with Cvent at once.
 	WebhookReconciled = "reconciled"
 	// WebhookSkipped is an attendee an LFX attempt recorded whose state
-	// reconciliation does not look at, such as cancelled, or a check-in of
-	// a confirmed registration.
+	// reconciliation does not look at, such as cancelled, a check-in of a
+	// confirmed registration, or a settled registration of an event no
+	// longer configured: Cvent is not read.
 	WebhookSkipped = "skipped"
 	// WebhookExternal is an attendee of a configured event that no LFX
 	// attempt recorded: registered in Cvent directly or by another
@@ -76,9 +77,13 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 		return WebhookSkipped, nil
 	}
 	defer done()
-	if err := r.runPass(ctx, p, true); err != nil {
+	looked, err := r.runPass(ctx, p, true)
+	if err != nil {
 		r.quotaExhausted(ctx, err)
 		return "", err
+	}
+	if !looked {
+		return WebhookSkipped, nil
 	}
 	return WebhookReconciled, nil
 }

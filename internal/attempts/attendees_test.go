@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -356,4 +357,160 @@ func TestAPromptedPassSkipsWhatReconciliationDoesNotLookAt(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, ok, uid)
 	}
+}
+
+func TestABackfillFromAStaleReadDoesNotUndoAnErasure(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	a := awaiting(t, s, "key-1", cventAttendee)
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	cancel(t, s, a.UID)
+	// The retention run read the record, then paused while it was erased.
+	stale, _, err := s.load(ctx, key)
+	require.NoError(t, err)
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+
+	require.NoError(t, s.ensureAttendees(ctx, key, stale))
+
+	assert.Empty(t, s.indexed(t))
+}
+
+// rewriteAfterGet points an index entry at another record right after it is
+// read, as a new registration recording the same attendee would.
+type rewriteAfterGet struct {
+	*bucket
+	key   string
+	value []byte
+	done  bool
+}
+
+func (r *rewriteAfterGet) Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+	entry, err := r.bucket.Get(ctx, key)
+	if key == r.key && !r.done {
+		r.done = true
+		if _, perr := r.Put(ctx, key, r.value); perr != nil {
+			return nil, perr
+		}
+	}
+	return entry, err
+}
+
+func TestCleanupKeepsALinkWrittenAfterItsCheck(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	s := newStore(t, b, nil)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	rec, _, err := s.load(ctx, key)
+	require.NoError(t, err)
+	// The record is purged.
+	require.NoError(t, s.forgetPointer(ctx, key))
+	hooked := &rewriteAfterGet{bucket: b, key: s.attendeeKey("attendee-1"), value: []byte(recordPrefix + "newer")}
+	hs, err := New(hooked, b.stream, testKey)
+	require.NoError(t, err)
+
+	require.NoError(t, hs.forgetAttendees(ctx, key, rec))
+
+	entry, err := b.Get(ctx, s.attendeeKey("attendee-1"))
+	require.NoError(t, err, "the newer link is kept")
+	assert.Equal(t, recordPrefix+"newer", string(entry.Value()))
+}
+
+func TestTheOrphanSweepKeepsALinkWrittenAfterItsCheck(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	c := &clock{now: time.Now()}
+	s := newStore(t, b, c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	_, err = b.Put(ctx, s.attendeeKey("moved"), []byte(recordPrefix+"gone"))
+	require.NoError(t, err)
+	c.Advance(pointerGrace + time.Minute)
+	// A registration records the attendee again, in the live record's place.
+	hooked := &rewriteAfterGet{bucket: b, key: s.attendeeKey("moved"), value: []byte(key)}
+	hs, err := New(hooked, b.stream, testKey)
+	require.NoError(t, err)
+	hs.now = c.Now
+
+	require.NoError(t, hs.purgeOrphanAttendees(ctx))
+
+	entry, err := b.Get(ctx, s.attendeeKey("moved"))
+	require.NoError(t, err, "the newer link is kept")
+	assert.Equal(t, key, string(entry.Value()))
+}
+
+func TestCleanupKeepsAnEntryARecreatedRecordHolds(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	// The purged copy; a new claim at the same key recorded the attendee.
+	purged, _, err := s.load(ctx, key)
+	require.NoError(t, err)
+
+	require.NoError(t, s.forgetAttendees(ctx, key, purged))
+
+	got, err := s.ByAttendee(ctx, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, a.UID, got.UID)
+}
+
+// onGet runs fn once, right after key is read.
+type onGet struct {
+	*bucket
+	key string
+	fn  func()
+}
+
+func (o *onGet) Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+	entry, err := o.bucket.Get(ctx, key)
+	if key == o.key && o.fn != nil {
+		fn := o.fn
+		o.fn = nil
+		fn()
+	}
+	return entry, err
+}
+
+func TestTheSweepRereadsARecordBeforeRemovingAnEntry(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	c := &clock{now: time.Now()}
+	s := newStore(t, b, c)
+	a := creating(t, s, "key-1")
+	key, err := s.pointer(ctx, a.UID)
+	require.NoError(t, err)
+	// Two old entries at the record, neither held when the sweep starts.
+	first, second := "orphan", "recorded"
+	if s.attendeeKey(first) > s.attendeeKey(second) {
+		first, second = second, first
+	}
+	for _, id := range []string{first, second} {
+		_, err = b.Put(ctx, s.attendeeKey(id), []byte(key))
+		require.NoError(t, err)
+	}
+	c.Advance(pointerGrace + time.Minute)
+	// The record comes to hold the second attendee after the sweep cached
+	// the record without it, and without writing its entry again.
+	hooked := &onGet{bucket: b, key: s.attendeeKey(second), fn: func() {
+		rec, rev, err := s.load(ctx, key)
+		require.NoError(t, err)
+		rec.Attempts[0].AttendeeID = second
+		require.NoError(t, s.save(ctx, key, rec, rev))
+	}}
+	hs, err := New(hooked, b.stream, testKey)
+	require.NoError(t, err)
+	hs.now = c.Now
+
+	require.NoError(t, hs.purgeOrphanAttendees(ctx))
+
+	got, err := s.ByAttendee(ctx, second)
+	require.NoError(t, err, "the entry the record now holds is kept")
+	assert.Equal(t, a.UID, got.UID)
+	_, err = s.ByAttendee(ctx, first)
+	assert.ErrorIs(t, err, ErrNotFound)
 }
