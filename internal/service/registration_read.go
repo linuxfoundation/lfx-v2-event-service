@@ -37,6 +37,9 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 	if !ok {
 		return nil, errUnauthorized()
 	}
+	if principal.Impersonated {
+		return nil, errImpersonated(ctx, "get-my-registration")
+	}
 	if s.registrations == nil {
 		return nil, errRegistrationNotFound()
 	}

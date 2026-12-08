@@ -83,7 +83,7 @@ func (c *Client) GetRegistrationForm(ctx context.Context, p *GetRegistrationForm
 // CreateRegistration may return the following errors:
 //   - "BadRequest" (type *BadRequestError): The request is malformed or does not match the current form
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
-//   - "Forbidden" (type *ForbiddenError): The ticket is not offered to this user, or the user has no email
+//   - "Forbidden" (type *ForbiddenError): The ticket is not offered to this user, the user has no email, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): Native registration is off, or the event is not configured or enabled for it
 //   - "Conflict" (type *ConflictError): The form changed, the event or ticket cannot be registered for natively right now, or the Idempotency-Key was used for a different request
 //   - "RegistrationRejected" (type *RegistrationRejectedError): The recorded attempt was rejected; no registration was created
@@ -105,7 +105,7 @@ func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPa
 // GetRegistrationStatus may return the following errors:
 //   - "BadRequest" (type *BadRequestError): The registration UID is malformed
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
-//   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else
+//   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or native registration is off
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): The attempt store is unavailable; retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
@@ -123,6 +123,7 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 // "lfx_v2_event_service" service.
 // GetMyRegistration may return the following errors:
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed): a confirmation number is never shown to someone acting as its owner
 //   - "NotFound" (type *NotFoundError): No accepted registration for this person, or the event is not configured
 //   - "RateLimited" (type *RateLimitedError): Too many Cvent reads by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent could not be read; retry later

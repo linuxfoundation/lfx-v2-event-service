@@ -126,6 +126,15 @@ func optional(v string) *string {
 	return &v
 }
 
+// errImpersonated refuses a session in which someone acts as the principal.
+// Registering and reading a registration show or create a confirmation
+// number, which admits its owner at check-in, so only the owner may do them.
+func errImpersonated(ctx context.Context, method string) error {
+	slog.WarnContext(ctx, "refused an impersonated session", "method", method)
+	return &svc.ForbiddenError{Code: "impersonation_not_allowed",
+		Message: "This is not available while acting as another user."}
+}
+
 func errUnauthorized() error {
 	return &svc.UnauthorizedError{Code: "unauthorized", Message: "Authentication is required."}
 }

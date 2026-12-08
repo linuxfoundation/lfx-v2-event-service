@@ -6,10 +6,12 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/auth0/go-jwt-middleware/v2/jwks"
@@ -44,18 +46,40 @@ type Principal struct {
 	// and forwards no email_verified claim (lfx-v2-argocd
 	// values/global/lfx-platform.yaml). A mock principal's email is not.
 	EmailVerified bool
+	// Impersonated is true when someone else, such as support staff, acts as
+	// this principal. Heimdall then adds an act claim naming the actor
+	// (lfx-v2-argocd values/global/lfx-platform.yaml); the principal and
+	// email stay those of the person impersonated.
+	Impersonated bool
 }
 
 // heimdallClaims are the custom claims Heimdall adds to the JWT.
 type heimdallClaims struct {
 	Principal string `json:"principal"`
 	Email     string `json:"email"`
+	// Act is present only under impersonation. It is kept raw so a present
+	// but null or malformed act fails validation instead of reading as no
+	// actor.
+	Act json.RawMessage `json:"act,omitempty"`
+}
+
+// actorClaim is the RFC 8693 actor Heimdall adds under impersonation.
+type actorClaim struct {
+	Sub      string `json:"sub"`
+	Username string `json:"username"`
 }
 
 // Validate requires the principal claim.
 func (c *heimdallClaims) Validate(_ context.Context) error {
 	if c.Principal == "" {
 		return errors.New("principal must be provided")
+	}
+	if c.Act != nil {
+		var actor actorClaim
+		if err := json.Unmarshal(c.Act, &actor); err != nil ||
+			strings.TrimSpace(actor.Sub) == "" || strings.TrimSpace(actor.Username) == "" {
+			return errors.New("act must name the actor")
+		}
 	}
 	return nil
 }
@@ -130,5 +154,6 @@ func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, 
 	if !ok {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Principal: custom.Principal, Email: custom.Email, EmailVerified: custom.Email != ""}, nil
+	return Principal{Principal: custom.Principal, Email: custom.Email, EmailVerified: custom.Email != "",
+		Impersonated: custom.Act != nil}, nil
 }

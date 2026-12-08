@@ -44,6 +44,13 @@ paths:
                         required:
                             - code
                             - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed): a confirmation number is never shown to someone acting as its owner'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
                 "404":
                     description: 'NotFound: No accepted registration for this person, or the event is not configured'
                     schema:
@@ -220,7 +227,7 @@ paths:
                             - code
                             - message
                 "403":
-                    description: 'Forbidden: The ticket is not offered to this user, or the user has no email'
+                    description: 'Forbidden: The ticket is not offered to this user, the user has no email, or the session impersonates the user (impersonation_not_allowed)'
                     schema:
                         $ref: '#/definitions/ForbiddenError'
                         required:
@@ -320,7 +327,7 @@ paths:
                             - code
                             - message
                 "403":
-                    description: 'Forbidden: The registration belongs to someone else'
+                    description: 'Forbidden: The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)'
                     schema:
                         $ref: '#/definitions/ForbiddenError'
                         required:

@@ -126,7 +126,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Result(RegistrationAttempt)
 		dsl.Error("BadRequest", BadRequestError, "The request is malformed or does not match the current form")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
-		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered to this user, or the user has no email")
+		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered to this user, the user has no email, "+
+			"or the session impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "Native registration is off, or the event is not configured or enabled for it")
 		dsl.Error("Conflict", ConflictError, "The form changed, the event or ticket cannot be registered for "+
 			"natively right now, or the Idempotency-Key was used for a different request")
@@ -202,7 +203,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Result(RegistrationStatus)
 		dsl.Error("BadRequest", BadRequestError, "The registration UID is malformed")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
-		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else")
+		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
+			"impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "No such registration, or native registration is off")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The attempt store is unavailable; retry")
 		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
@@ -240,6 +242,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 		dsl.Result(AcceptedRegistration)
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The session impersonates the user (impersonation_not_allowed): "+
+			"a confirmation number is never shown to someone acting as its owner")
 		dsl.Error("NotFound", NotFoundError, "No accepted registration for this person, or the event is not configured")
 		dsl.Error("RateLimited", RateLimitedError, "Too many Cvent reads by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent could not be read; retry later")
@@ -249,6 +253,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Header("bearer_token:Authorization")
 			dsl.Response(dsl.StatusOK)
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
 			dsl.Response("NotFound", dsl.StatusNotFound)
 			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
 				dsl.Header("retry_after:Retry-After")

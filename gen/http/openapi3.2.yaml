@@ -53,6 +53,15 @@ paths:
                             example:
                                 code: unauthorized
                                 message: Authentication is required.
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed): a confirmation number is never shown to someone acting as its owner'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ForbiddenError'
+                            example:
+                                code: forbidden
+                                message: This ticket is not available to you.
                 "404":
                     description: 'NotFound: No accepted registration for this person, or the event is not configured'
                     content:
@@ -325,7 +334,7 @@ paths:
                                 code: unauthorized
                                 message: Authentication is required.
                 "403":
-                    description: 'Forbidden: The ticket is not offered to this user, or the user has no email'
+                    description: 'Forbidden: The ticket is not offered to this user, the user has no email, or the session impersonates the user (impersonation_not_allowed)'
                     content:
                         application/json:
                             schema:
@@ -455,7 +464,7 @@ paths:
                                 code: unauthorized
                                 message: Authentication is required.
                 "403":
-                    description: 'Forbidden: The registration belongs to someone else'
+                    description: 'Forbidden: The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)'
                     content:
                         application/json:
                             schema:
