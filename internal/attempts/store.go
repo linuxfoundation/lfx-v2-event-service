@@ -314,7 +314,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			UpdatedAt:          now,
 			ChangedAt:          now,
 		})
-		dropped, err := s.prune(ctx, rec)
+		dropped, err := s.prune(ctx, key, rec)
 		if err != nil {
 			return nil, err
 		}
@@ -552,7 +552,7 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 				return &BusyError{Attempt: busy}
 			}
 		}
-		if err := s.markUnpublish(ctx, rec); err != nil {
+		if err := s.markUnpublish(ctx, key, rec.Attempts); err != nil {
 			return err
 		}
 		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); conflict(err) {
@@ -881,7 +881,7 @@ func (s *Store) byKey(rec *record, req Request) (*stored, error) {
 // and returns the UIDs dropped. Their published documents and access are
 // marked for deletion first, before the record is saved without them; a mark
 // of an attempt the save did not drop is discarded unused.
-func (s *Store) prune(ctx context.Context, rec *record) ([]string, error) {
+func (s *Store) prune(ctx context.Context, key string, rec *record) ([]string, error) {
 	var dropped []stored
 	for len(rec.Attempts) > maxAttempts {
 		i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return !a.State.holdsReservation() })
@@ -891,7 +891,7 @@ func (s *Store) prune(ctx context.Context, rec *record) ([]string, error) {
 		dropped = append(dropped, rec.Attempts[i])
 		rec.Attempts = slices.Delete(rec.Attempts, i, i+1)
 	}
-	if err := s.markUnpublish(ctx, &record{Attempts: dropped}); err != nil {
+	if err := s.markUnpublish(ctx, key, dropped); err != nil {
 		return nil, err
 	}
 	uids := make([]string, 0, len(dropped))

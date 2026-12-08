@@ -473,7 +473,7 @@ func TestAnErasedRegistrationIsDeletedFromTheIndexAndFGA(t *testing.T) {
 	assert.Equal(t, int64(1), h.counts(t)[[2]string{"delete", "retried"}])
 }
 
-func TestARejectedDeletionIsNotResent(t *testing.T) {
+func TestARejectedDeletionIsSentAgainUntilApplied(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmed(t)
 	h.run(t)
@@ -485,9 +485,35 @@ func TestARejectedDeletionIsNotResent(t *testing.T) {
 
 	h.run(t)
 	h.run(t)
+	require.Len(t, h.sender.sent(), 3, "not while its claim holds")
+	h.skew.Store(int64(2 * attempts.PublishLease))
+	h.run(t)
 
-	assert.Len(t, h.sender.sent(), 3)
+	assert.Len(t, h.sender.sent(), 4, "the registration cannot change, so the deletion is kept")
 	assert.Equal(t, int64(1), h.counts(t)[[2]string{"delete", "dropped"}])
+	assert.Equal(t, int64(1), h.counts(t)[[2]string{"delete", "published"}])
+}
+
+func TestADeletionIsSentOnceMoreAnHourLater(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmed(t)
+	h.run(t)
+	h.cancelled(t, a.UID)
+	h.run(t)
+	require.NoError(t, h.store.Erase(context.Background(), lfid, eventUID))
+	h.skew.Store(int64(attempts.PublishLease))
+	h.run(t)
+	require.Len(t, h.sender.sent(), 3)
+
+	h.skew.Store(int64(attempts.PublishLease + attempts.UnpublishRecheck))
+	h.run(t)
+	h.skew.Store(int64(attempts.PublishLease + 3*attempts.UnpublishRecheck))
+	h.run(t)
+
+	sent := h.sender.sent()
+	require.Len(t, sent, 4, "twice in all")
+	assert.Equal(t, constants.ActionDeleted, sent[3].Action)
+	assert.Equal(t, a.UID, sent[3].Data)
 }
 
 func TestDeletionsPauseWhileTheIndexerIsUnavailable(t *testing.T) {

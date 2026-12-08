@@ -298,7 +298,16 @@ func TestAnErasedRegistrationIsDeletedOnceInFlightPublicationsEnd(t *testing.T) 
 	assert.Equal(t, []string{a.UID}, due, "due again while not done")
 
 	require.NoError(t, s.UnpublishDone(ctx, a.UID))
-	c.Advance(PublishLease)
+	c.Advance(UnpublishRecheck - time.Second)
+	due, err = s.claimDue(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, due, "applied")
+	c.Advance(time.Second)
+	due, err = s.claimDue(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, due, "sent once more, after a publication held in the indexer's queue")
+	require.NoError(t, s.UnpublishDone(ctx, a.UID))
+	c.Advance(UnpublishRecheck)
 	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, due)
@@ -311,9 +320,12 @@ func TestAnUnpublishMarkOfAnAttemptThatStillExistsIsDropped(t *testing.T) {
 	s := newStore(t, newBucket(t)(), c)
 	a := confirmed(t, s, "key-1", "lfx-event")
 	published(t, s, a.UID)
-	rec := &record{Attempts: []stored{{UID: a.UID, Progress: Progress{PublishedState: StateConfirmed, PublishSent: true}}}}
-	// An erase that stopped before removing the record.
-	require.NoError(t, s.markUnpublish(ctx, rec))
+	// An erase that stopped before removing the record, whose pointer is
+	// already gone.
+	key := s.recordKey(principal, "lfx-event")
+	require.NoError(t, s.markUnpublish(ctx, key,
+		[]stored{{UID: a.UID, Progress: Progress{PublishedState: StateConfirmed, PublishSent: true}}}))
+	require.NoError(t, s.forgetPointer(ctx, pointerPrefix+a.UID))
 	require.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix))
 	c.Advance(PublishLease)
 
@@ -329,7 +341,7 @@ func TestAnUnreadableUnpublishMarkIsReported(t *testing.T) {
 	s := newStore(t, newBucket(t)(), nil)
 	_, err := s.kv.Put(ctx, unpublishPrefix+"bad", []byte("{"))
 	require.NoError(t, err)
-	good, err := json.Marshal(unpublishMark{NotBefore: time.Now().Add(-time.Minute)})
+	good, err := json.Marshal(unpublishMark{NotBefore: time.Now().Add(-time.Minute), Record: recordPrefix + "gone"})
 	require.NoError(t, err)
 	_, err = s.kv.Put(ctx, unpublishPrefix+"good", good)
 	require.NoError(t, err)

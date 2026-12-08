@@ -218,16 +218,18 @@ func (p *Publisher) unpublishDue(ctx context.Context) error {
 		logger := slog.With("registration_uid", uid)
 		outcome, err := p.sendRequest(ctx, deleteRequest(uid))
 		switch outcome {
-		case types.Success, types.Drop:
-			if outcome == types.Drop {
-				logger.ErrorContext(ctx, "registration deletion rejected by the indexer", log.ErrKey, err)
-				p.count(ctx, "delete", "dropped")
-			} else {
-				p.count(ctx, "delete", "published")
-			}
+		case types.Success:
+			p.count(ctx, "delete", "published")
 			if err := p.store.UnpublishDone(context.WithoutCancel(ctx), uid); err != nil {
 				logger.WarnContext(ctx, "registration deletion not recorded", log.ErrKey, err)
 			}
+			retries = 0
+		case types.Drop:
+			// The registration is gone and cannot change, so the deletion
+			// is kept and sent again once its claim expires, until the
+			// indexer applies it.
+			logger.ErrorContext(ctx, "registration deletion rejected by the indexer; retrying later", log.ErrKey, err)
+			p.count(ctx, "delete", "dropped")
 			retries = 0
 		default:
 			logger.WarnContext(ctx, "registration deletion not applied; retrying later", log.ErrKey, err)

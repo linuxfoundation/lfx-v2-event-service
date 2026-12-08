@@ -235,7 +235,7 @@ func (s *Store) purgeOrphanPointers(ctx context.Context) error {
 // claimed. A claim made after the purge writes a new record, which dropMarker
 // keeps.
 func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
-	if err := s.markUnpublish(ctx, rec); err != nil {
+	if err := s.markUnpublish(ctx, key, rec.Attempts); err != nil {
 		return err
 	}
 	uids := attemptUIDs(rec)

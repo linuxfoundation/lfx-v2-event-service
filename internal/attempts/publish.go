@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,10 @@ const (
 	// index keeps whichever write arrives last. It must outlast the wait for
 	// the indexer's reply.
 	PublishLease = 3 * time.Minute
+	// UnpublishRecheck is how long after a deletion was applied it is sent
+	// once more: a publication can wait in the indexer's queue before its
+	// own timeout starts, and land after the first deletion.
+	UnpublishRecheck = time.Hour
 )
 
 // ErrPublishInFlight means another replica is publishing the attempt.
@@ -169,18 +174,23 @@ type unpublishMark struct {
 	// flight when the record was removed has ended, so its write cannot land
 	// after the deletion; and, once claimed, once the deletion sent has.
 	NotBefore time.Time `json:"not_before"`
+	// Record is the key of the record the attempt was removed from, which
+	// is read to tell that it is gone.
+	Record string `json:"record"`
+	// Again is set once the deletion was applied, for its second sending.
+	Again bool `json:"again,omitempty"`
 }
 
 // markUnpublish marks the attempts of a record about to be purged
 // or erased for deletion from the index and FGA. It is written before the
 // record is removed, so a removal that stops partway leaves the mark; a mark
 // whose attempt still exists is dropped unused (see Unpublishable).
-func (s *Store) markUnpublish(ctx context.Context, rec *record) error {
-	data, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease)})
+func (s *Store) markUnpublish(ctx context.Context, key string, attempts []stored) error {
+	data, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease), Record: key})
 	if err != nil {
 		return err
 	}
-	for _, a := range rec.Attempts {
+	for _, a := range attempts {
 		// Sent, not just recorded: a publication may have landed without
 		// being recorded, or be in flight.
 		if !a.Progress.PublishSent {
@@ -205,7 +215,7 @@ func (s *Store) DueUnpublications(ctx context.Context) ([]string, error) {
 	var due []string
 	var errs []error
 	for _, uid := range uids {
-		_, ok, err := s.dueUnpublication(ctx, uid)
+		_, _, ok, err := s.dueUnpublication(ctx, uid)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -223,11 +233,11 @@ func (s *Store) DueUnpublications(ctx context.Context) ([]string, error) {
 // applied is not sent twice at once. It returns false when the deletion is
 // not due, is done, or another replica claimed it.
 func (s *Store) ClaimUnpublication(ctx context.Context, uid string) (bool, error) {
-	entry, ok, err := s.dueUnpublication(ctx, uid)
+	entry, m, ok, err := s.dueUnpublication(ctx, uid)
 	if err != nil || !ok {
 		return false, err
 	}
-	held, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease)})
+	held, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease), Record: m.Record, Again: m.Again})
 	if err != nil {
 		return false, err
 	}
@@ -242,33 +252,57 @@ func (s *Store) ClaimUnpublication(ctx context.Context, uid string) (bool, error
 }
 
 // dueUnpublication reads the attempt's unpublish mark and reports whether
-// its deletion is due. A mark of an attempt that still exists is dropped.
-func (s *Store) dueUnpublication(ctx context.Context, uid string) (jetstream.KeyValueEntry, bool, error) {
+// its deletion is due. A mark of an attempt still in its record, left by a
+// removal that did not complete, is dropped. The record is read, not the
+// attempt's pointer, which a removal deletes first.
+func (s *Store) dueUnpublication(ctx context.Context, uid string) (jetstream.KeyValueEntry, unpublishMark, bool, error) {
+	var m unpublishMark
 	entry, err := s.kv.Get(ctx, unpublishPrefix+uid)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return nil, false, nil
+		return nil, m, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("read unpublish mark: %w", err)
+		return nil, m, false, fmt.Errorf("read unpublish mark: %w", err)
 	}
-	var m unpublishMark
-	if err := json.Unmarshal(entry.Value(), &m); err != nil {
-		return nil, false, fmt.Errorf("unpublish mark of %s is unreadable", uid)
+	if err := json.Unmarshal(entry.Value(), &m); err != nil || m.Record == "" {
+		return nil, m, false, fmt.Errorf("unpublish mark of %s is unreadable", uid)
 	}
 	if s.now().UTC().Before(m.NotBefore) {
-		return nil, false, nil
+		return nil, m, false, nil
 	}
-	if _, err := s.Get(ctx, uid); err == nil {
+	rec, _, err := s.load(ctx, m.Record)
+	if err != nil {
+		return nil, m, false, err
+	}
+	if rec != nil && slices.ContainsFunc(rec.Attempts, func(a stored) bool { return a.UID == uid }) {
 		_ = s.forgetRevision(ctx, unpublishPrefix+uid, entry.Revision())
-		return nil, false, nil
-	} else if !errors.Is(err, ErrNotFound) {
-		return nil, false, err
+		return nil, m, false, nil
 	}
-	return entry, true, nil
+	return entry, m, true, nil
 }
 
-// UnpublishDone removes the attempt's unpublish mark once its document and
-// access are deleted.
+// UnpublishDone records that the attempt's deletion was applied: the first
+// time, it is due once more after UnpublishRecheck; the second, its mark is
+// removed.
 func (s *Store) UnpublishDone(ctx context.Context, uid string) error {
-	return s.forgetPointer(ctx, unpublishPrefix+uid)
+	entry, err := s.kv.Get(ctx, unpublishPrefix+uid)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m unpublishMark
+	if err := json.Unmarshal(entry.Value(), &m); err != nil || m.Again {
+		return s.forgetRevision(ctx, unpublishPrefix+uid, entry.Revision())
+	}
+	m.NotBefore, m.Again = s.now().UTC().Add(UnpublishRecheck), true
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if _, err := s.kv.Update(ctx, unpublishPrefix+uid, data, entry.Revision()); err != nil && !conflict(err) {
+		return err
+	}
+	return nil
 }
