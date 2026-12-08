@@ -134,6 +134,51 @@ type GetRegistrationStatusResponseBody struct {
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
+// CancelRegistrationOKResponseBody is the type of the "lfx_v2_event_service"
+// service "cancel-registration" endpoint HTTP response body.
+type CancelRegistrationOKResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+}
+
+// CancelRegistrationAcceptedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body.
+type CancelRegistrationAcceptedResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed. It admits the person at
+	// check-in: do not log or share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+}
+
 // GetMyRegistrationResponseBody is the type of the "lfx_v2_event_service"
 // service "get-my-registration" endpoint HTTP response body.
 type GetMyRegistrationResponseBody struct {
@@ -401,6 +446,91 @@ type GetRegistrationStatusUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
 // response body for the "UpstreamUnavailable" error.
 type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "BadRequest" error.
+type CancelRegistrationBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Conflict" error.
+type CancelRegistrationConflictResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable
+	// when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CancelRegistrationForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Forbidden" error.
+type CancelRegistrationForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "InternalServerError" error.
+type CancelRegistrationInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "NotFound" error.
+type CancelRegistrationNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "RateLimited" error.
+type CancelRegistrationRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Unauthorized" error.
+type CancelRegistrationUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CancelRegistrationUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type CancelRegistrationUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code string `form:"code" json:"code" xml:"code"`
 	// Error message
@@ -741,6 +871,35 @@ func NewGetRegistrationStatusResponseBody(res *lfxv2eventservice.RegistrationSta
 	return body
 }
 
+// NewCancelRegistrationOKResponseBody builds the HTTP response body from the
+// result of the "cancel-registration" endpoint of the "lfx_v2_event_service"
+// service.
+func NewCancelRegistrationOKResponseBody(res *lfxv2eventservice.RegistrationStatus) *CancelRegistrationOKResponseBody {
+	body := &CancelRegistrationOKResponseBody{
+		RegistrationUID: res.RegistrationUID,
+		EventUID:        res.EventUID,
+		Status:          res.Status,
+		NextAction:      res.NextAction,
+	}
+	return body
+}
+
+// NewCancelRegistrationAcceptedResponseBody builds the HTTP response body from
+// the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationAcceptedResponseBody(res *lfxv2eventservice.RegistrationStatus) *CancelRegistrationAcceptedResponseBody {
+	body := &CancelRegistrationAcceptedResponseBody{
+		RegistrationUID:    res.RegistrationUID,
+		EventUID:           res.EventUID,
+		Status:             res.Status,
+		ErrorCode:          res.ErrorCode,
+		NextAction:         res.NextAction,
+		FallbackURL:        res.FallbackURL,
+		ConfirmationNumber: res.ConfirmationNumber,
+	}
+	return body
+}
+
 // NewGetMyRegistrationResponseBody builds the HTTP response body from the
 // result of the "get-my-registration" endpoint of the "lfx_v2_event_service"
 // service.
@@ -1011,6 +1170,96 @@ func NewGetRegistrationStatusUpstreamUnavailableResponseBody(res *lfxv2eventserv
 	return body
 }
 
+// NewCancelRegistrationBadRequestResponseBody builds the HTTP response body
+// from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *CancelRegistrationBadRequestResponseBody {
+	body := &CancelRegistrationBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationConflictResponseBody builds the HTTP response body from
+// the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationConflictResponseBody(res *lfxv2eventservice.ConflictError) *CancelRegistrationConflictResponseBody {
+	body := &CancelRegistrationConflictResponseBody{
+		Code:        res.Code,
+		Message:     res.Message,
+		Reason:      res.Reason,
+		FallbackURL: res.FallbackURL,
+	}
+	return body
+}
+
+// NewCancelRegistrationForbiddenResponseBody builds the HTTP response body
+// from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *CancelRegistrationForbiddenResponseBody {
+	body := &CancelRegistrationForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationInternalServerErrorResponseBody builds the HTTP
+// response body from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *CancelRegistrationInternalServerErrorResponseBody {
+	body := &CancelRegistrationInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationNotFoundResponseBody builds the HTTP response body from
+// the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *CancelRegistrationNotFoundResponseBody {
+	body := &CancelRegistrationNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationRateLimitedResponseBody builds the HTTP response body
+// from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *CancelRegistrationRateLimitedResponseBody {
+	body := &CancelRegistrationRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *CancelRegistrationUnauthorizedResponseBody {
+	body := &CancelRegistrationUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCancelRegistrationUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "cancel-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCancelRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CancelRegistrationUpstreamUnavailableResponseBody {
+	body := &CancelRegistrationUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewGetMyRegistrationForbiddenResponseBody builds the HTTP response body from
 // the result of the "get-my-registration" endpoint of the
 // "lfx_v2_event_service" service.
@@ -1213,6 +1462,16 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 // get-registration-status endpoint payload.
 func NewGetRegistrationStatusPayload(registrationUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationStatusPayload {
 	v := &lfxv2eventservice.GetRegistrationStatusPayload{}
+	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewCancelRegistrationPayload builds a lfx_v2_event_service service
+// cancel-registration endpoint payload.
+func NewCancelRegistrationPayload(registrationUID string, bearerToken *string) *lfxv2eventservice.CancelRegistrationPayload {
+	v := &lfxv2eventservice.CancelRegistrationPayload{}
 	v.RegistrationUID = registrationUID
 	v.BearerToken = bearerToken
 

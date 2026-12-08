@@ -56,6 +56,9 @@ const (
 	// EnvIndexPublishingEnabled turns on publishing registrations to the LFX
 	// index and FGA (#12). Off by default.
 	EnvIndexPublishingEnabled = "INDEX_PUBLISHING_ENABLED"
+	// EnvRegistrationCancelEnabled turns on cancelling registrations through
+	// the API (#14). Off by default.
+	EnvRegistrationCancelEnabled = "REGISTRATION_CANCEL_ENABLED"
 )
 
 // Default values

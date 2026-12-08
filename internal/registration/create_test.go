@@ -76,12 +76,45 @@ type fakeWriter struct {
 	refuseUpdate func(cvent.ContactUpdate) error
 	// updateDeadlines records each update's deadline, zero for none.
 	updateDeadlines []time.Time
-	calls           atomic.Int32
+	// cancels records cancellations. cancelErr fails one; cancelApplied,
+	// with it, says whether Cvent applied it anyway. A cancellation shows
+	// in a read only once cancelLag is false, as Cvent shows it seconds late.
+	cancels       []cvent.Cancellation
+	cancelErr     error
+	cancelApplied bool
+	cancelLag     bool
+	calls         atomic.Int32
 }
 
 func newWriter() *fakeWriter {
 	return &fakeWriter{attendees: map[string][]cvent.Attendee{}, byID: map[string]cvent.Attendee{},
 		orders: map[string][]cvent.Order{}}
+}
+
+func (f *fakeWriter) CancelAttendee(_ context.Context, x cvent.Cancellation) error {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancels = append(f.cancels, x)
+	if f.cancelErr != nil && !f.cancelApplied {
+		return f.cancelErr
+	}
+	if a, ok := f.byID[x.AttendeeID]; ok && !f.cancelLag {
+		a.Status = "Cancelled"
+		f.byID[x.AttendeeID] = a
+	}
+	return f.cancelErr
+}
+
+// showCancellation shows a cancellation sent while cancelLag was set.
+func (f *fakeWriter) showCancellation(attendeeID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelLag = false
+	if a, ok := f.byID[attendeeID]; ok && len(f.cancels) > 0 {
+		a.Status = "Cancelled"
+		f.byID[attendeeID] = a
+	}
 }
 
 func (f *fakeWriter) GetAttendee(_ context.Context, id string) (*cvent.Attendee, error) {

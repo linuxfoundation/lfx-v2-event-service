@@ -35,6 +35,10 @@ type Client struct {
 	// get-registration-status endpoint.
 	GetRegistrationStatusDoer goahttp.Doer
 
+	// CancelRegistration Doer is the HTTP client used to make requests to the
+	// cancel-registration endpoint.
+	CancelRegistrationDoer goahttp.Doer
+
 	// GetMyRegistration Doer is the HTTP client used to make requests to the
 	// get-my-registration endpoint.
 	GetMyRegistrationDoer goahttp.Doer
@@ -80,6 +84,7 @@ func NewClient(
 		GetRegistrationFormDoer:   doer,
 		CreateRegistrationDoer:    doer,
 		GetRegistrationStatusDoer: doer,
+		CancelRegistrationDoer:    doer,
 		GetMyRegistrationDoer:     doer,
 		ValidateCventWebhookDoer:  doer,
 		ReceiveCventWebhookDoer:   doer,
@@ -196,6 +201,30 @@ func (c *Client) GetRegistrationStatus() goa.Endpoint {
 		resp, err := c.GetRegistrationStatusDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-registration-status", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CancelRegistration returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service cancel-registration server.
+func (c *Client) CancelRegistration() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCancelRegistrationRequest(c.encoder)
+		decodeResponse = DecodeCancelRegistrationResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCancelRegistrationRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CancelRegistrationDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "cancel-registration", err)
 		}
 		return decodeResponse(resp)
 	}

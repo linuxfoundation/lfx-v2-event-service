@@ -231,6 +231,74 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("cancel-registration", func() {
+		dsl.Description("Cancel the signed-in user's confirmed registration (#14). Only its owner may " +
+			"cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent " +
+			"again without looking. Cvent sends whatever cancellation email the event is set up to send. " +
+			"Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, " +
+			"still confirmed with next_action check_status, and read back within minutes; poll the status. " +
+			"200 means it is cancelled, which releases the reservation. Cancelling a cancelled " +
+			"registration answers 200 again. Only registrations made here are cancelled here; one made " +
+			"in Cvent may have been paid for and is cancelled there (cancel_in_cvent).")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+			})
+			dsl.Required("registration_uid")
+		})
+		dsl.Result(RegistrationStatus)
+		dsl.Error("BadRequest", BadRequestError, "The registration UID is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
+			"impersonates the user (impersonation_not_allowed)")
+		dsl.Error("NotFound", NotFoundError, "No such registration, or cancellation is off")
+		dsl.Error("Conflict", ConflictError, "The registration is not confirmed (not_cancellable), or is "+
+			"cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)")
+		dsl.Error("RateLimited", RateLimitedError, "Too many cancellations by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
+			"or Cvent did not confirm the cancellation; read the status, then retry")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.DELETE("/registrations/{registration_uid}")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK, func() {
+				dsl.Description("The registration is cancelled")
+				dsl.Tag("status", "cancelled")
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("event_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("next_action")
+					dsl.Required("registration_uid", "event_uid", "status", "next_action")
+					dsl.Example("Cancelled", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"event_uid":        "7cad5a8d-19d0-41a4-81a6-043453daf9ee",
+						"status":           "cancelled",
+						"next_action":      "none",
+					})
+				})
+			})
+			dsl.Response(dsl.StatusAccepted, func() {
+				dsl.Description("Cvent accepted the cancellation; it is being read back")
+			})
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("get-my-registration", func() {
 		dsl.Description("Read the signed-in user's accepted Cvent registration for an event, for My Events " +
 			"and the wallet pass: confirmation number, ticket and status, with the event's details. It is " +
@@ -606,7 +674,7 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 // use a new Idempotency-Key.
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
-		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict")
+		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {

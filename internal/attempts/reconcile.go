@@ -32,6 +32,13 @@ const (
 	// well within it; until it expires no other pass can be claimed, even
 	// after the pass changes the attempt's state.
 	PassLease = 2 * time.Minute
+	// CancelRecheck is how often a confirmed attempt whose cancellation was
+	// sent is read back from Cvent, which shows a cancellation seconds after
+	// accepting it (sandbox, Dec 8).
+	CancelRecheck = time.Minute
+	// CancelReadBack is how long it is read back that often; after that it is
+	// compared daily, like any confirmed attempt.
+	CancelReadBack = 10 * time.Minute
 )
 
 // reconcileBackoff spaces the passes over an attempt in one state; the last
@@ -80,6 +87,13 @@ func reconcileDue(a *stored, now time.Time) bool {
 	case StateCreatingInCvent:
 		return !now.Before(a.UpdatedAt.Add(StaleCreating))
 	case StateConfirmed, StateFailedNeedsAttention:
+		if a.State == StateConfirmed && a.Progress.CancelPending(now) {
+			sent := a.Progress.CancelSentAt
+			if last.After(sent) {
+				sent = last
+			}
+			return !now.Before(sent.Add(CancelRecheck))
+		}
 		return !now.Before(last.Add(ConfirmedRecheck))
 	case StateAwaitingConfirmation, StateOutcomeUnknown:
 		i := min(a.Progress.ReconcileCount, len(reconcileBackoff)-1)
@@ -96,6 +110,9 @@ type Pass struct {
 	token string
 	// prompted is a pass ClaimReconciliationNow started, outside the schedule.
 	prompted bool
+	// cancelSent is a pass over a confirmed attempt whose cancellation is
+	// unresolved.
+	cancelSent bool
 	// Attempt is the attempt as last recorded by the pass.
 	Attempt *Attempt
 }
@@ -169,6 +186,10 @@ func (p *Pass) Unlink(ctx context.Context) error {
 // schedule.
 func (p *Pass) Prompted() bool { return p.prompted }
 
+// ReadsBackCancel reports whether the pass reads back a cancellation sent
+// to Cvent and still unresolved, however long ago it was sent.
+func (p *Pass) ReadsBackCancel() bool { return p.cancelSent }
+
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
 func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {
@@ -197,9 +218,12 @@ func (p *Pass) End(ctx context.Context) {
 // attempt is gone.
 func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, bool, error) {
 	var state State
+	pending, sent := false, false
 	token := uuid.NewString()
 	a, err := s.update(ctx, uid, func(a *stored, now time.Time) error {
 		state = a.State
+		pending = a.State == StateConfirmed && a.Progress.CancelPending(now)
+		sent = a.State == StateConfirmed && a.Progress.CancelSent()
 		if !reconcileDue(a, now) {
 			return errNotDue
 		}
@@ -210,9 +234,9 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 	})
 	switch {
 	case errors.Is(err, errNotDue):
-		if !state.unsettled() {
+		if !state.unsettled() && !pending {
 			// A mark left by a failed removal.
-			s.unmarkReconcile(ctx, uid)
+			s.dropReconcileMark(ctx, uid)
 		}
 		return nil, false, nil
 	case errors.Is(err, ErrNotFound):
@@ -221,12 +245,12 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 	case err != nil:
 		return nil, false, err
 	}
-	if a.State.unsettled() {
+	if a.State.unsettled() || pending {
 		// Restores a mark lost between saving the attempt and writing it,
 		// once the daily scan finds the attempt.
 		s.ensureReconcileMark(ctx, uid)
 	}
-	return &Pass{s: s, token: token, Attempt: a}, true, nil
+	return &Pass{s: s, token: token, Attempt: a, cancelSent: sent}, true, nil
 }
 
 // ClaimReconciliationNow starts a reconciliation pass over the attempt at
@@ -256,6 +280,54 @@ func (s *Store) ClaimReconciliationNow(ctx context.Context, uid string) (*Pass, 
 		return nil, false, err
 	}
 	return &Pass{s: s, token: token, Attempt: a, prompted: true}, true, nil
+}
+
+// ClaimCancel claims the cancellation of a confirmed attempt before it is
+// sent to Cvent, so it is sent once: by one request, and not again while it
+// is read back. It records when it was claimed and marks the attempt for
+// prompt reconciliation, which reads the attendee back every CancelRecheck
+// for CancelReadBack and records the cancellation it finds; a claim whose
+// sender stopped before sending is read back the same way. It returns false,
+// with the attempt, while an earlier cancellation is still read back. It
+// fails with ErrInvalidTransition unless the attempt is confirmed.
+func (s *Store) ClaimCancel(ctx context.Context, uid string) (*Attempt, bool, error) {
+	var key string
+	claimed := false
+	a, err := s.updateWithKey(keepSchedule(ctx), uid, &key, func(a *stored, now time.Time) error {
+		claimed = false
+		switch {
+		case a.State != StateConfirmed:
+			return fmt.Errorf("%w: cancel of %s", ErrInvalidTransition, a.State)
+		case a.Progress.CancelPending(now):
+			return errNotDue
+		}
+		a.Progress.CancelSentAt = now
+		claimed = true
+		return nil
+	})
+	if errors.Is(err, errNotDue) {
+		a, err = s.Get(ctx, uid)
+		return a, false, err
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	_, _ = s.kv.Put(ctx, reconcilePrefix+uid, []byte(key))
+	return a, claimed, nil
+}
+
+// CancelPending reports whether a's cancellation was sent and is still read
+// back every minute, when ClaimCancel claims it again only after that.
+func (s *Store) CancelPending(a *Attempt) bool { return a.Progress.CancelPending(s.now()) }
+
+// ReleaseCancel withdraws a claimed cancellation Cvent refused, so the
+// attempt is no longer read back for it.
+func (s *Store) ReleaseCancel(ctx context.Context, uid string) error {
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, _ time.Time) error {
+		a.Progress.CancelSentAt = time.Time{}
+		return nil
+	})
+	return err
 }
 
 // Unsettled returns the UIDs of the attempts marked for prompt
@@ -325,13 +397,23 @@ func (s *Store) markReconcile(ctx context.Context, key, uid string, from, to Sta
 		if from != to {
 			_, _ = s.kv.Put(ctx, reconcilePrefix+uid, []byte(key))
 		}
-	case from.unsettled():
-		s.unmarkReconcile(ctx, uid)
-		// A concurrent change may have made the attempt unsettled again and
-		// written its mark just before this removed it.
-		if a, err := s.Get(ctx, uid); err == nil && a.State.unsettled() {
-			_, _ = s.kv.Put(ctx, reconcilePrefix+uid, []byte(key))
-		}
+	case from.unsettled(), to == StateCancelled:
+		// Also the mark of a confirmed attempt whose cancellation was read
+		// back: a cancelled attempt is not reconciled.
+		s.dropReconcileMark(ctx, uid)
+	}
+}
+
+// dropReconcileMark removes the attempt's reconcile mark, then restores it
+// when the attempt, read again, still needs prompt reconciliation: a
+// concurrent change, such as one making it unsettled again or a cancellation
+// claimed, may have written its mark just before the removal, from a state
+// read before it.
+func (s *Store) dropReconcileMark(ctx context.Context, uid string) {
+	s.unmarkReconcile(ctx, uid)
+	a, err := s.Get(ctx, uid)
+	if err == nil && (a.State.unsettled() || a.State == StateConfirmed && a.Progress.CancelPending(s.now())) {
+		s.ensureReconcileMark(ctx, uid)
 	}
 }
 

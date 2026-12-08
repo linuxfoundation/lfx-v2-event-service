@@ -134,6 +134,51 @@ type GetRegistrationStatusResponseBody struct {
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
+// CancelRegistrationOKResponseBody is the type of the "lfx_v2_event_service"
+// service "cancel-registration" endpoint HTTP response body.
+type CancelRegistrationOKResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID *string `form:"registration_uid,omitempty" json:"registration_uid,omitempty" xml:"registration_uid,omitempty"`
+	// LFX event UID
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction *string `form:"next_action,omitempty" json:"next_action,omitempty" xml:"next_action,omitempty"`
+}
+
+// CancelRegistrationAcceptedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body.
+type CancelRegistrationAcceptedResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID *string `form:"registration_uid,omitempty" json:"registration_uid,omitempty" xml:"registration_uid,omitempty"`
+	// LFX event UID
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction *string `form:"next_action,omitempty" json:"next_action,omitempty" xml:"next_action,omitempty"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed. It admits the person at
+	// check-in: do not log or share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+}
+
 // GetMyRegistrationResponseBody is the type of the "lfx_v2_event_service"
 // service "get-my-registration" endpoint HTTP response body.
 type GetMyRegistrationResponseBody struct {
@@ -401,6 +446,91 @@ type GetRegistrationStatusUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
 // response body for the "UpstreamUnavailable" error.
 type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "BadRequest" error.
+type CancelRegistrationBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Conflict" error.
+type CancelRegistrationConflictResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable
+	// when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CancelRegistrationForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Forbidden" error.
+type CancelRegistrationForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "InternalServerError" error.
+type CancelRegistrationInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "NotFound" error.
+type CancelRegistrationNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "RateLimited" error.
+type CancelRegistrationRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "Unauthorized" error.
+type CancelRegistrationUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CancelRegistrationUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "cancel-registration" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type CancelRegistrationUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -1022,6 +1152,127 @@ func NewGetRegistrationStatusUpstreamUnavailable(body *GetRegistrationStatusUpst
 	return v
 }
 
+// NewCancelRegistrationRegistrationStatusOK builds a "lfx_v2_event_service"
+// service "cancel-registration" endpoint result from a HTTP "OK" response.
+func NewCancelRegistrationRegistrationStatusOK(body *CancelRegistrationOKResponseBody) *lfxv2eventservice.RegistrationStatus {
+	v := &lfxv2eventservice.RegistrationStatus{
+		RegistrationUID: *body.RegistrationUID,
+		EventUID:        *body.EventUID,
+		Status:          *body.Status,
+		NextAction:      *body.NextAction,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationRegistrationStatusAccepted builds a
+// "lfx_v2_event_service" service "cancel-registration" endpoint result from a
+// HTTP "Accepted" response.
+func NewCancelRegistrationRegistrationStatusAccepted(body *CancelRegistrationAcceptedResponseBody) *lfxv2eventservice.RegistrationStatus {
+	v := &lfxv2eventservice.RegistrationStatus{
+		RegistrationUID:    *body.RegistrationUID,
+		EventUID:           *body.EventUID,
+		Status:             *body.Status,
+		ErrorCode:          body.ErrorCode,
+		NextAction:         *body.NextAction,
+		FallbackURL:        body.FallbackURL,
+		ConfirmationNumber: body.ConfirmationNumber,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationBadRequest builds a lfx_v2_event_service service
+// cancel-registration endpoint BadRequest error.
+func NewCancelRegistrationBadRequest(body *CancelRegistrationBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationConflict builds a lfx_v2_event_service service
+// cancel-registration endpoint Conflict error.
+func NewCancelRegistrationConflict(body *CancelRegistrationConflictResponseBody) *lfxv2eventservice.ConflictError {
+	v := &lfxv2eventservice.ConflictError{
+		Code:        *body.Code,
+		Message:     *body.Message,
+		Reason:      body.Reason,
+		FallbackURL: body.FallbackURL,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationForbidden builds a lfx_v2_event_service service
+// cancel-registration endpoint Forbidden error.
+func NewCancelRegistrationForbidden(body *CancelRegistrationForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationInternalServerError builds a lfx_v2_event_service
+// service cancel-registration endpoint InternalServerError error.
+func NewCancelRegistrationInternalServerError(body *CancelRegistrationInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationNotFound builds a lfx_v2_event_service service
+// cancel-registration endpoint NotFound error.
+func NewCancelRegistrationNotFound(body *CancelRegistrationNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationRateLimited builds a lfx_v2_event_service service
+// cancel-registration endpoint RateLimited error.
+func NewCancelRegistrationRateLimited(body *CancelRegistrationRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewCancelRegistrationUnauthorized builds a lfx_v2_event_service service
+// cancel-registration endpoint Unauthorized error.
+func NewCancelRegistrationUnauthorized(body *CancelRegistrationUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCancelRegistrationUpstreamUnavailable builds a lfx_v2_event_service
+// service cancel-registration endpoint UpstreamUnavailable error.
+func NewCancelRegistrationUpstreamUnavailable(body *CancelRegistrationUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // NewGetMyRegistrationAcceptedRegistrationOK builds a "lfx_v2_event_service"
 // service "get-my-registration" endpoint result from a HTTP "OK" response.
 func NewGetMyRegistrationAcceptedRegistrationOK(body *GetMyRegistrationResponseBody) *lfxv2eventservice.AcceptedRegistration {
@@ -1316,6 +1567,65 @@ func ValidateGetRegistrationStatusResponseBody(body *GetRegistrationStatusRespon
 	return
 }
 
+// ValidateCancelRegistrationOKResponseBody runs the validations defined on
+// CancelRegistrationOKResponseBody
+func ValidateCancelRegistrationOKResponseBody(body *CancelRegistrationOKResponseBody) (err error) {
+	if body.RegistrationUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_uid", "body"))
+	}
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.Status == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("status", "body"))
+	}
+	if body.NextAction == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("next_action", "body"))
+	}
+	if body.Status != nil {
+		if !(*body.Status == "started" || *body.Status == "creating_in_cvent" || *body.Status == "awaiting_confirmation" || *body.Status == "confirmed" || *body.Status == "rejected" || *body.Status == "outcome_unknown" || *body.Status == "failed_needs_attention" || *body.Status == "cancelled") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.status", *body.Status, []any{"started", "creating_in_cvent", "awaiting_confirmation", "confirmed", "rejected", "outcome_unknown", "failed_needs_attention", "cancelled"}))
+		}
+	}
+	if body.NextAction != nil {
+		if !(*body.NextAction == "none" || *body.NextAction == "check_status" || *body.NextAction == "submit_again" || *body.NextAction == "retry_later" || *body.NextAction == "use_fallback") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.next_action", *body.NextAction, []any{"none", "check_status", "submit_again", "retry_later", "use_fallback"}))
+		}
+	}
+	return
+}
+
+// ValidateCancelRegistrationAcceptedResponseBody runs the validations defined
+// on CancelRegistrationAcceptedResponseBody
+func ValidateCancelRegistrationAcceptedResponseBody(body *CancelRegistrationAcceptedResponseBody) (err error) {
+	if body.RegistrationUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_uid", "body"))
+	}
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.Status == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("status", "body"))
+	}
+	if body.NextAction == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("next_action", "body"))
+	}
+	if body.Status != nil {
+		if !(*body.Status == "started" || *body.Status == "creating_in_cvent" || *body.Status == "awaiting_confirmation" || *body.Status == "confirmed" || *body.Status == "rejected" || *body.Status == "outcome_unknown" || *body.Status == "failed_needs_attention" || *body.Status == "cancelled") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.status", *body.Status, []any{"started", "creating_in_cvent", "awaiting_confirmation", "confirmed", "rejected", "outcome_unknown", "failed_needs_attention", "cancelled"}))
+		}
+	}
+	if body.NextAction != nil {
+		if !(*body.NextAction == "none" || *body.NextAction == "check_status" || *body.NextAction == "submit_again" || *body.NextAction == "retry_later" || *body.NextAction == "use_fallback") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.next_action", *body.NextAction, []any{"none", "check_status", "submit_again", "retry_later", "use_fallback"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
 // ValidateGetMyRegistrationResponseBody runs the validations defined on
 // GetMyRegistrationResponseBody
 func ValidateGetMyRegistrationResponseBody(body *GetMyRegistrationResponseBody) (err error) {
@@ -1459,8 +1769,8 @@ func ValidateCreateRegistrationConflictResponseBody(body *CreateRegistrationConf
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent"}))
 		}
 	}
 	if body.Reason != nil {
@@ -1646,6 +1956,115 @@ func ValidateGetRegistrationStatusUnauthorizedResponseBody(body *GetRegistration
 // ValidateGetRegistrationStatusUpstreamUnavailableResponseBody runs the
 // validations defined on GetRegistrationStatusUpstreamUnavailableResponseBody
 func ValidateGetRegistrationStatusUpstreamUnavailableResponseBody(body *GetRegistrationStatusUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationBadRequestResponseBody runs the validations
+// defined on CancelRegistrationBadRequestResponseBody
+func ValidateCancelRegistrationBadRequestResponseBody(body *CancelRegistrationBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationConflictResponseBody runs the validations defined
+// on CancelRegistrationConflictResponseBody
+func ValidateCancelRegistrationConflictResponseBody(body *CancelRegistrationConflictResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Code != nil {
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent"}))
+		}
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateCancelRegistrationForbiddenResponseBody runs the validations defined
+// on CancelRegistrationForbiddenResponseBody
+func ValidateCancelRegistrationForbiddenResponseBody(body *CancelRegistrationForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationInternalServerErrorResponseBody runs the
+// validations defined on CancelRegistrationInternalServerErrorResponseBody
+func ValidateCancelRegistrationInternalServerErrorResponseBody(body *CancelRegistrationInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationNotFoundResponseBody runs the validations defined
+// on CancelRegistrationNotFoundResponseBody
+func ValidateCancelRegistrationNotFoundResponseBody(body *CancelRegistrationNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationRateLimitedResponseBody runs the validations
+// defined on CancelRegistrationRateLimitedResponseBody
+func ValidateCancelRegistrationRateLimitedResponseBody(body *CancelRegistrationRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationUnauthorizedResponseBody runs the validations
+// defined on CancelRegistrationUnauthorizedResponseBody
+func ValidateCancelRegistrationUnauthorizedResponseBody(body *CancelRegistrationUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCancelRegistrationUpstreamUnavailableResponseBody runs the
+// validations defined on CancelRegistrationUpstreamUnavailableResponseBody
+func ValidateCancelRegistrationUpstreamUnavailableResponseBody(body *CancelRegistrationUpstreamUnavailableResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

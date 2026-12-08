@@ -113,6 +113,22 @@ type Progress struct {
 	// flight (ClaimPublication).
 	PublishToken   string    `json:"publish_token,omitempty"`
 	PublishExpires time.Time `json:"publish_expires,omitzero"`
+	// CancelSentAt is when the registrant's cancellation was last sent to
+	// Cvent, until reconciliation reads it back (#14).
+	CancelSentAt time.Time `json:"cancel_sent_at,omitzero"`
+}
+
+// CancelPending reports whether a cancellation sent to Cvent is still read
+// back every CancelRecheck at now, and not sent again.
+func (p Progress) CancelPending(now time.Time) bool {
+	return p.CancelSent() && now.Before(p.CancelSentAt.Add(CancelReadBack))
+}
+
+// CancelSent reports whether a cancellation was sent to Cvent and has not
+// been withdrawn. On a confirmed attempt it is unresolved: Cvent does not
+// show it yet, and reconciliation keeps reading it back daily.
+func (p Progress) CancelSent() bool {
+	return !p.CancelSentAt.IsZero()
 }
 
 // Request is the non-sensitive part of a submission: who, for which event,

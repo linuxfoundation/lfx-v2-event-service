@@ -318,6 +318,13 @@ cventWebhook:
 indexPublishing:
   enabled: false
 
+# registrationCancel lets a person cancel their confirmed registration made here, through
+# DELETE /registrations/{registration_uid} (REGISTRATION_CANCEL_ENABLED; see the README).
+# Cvent sends whatever cancellation email the event is set up to send. It needs native
+# registration.
+registrationCancel:
+  enabled: false
+
 # eventRegistration configures native LFX registration on Cvent events.
 eventRegistration:
   # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is

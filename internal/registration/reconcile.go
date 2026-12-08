@@ -585,9 +585,10 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if err != nil {
 		return err
 	}
-	if ended && !p.Prompted() {
+	if ended && !p.Prompted() && !p.ReadsBackCancel() {
 		// The daily check of a past event stops; a webhook still prompts
-		// one, so a link that is no longer the person's is still released.
+		// one, so a link that is no longer the person's is still released,
+		// and a cancellation sent is still read back.
 		return nil
 	}
 	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
@@ -599,13 +600,11 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if err != nil {
 		return err
 	}
-	reason := ""
+	gone, reason := noLongerTheirs(a, at)
 	switch {
-	case strings.EqualFold(at.Status, cancelledStatus):
-		reason = "registration cancelled in Cvent"
-	case a.ContactID != "" && at.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID):
-		// Substituted: the registration is now another contact's.
-		reason = "registration moved to another Cvent contact"
+	case gone:
+		// Cancelled, or substituted: the registration is now another
+		// contact's.
 	case a.Origin == attempts.OriginCvent:
 		if reason, err = r.unlinked(ctx, a, at); err != nil || reason == "" {
 			return err

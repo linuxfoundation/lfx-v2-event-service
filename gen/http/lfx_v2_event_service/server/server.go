@@ -24,6 +24,7 @@ type Server struct {
 	GetRegistrationForm   http.Handler
 	CreateRegistration    http.Handler
 	GetRegistrationStatus http.Handler
+	CancelRegistration    http.Handler
 	GetMyRegistration     http.Handler
 	ValidateCventWebhook  http.Handler
 	ReceiveCventWebhook   http.Handler
@@ -61,6 +62,7 @@ func New(
 			{"GetRegistrationForm", "GET", "/events/{event_uid}/registration-form"},
 			{"CreateRegistration", "POST", "/events/{event_uid}/registrations"},
 			{"GetRegistrationStatus", "GET", "/registrations/{registration_uid}/status"},
+			{"CancelRegistration", "DELETE", "/registrations/{registration_uid}"},
 			{"GetMyRegistration", "GET", "/events/{event_uid}/registration"},
 			{"ValidateCventWebhook", "GET", "/webhooks/cvent"},
 			{"ReceiveCventWebhook", "POST", "/webhooks/cvent/{*route}"},
@@ -70,6 +72,7 @@ func New(
 		GetRegistrationForm:   NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
 		CreateRegistration:    NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
 		GetRegistrationStatus: NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
+		CancelRegistration:    NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
 		GetMyRegistration:     NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
 		ValidateCventWebhook:  NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
 		ReceiveCventWebhook:   NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
@@ -86,6 +89,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.GetRegistrationForm = m(s.GetRegistrationForm)
 	s.CreateRegistration = m(s.CreateRegistration)
 	s.GetRegistrationStatus = m(s.GetRegistrationStatus)
+	s.CancelRegistration = m(s.CancelRegistration)
 	s.GetMyRegistration = m(s.GetMyRegistration)
 	s.ValidateCventWebhook = m(s.ValidateCventWebhook)
 	s.ReceiveCventWebhook = m(s.ReceiveCventWebhook)
@@ -101,6 +105,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountGetRegistrationFormHandler(mux, h.GetRegistrationForm)
 	MountCreateRegistrationHandler(mux, h.CreateRegistration)
 	MountGetRegistrationStatusHandler(mux, h.GetRegistrationStatus)
+	MountCancelRegistrationHandler(mux, h.CancelRegistration)
 	MountGetMyRegistrationHandler(mux, h.GetMyRegistration)
 	MountValidateCventWebhookHandler(mux, h.ValidateCventWebhook)
 	MountReceiveCventWebhookHandler(mux, h.ReceiveCventWebhook)
@@ -342,6 +347,60 @@ func NewGetRegistrationStatusHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "get-registration-status")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountCancelRegistrationHandler configures the mux to serve the
+// "lfx_v2_event_service" service "cancel-registration" endpoint.
+func MountCancelRegistrationHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("DELETE", "/registrations/{registration_uid}", f)
+}
+
+// NewCancelRegistrationHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service "cancel-registration"
+// endpoint.
+func NewCancelRegistrationHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeCancelRegistrationRequest(mux, decoder)
+		encodeResponse = EncodeCancelRegistrationResponse(encoder)
+		encodeError    = EncodeCancelRegistrationError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "cancel-registration")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {
