@@ -81,7 +81,7 @@ const (
 	canaryStateKey       = "zq7canary-state-key-32-bytes-xx!"
 	canaryBaggage        = "zq7canarybaggage"
 	canaryClientIP       = "203.0.113.77"
-	canaryRequestID      = "zq7canary-request-id"
+	canaryRequestID      = "7a3cf00dbeef5eed0dd5ca1ab1e5afe07a3cf00dbeef5eed0dd5ca1ab1e5afe0" // a hex token
 	canaryUserAgent      = "zq7canary-user-agent"
 	canaryTraceState     = "zq7canarytracestate"
 	canaryHost           = "zq7canary-host.example.test"

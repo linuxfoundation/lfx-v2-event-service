@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
@@ -25,17 +24,15 @@ func RequestIDFrom(ctx context.Context) (string, bool) {
 	return id, ok
 }
 
-// RequestIDMiddleware injects a request ID into the context and response headers.
-// It keeps an incoming X-Request-ID only when it is a UUID or a hex string, as
-// gateways and tracers generate them, and otherwise generates a new UUID: the
-// ID is put on every log line, so a caller cannot put anything else there.
+// RequestIDMiddleware puts a request ID, generated here, in the context and
+// the response headers. An incoming X-Request-ID is never used: the ID is put
+// on every log line, and nothing tells an ID a gateway generated from a value
+// a caller sent, such as a token. Traces join upstream ones through the trace
+// context instead.
 func RequestIDMiddleware() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			requestID := r.Header.Get(constants.RequestIDHeader)
-			if !generatedID(requestID) {
-				requestID = uuid.New().String()
-			}
+			requestID := uuid.New().String()
 
 			w.Header().Set(constants.RequestIDHeader, requestID)
 
@@ -45,23 +42,4 @@ func RequestIDMiddleware() func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
-}
-
-// generatedID reports whether id is a UUID or a hex string of 16 to 64
-// characters: a generated ID, which cannot carry a name, an email or a token
-// the caller put there.
-func generatedID(id string) bool {
-	if len(id) == 36 {
-		_, err := uuid.Parse(id)
-		return err == nil
-	}
-	if len(id) < 16 || len(id) > 64 {
-		return false
-	}
-	for _, c := range id {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-			return false
-		}
-	}
-	return true
 }
