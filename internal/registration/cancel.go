@@ -127,7 +127,7 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 	case err != nil:
 		return nil, &StateError{Err: err}
 	case !ok:
-		// Sent already, and being read back: never sent again meanwhile.
+		// Sent already, and still read back every minute: not sent again yet.
 		return claimed, nil
 	}
 	err = r.cvent.CancelAttendee(ctx, cvent.Cancellation{
