@@ -118,11 +118,12 @@ func (d ContactDetails) contact(email, lfid string) cvent.NewContact {
 func CheckContact(d ContactDetails) (ContactDetails, error) {
 	for _, f := range d.fields() {
 		// Checked before trimming, which would remove a line break or tab
-		// at either end rather than refuse it.
+		// at either end rather than refuse it. Trimming then removes any
+		// Unicode space, so a name of only non-breaking spaces is blank.
 		if strings.ContainsFunc(*f.value, unicode.IsControl) {
 			return d, invalid("contact.%s must not contain control characters", f.name)
 		}
-		*f.value = strings.Trim(*f.value, " ")
+		*f.value = strings.TrimSpace(*f.value)
 	}
 	switch {
 	case d.FirstName == "":

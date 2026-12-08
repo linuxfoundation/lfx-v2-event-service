@@ -100,6 +100,8 @@ func TestCheckContact(t *testing.T) {
 		message string
 	}{
 		"no first name":       {with(func(d *ContactDetails) { d.FirstName = " " }), "contact.first_name is required"},
+		"non-breaking space":  {with(func(d *ContactDetails) { d.FirstName = "\u00a0" }), "contact.first_name is required"},
+		"em space last name":  {with(func(d *ContactDetails) { d.LastName = "\u2003 " }), "contact.last_name is required"},
 		"no last name":        {with(func(d *ContactDetails) { d.LastName = "" }), "contact.last_name is required"},
 		"long first name":     {with(func(d *ContactDetails) { d.FirstName = strings.Repeat("é", 31) }), "contact.first_name is longer than Cvent accepts"},
 		"long address":        {with(func(d *ContactDetails) { d.Address1 = strings.Repeat("a", 41) }), "contact.address1 is longer than Cvent accepts"},
