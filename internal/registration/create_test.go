@@ -71,7 +71,9 @@ type fakeWriter struct {
 	attendeeCreates []cvent.NewAttendee
 	// contactUpdates records updates; refuseUpdate may fail one.
 	contactUpdates []cvent.ContactUpdate
-	refuseUpdate   func(cvent.ContactUpdate) error
+	// onGetContact runs before a contact read answers.
+	onGetContact func()
+	refuseUpdate func(cvent.ContactUpdate) error
 	// updateDeadlines records each update's deadline, zero for none.
 	updateDeadlines []time.Time
 	calls           atomic.Int32
@@ -98,6 +100,9 @@ func (f *fakeWriter) GetAttendee(_ context.Context, id string) (*cvent.Attendee,
 
 func (f *fakeWriter) GetContact(_ context.Context, id string) (*cvent.Contact, error) {
 	f.calls.Add(1)
+	if f.onGetContact != nil {
+		f.onGetContact()
+	}
 	if !cvent.IsID(id) {
 		// As the client refuses it, before calling Cvent.
 		return nil, &cvent.Error{Reason: cvent.ReasonInvalidInput}

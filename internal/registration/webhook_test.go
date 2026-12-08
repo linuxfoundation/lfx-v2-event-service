@@ -364,62 +364,6 @@ func TestARegistrationReinstatedInCventIsLinkedAgain(t *testing.T) {
 	assert.Equal(t, attempts.StateConfirmed, again.State, "it holds the reservation again")
 }
 
-func TestARegistrationSubstitutedInCventIsReleased(t *testing.T) {
-	h := newHarness(t)
-	a := h.register(t, "key-1")
-	h.inCvent(nil)
-	require.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestAccepted"))
-	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
-
-	h.inCvent(func(at *cvent.Attendee) { at.ContactID = cventOnly })
-	assert.Equal(t, WebhookReconciled, h.webhook(t, "InviteeSubstitutedInAnEvent"))
-
-	got := h.attempt(t, a.UID)
-	assert.Equal(t, attempts.StateCancelled, got.State, "the registration is another contact's now")
-	assert.Empty(t, got.ConfirmationNumber)
-}
-
-func TestARegistrationWhoseContactNoLongerCarriesTheLFIDIsUnlinked(t *testing.T) {
-	for name, change := range map[string]func(*fakeWriter){
-		"sourceId corrected": func(w *fakeWriter) { w.contacts[len(w.contacts)-1].SourceID = "bsmith" },
-		"contact gone":       func(w *fakeWriter) { w.contacts = w.contacts[:len(w.contacts)-1] },
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			h.madeInCventFor(someoneElse, nil)
-			require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
-			a, err := h.store.ByAttendee(context.Background(), madeInCvent)
-			require.NoError(t, err)
-			require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
-			require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "kept while the contact carries the LFID")
-			h.writer.mu.Lock()
-			change(h.writer)
-			h.writer.mu.Unlock()
-
-			assert.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
-
-			assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State, "no longer the person's")
-		})
-	}
-}
-
-func TestACorrectedLinkMovesToThePersonNowOnTheContact(t *testing.T) {
-	h := newHarness(t)
-	h.madeInCventFor(someoneElse, nil)
-	require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
-	h.writer.mu.Lock()
-	h.writer.contacts[len(h.writer.contacts)-1].SourceID = "bsmith"
-	h.writer.mu.Unlock()
-	require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
-
-	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestModified"))
-
-	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
-	require.NoError(t, err)
-	assert.Equal(t, "bsmith", a.Principal)
-	assert.Equal(t, attempts.StateConfirmed, a.State)
-}
-
 func TestARegistrationOfAnAttemptYetToRecordItsAttendeeIsNotADuplicate(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
@@ -433,4 +377,143 @@ func TestARegistrationOfAnAttemptYetToRecordItsAttendeeIsNotADuplicate(t *testin
 	h.madeInCventFor(lfid, nil)
 
 	assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestAccepted"), "left to reconciliation")
+}
+
+func TestARegistrationSubstitutedInCventIsReleasedAndLinkedToTheNewPerson(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sourceID string
+		outcome  string
+	}{
+		"to a contact with an LFID":    {someoneElse, WebhookLinked},
+		"to a contact without an LFID": {"", WebhookExternal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.register(t, "key-1")
+			h.inCvent(nil)
+			require.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestAccepted"))
+			require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+			h.inCvent(func(at *cvent.Attendee) { at.ContactID, at.ReferenceID = cventOnly, "" })
+			h.writer.mu.Lock()
+			h.writer.contacts = append(h.writer.contacts, cvent.Contact{ID: cventOnly, Email: email, SourceID: tc.sourceID})
+			h.writer.mu.Unlock()
+
+			assert.Equal(t, tc.outcome, h.webhook(t, "InviteeSubstitutedInAnEvent"), "in the same message")
+
+			got := h.attempt(t, a.UID)
+			assert.Equal(t, attempts.StateCancelled, got.State, "the registration is another contact's now")
+			assert.Empty(t, got.ConfirmationNumber)
+			now, err := h.store.ByAttendee(context.Background(), attendee)
+			if tc.outcome == WebhookLinked {
+				require.NoError(t, err)
+				assert.Equal(t, someoneElse, now.Principal)
+				assert.Equal(t, attempts.StateConfirmed, now.State)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, a.UID, now.UID, "the released registration")
+			}
+		})
+	}
+}
+
+func TestALinkWhoseContactNoLongerCarriesTheLFIDIsRemovedFromThePerson(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change  func(*fakeWriter)
+		outcome string
+	}{
+		"sourceId corrected": {func(w *fakeWriter) { w.contacts[len(w.contacts)-1].SourceID = "bsmith" }, WebhookLinked},
+		"contact gone":       {func(w *fakeWriter) { w.contacts = w.contacts[:len(w.contacts)-1] }, WebhookExternal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.madeInCventFor(someoneElse, nil)
+			require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+			a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+			require.NoError(t, err)
+			require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
+			require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "kept while the contact carries the LFID")
+			h.writer.mu.Lock()
+			tc.change(h.writer)
+			h.writer.mu.Unlock()
+
+			assert.Equal(t, tc.outcome, h.external(t, "InviteeOrGuestModified"), "in the same message")
+
+			_, err = h.store.Get(context.Background(), a.UID)
+			require.ErrorIs(t, err, attempts.ErrNotFound, "it was never theirs: nothing is kept for them")
+			exported, err := h.store.Export(context.Background(), someoneElse, eventUID)
+			require.NoError(t, err)
+			assert.Empty(t, exported)
+			_, err = h.store.Claim(context.Background(), attempts.Request{Principal: someoneElse, EventUID: eventUID,
+				IdempotencyKey: "key-9", RegistrationTypeID: attendeeType, AdmissionItemID: itemID, FormRevision: "rev-1"})
+			require.NoError(t, err, "the reservation is released")
+			now, err := h.store.ByAttendee(context.Background(), madeInCvent)
+			if tc.outcome == WebhookLinked {
+				require.NoError(t, err)
+				assert.Equal(t, "bsmith", now.Principal, "linked to the person now on the contact")
+			} else {
+				assert.ErrorIs(t, err, attempts.ErrNotFound)
+			}
+		})
+	}
+}
+
+func TestAPastEventsLinkIsStillCheckedWhenAWebhookPromptsIt(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	h.reader.event.EndDate = time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	h.writer.mu.Lock()
+	h.writer.contacts[len(h.writer.contacts)-1].SourceID = "bsmith"
+	h.writer.mu.Unlock()
+
+	h.advance(attempts.ConfirmedRecheck)
+	require.NoError(t, h.r.ReconcileAll(context.Background()))
+	assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "the daily check of a past event stops")
+
+	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestModified"))
+	_, err = h.store.Get(context.Background(), a.UID)
+	assert.ErrorIs(t, err, attempts.ErrNotFound)
+}
+
+func TestAnAttendeeCventCannotShowYetIsLookedForAgainForAWhile(t *testing.T) {
+	h := newHarness(t)
+	fresh := item("InviteeOrGuestAccepted", madeInCvent)
+	fresh.ReceivedAt = time.Now()
+
+	_, err := h.r.HandleWebhook(context.Background(), fresh)
+	require.Error(t, err, "retried with the queue's backoff")
+
+	old := fresh
+	old.ReceivedAt = time.Now().Add(-linkNotFoundGrace)
+	outcome, err := h.r.HandleWebhook(context.Background(), old)
+	require.NoError(t, err)
+	assert.Equal(t, WebhookExternal, outcome)
+
+	h.madeInCventFor(someoneElse, nil)
+	outcome, err = h.r.HandleWebhook(context.Background(), fresh)
+	require.NoError(t, err)
+	assert.Equal(t, WebhookLinked, outcome)
+}
+
+func TestALinkFromReadsOvertakenByAnotherIsRetried(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	h.writer.onGetContact = func() {
+		h.writer.onGetContact = nil
+		// Another replica links the attendee while this one reads Cvent.
+		seen, err := h.store.SeenAttendee(context.Background(), madeInCvent)
+		require.NoError(t, err)
+		_, _, err = h.store.RecordExternal(context.Background(), attempts.External{Principal: "bsmith",
+			EventUID: eventUID, AttendeeID: madeInCvent, ContactID: cventOnly, ConfirmationNumber: confirmation}, seen)
+		require.NoError(t, err)
+	}
+
+	_, err := h.r.HandleWebhook(context.Background(), item("InviteeOrGuestAccepted", madeInCvent))
+
+	require.ErrorIs(t, err, attempts.ErrStaleRead, "retried with fresh reads")
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.Equal(t, "bsmith", a.Principal, "one link only")
 }

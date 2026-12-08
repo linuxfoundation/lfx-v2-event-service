@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -79,6 +80,26 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 		// Check-in changes no registration: no Cvent read is spent on it.
 		return WebhookSkipped, nil
 	}
+	outcome, err := r.reconcileNow(ctx, a)
+	if err != nil || outcome != WebhookReconciled || item.Type == cancelledMessage {
+		return outcome, err
+	}
+	// A pass that released the registration, as on a substitution or a
+	// corrected sourceId, links the attendee to the person now on its
+	// contact: Cvent may send no other message for it.
+	after, err := r.store.ByAttendee(ctx, item.AttendeeID)
+	switch {
+	case errors.Is(err, attempts.ErrNotFound), err == nil && after.State == attempts.StateCancelled:
+		return r.handleExternal(ctx, item)
+	case err != nil:
+		// Retried: the pass is run again, then the link.
+		return "", err
+	}
+	return outcome, nil
+}
+
+// reconcileNow runs a reconciliation pass over the attempt at once.
+func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt) (string, error) {
 	if r.paused() {
 		return "", ErrQuotaPaused
 	}
@@ -135,9 +156,13 @@ func (r *Registrar) handleExternal(ctx context.Context, item webhook.Item) (stri
 
 func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string) (string, error) {
 	logger := slog.With("event_uid", eventUID)
+	seen, err := r.store.SeenAttendee(ctx, item.AttendeeID)
+	if err != nil {
+		return "", err
+	}
 	at, err := r.cvent.GetAttendee(ctx, item.AttendeeID)
 	if notFound(err) {
-		return WebhookExternal, nil
+		return r.notReadable(item)
 	}
 	if err != nil {
 		return "", err
@@ -148,7 +173,7 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 	}
 	contact, err := r.cvent.GetContact(ctx, at.ContactID)
 	if notFound(err) {
-		return WebhookExternal, nil
+		return r.notReadable(item)
 	}
 	if err != nil {
 		return "", err
@@ -159,7 +184,16 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 	a, recorded, err := r.store.RecordExternal(ctx, attempts.External{
 		Principal: contact.SourceID, EventUID: eventUID, AttendeeID: item.AttendeeID, ContactID: at.ContactID,
 		AdmissionItemID: at.AdmissionItemID, ConfirmationNumber: at.ConfirmationNumber,
-	})
+	}, seen)
+	if errors.Is(err, attempts.ErrStaleRead) {
+		// Changed here since Cvent was read: retried with fresh reads.
+		return "", err
+	}
+	if errors.Is(err, attempts.ErrLinkedElsewhere) {
+		logger.InfoContext(ctx, "registration made in Cvent not linked: it is linked to another person "+
+			"until reconciliation finds it no longer theirs")
+		return WebhookExternal, nil
+	}
 	if errors.Is(err, attempts.ErrAttendeePending) {
 		logger.InfoContext(ctx, "registration made in Cvent not linked yet: an attempt on its contact has yet to record its attendee")
 		return WebhookExternal, nil
@@ -175,6 +209,24 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 		logger.InfoContext(ctx, "registration made in Cvent linked", "registration_uid", a.UID)
 	}
 	return WebhookLinked, nil
+}
+
+// linkNotFoundGrace is how long after a webhook arrived an attendee or
+// contact Cvent cannot find is looked for again: one just created may not be
+// readable yet.
+const linkNotFoundGrace = 15 * time.Minute
+
+// errNotReadableYet retries the link of an attendee or contact Cvent does
+// not show yet.
+var errNotReadableYet = errors.New("cvent does not show the attendee or its contact yet")
+
+// notReadable retries a link Cvent could not read yet while the webhook is
+// recent, with the queue's backoff; after that the attendee is external.
+func (r *Registrar) notReadable(item webhook.Item) (string, error) {
+	if !item.ReceivedAt.IsZero() && time.Since(item.ReceivedAt) < linkNotFoundGrace {
+		return "", errNotReadableYet
+	}
+	return WebhookExternal, nil
 }
 
 // isLFID reports whether a contact's sourceId can be an LFID username. It

@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // OriginCvent marks an attempt recorded from a registration made in Cvent,
@@ -26,6 +28,81 @@ var ErrReservationHeld = errors.New("another registration holds the reservation"
 // contact holds the reservation and has not recorded its attendee yet: the
 // registration made in Cvent may be its own, which reconciliation settles.
 var ErrAttendeePending = errors.New("an attempt on the contact has not recorded its attendee yet")
+
+// ErrStaleRead means the attendee's record or index changed after Cvent was
+// read for it: the link is not recorded, and the work is retried with fresh
+// reads.
+var ErrStaleRead = errors.New("the attendee changed since Cvent was read")
+
+// ErrLinkedElsewhere means the attendee is linked to another person, whose
+// link stands until reconciliation finds it no longer theirs.
+var ErrLinkedElsewhere = errors.New("the attendee is linked to another person")
+
+// Seen is the attendee's state here when Cvent was read for it, so a link
+// made from those reads is refused if it has changed since.
+type Seen struct {
+	indexRev  uint64
+	key       string
+	recordRev uint64
+}
+
+// SeenAttendee records the attendee's index entry, and the revision of the
+// record it points to, before Cvent is read for it.
+func (s *Store) SeenAttendee(ctx context.Context, attendeeID string) (Seen, error) {
+	entry, err := s.kv.Get(ctx, s.attendeeKey(attendeeID))
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return Seen{}, nil
+	}
+	if err != nil {
+		return Seen{}, err
+	}
+	seen := Seen{indexRev: entry.Revision(), key: string(entry.Value())}
+	seen.recordRev, err = s.revision(ctx, seen.key)
+	return seen, err
+}
+
+// revision returns the key's revision, 0 when it does not exist.
+func (s *Store) revision(ctx context.Context, key string) (uint64, error) {
+	entry, err := s.kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return entry.Revision(), nil
+}
+
+// unchanged fails with ErrStaleRead if the attendee's index entry, or the
+// record it pointed to, changed since seen. It fails with
+// ErrLinkedElsewhere while another person's record holds the attendee in a
+// registration not cancelled.
+func (s *Store) unchanged(ctx context.Context, attendeeID, key string, seen Seen) error {
+	if rev, err := s.revision(ctx, s.attendeeKey(attendeeID)); err != nil {
+		return err
+	} else if rev != seen.indexRev {
+		return ErrStaleRead
+	}
+	if seen.key == "" {
+		return nil
+	}
+	if rev, err := s.revision(ctx, seen.key); err != nil {
+		return err
+	} else if rev != seen.recordRev {
+		return ErrStaleRead
+	}
+	if seen.key == key {
+		return nil
+	}
+	other, _, err := s.load(ctx, seen.key)
+	if err != nil {
+		return err
+	}
+	if a := recorded(other, attendeeID); a != nil && a.State != StateCancelled {
+		return ErrLinkedElsewhere
+	}
+	return nil
+}
 
 // External is a registration made in Cvent whose contact carries the
 // person's LFID.
@@ -43,14 +120,17 @@ type External struct {
 // reservation, is published to the index for them, is compared with Cvent
 // daily like any confirmed registration, and is exported, erased and purged
 // with their other attempts. It returns the attempt and whether it was
-// recorded now: an attendee already recorded returns its attempt, whose
+// recorded now. It records nothing, failing with ErrStaleRead, when the
+// attendee changed here since seen was taken, before Cvent was read, and
+// with ErrLinkedElsewhere while it is linked to someone else. An attendee
+// already recorded returns its attempt, whose
 // attendee index and publication are written again in case a failure left
 // them out. An attendee whose newest attempt in the record is cancelled,
 // reinstated in Cvent since, is recorded anew. It fails with
 // ErrAttendeePending while an attempt on the same contact has yet to record
 // its attendee, and with ErrReservationHeld while another attempt holds the
 // reservation.
-func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool, error) {
+func (s *Store) RecordExternal(ctx context.Context, e External, seen Seen) (*Attempt, bool, error) {
 	switch {
 	case strings.TrimSpace(e.Principal) == "", strings.TrimSpace(e.EventUID) == "":
 		return nil, false, fmt.Errorf("%w: principal and event are required", ErrInvalidRequest)
@@ -69,9 +149,15 @@ func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool,
 		}
 	}()
 	for range casRetries {
+		if err := s.unchanged(ctx, attendeeID, key, seen); err != nil {
+			return nil, false, err
+		}
 		rec, rev, err := s.load(ctx, key)
 		if err != nil {
 			return nil, false, err
+		}
+		if seen.key == key && rev != seen.recordRev {
+			return nil, false, ErrStaleRead
 		}
 		now := s.now().UTC()
 		if rec == nil {
@@ -125,6 +211,10 @@ func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool,
 			return nil, false, err
 		}
 		if err := s.save(ctx, key, rec, rev); conflict(err) {
+			if seen.key == key {
+				// The record changed since Cvent was read.
+				return nil, false, ErrStaleRead
+			}
 			continue
 		} else if err != nil {
 			keepPointer = true
@@ -164,4 +254,60 @@ func holdsAny(attempts []stored, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// Unlink removes a registration made in Cvent from the person it was linked
+// to, when its contact no longer carries their LFID or is gone (#13): it was
+// never theirs, so nothing of it is kept for them. Its document and access
+// are deleted from the index when a publication was sent, its pointer, marks
+// and attendee index entry are removed, and the attendee can be linked to
+// the person now on the contact. An attempt not made in Cvent fails with
+// ErrInvalidTransition. Within a reconciliation pass it needs the pass's
+// lease.
+func (s *Store) Unlink(ctx context.Context, uid string) error {
+	key, err := s.pointer(ctx, uid)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for range casRetries {
+		rec, rev, err := s.load(ctx, key)
+		if err != nil {
+			return err
+		}
+		i := -1
+		if rec != nil {
+			i = slices.IndexFunc(rec.Attempts, func(a stored) bool { return a.UID == uid })
+		}
+		if i < 0 {
+			return nil
+		}
+		removed := rec.Attempts[i]
+		if removed.Origin != OriginCvent {
+			return fmt.Errorf("%w: only a registration made in Cvent is unlinked", ErrInvalidTransition)
+		}
+		if err := checkPass(ctx, &removed, s.now()); err != nil {
+			return err
+		}
+		rec.Attempts = slices.Delete(rec.Attempts, i, i+1)
+		if err := s.markUnpublish(ctx, key, []stored{removed}); err != nil {
+			return err
+		}
+		if err := s.save(ctx, key, rec, rev); conflict(err) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		s.dropPointers(ctx, []string{uid})
+		_ = s.forgetPointer(ctx, reconcilePrefix+uid)
+		_ = s.forgetPointer(ctx, publishPrefix+uid)
+		k := s.attendeeKey(removed.AttendeeID)
+		if entry, err := s.kv.Get(ctx, k); err == nil && string(entry.Value()) == key {
+			_ = s.forgetRevision(ctx, k, entry.Revision())
+		}
+		return nil
+	}
+	return ErrContention
 }

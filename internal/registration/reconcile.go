@@ -582,8 +582,13 @@ func (r *Registrar) readAttendee(ctx context.Context, eventID string, a *attempt
 func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) error {
 	a := p.Attempt
 	ended, err := r.eventEnded(ctx, eventID)
-	if err != nil || ended {
+	if err != nil {
 		return err
+	}
+	if ended && !p.Prompted() {
+		// The daily check of a past event stops; a webhook still prompts
+		// one, so a link that is no longer the person's is still released.
+		return nil
 	}
 	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
 	var e *cvent.Error
@@ -605,6 +610,12 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 		if reason, err = r.unlinked(ctx, a, at); err != nil || reason == "" {
 			return err
 		}
+		// It was never the person's: nothing of it is kept for them.
+		if err := p.Unlink(ctx); err != nil {
+			return err
+		}
+		logger.InfoContext(ctx, reason)
+		return nil
 	default:
 		return nil
 	}
