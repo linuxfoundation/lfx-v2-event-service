@@ -89,7 +89,7 @@ func WithClock(now func() time.Time) Option {
 // New returns a store on the given bucket and its stream.
 func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte, opts ...Option) (*Store, error) {
 	// A TTL counts from each key's last write, so attempt pointers would
-	// expire while their records live on. Retention is not approved (#27).
+	// expire while their records live on. PurgeExpired applies retention.
 	if info := stream.CachedInfo(); info != nil && info.Config.MaxAge > 0 {
 		return nil, fmt.Errorf("registration state bucket %q has a TTL; it must have none", kv.Bucket())
 	}

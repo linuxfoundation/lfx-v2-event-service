@@ -181,8 +181,11 @@ func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
 	return r.store.PurgeExpired(ctx, r.readEventEnd, r.rs.retention)
 }
 
-// readEventEnd reads an LFX event's end from Cvent. An event no longer
-// configured, or whose end Cvent does not give as a time, is not known.
+// readEventEnd reads an LFX event's end from Cvent. The end is not known for
+// an event no longer configured, no longer in Cvent, still Active in Cvent, or
+// whose end Cvent does not give as a time. An Active event still takes
+// registrations, whatever its end date, so purging its reserved records could
+// allow a duplicate registration.
 func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, bool, error) {
 	eventID, ok := r.tickets.events.CventEventID(eventUID)
 	if !ok {
@@ -196,6 +199,9 @@ func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Tim
 	if err != nil {
 		r.quotaExhausted(ctx, err)
 		return time.Time{}, false, err
+	}
+	if event.Status == activeEventStatus {
+		return time.Time{}, false, nil
 	}
 	end, err := time.Parse(time.RFC3339, event.EndDate)
 	if err != nil {

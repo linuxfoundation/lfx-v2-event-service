@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -229,4 +230,33 @@ func TestUnreservedRetentionCountsFromTheRecordsLatestAttempt(t *testing.T) {
 
 	c.Advance(6 * day)
 	assert.Equal(t, 1, purge(t, s, e))
+}
+
+// failingPurge fails purges of record keys, as an outage or a shutdown would.
+type failingPurge struct{ *bucket }
+
+func (f failingPurge) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
+	if len(key) > len(recordPrefix) && key[:len(recordPrefix)] == recordPrefix {
+		return errors.New("nats unavailable")
+	}
+	return f.bucket.Purge(ctx, key, opts...)
+}
+
+func TestFailedPurgeKeepsTheRecordReachable(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	s, err := New(failingPurge{b}, b.stream, testKey)
+	require.NoError(t, err)
+	c := &clock{now: retentionStart}
+	s.now = c.Now
+	a := confirmed(t, s, "key-1", "lfx-event")
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}
+
+	n, err := s.PurgeExpired(ctx, e.read, DefaultRetention)
+
+	require.Error(t, err)
+	assert.Zero(t, n)
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err, "the pointer removed before the purge is written back")
+	assert.Equal(t, StateConfirmed, got.State)
 }

@@ -16,9 +16,10 @@ import (
 // (decided Dec 8, 2026, #27).
 type Retention struct {
 	// AfterEventEnd keeps every record until this long after its event ends.
-	// By then nobody can register for the event, so releasing the
-	// reservation cannot allow a duplicate, and operators have had time to
-	// resolve anything that needed attention.
+	// An EventEnd reports an end only for an event that takes no more
+	// registrations, so releasing the reservation cannot allow a duplicate,
+	// and by then operators have had time to resolve anything that needed
+	// attention.
 	AfterEventEnd time.Duration
 	// Unreserved purges a record none of whose attempts holds the
 	// reservation, such as one of only rejected attempts, this long after
@@ -37,7 +38,8 @@ var DefaultRetention = Retention{
 }
 
 // EventEnd returns when an LFX event ends. known is false when it cannot be
-// told, for example because the event is no longer configured; an error means
+// told, for example because the event is no longer configured, and while the
+// event still takes registrations, whatever its end date; an error means
 // it could not be read now, and the record is kept for a later pass.
 type EventEnd func(ctx context.Context, eventUID string) (end time.Time, known bool, err error)
 
@@ -126,21 +128,33 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 	return purged, errors.Join(errs...)
 }
 
-// purgeRecord removes the record, if it is still at rev, then its history,
-// pointers and reconciliation marks. A claim made after the purge writes a
-// new record, which dropMarker keeps.
+// purgeRecord removes the record's pointers, then the record if it is still
+// at rev, then its history and reconciliation marks. Pointers go first, so an
+// interrupted purge leaves at worst a record without pointers, which the next
+// run purges, never pointers without a record, which no run would find. If the
+// record cannot be purged, the pointers of the attempts still in it are
+// written back. A reconciliation mark left behind is dropped when it is next
+// claimed. A claim made after the purge writes a new record, which dropMarker
+// keeps.
 func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
+	uids := make([]string, 0, len(rec.Attempts))
+	for _, a := range rec.Attempts {
+		uids = append(uids, a.UID)
+		if err := s.forgetPointer(ctx, pointerPrefix+a.UID); err != nil {
+			return errors.Join(err, s.restorePointers(ctx, key, uids))
+		}
+	}
 	if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); err != nil {
+		if rerr := s.restorePointers(ctx, key, uids); rerr != nil {
+			return errors.Join(err, rerr)
+		}
 		return err
 	}
 	if err := s.dropMarker(ctx, key); err != nil {
 		return err
 	}
-	for _, a := range rec.Attempts {
-		if err := s.forgetPointer(ctx, pointerPrefix+a.UID); err != nil {
-			return err
-		}
-		if err := s.forgetPointer(ctx, reconcilePrefix+a.UID); err != nil {
+	for _, uid := range uids {
+		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
 			return err
 		}
 	}
