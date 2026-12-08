@@ -847,6 +847,201 @@ func DecodeGetRegistrationStatusResponse(decoder func(*http.Response) goahttp.De
 	}
 }
 
+// BuildGetMyRegistrationRequest instantiates a HTTP request object with method
+// and path set to call the "lfx_v2_event_service" service
+// "get-my-registration" endpoint
+func (c *Client) BuildGetMyRegistrationRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.GetMyRegistrationPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "get-my-registration", "*lfxv2eventservice.GetMyRegistrationPayload", v)
+		}
+		eventUID = p.EventUID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/registration", url.PathEscape(fmt.Sprint(eventUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: GetMyRegistrationLfxV2EventServicePath(eventUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "get-my-registration", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeGetMyRegistrationRequest returns an encoder for requests sent to the
+// lfx_v2_event_service get-my-registration server.
+func EncodeGetMyRegistrationRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.GetMyRegistrationPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "get-my-registration", "*lfxv2eventservice.GetMyRegistrationPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeGetMyRegistrationResponse returns a decoder for responses returned by
+// the lfx_v2_event_service get-my-registration endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeGetMyRegistrationResponse may return the following errors:
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeGetMyRegistrationResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body GetMyRegistrationResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			res := NewGetMyRegistrationAcceptedRegistrationOK(&body)
+			return res, nil
+		case http.StatusInternalServerError:
+			var (
+				body GetMyRegistrationInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body GetMyRegistrationNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body GetMyRegistrationRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body GetMyRegistrationUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body GetMyRegistrationUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "get-my-registration", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // unmarshalFormTicketResponseBodyToLfxv2eventserviceFormTicket builds a value
 // of type *lfxv2eventservice.FormTicket from a value of type
 // *FormTicketResponseBody.

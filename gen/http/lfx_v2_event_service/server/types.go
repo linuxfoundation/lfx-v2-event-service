@@ -117,6 +117,34 @@ type GetRegistrationStatusResponseBody struct {
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
+// GetMyRegistrationResponseBody is the type of the "lfx_v2_event_service"
+// service "get-my-registration" endpoint HTTP response body.
+type GetMyRegistrationResponseBody struct {
+	// Registration status
+	Status string `form:"status" json:"status" xml:"status"`
+	// Cvent confirmation number. It admits the person at check-in: clients must
+	// not log or share it.
+	ConfirmationNumber string `form:"confirmation_number" json:"confirmation_number" xml:"confirmation_number"`
+	// Name on the registration, when Cvent has one
+	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
+	// Ticket (admission item or registration type) name, when Cvent has one
+	TicketName *string `form:"ticket_name,omitempty" json:"ticket_name,omitempty" xml:"ticket_name,omitempty"`
+	// Event name
+	EventName string `form:"event_name" json:"event_name" xml:"event_name"`
+	// Event start, ISO 8601
+	StartDate string `form:"start_date" json:"start_date" xml:"start_date"`
+	// Event end, ISO 8601
+	EndDate string `form:"end_date" json:"end_date" xml:"end_date"`
+	// Event time zone as Cvent returns it, when it has one
+	Timezone *string `form:"timezone,omitempty" json:"timezone,omitempty" xml:"timezone,omitempty"`
+	// Venue name, when Cvent has one
+	Venue *string `form:"venue,omitempty" json:"venue,omitempty" xml:"venue,omitempty"`
+	// Venue city, when Cvent has one
+	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
+	// Venue street address, when Cvent has one
+	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -362,6 +390,56 @@ type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// GetMyRegistrationInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetMyRegistrationInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetMyRegistrationNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "NotFound" error.
+type GetMyRegistrationNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetMyRegistrationRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "RateLimited" error.
+type GetMyRegistrationRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetMyRegistrationUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "Unauthorized" error.
+type GetMyRegistrationUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetMyRegistrationUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type GetMyRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // FormTicketResponseBody is used to define fields on response body types.
 type FormTicketResponseBody struct {
 	// Cvent registration type ID
@@ -495,6 +573,26 @@ func NewGetRegistrationStatusResponseBody(res *lfxv2eventservice.RegistrationSta
 		NextAction:         res.NextAction,
 		FallbackURL:        res.FallbackURL,
 		ConfirmationNumber: res.ConfirmationNumber,
+	}
+	return body
+}
+
+// NewGetMyRegistrationResponseBody builds the HTTP response body from the
+// result of the "get-my-registration" endpoint of the "lfx_v2_event_service"
+// service.
+func NewGetMyRegistrationResponseBody(res *lfxv2eventservice.AcceptedRegistration) *GetMyRegistrationResponseBody {
+	body := &GetMyRegistrationResponseBody{
+		Status:             res.Status,
+		ConfirmationNumber: res.ConfirmationNumber,
+		AttendeeName:       res.AttendeeName,
+		TicketName:         res.TicketName,
+		EventName:          res.EventName,
+		StartDate:          res.StartDate,
+		EndDate:            res.EndDate,
+		Timezone:           res.Timezone,
+		Venue:              res.Venue,
+		VenueCity:          res.VenueCity,
+		VenueAddress:       res.VenueAddress,
 	}
 	return body
 }
@@ -749,6 +847,61 @@ func NewGetRegistrationStatusUpstreamUnavailableResponseBody(res *lfxv2eventserv
 	return body
 }
 
+// NewGetMyRegistrationInternalServerErrorResponseBody builds the HTTP response
+// body from the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *GetMyRegistrationInternalServerErrorResponseBody {
+	body := &GetMyRegistrationInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetMyRegistrationNotFoundResponseBody builds the HTTP response body from
+// the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *GetMyRegistrationNotFoundResponseBody {
+	body := &GetMyRegistrationNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetMyRegistrationRateLimitedResponseBody builds the HTTP response body
+// from the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *GetMyRegistrationRateLimitedResponseBody {
+	body := &GetMyRegistrationRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetMyRegistrationUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *GetMyRegistrationUnauthorizedResponseBody {
+	body := &GetMyRegistrationUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetMyRegistrationUpstreamUnavailableResponseBody builds the HTTP response
+// body from the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *GetMyRegistrationUpstreamUnavailableResponseBody {
+	body := &GetMyRegistrationUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewGetRegistrationFormPayload builds a lfx_v2_event_service service
 // get-registration-form endpoint payload.
 func NewGetRegistrationFormPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationFormPayload {
@@ -795,6 +948,16 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 func NewGetRegistrationStatusPayload(registrationUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationStatusPayload {
 	v := &lfxv2eventservice.GetRegistrationStatusPayload{}
 	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewGetMyRegistrationPayload builds a lfx_v2_event_service service
+// get-my-registration endpoint payload.
+func NewGetMyRegistrationPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetMyRegistrationPayload {
+	v := &lfxv2eventservice.GetMyRegistrationPayload{}
+	v.EventUID = eventUID
 	v.BearerToken = bearerToken
 
 	return v

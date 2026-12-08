@@ -229,12 +229,16 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	return cfg, nil
 }
 
+// Configured reports whether Cvent's base URL and credentials are set.
+func (c CventConfig) Configured() bool {
+	return c.BaseURL != "" && c.ClientID != "" && c.ClientSecret != ""
+}
+
 // RecoveryConfigured reports whether Cvent and the state key are set, so
 // attempts already recorded can still be reconciled while native registration
 // is switched off.
 func (c *Config) RecoveryConfigured() bool {
-	return c.Cvent.BaseURL != "" && c.Cvent.ClientID != "" && c.Cvent.ClientSecret != "" &&
-		len(c.State.Key) == StateKeyLength
+	return c.Cvent.Configured() && len(c.State.Key) == StateKeyLength
 }
 
 func (c *Config) validate() error {

@@ -21,6 +21,7 @@ type Endpoints struct {
 	GetRegistrationForm   goa.Endpoint
 	CreateRegistration    goa.Endpoint
 	GetRegistrationStatus goa.Endpoint
+	GetMyRegistration     goa.Endpoint
 }
 
 // NewEndpoints wraps the methods of the "lfx_v2_event_service" service with
@@ -34,6 +35,7 @@ func NewEndpoints(s Service) *Endpoints {
 		GetRegistrationForm:   NewGetRegistrationFormEndpoint(s, a.JWTAuth),
 		CreateRegistration:    NewCreateRegistrationEndpoint(s, a.JWTAuth),
 		GetRegistrationStatus: NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
+		GetMyRegistration:     NewGetMyRegistrationEndpoint(s, a.JWTAuth),
 	}
 }
 
@@ -45,6 +47,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetRegistrationForm = m(e.GetRegistrationForm)
 	e.CreateRegistration = m(e.CreateRegistration)
 	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
+	e.GetMyRegistration = m(e.GetMyRegistration)
 }
 
 // NewLivezEndpoint returns an endpoint function that calls the method "livez"
@@ -129,5 +132,28 @@ func NewGetRegistrationStatusEndpoint(s Service, authJWTFn security.AuthJWTFunc)
 			return nil, err
 		}
 		return s.GetRegistrationStatus(ctx, p)
+	}
+}
+
+// NewGetMyRegistrationEndpoint returns an endpoint function that calls the
+// method "get-my-registration" of service "lfx_v2_event_service".
+func NewGetMyRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetMyRegistrationPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetMyRegistration(ctx, p)
 	}
 }

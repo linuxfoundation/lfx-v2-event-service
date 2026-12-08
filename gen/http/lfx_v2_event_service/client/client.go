@@ -35,6 +35,10 @@ type Client struct {
 	// get-registration-status endpoint.
 	GetRegistrationStatusDoer goahttp.Doer
 
+	// GetMyRegistration Doer is the HTTP client used to make requests to the
+	// get-my-registration endpoint.
+	GetMyRegistrationDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -68,6 +72,7 @@ func NewClient(
 		GetRegistrationFormDoer:   doer,
 		CreateRegistrationDoer:    doer,
 		GetRegistrationStatusDoer: doer,
+		GetMyRegistrationDoer:     doer,
 		RestoreResponseBody:       restoreBody,
 		scheme:                    scheme,
 		host:                      host,
@@ -181,6 +186,30 @@ func (c *Client) GetRegistrationStatus() goa.Endpoint {
 		resp, err := c.GetRegistrationStatusDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-registration-status", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetMyRegistration returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-my-registration server.
+func (c *Client) GetMyRegistration() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetMyRegistrationRequest(c.encoder)
+		decodeResponse = DecodeGetMyRegistrationResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetMyRegistrationRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetMyRegistrationDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-my-registration", err)
 		}
 		return decodeResponse(resp)
 	}

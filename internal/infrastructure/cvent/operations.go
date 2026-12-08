@@ -23,12 +23,20 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 		return nil, fail(ReasonInvalidInput, 0)
 	}
 	var raw struct {
-		ID     string `json:"id"`
-		Title  string `json:"title"`
-		Code   string `json:"code"`
-		Start  string `json:"start"`
-		End    string `json:"end"`
-		Status string `json:"status"`
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		Code     string `json:"code"`
+		Start    string `json:"start"`
+		End      string `json:"end"`
+		Status   string `json:"status"`
+		Timezone string `json:"timezone"`
+		Venues   []struct {
+			Name    string `json:"name"`
+			Address struct {
+				Address1 string `json:"address1"`
+				City     string `json:"city"`
+			} `json:"address"`
+		} `json:"venues"`
 	}
 	if err := c.get(ctx, "/events/"+url.PathEscape(eventID), &raw); err != nil {
 		return nil, err
@@ -36,7 +44,13 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 	if raw.ID == "" || raw.Title == "" {
 		return nil, fail(ReasonBadResponse, 0)
 	}
-	return &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status}, nil
+	e := &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status,
+		Timezone: raw.Timezone}
+	if len(raw.Venues) > 0 {
+		v := raw.Venues[0]
+		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1}
+	}
+	return e, nil
 }
 
 // ListRegistrationTypes reads an event's registration types, including the
@@ -438,18 +452,32 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 			ID string `json:"id"`
 		} `json:"event"`
 		Contact *struct {
-			ID string `json:"id"`
+			ID        string `json:"id"`
+			FirstName string `json:"firstName"`
+			LastName  string `json:"lastName"`
 		} `json:"contact"`
+		AdmissionItem *struct {
+			Name string `json:"name"`
+		} `json:"admissionItem"`
+		RegistrationType *struct {
+			Name string `json:"name"`
+		} `json:"registrationType"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
 		return Attendee{}, false
 	}
 	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status}
+	if v.AdmissionItem != nil {
+		a.AdmissionItemName = v.AdmissionItem.Name
+	}
+	if v.RegistrationType != nil {
+		a.RegistrationTypeName = v.RegistrationType.Name
+	}
 	if v.Event != nil {
 		a.EventID = v.Event.ID
 	}
 	if v.Contact != nil {
-		a.ContactID = v.Contact.ID
+		a.ContactID, a.FirstName, a.LastName = v.Contact.ID, v.Contact.FirstName, v.Contact.LastName
 	}
 	return a, true
 }

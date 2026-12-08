@@ -1,0 +1,171 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+)
+
+// lookupFake is Cvent as a lookup sees it.
+type lookupFake struct {
+	bySource  []cvent.Contact
+	byEmail   []cvent.Contact
+	attendees map[string][]cvent.Attendee
+	event     cvent.Event
+	err       error
+	// checked are the contacts whose attendees were read, in order.
+	checked []string
+	calls   int
+}
+
+func (f *lookupFake) GetEvent(context.Context, string) (*cvent.Event, error) {
+	f.calls++
+	e := f.event
+	return &e, f.err
+}
+
+func (f *lookupFake) ListContactsBySourceID(_ context.Context, sourceID string) ([]cvent.Contact, error) {
+	f.calls++
+	if sourceID != lfid {
+		return nil, nil
+	}
+	return f.bySource, f.err
+}
+
+func (f *lookupFake) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
+	f.calls++
+	if e != email {
+		return nil, nil
+	}
+	return f.byEmail, f.err
+}
+
+func (f *lookupFake) ListAttendeesForContact(_ context.Context, _, contactID string) ([]cvent.Attendee, error) {
+	f.calls++
+	f.checked = append(f.checked, contactID)
+	return f.attendees[contactID], nil
+}
+
+func acceptedAttendee(contact string) cvent.Attendee {
+	return cvent.Attendee{ID: attendee, EventID: cventEventID, ContactID: contact, Status: "Accepted",
+		ConfirmationNumber: "CONF-1", AdmissionItemName: "General Admission", RegistrationTypeName: "Attendee",
+		FirstName: "Jane", LastName: "Doe"}
+}
+
+func newLookup(t *testing.T, f *lookupFake) *Lookup {
+	t.Helper()
+	regs, err := config.ParseRegistrations(false, `{"`+eventUID+`": {"enabled": false, "cvent_event_id": "`+cventEventID+`"}}`)
+	require.NoError(t, err)
+	return NewLookup(regs, f)
+}
+
+func TestAcceptedRegistrationIsFoundByLFIDFirst(t *testing.T) {
+	f := &lookupFake{
+		bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}},
+		byEmail:  []cvent.Contact{{ID: otherID, Email: email}, {ID: contactID, Email: email}},
+		attendees: map[string][]cvent.Attendee{
+			contactID: {acceptedAttendee(contactID)},
+			otherID:   {acceptedAttendee(otherID)},
+		},
+		event: cvent.Event{ID: cventEventID, Name: "Test Summit", StartDate: "2027-02-02T23:00:00.000Z",
+			EndDate: "2027-02-03T03:00:00.000Z", Timezone: "America/New_York",
+			Venue: cvent.Venue{Name: "Convention Center", City: "Austin", Address1: "1 Main St"}},
+	}
+
+	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{contactID}, f.checked, "the LFID's contact first; email matches are not read once it is found")
+	assert.Equal(t, &Accepted{ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe", TicketName: "General Admission",
+		Event: f.event}, got)
+}
+
+func TestAcceptedRegistrationFallsBackToTheEmailNewestFirst(t *testing.T) {
+	f := &lookupFake{
+		byEmail: []cvent.Contact{
+			{ID: contactID, Email: email, LastModified: "2026-01-01T00:00:00Z"},
+			{ID: otherID, Email: email, LastModified: "2026-06-01T00:00:00Z"},
+		},
+		attendees: map[string][]cvent.Attendee{contactID: {acceptedAttendee(contactID)}},
+		event:     cvent.Event{Name: "Test Summit"},
+	}
+
+	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{otherID, contactID}, f.checked, "the most recently modified contact first")
+	assert.Equal(t, "CONF-1", got.ConfirmationNumber, "a registration made on Cvent's own site is found by the verified email")
+}
+
+func TestOnlyAnAcceptedRegistrationWithAConfirmationNumberCounts(t *testing.T) {
+	for name, change := range map[string]func(*cvent.Attendee){
+		"pending":                func(a *cvent.Attendee) { a.Status = "Pending" },
+		"cancelled":              func(a *cvent.Attendee) { a.Status = "Cancelled" },
+		"no confirmation number": func(a *cvent.Attendee) { a.ConfirmationNumber = "" },
+		"another event's":        func(a *cvent.Attendee) { a.EventID = "e2e2e2e2-0000-4000-8000-000000000002" },
+		"no event on the record": func(a *cvent.Attendee) { a.EventID = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := acceptedAttendee(contactID)
+			change(&a)
+			f := &lookupFake{bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}},
+				attendees: map[string][]cvent.Attendee{contactID: {a}}}
+
+			_, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+			assert.ErrorIs(t, err, ErrNoAcceptedRegistration)
+		})
+	}
+}
+
+func TestTicketFallsBackToTheRegistrationType(t *testing.T) {
+	a := acceptedAttendee(contactID)
+	a.AdmissionItemName = ""
+	f := &lookupFake{bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}},
+		attendees: map[string][]cvent.Attendee{contactID: {a}}}
+
+	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	require.NoError(t, err)
+	assert.Equal(t, "Attendee", got.TicketName)
+}
+
+func TestLookupChecksAtMostFiveContacts(t *testing.T) {
+	f := &lookupFake{attendees: map[string][]cvent.Attendee{}}
+	for i := range 8 {
+		f.byEmail = append(f.byEmail, cvent.Contact{ID: fmt.Sprintf("c%d", i), Email: email})
+	}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	assert.ErrorIs(t, err, ErrNoAcceptedRegistration)
+	assert.Len(t, f.checked, maxContactsChecked)
+}
+
+func TestUnconfiguredEventIsNotReadFromCvent(t *testing.T) {
+	f := &lookupFake{}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), who, "other-event")
+
+	assert.ErrorIs(t, err, config.ErrEventNotConfigured)
+	assert.Zero(t, f.calls)
+}
+
+func TestCventFailureIsAnUpstreamError(t *testing.T) {
+	f := &lookupFake{err: errors.New("down")}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	var upstream *UpstreamError
+	assert.ErrorAs(t, err, &upstream)
+}

@@ -20,17 +20,19 @@ type Client struct {
 	GetRegistrationFormEndpoint   goa.Endpoint
 	CreateRegistrationEndpoint    goa.Endpoint
 	GetRegistrationStatusEndpoint goa.Endpoint
+	GetMyRegistrationEndpoint     goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, getMyRegistration goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                 livez,
 		ReadyzEndpoint:                readyz,
 		GetRegistrationFormEndpoint:   getRegistrationForm,
 		CreateRegistrationEndpoint:    createRegistration,
 		GetRegistrationStatusEndpoint: getRegistrationStatus,
+		GetMyRegistrationEndpoint:     getMyRegistration,
 	}
 }
 
@@ -115,4 +117,22 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 		return
 	}
 	return ires.(*RegistrationStatus), nil
+}
+
+// GetMyRegistration calls the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+// GetMyRegistration may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "NotFound" (type *NotFoundError): No accepted registration for this person, or the event is not configured
+//   - "RateLimited" (type *RateLimitedError): Too many Cvent reads by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent could not be read; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetMyRegistration(ctx context.Context, p *GetMyRegistrationPayload) (res *AcceptedRegistration, err error) {
+	var ires any
+	ires, err = c.GetMyRegistrationEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*AcceptedRegistration), nil
 }

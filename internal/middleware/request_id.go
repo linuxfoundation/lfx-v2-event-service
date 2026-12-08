@@ -14,6 +14,16 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
+// requestIDKey keys the request ID in a context; an unexported type cannot
+// collide with another package's key.
+type requestIDKey struct{}
+
+// RequestIDFrom returns the request ID RequestIDMiddleware put in ctx.
+func RequestIDFrom(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(requestIDKey{}).(string)
+	return id, ok
+}
+
 // RequestIDMiddleware injects a request ID into the context and response headers.
 // It reads an existing X-Request-ID header if present, otherwise generates a new UUID.
 func RequestIDMiddleware() func(http.Handler) http.Handler {
@@ -26,7 +36,7 @@ func RequestIDMiddleware() func(http.Handler) http.Handler {
 
 			w.Header().Set(constants.RequestIDHeader, requestID)
 
-			ctx := context.WithValue(r.Context(), constants.RequestIDHeader, requestID)
+			ctx := context.WithValue(r.Context(), requestIDKey{}, requestID)
 			ctx = log.AppendCtx(ctx, slog.String(constants.RequestIDHeader, requestID))
 
 			next.ServeHTTP(w, r.WithContext(ctx))

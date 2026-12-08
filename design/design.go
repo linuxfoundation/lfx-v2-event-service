@@ -218,6 +218,62 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
 	})
+
+	dsl.Method("get-my-registration", func() {
+		dsl.Description("Read the signed-in user's accepted Cvent registration for an event, for My Events " +
+			"and the wallet pass: confirmation number, ticket and status, with the event's details. It is " +
+			"read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched " +
+			"by their LFID on the contact's sourceId first, then by the email in their token. Only an " +
+			"Accepted registration with a confirmation number is returned; anything else is not found.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Required("event_uid")
+		})
+		dsl.Result(AcceptedRegistration)
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("NotFound", NotFoundError, "No accepted registration for this person, or the event is not configured")
+		dsl.Error("RateLimited", RateLimitedError, "Too many Cvent reads by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent could not be read; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/registration")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+})
+
+// AcceptedRegistration is a person's accepted Cvent registration for an event.
+var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
+	dsl.Attribute("status", dsl.String, "Registration status", func() { dsl.Enum("Accepted") })
+	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number. It admits the person at "+
+		"check-in: clients must not log or share it.")
+	dsl.Attribute("attendee_name", dsl.String, "Name on the registration, when Cvent has one")
+	dsl.Attribute("ticket_name", dsl.String, "Ticket (admission item or registration type) name, when Cvent has one")
+	dsl.Attribute("event_name", dsl.String, "Event name")
+	dsl.Attribute("start_date", dsl.String, "Event start, ISO 8601", func() { dsl.Example("2027-02-02T23:00:00.000Z") })
+	dsl.Attribute("end_date", dsl.String, "Event end, ISO 8601", func() { dsl.Example("2027-02-03T03:00:00.000Z") })
+	dsl.Attribute("timezone", dsl.String, "Event time zone as Cvent returns it, when it has one", func() {
+		dsl.Example("America/New_York")
+	})
+	dsl.Attribute("venue", dsl.String, "Venue name, when Cvent has one")
+	dsl.Attribute("venue_city", dsl.String, "Venue city, when Cvent has one")
+	dsl.Attribute("venue_address", dsl.String, "Venue street address, when Cvent has one")
+	dsl.Required("status", "confirmation_number", "event_name", "start_date", "end_date")
 })
 
 // RegistrationAnswer is the answer to one question.

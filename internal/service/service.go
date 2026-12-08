@@ -38,6 +38,9 @@ type Service struct {
 	auth      Authenticator
 	forms     Forms
 	registrar Registrar
+	// registrations reads a person's accepted Cvent registration; nil
+	// answers not found.
+	registrations Registrations
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
 	// submissions bounds how often one principal can submit a new registration.

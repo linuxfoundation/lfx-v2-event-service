@@ -45,7 +45,7 @@ func newMetrics(mp metric.MeterProvider) *metrics {
 	// Instrument creation only fails on an invalid name or unit, which these
 	// constants are not; a failed instrument is a no-op.
 	calls, _ := m.Int64Histogram(MetricCventCalls,
-		metric.WithDescription("Cvent API requests one operation made, token requests excluded: a form open (0 when it joined a read in flight), a new submission, a reconciliation pass or a contact check."),
+		metric.WithDescription("Cvent API requests one operation made, token requests excluded: a form open (0 when it joined a read in flight), a new submission, a registration read, a reconciliation pass or a contact check."),
 		metric.WithExplicitBucketBoundaries(0, 1, 2, 3, 5, 8, 13, 21, 34))
 	attemptsCounter, _ := m.Int64Counter(MetricAttempts,
 		metric.WithDescription("Registration attempts reaching a state, by state and safe error code: new submissions as they return, and reconciliation as it confirms or escalates."))
