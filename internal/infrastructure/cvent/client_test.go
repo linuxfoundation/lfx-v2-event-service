@@ -1273,3 +1273,77 @@ func TestAttendeeCarriesItsTicketAndRegisteredName(t *testing.T) {
 	assert.Equal(t, "Jane", a.FirstName)
 	assert.Equal(t, "Doe", a.LastName)
 }
+
+func TestUpdateContactPatchesOnlyTheFieldsSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		update ContactUpdate
+		want   map[string]any
+	}{
+		"one field": {ContactUpdate{Title: "Director"}, map[string]any{"id": contactID, "title": "Director"}},
+		"names and part of the address": {
+			ContactUpdate{FirstName: "Ada", LastName: "Lovelace", WorkAddress: Address{City: "London"}},
+			map[string]any{"id": contactID, "firstName": "Ada", "lastName": "Lovelace",
+				"workAddress": map[string]any{"city": "London"}},
+		},
+		"whole address clears its blank fields": {
+			ContactUpdate{WorkAddress: Address{Address1: "9 New St", City: "Leeds", CountryCode: "GB"},
+				ReplaceWorkAddress: true},
+			map[string]any{"id": contactID, "workAddress": map[string]any{"address1": "9 New St", "address2": nil,
+				"city": "Leeds", "regionCode": nil, "postalCode": nil, "countryCode": "GB"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got map[string]any
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+				body, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(body, &got)
+				writeJSON(w, http.StatusOK, map[string]any{"id": contactID})
+			})
+
+			require.NoError(t, c.UpdateContact(context.Background(), contactID, tc.update))
+
+			assert.Equal(t, []string{"PATCH /ea/contacts/" + contactID}, fake.calls, "one PATCH, never a PUT, which replaces the contact")
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestUpdateContactRefusesWhatCventWouldNot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		id     string
+		update ContactUpdate
+	}{
+		"no change":                   {contactID, ContactUpdate{}},
+		"not an id":                   {"contact-1", ContactUpdate{Title: "Director"}},
+		"too long":                    {contactID, ContactUpdate{FirstName: strings.Repeat("a", 31)}},
+		"control character":           {contactID, ContactUpdate{WorkAddress: Address{City: "Lon\ndon"}}},
+		"blank address written whole": {contactID, ContactUpdate{Title: "Director", ReplaceWorkAddress: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{})
+			})
+
+			err := c.UpdateContact(context.Background(), tc.id, tc.update)
+
+			assert.Equal(t, ReasonInvalidInput, reason(t, err))
+			assert.Empty(t, fake.calls, "nothing is sent")
+		})
+	}
+}
+
+func TestUpdateContactRefusalIsReported(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Method == http.MethodPatch {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{})
+	})
+
+	err := c.UpdateContact(context.Background(), contactID, ContactUpdate{Company: "Initech"})
+
+	var e *Error
+	require.ErrorAs(t, err, &e)
+	assert.Equal(t, http.StatusUnprocessableEntity, e.Status)
+}

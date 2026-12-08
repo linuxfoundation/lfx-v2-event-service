@@ -69,6 +69,11 @@ type fakeWriter struct {
 
 	contactCreates  []cvent.NewContact
 	attendeeCreates []cvent.NewAttendee
+	// contactUpdates records updates; refuseUpdate may fail one.
+	contactUpdates []cvent.ContactUpdate
+	refuseUpdate   func(cvent.ContactUpdate) error
+	// updateDeadlines records each update's deadline, zero for none.
+	updateDeadlines []time.Time
 	calls           atomic.Int32
 }
 
@@ -137,6 +142,29 @@ func (f *fakeWriter) ListContactsBySourceID(_ context.Context, sourceID string) 
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeWriter) UpdateContact(ctx context.Context, id string, u cvent.ContactUpdate) error {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	deadline, _ := ctx.Deadline()
+	f.updateDeadlines = append(f.updateDeadlines, deadline)
+	if f.refuseUpdate != nil {
+		if err := f.refuseUpdate(u); err != nil {
+			return err
+		}
+	}
+	f.contactUpdates = append(f.contactUpdates, u)
+	for i := range f.contacts {
+		if f.contacts[i].ID == id {
+			c := &f.contacts[i]
+			c.HasFirstName = c.HasFirstName || c.Named || u.FirstName != ""
+			c.HasLastName = c.HasLastName || c.Named || u.LastName != ""
+			c.Named = c.HasFirstName && c.HasLastName
+		}
+	}
+	return nil
 }
 
 func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (string, error) {

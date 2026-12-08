@@ -24,6 +24,7 @@ type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
+	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
@@ -306,7 +307,8 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		// The same key was claimed concurrently.
 		return claim.Attempt, "", nil
 	}
-	c := &create{r: r, who: who, details: details, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
+	c := &create{r: r, who: who, details: details, uid: claim.Attempt.UID, lease: claim.LeaseToken,
+		leaseExpires: claim.Attempt.LeaseExpires, current: claim.Attempt}
 	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
 	return a, c.uid, err
 }
@@ -320,8 +322,16 @@ type create struct {
 	details *ContactDetails
 	uid     string
 	lease   string
+	// leaseExpires is when the lease ends; it is not renewed.
+	leaseExpires time.Time
 	// current is the attempt as last recorded.
 	current *attempts.Attempt
+	// found is set once a contact carrying the person's LFID is found, which
+	// settles any earlier contact create, even if the attempt then stops.
+	found bool
+	// createSent is set once this attempt sent a contact create: a contact
+	// found afterwards holds what it sent, so it is not updated.
+	createSent bool
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -413,7 +423,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
-		if id != "" || contactFound(stop) {
+		if id != "" || c.found {
 			lock.Resolve()
 		}
 		return id, stop, err
@@ -468,18 +478,12 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.blocked(ctx, lock, err)
 	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
-		if id != "" || contactFound(stop) {
+		if id != "" || c.found {
 			lock.Resolve()
 		}
 		return id, stop, err
 	}
 	return c.blocked(ctx, lock, nil)
-}
-
-// contactFound reports whether the attempt stopped on a contact carrying the
-// person's LFID, which settles any earlier contact create.
-func contactFound(stop *attempts.Attempt) bool {
-	return stop != nil && stop.ErrorCode == CodeContactIncomplete
 }
 
 // lockLostError means the contact lock could not record the create, which
@@ -498,6 +502,7 @@ func (c *create) createContact(ctx context.Context, lock *attempts.ContactLock, 
 	}
 	createCtx, cancel := context.WithDeadline(ctx, expires.Add(-contactCreateMargin))
 	defer cancel()
+	c.createSent = true
 	return c.r.cvent.CreateContact(createCtx, contact)
 }
 
@@ -582,19 +587,13 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 }
 
 // pick uses the one contact carrying the person's LFID, or ends the attempt
-// for an operator when several do. done is false when none does. A contact
-// without a first or last name ends the attempt: Cvent would refuse to
-// register it, and it is never filled from LFX.
+// for an operator when several do. done is false when none does.
 func (c *create) pick(ctx context.Context, contacts []cvent.Contact) (string, *attempts.Attempt, bool, error) {
 	switch owned := c.owned(contacts); len(owned) {
 	case 0:
 		return "", nil, false, nil
 	case 1:
-		if !owned[0].Named {
-			id, a, err := c.stop(ctx, CodeContactIncomplete, nil)
-			return id, a, true, err
-		}
-		return owned[0].ID, nil, true, nil
+		return c.useContact(ctx, owned[0])
 	default:
 		a, err := c.needsAttention(ctx, CodeContactAmbiguous)
 		return "", a, true, err
