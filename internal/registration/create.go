@@ -438,11 +438,12 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	}
 	id, err := c.createContact(ctx, lock, newContact)
 	if valuesRefused(err) && newContact.HasDetails() {
-		// Cvent refused it, so nothing was created. Profile details in a
-		// form Cvent does not accept must not stop the person registering:
-		// create the contact once more without them. The names stay: Cvent
-		// does not register a contact without them.
-		slog.WarnContext(ctx, "cvent refused the contact with profile details; creating it without them",
+		// Cvent refused it, so nothing was created. Company, title or
+		// address in a form Cvent does not accept, whether from the profile
+		// or as the person submitted them, must not stop the person
+		// registering: create the contact once more without them. The names
+		// stay: Cvent does not register a contact without them.
+		slog.WarnContext(ctx, "cvent refused the contact's details; creating it with names only",
 			"registration_uid", c.uid, log.ErrKey, err)
 		lock.Resolve()
 		id, err = c.createContact(ctx, lock, cvent.NewContact{Email: newContact.Email, SourceID: newContact.SourceID,

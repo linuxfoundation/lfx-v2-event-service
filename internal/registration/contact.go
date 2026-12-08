@@ -44,16 +44,49 @@ func (r *Registrar) Prefill(ctx context.Context, principal string) (*ContactDeta
 	return &d, nil
 }
 
-// detailsFromProfile maps an LFX profile to contact details, leaving out any
-// value longer than Cvent accepts. The profile keeps both address lines in
-// one value, separated by a line break.
+// detailsFromProfile maps an LFX profile to contact details that pass
+// CheckContact apart from the required names: a value longer than Cvent
+// accepts, or holding a control character, is left out. The profile keeps
+// the address in one value, a line per line; lines after the first are
+// joined into the second address line.
 func detailsFromProfile(p profile.Profile) ContactDetails {
-	address1, address2, _ := strings.Cut(p.Address, "\n")
-	return detailsFromContact(ContactDetails{
+	var lines []string
+	for _, line := range strings.Split(strings.ReplaceAll(p.Address, "\r\n", "\n"), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	var address1, address2 string
+	if len(lines) > 0 {
+		address1, address2 = lines[0], strings.Join(lines[1:], ", ")
+	}
+	d := detailsFromContact(ContactDetails{
 		FirstName: p.GivenName, LastName: p.FamilyName, Company: p.Organization, JobTitle: p.JobTitle,
-		Address1: strings.TrimSpace(address1), Address2: strings.TrimSpace(address2), City: p.City,
+		Address1: address1, Address2: address2, City: p.City,
 		RegionCode: p.RegionCode(), PostalCode: p.PostalCode, CountryCode: p.CountryCode(),
 	}.contact("", "").WithinLimits())
+	for _, f := range d.fields() {
+		*f.value = strings.TrimSpace(*f.value)
+		if strings.ContainsFunc(*f.value, unicode.IsControl) {
+			*f.value = ""
+		}
+	}
+	return d
+}
+
+// field is one contact detail, by the name the API gives it.
+type field struct {
+	name  string
+	value *string
+}
+
+func (d *ContactDetails) fields() []field {
+	return []field{
+		{"first_name", &d.FirstName}, {"last_name", &d.LastName}, {"company", &d.Company},
+		{"job_title", &d.JobTitle}, {"address1", &d.Address1}, {"address2", &d.Address2},
+		{"city", &d.City}, {"region_code", &d.RegionCode}, {"postal_code", &d.PostalCode},
+		{"country_code", &d.CountryCode},
+	}
 }
 
 func detailsFromContact(c cvent.NewContact) ContactDetails {
@@ -83,12 +116,10 @@ func (d ContactDetails) contact(email, lfid string) cvent.NewContact {
 // are required: Cvent registers no contact without them. Errors name the
 // field, never its value.
 func CheckContact(d ContactDetails) (ContactDetails, error) {
-	fields := []*string{&d.FirstName, &d.LastName, &d.Company, &d.JobTitle, &d.Address1, &d.Address2,
-		&d.City, &d.RegionCode, &d.PostalCode, &d.CountryCode}
-	for _, f := range fields {
-		*f = strings.TrimSpace(*f)
-		if strings.ContainsFunc(*f, unicode.IsControl) {
-			return d, invalid("contact details must not contain control characters")
+	for _, f := range d.fields() {
+		*f.value = strings.TrimSpace(*f.value)
+		if strings.ContainsFunc(*f.value, unicode.IsControl) {
+			return d, invalid("contact.%s must not contain control characters", f.name)
 		}
 	}
 	switch {

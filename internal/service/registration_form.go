@@ -48,12 +48,17 @@ func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistratio
 			RetryAfter: retryAfter,
 		}
 	}
+	// The profile is read alongside the form, so a slow auth service does
+	// not add its wait to every form open.
+	contact := make(chan *svc.ContactDetails, 1)
+	go func() { contact <- s.prefill(ctx, principal.Principal) }()
 	form, err := s.forms.Form(ctx, p.EventUID)
 	if err != nil {
+		// The channel is buffered, so the profile read ends on its own.
 		return nil, s.formError(ctx, p.EventUID, err)
 	}
 	res := formResult(p.EventUID, form)
-	res.Contact = s.prefill(ctx, principal.Principal)
+	res.Contact = <-contact
 	return res, nil
 }
 
@@ -78,6 +83,9 @@ func (s *Service) prefill(ctx context.Context, principal string) *svc.ContactDet
 	d, err := s.prefiller.Prefill(ctx, principal)
 	if err != nil {
 		slog.WarnContext(ctx, "registration form sent without contact details: profile unreadable", log.ErrKey, err)
+		return nil
+	}
+	if *d == (registration.ContactDetails{}) {
 		return nil
 	}
 	return &svc.ContactDetails{

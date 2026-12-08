@@ -123,7 +123,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Attribute("contact", ContactDetails, "The contact details the person confirmed or edited, "+
 				"starting from the form's contact. first_name and last_name are required; a value Cvent would "+
 				"refuse gets 400 invalid_request naming the field. Used to create the person's Cvent contact "+
-				"when they have none. Without it, the contact is filled from their LFX profile. Never stored "+
+				"when they have none; if Cvent still refuses the company, title or address, the contact is "+
+				"created with the names only. Without it, the contact is filled from their LFX profile. Never stored "+
 				"or logged.")
 			dsl.Required("idempotency_key", "event_uid", "registration_type_id", "admission_item_id",
 				"form_revision", "answers")

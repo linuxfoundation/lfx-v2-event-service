@@ -41,6 +41,34 @@ func TestPrefillComesFromTheProfileWithinCventsLimits(t *testing.T) {
 	assert.NoError(t, err, "a prefill with names passes the submission check unchanged")
 }
 
+func TestPrefillFromAnyProfileAddressPassesTheCheck(t *testing.T) {
+	for name, tc := range map[string]struct {
+		address            string
+		address1, address2 string
+	}{
+		"three lines":         {"1 Main St\nFloor 2\nRoom 3", "1 Main St", "Floor 2, Room 3"},
+		"windows line breaks": {"1 Main St\r\nFloor 2", "1 Main St", "Floor 2"},
+		"blank lines":         {"\n1 Main St\n\n", "1 Main St", ""},
+		"tab inside a line":   {"1 Main\tSt\nFloor 2", "", "Floor 2"},
+		"joined lines too long": {"1 Main St\n" + strings.Repeat("a", 20) + "\n" + strings.Repeat("b", 20),
+			"1 Main St", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := fullProfile
+			p.Address = tc.address
+			p.Organization = "Acme\tCorp"
+
+			d := detailsFromProfile(p)
+
+			assert.Equal(t, tc.address1, d.Address1)
+			assert.Equal(t, tc.address2, d.Address2)
+			assert.Empty(t, d.Company, "a value with a control character is left out")
+			_, err := CheckContact(d)
+			assert.NoError(t, err, "the prefill is valid as shown")
+		})
+	}
+}
+
 func TestPrefillFailsWithoutAReadableProfile(t *testing.T) {
 	h := newHarness(t)
 	h.r.profiles = &fakeProfiles{err: profile.ErrUnavailable}
@@ -76,7 +104,7 @@ func TestCheckContact(t *testing.T) {
 		"long first name":    {with(func(d *ContactDetails) { d.FirstName = strings.Repeat("é", 31) }), "contact.first_name is longer than Cvent accepts"},
 		"long address":       {with(func(d *ContactDetails) { d.Address1 = strings.Repeat("a", 41) }), "contact.address1 is longer than Cvent accepts"},
 		"long postal code":   {with(func(d *ContactDetails) { d.PostalCode = strings.Repeat("1", 26) }), "contact.postal_code is longer than Cvent accepts"},
-		"line break":         {with(func(d *ContactDetails) { d.Address1 = "2 Elm St\nSuite 5" }), "contact details must not contain control characters"},
+		"line break":         {with(func(d *ContactDetails) { d.Address1 = "2 Elm St\nSuite 5" }), "contact.address1 must not contain control characters"},
 		"unknown country":    {with(func(d *ContactDetails) { d.CountryCode = "XX" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
 		"country name":       {with(func(d *ContactDetails) { d.CountryCode = "United States" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
 		"unknown state":      {with(func(d *ContactDetails) { d.RegionCode = "ZZ" }), "contact.region_code must be a US state code, with country_code US"},
@@ -173,9 +201,13 @@ func TestSubmittedDetailsAreNeverLogged(t *testing.T) {
 	}
 	req := h.request("key-1")
 	req.Contact = &submitted
-	_, err := h.r.Register(context.Background(), who, req)
+	a, err := h.r.Register(context.Background(), who, req)
 	require.NoError(t, err)
 
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "refused details do not block the registration")
+	require.Len(t, h.writer.contactCreates, 2)
+	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Janet", LastName: "Doe-Smith"},
+		h.writer.contactCreates[1], "created again with the submitted names only")
 	require.NotEmpty(t, logs.String())
 	for _, value := range []string{"Janet", "Doe-Smith", "Initech", "Director", "2 Elm St", "Suite 5", "73301"} {
 		assert.NotContains(t, logs.String(), value)

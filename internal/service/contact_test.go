@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,50 @@ func TestFormOpensWithoutContactDetailsWhenTheProfileIsUnreadable(t *testing.T) 
 	rec, body = get(t, handler(simpleForm()), "good")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, body, "contact", "no prefill without a profile reader")
+}
+
+func TestEmptyProfileSendsNoContact(t *testing.T) {
+	rec, body := get(t, prefillHandler(simpleForm(), &fakePrefiller{details: &registration.ContactDetails{}}), "good")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotContains(t, body, "contact")
+}
+
+// gatedForms answers only once the profile read has started, so a form
+// read that waited for the profile, or the other way round, never ends.
+type gatedForms struct {
+	*fakeForms
+	started chan struct{}
+}
+
+func (g gatedForms) Form(ctx context.Context, eventUID string) (*registration.Form, error) {
+	select {
+	case <-g.started:
+	case <-time.After(2 * time.Second):
+		return nil, errors.New("the profile was not read alongside the form")
+	}
+	return g.fakeForms.Form(ctx, eventUID)
+}
+
+type signallingPrefiller struct {
+	fakePrefiller
+	started chan struct{}
+}
+
+func (s *signallingPrefiller) Prefill(ctx context.Context, principal string) (*registration.ContactDetails, error) {
+	close(s.started)
+	return s.fakePrefiller.Prefill(ctx, principal)
+}
+
+func TestProfileIsReadAlongsideTheForm(t *testing.T) {
+	started := make(chan struct{})
+	p := &signallingPrefiller{started: started,
+		fakePrefiller: fakePrefiller{details: &registration.ContactDetails{FirstName: "Jane"}}}
+
+	rec, body := get(t, prefillHandler(gatedForms{fakeForms: simpleForm(), started: started}, p), "good")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, map[string]any{"first_name": "Jane"}, body["contact"])
 }
 
 func TestSubmittedContactReachesTheRegistrar(t *testing.T) {

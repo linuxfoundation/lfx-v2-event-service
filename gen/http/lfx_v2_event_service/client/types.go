@@ -33,8 +33,9 @@ type CreateRegistrationRequestBody struct {
 	// The contact details the person confirmed or edited, starting from the form's
 	// contact. first_name and last_name are required; a value Cvent would refuse
 	// gets 400 invalid_request naming the field. Used to create the person's Cvent
-	// contact when they have none. Without it, the contact is filled from their
-	// LFX profile. Never stored or logged.
+	// contact when they have none; if Cvent still refuses the company, title or
+	// address, the contact is created with the names only. Without it, the contact
+	// is filled from their LFX profile. Never stored or logged.
 	Contact *ContactDetailsRequestBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
 }
 
