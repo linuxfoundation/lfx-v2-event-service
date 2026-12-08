@@ -68,11 +68,17 @@ service:
   # port is the service port
   port: 8080
 
-# networkPolicy restricts ingress to the service pods. Disabled for local development.
+# networkPolicy restricts traffic to and from the service pods. Disabled for local development;
+# enable it in every deployed environment.
 networkPolicy:
   enabled: false
   ingress:
+    # from lists the peers allowed to reach the service port: the gateway, at least.
     from: []
+  egress:
+    # to lists the egress rules (to and ports) allowed besides DNS: NATS, the JWKS endpoint,
+    # Cvent over 443 and the OTLP collector. Empty leaves egress unrestricted.
+    to: []
 
 # openfga is the configuration for the OpenFGA server
 openfga:
@@ -133,10 +139,6 @@ nats:
 
 # app is the configuration for the application
 app:
-  # logLevel is the log level (debug, info, warn, error)
-  logLevel: debug
-  # logAddSource is a boolean to determine if the log source should be added
-  logAddSource: true
   # use_oidc_contextualizer is a boolean to determine if the OIDC contextualizer should be used.
   # Keep it true: it gives the JWT the person's verified email, which registration uses to find
   # their Cvent contact and to read their registration; without it the JWT carries no email.
@@ -376,5 +378,23 @@ serviceAccount:
   name: ""
   # annotations to add to the service account
   annotations: {}
-  # automountServiceAccountToken is a boolean to determine if the service account token should be automatically mounted
-  automountServiceAccountToken: true
+  # automountServiceAccountToken mounts the Kubernetes API token in the pod. The service never
+  # calls the Kubernetes API, so it is off.
+  automountServiceAccountToken: false
+
+# podSecurityContext is the pod's security context. The image runs as the distroless nonroot
+# user (65532) and writes nothing to disk.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# securityContext is the app container's security context.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL

@@ -9,12 +9,14 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.opentelemetry.io/contrib/propagators/jaeger"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -222,11 +224,18 @@ func newTraceProvider(ctx context.Context, cfg OTelConfig, res *resource.Resourc
 	if err != nil {
 		return nil, err
 	}
+	return exportingTracerProvider(exporter, res, cfg.TracesSampleRatio), nil
+}
+
+// exportingTracerProvider exports sampled spans to exporter, with the
+// attributes identifying the person behind a request blanked first.
+func exportingTracerProvider(exporter sdktrace.SpanExporter, res *resource.Resource, ratio float64) *sdktrace.TracerProvider {
 	return sdktrace.NewTracerProvider(
 		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.TraceIDRatioBased(cfg.TracesSampleRatio)),
+		sdktrace.WithSpanProcessor(RedactingProcessor{}),
+		sdktrace.WithSampler(sdktrace.TraceIDRatioBased(ratio)),
 		sdktrace.WithBatcher(exporter, sdktrace.WithBatchTimeout(time.Second)),
-	), nil
+	)
 }
 
 func newMetricsProvider(ctx context.Context, cfg OTelConfig, res *resource.Resource) (*metric.MeterProvider, error) {
@@ -294,3 +303,34 @@ func newLoggerProvider(ctx context.Context, cfg OTelConfig, res *resource.Resour
 		log.WithProcessor(log.NewBatchProcessor(exporter)),
 	), nil
 }
+
+// redactedAttributes are the span attributes that identify the person behind
+// a request: their address, as HTTP instrumentation records it.
+var redactedAttributes = []attribute.Key{"client.address", "client.port", "network.peer.address", "network.peer.port", "http.client_ip", "net.sock.peer.addr"}
+
+// RedactingProcessor blanks the attributes that identify the person behind a
+// request when a span starts, before any exporter sees it. Registered before
+// the exporter's processor, it runs first.
+type RedactingProcessor struct{}
+
+// OnStart blanks the identifying attributes set when the span started.
+func (RedactingProcessor) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
+	var blank []attribute.KeyValue
+	for _, kv := range s.Attributes() {
+		if slices.Contains(redactedAttributes, kv.Key) {
+			blank = append(blank, kv.Key.String("redacted"))
+		}
+	}
+	if len(blank) > 0 {
+		s.SetAttributes(blank...)
+	}
+}
+
+// OnEnd does nothing: attributes cannot change once a span has ended.
+func (RedactingProcessor) OnEnd(sdktrace.ReadOnlySpan) {}
+
+// Shutdown does nothing.
+func (RedactingProcessor) Shutdown(context.Context) error { return nil }
+
+// ForceFlush does nothing.
+func (RedactingProcessor) ForceFlush(context.Context) error { return nil }

@@ -87,7 +87,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 		debug.MountDebugLogEnabler(debug.Adapt(mux))
 	}
 
-	eh := errorHandler(ctx)
+	eh := errorHandler()
 	server := svcsvr.New(
 		endpoints,
 		mux,
@@ -118,9 +118,9 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 	return runServerWithContext(ctx, srv, cont, stopBackground)
 }
 
-func errorHandler(logCtx context.Context) func(context.Context, http.ResponseWriter, error) {
+func errorHandler() func(context.Context, http.ResponseWriter, error) {
 	return func(ctx context.Context, _ http.ResponseWriter, err error) {
-		slog.ErrorContext(ctx, "HTTP error occurred", log.ErrKey, err, "outer_context", logCtx)
+		slog.ErrorContext(ctx, "HTTP error occurred", log.ErrKey, err)
 	}
 }
 
