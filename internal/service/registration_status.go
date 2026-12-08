@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"time"
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -55,8 +54,8 @@ func (s *Service) GetRegistrationStatus(ctx context.Context, p *svc.GetRegistrat
 		return nil, &svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."}
 	}
 	action, fallback := s.guidance(a)
-	if a.State == attempts.StateConfirmed && a.Progress.CancelPending(time.Now()) {
-		// Its cancellation is being read back from Cvent.
+	if a.State == attempts.StateConfirmed && a.Progress.CancelSent() {
+		// Its cancellation is read back from Cvent until Cvent shows it.
 		action = actionCheckStatus
 	}
 	status := &svc.RegistrationStatus{

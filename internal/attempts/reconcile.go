@@ -110,9 +110,9 @@ type Pass struct {
 	token string
 	// prompted is a pass ClaimReconciliationNow started, outside the schedule.
 	prompted bool
-	// cancelPending is a pass over a confirmed attempt whose cancellation is
-	// being read back.
-	cancelPending bool
+	// cancelSent is a pass over a confirmed attempt whose cancellation is
+	// unresolved.
+	cancelSent bool
 	// Attempt is the attempt as last recorded by the pass.
 	Attempt *Attempt
 }
@@ -187,8 +187,8 @@ func (p *Pass) Unlink(ctx context.Context) error {
 func (p *Pass) Prompted() bool { return p.prompted }
 
 // ReadsBackCancel reports whether the pass reads back a cancellation sent
-// to Cvent.
-func (p *Pass) ReadsBackCancel() bool { return p.cancelPending }
+// to Cvent and still unresolved, however long ago it was sent.
+func (p *Pass) ReadsBackCancel() bool { return p.cancelSent }
 
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
@@ -218,11 +218,12 @@ func (p *Pass) End(ctx context.Context) {
 // attempt is gone.
 func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, bool, error) {
 	var state State
-	pending := false
+	pending, sent := false, false
 	token := uuid.NewString()
 	a, err := s.update(ctx, uid, func(a *stored, now time.Time) error {
 		state = a.State
 		pending = a.State == StateConfirmed && a.Progress.CancelPending(now)
+		sent = a.State == StateConfirmed && a.Progress.CancelSent()
 		if !reconcileDue(a, now) {
 			return errNotDue
 		}
@@ -249,7 +250,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 		// once the daily scan finds the attempt.
 		s.ensureReconcileMark(ctx, uid)
 	}
-	return &Pass{s: s, token: token, Attempt: a, cancelPending: pending}, true, nil
+	return &Pass{s: s, token: token, Attempt: a, cancelSent: sent}, true, nil
 }
 
 // ClaimReconciliationNow starts a reconciliation pass over the attempt at

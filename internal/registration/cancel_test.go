@@ -314,3 +314,21 @@ func TestACancellationOfAPastEventIsStillReadBack(t *testing.T) {
 
 	assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State)
 }
+
+func TestAPastEventsCancellationUnresolvedAfterTheFastReadsIsReadBackDaily(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	h.reader.event.EndDate = time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	h.writer.cancelLag = true
+	_, err := h.cancel(t, a.UID)
+	require.NoError(t, err)
+	h.advance(attempts.CancelReadBack)
+	require.NoError(t, h.r.ReconcileUnsettled(context.Background()))
+	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+
+	h.writer.showCancellation(attendee)
+	h.advance(attempts.ConfirmedRecheck)
+	require.NoError(t, h.r.ReconcileAll(context.Background()))
+
+	assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State, "the daily check still reads it back")
+}

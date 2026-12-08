@@ -164,3 +164,14 @@ func TestCancellationsAreRateLimited(t *testing.T) {
 	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 	assert.Equal(t, submissionBurst, c.calls)
 }
+
+func TestAnUnresolvedCancellationKeepsTheClientPolling(t *testing.T) {
+	c := &fakeCanceller{fakeRegistrar: fakeRegistrar{attempt: &attempts.Attempt{UID: statusUID, EventUID: "lfx-event",
+		State: attempts.StateConfirmed, ConfirmationNumber: "ABC123",
+		Progress: attempts.Progress{CancelSentAt: time.Now().Add(-time.Hour)}}}}
+
+	rec, body := getStatus(t, cancelHandler(c, true), "good", statusUID)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "check_status", body["next_action"], "until Cvent shows it, however long ago it was sent")
+}
