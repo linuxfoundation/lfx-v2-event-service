@@ -50,7 +50,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 These run in CI with synthetic data:
 
-- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
+- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
 - Unit checks for each control: log records without baggage or span copies (`pkg/log`), client address blanked in exported spans (`pkg/telemetry`), configuration redaction (`internal/infrastructure/config`), answer-free queue items and receiver logs (`internal/webhook`), answer-free index documents (`internal/indexing`) and profile details never logged (`internal/registration`).
 
 ## To confirm outside this repository before production

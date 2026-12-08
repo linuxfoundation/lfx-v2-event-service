@@ -87,6 +87,7 @@ const (
 	canaryHost           = "zq7canary-host.example.test"
 	canaryPath           = "zq7canary-path@example.test"
 	canaryMethod         = "ZQ7CANARY-METHOD"
+	canaryQuery          = "zq7canary-query@example.test"
 	canaryGCLID          = "zq7canarygclid123"
 	canaryInviteeEmail   = "zq7canary-invitee@example.test"
 	canaryInviteeFirst   = "Zq7canaryInviteeFirst"
@@ -300,6 +301,7 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("host", canaryHost)
 	h.addCanary("path", canaryPath)
 	h.addCanary("method", canaryMethod)
+	h.addCanary("query", canaryQuery)
 	for name, v := range map[string]string{
 		"free-text answer": canaryFreeText, "accessibility answer": canaryAccessibility,
 		"profile given name": canaryGiven, "profile family name": canaryFamily, "profile company": canaryOrg,
@@ -778,6 +780,10 @@ func (h *harness) retry(t *testing.T) {
 
 	code, _ = h.call(t, http.MethodGet, "/registrations/not-a-uuid/status", p.token, nil, nil)
 	assert.Equal(t, http.StatusBadRequest, code)
+	// A query string carrying personal data, on a valid route.
+	code, _ = h.call(t, http.MethodGet, "/registrations/6f1c2a1e-7d3b-4c5a-9e8f-0a1b2c3d4e5f/status?email="+
+		url.QueryEscape(canaryQuery), p.token, nil, nil)
+	assert.Equal(t, http.StatusNotFound, code)
 	// A path a caller made up, carrying personal data.
 	code, _ = h.call(t, http.MethodGet, "/registrations/"+url.PathEscape(canaryPath)+"/status", p.token, nil, nil)
 	assert.Equal(t, http.StatusBadRequest, code)
