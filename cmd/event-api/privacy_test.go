@@ -86,6 +86,7 @@ const (
 	canaryTraceState     = "zq7canarytracestate"
 	canaryHost           = "zq7canary-host.example.test"
 	canaryPath           = "zq7canary-path@example.test"
+	canaryMethod         = "ZQ7CANARY-METHOD"
 	canaryGCLID          = "zq7canarygclid123"
 	canaryInviteeEmail   = "zq7canary-invitee@example.test"
 	canaryInviteeFirst   = "Zq7canaryInviteeFirst"
@@ -298,6 +299,7 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("tracestate", canaryTraceState)
 	h.addCanary("host", canaryHost)
 	h.addCanary("path", canaryPath)
+	h.addCanary("method", canaryMethod)
 	for name, v := range map[string]string{
 		"free-text answer": canaryFreeText, "accessibility answer": canaryAccessibility,
 		"profile given name": canaryGiven, "profile family name": canaryFamily, "profile company": canaryOrg,
@@ -779,6 +781,9 @@ func (h *harness) retry(t *testing.T) {
 	// A path a caller made up, carrying personal data.
 	code, _ = h.call(t, http.MethodGet, "/registrations/"+url.PathEscape(canaryPath)+"/status", p.token, nil, nil)
 	assert.Equal(t, http.StatusBadRequest, code)
+	// A method a caller made up.
+	code, _ = h.call(t, canaryMethod, "/registrations/6f1c2a1e-7d3b-4c5a-9e8f-0a1b2c3d4e5f/status", p.token, nil, nil)
+	assert.GreaterOrEqual(t, code, http.StatusBadRequest)
 
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

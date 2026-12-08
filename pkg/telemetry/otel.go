@@ -328,10 +328,10 @@ func newLoggerProvider(ctx context.Context, cfg OTelConfig, res *resource.Resour
 }
 
 // redactedAttributes are the span attributes a caller controls, which could
-// identify them or carry anything they put there: their address and user
-// agent, as HTTP instrumentation records them.
+// identify them or carry anything they put there: their address, user agent
+// and a nonstandard method, as HTTP instrumentation records them.
 var redactedAttributes = []attribute.Key{"client.address", "client.port", "network.peer.address", "network.peer.port",
-	"http.client_ip", "net.sock.peer.addr", "user_agent.original", "http.user_agent"}
+	"http.client_ip", "net.sock.peer.addr", "user_agent.original", "http.user_agent", "http.request.method_original"}
 
 // pathAttributes hold the request path, which is kept as a template.
 var pathAttributes = []attribute.Key{"url.path", "http.target"}
