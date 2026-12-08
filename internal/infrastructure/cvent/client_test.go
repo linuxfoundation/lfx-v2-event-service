@@ -884,6 +884,7 @@ func TestGetAttendee(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": attendeeID, "confirmationNumber": "F7NXDLNVHF9", "referenceId": "utm_source=x",
 			"status": "Accepted", "event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID},
+			"admissionItem": map[string]any{"id": itemID, "name": "General"},
 		})
 	})
 
@@ -891,12 +892,40 @@ func TestGetAttendee(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &Attendee{
 		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", EventID: eventID, ContactID: contactID,
-		ReferenceID: "utm_source=x", Status: "Accepted",
+		ReferenceID: "utm_source=x", Status: "Accepted", AdmissionItemID: itemID, AdmissionItemName: "General",
 	}, a)
 
 	_, err = c.GetAttendee(context.Background(), attendeeID)
 	assert.Equal(t, ReasonNotFound, reason(t, err), "a fresh attendee may not be readable yet")
 	assert.Equal(t, 2, fake.callCount(), "a 404 is not retried here; the caller polls")
+}
+
+func TestGetContact(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		switch n {
+		case 1:
+			assert.Equal(t, "/ea/contacts/"+contactID, r.URL.Path)
+			writeJSON(w, http.StatusOK, map[string]any{"id": contactID, "email": "jane@example.com",
+				"sourceId": "jdoe", "firstName": "Jane", "lastName": "Doe"})
+		case 2:
+			writeJSON(w, http.StatusOK, map[string]any{"id": attendeeID, "sourceId": "jdoe"})
+		default:
+			writeJSON(w, http.StatusOK, map[string]any{"email": "jane@example.com"})
+		}
+	})
+
+	got, err := c.GetContact(context.Background(), contactID)
+	require.NoError(t, err)
+	assert.Equal(t, &Contact{ID: contactID, Email: "jane@example.com", SourceID: "jdoe",
+		Named: true, HasFirstName: true, HasLastName: true}, got)
+
+	_, err = c.GetContact(context.Background(), contactID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "another contact is never taken for this one")
+	_, err = c.GetContact(context.Background(), contactID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a contact without an id fails the read")
+	_, err = c.GetContact(context.Background(), "not-an-id")
+	assert.Equal(t, ReasonInvalidInput, reason(t, err))
+	assert.Equal(t, 3, fake.callCount())
 }
 
 func TestListRegistrationTypes(t *testing.T) {

@@ -29,6 +29,7 @@ const (
 	opSubmission    = "submission"
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
+	opWebhookLink   = "webhook_link"
 	opContactCheck  = "contact_check"
 )
 

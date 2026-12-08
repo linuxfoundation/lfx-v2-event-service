@@ -221,22 +221,12 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 	}
 	var contacts []Contact
 	for _, item := range items {
-		var raw struct {
-			ID           string `json:"id"`
-			Email        string `json:"email"`
-			SourceID     string `json:"sourceId"`
-			LastModified string `json:"lastModified"`
-			FirstName    string `json:"firstName"`
-			LastName     string `json:"lastName"`
-		}
 		// A record without its identity cannot be ruled out as a match, so it
 		// fails the lookup rather than making it look empty.
-		if err := json.Unmarshal(item, &raw); err != nil || raw.ID == "" {
+		contact, ok := mapContact(item)
+		if !ok {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		contact := Contact{ID: raw.ID, Email: raw.Email, SourceID: raw.SourceID, LastModified: raw.LastModified,
-			HasFirstName: strings.TrimSpace(raw.FirstName) != "", HasLastName: strings.TrimSpace(raw.LastName) != ""}
-		contact.Named = contact.HasFirstName && contact.HasLastName
 		matches, complete := match(contact)
 		if !complete {
 			return nil, fail(ReasonBadResponse, 0)
@@ -246,6 +236,41 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 		}
 	}
 	return contacts, nil
+}
+
+// GetContact reads a contact by id. Only its identity and whether it is named
+// are kept; names and other details are not.
+func (c *Client) GetContact(ctx context.Context, contactID string) (*Contact, error) {
+	if !IsID(contactID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	var raw json.RawMessage
+	if err := c.get(ctx, "/contacts/"+url.PathEscape(contactID), &raw); err != nil {
+		return nil, err
+	}
+	contact, ok := mapContact(raw)
+	if !ok || !strings.EqualFold(contact.ID, contactID) {
+		return nil, fail(ReasonBadResponse, 0)
+	}
+	return &contact, nil
+}
+
+func mapContact(raw json.RawMessage) (Contact, bool) {
+	var v struct {
+		ID           string `json:"id"`
+		Email        string `json:"email"`
+		SourceID     string `json:"sourceId"`
+		LastModified string `json:"lastModified"`
+		FirstName    string `json:"firstName"`
+		LastName     string `json:"lastName"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
+		return Contact{}, false
+	}
+	contact := Contact{ID: v.ID, Email: v.Email, SourceID: v.SourceID, LastModified: v.LastModified,
+		HasFirstName: strings.TrimSpace(v.FirstName) != "", HasLastName: strings.TrimSpace(v.LastName) != ""}
+	contact.Named = contact.HasFirstName && contact.HasLastName
+	return contact, true
 }
 
 // CreateContact creates a contact and returns its id.
@@ -507,6 +532,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 			LastName  string `json:"lastName"`
 		} `json:"contact"`
 		AdmissionItem *struct {
+			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"admissionItem"`
 		RegistrationType *struct {
@@ -518,7 +544,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 	}
 	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status}
 	if v.AdmissionItem != nil {
-		a.AdmissionItemName = v.AdmissionItem.Name
+		a.AdmissionItemID, a.AdmissionItemName = v.AdmissionItem.ID, v.AdmissionItem.Name
 	}
 	if v.RegistrationType != nil {
 		a.RegistrationTypeName = v.RegistrationType.Name

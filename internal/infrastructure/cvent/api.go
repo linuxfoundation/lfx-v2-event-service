@@ -20,6 +20,7 @@ type API interface {
 
 	ListContactsByEmail(ctx context.Context, email string) ([]Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]Contact, error)
+	GetContact(ctx context.Context, contactID string) (*Contact, error)
 	CreateContact(ctx context.Context, contact NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update ContactUpdate) error
 

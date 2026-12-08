@@ -160,6 +160,15 @@ func (p *Pass) MarkCancelled(ctx context.Context) (*Attempt, error) {
 	return p.record(p.s.MarkCancelled(p.ctx(ctx), p.Attempt.UID))
 }
 
+// Unlink is Store.Unlink within the pass.
+func (p *Pass) Unlink(ctx context.Context) error {
+	return p.s.Unlink(p.ctx(ctx), p.Attempt.UID)
+}
+
+// Prompted reports whether a webhook prompted the pass, outside the
+// schedule.
+func (p *Pass) Prompted() bool { return p.prompted }
+
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
 func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {

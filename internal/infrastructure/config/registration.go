@@ -308,6 +308,23 @@ func (r *Registrations) HasCventEvent(cventEventID string) bool {
 	return false
 }
 
+// EventForCvent returns the LFX event configured with the Cvent event,
+// whether or not it is enabled. It returns false when none is, or when
+// several are, which leaves the registration's event unknown.
+func (r *Registrations) EventForCvent(cventEventID string) (string, bool) {
+	found := ""
+	for uid, event := range r.events {
+		if event.CventEventID == "" || !strings.EqualFold(event.CventEventID, cventEventID) {
+			continue
+		}
+		if found != "" {
+			return "", false
+		}
+		found = uid
+	}
+	return found, found != ""
+}
+
 // FallbackURL returns the event's configured Cvent registration page, if any.
 func (r *Registrations) FallbackURL(eventUID string) (string, bool) {
 	event, ok := r.events[eventUID]

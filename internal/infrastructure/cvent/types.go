@@ -238,6 +238,8 @@ type Attendee struct {
 	ContactID          string
 	ReferenceID        string
 	Status             string
+	// AdmissionItemID is the ticket's admission item, when Cvent returns it.
+	AdmissionItemID string
 	// AdmissionItemName and RegistrationTypeName name the ticket, when Cvent
 	// returns them.
 	AdmissionItemName    string
