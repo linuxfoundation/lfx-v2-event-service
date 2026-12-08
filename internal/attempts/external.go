@@ -258,10 +258,12 @@ func holdsAny(attempts []stored, now time.Time) bool {
 
 // Unlink removes a registration made in Cvent from the person it was linked
 // to, when its contact no longer carries their LFID or is gone (#13): it was
-// never theirs, so nothing of it is kept for them. Its document and access
-// are deleted from the index when a publication was sent, its pointer, marks
-// and attendee index entry are removed, and the attendee can be linked to
-// the person now on the contact. An attempt not made in Cvent fails with
+// never theirs, so nothing of it is kept for them: neither the attempt nor
+// any earlier one made in Cvent for the same attendee, such as one cancelled
+// before a reinstatement. Their documents and access are deleted from the
+// index when a publication was sent, their pointers, marks and the
+// attendee's index entry are removed, and the attendee can be linked to the
+// person now on the contact. An attempt not made in Cvent fails with
 // ErrInvalidTransition. Within a reconciliation pass it needs the pass's
 // lease.
 func (s *Store) Unlink(ctx context.Context, uid string) error {
@@ -291,8 +293,15 @@ func (s *Store) Unlink(ctx context.Context, uid string) error {
 		if err := checkPass(ctx, &removed, s.now()); err != nil {
 			return err
 		}
-		rec.Attempts = slices.Delete(rec.Attempts, i, i+1)
-		if err := s.markUnpublish(ctx, key, []stored{removed}); err != nil {
+		var gone []stored
+		rec.Attempts = slices.DeleteFunc(rec.Attempts, func(a stored) bool {
+			if a.Origin == OriginCvent && strings.EqualFold(a.AttendeeID, removed.AttendeeID) {
+				gone = append(gone, a)
+				return true
+			}
+			return false
+		})
+		if err := s.markUnpublish(ctx, key, gone); err != nil {
 			return err
 		}
 		if err := s.save(ctx, key, rec, rev); conflict(err) {
@@ -300,9 +309,11 @@ func (s *Store) Unlink(ctx context.Context, uid string) error {
 		} else if err != nil {
 			return err
 		}
-		s.dropPointers(ctx, []string{uid})
-		_ = s.forgetPointer(ctx, reconcilePrefix+uid)
-		_ = s.forgetPointer(ctx, publishPrefix+uid)
+		for _, a := range gone {
+			s.dropPointers(ctx, []string{a.UID})
+			_ = s.forgetPointer(ctx, reconcilePrefix+a.UID)
+			_ = s.forgetPointer(ctx, publishPrefix+a.UID)
+		}
 		k := s.attendeeKey(removed.AttendeeID)
 		if entry, err := s.kv.Get(ctx, k); err == nil && string(entry.Value()) == key {
 			_ = s.forgetRevision(ctx, k, entry.Revision())

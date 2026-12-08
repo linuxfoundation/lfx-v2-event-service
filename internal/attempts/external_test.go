@@ -309,3 +309,37 @@ func TestAnAttendeeLinkedToSomeoneElseIsNotLinkedAgain(t *testing.T) {
 	assert.True(t, recorded)
 	assert.Equal(t, principal, a.Principal)
 }
+
+func TestUnlinkingRemovesTheEarlierLinksOfTheAttendeeToo(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	const id = "a1b2c3d4-0000-4000-8000-000000000009"
+	native := confirmed(t, s, "key-1", "lfx-event")
+	_, err := s.MarkCancelled(ctx, native.UID)
+	require.NoError(t, err)
+	first, _, err := s.recordExternal(ctx, external(id))
+	require.NoError(t, err)
+	published(t, s, first.UID)
+	_, err = s.MarkCancelled(ctx, first.UID)
+	require.NoError(t, err)
+	reinstated, recorded, err := s.recordExternal(ctx, external(id))
+	require.NoError(t, err)
+	require.True(t, recorded)
+	published(t, s, reinstated.UID)
+
+	require.NoError(t, s.Unlink(ctx, reinstated.UID))
+
+	for _, uid := range []string{first.UID, reinstated.UID} {
+		_, err = s.Get(ctx, uid)
+		require.ErrorIs(t, err, ErrNotFound, "no link of the attendee is kept for them")
+	}
+	exported, err := s.Export(ctx, principal, "lfx-event")
+	require.NoError(t, err)
+	require.Len(t, exported, 1)
+	assert.Equal(t, native.UID, exported[0].UID, "their own history stays")
+	c.Advance(PublishLease)
+	due, err := s.claimDue(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{first.UID, reinstated.UID}, due, "both documents and accesses are deleted")
+}
