@@ -126,7 +126,7 @@ Cvent is always read first:
 - An attendee shown for another event, or without its contact, is not cancelled (`503 cancellation_unconfirmed`): the registration cannot be shown to be still the person's.
 - An attendee that is not `Accepted`, or whose open orders show any amount ordered, paid or due (or amounts that cannot be read), is cancelled in Cvent instead (`409 cancel_in_cvent`): only Cvent refunds.
 
-The cancellation is then claimed in the state bucket, by compare-and-set, before it is sent, so it is sent once: by one request, and not again while it is read back. It is sent with `PUT /attendees/{id}` and status `Cancelled`, the call Cvent's API cancels with. Cvent then sends whatever cancellation email the event is set up to send; this service sends none (decided Dec 8).
+The cancellation is then claimed in the state bucket, by compare-and-set, before it is sent, so it is sent once: by one request, and not again during the 10 minutes it is read back every minute. After that, a DELETE while Cvent still shows the attendee `Accepted` sends it again: the first did not take, and Cvent treats a repeat as the same cancellation. It is sent with `PUT /attendees/{id}` and status `Cancelled`, the call Cvent's API cancels with. Cvent then sends whatever cancellation email the event is set up to send; this service sends none (decided Dec 8).
 
 Verified in the sandbox (Dec 8):
 - Cvent accepts a cancellation in about a second, but a read shows it only about 7 seconds later.

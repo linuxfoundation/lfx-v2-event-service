@@ -373,7 +373,7 @@ func TestACancellationIsClaimedOnceWhileItIsReadBack(t *testing.T) {
 	c.Advance(CancelReadBack)
 	_, claimed, err = s.ClaimCancel(ctx, a.UID)
 	require.NoError(t, err)
-	assert.True(t, claimed, "claimed again once it is no longer read back")
+	assert.True(t, claimed, "claimed again after the fast read-back: the first send did not take")
 }
 
 func TestARefusedCancellationIsNoLongerReadBack(t *testing.T) {
