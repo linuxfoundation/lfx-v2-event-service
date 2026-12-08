@@ -155,6 +155,7 @@ paths:
                                           text: Nam debitis aut sed cumque officia.
                                       code: Voluptatum eos.
                                       id: Veritatis ducimus dolor tenetur magni rerum.
+                                      link: https://events.linuxfoundation.org/about/code-of-conduct/
                                       required: false
                                       tag: Ut eius veniam fuga sint rerum et.
                                       text: Id molestiae at ut dolorum ut.
@@ -166,6 +167,7 @@ paths:
                                           text: Nam debitis aut sed cumque officia.
                                       code: Voluptatum eos.
                                       id: Veritatis ducimus dolor tenetur magni rerum.
+                                      link: https://events.linuxfoundation.org/about/code-of-conduct/
                                       required: false
                                       tag: Ut eius veniam fuga sint rerum et.
                                       text: Id molestiae at ut dolorum ut.
@@ -838,9 +840,14 @@ components:
                     type: string
                     description: Cvent question ID
                     example: Veritatis ducimus dolor tenetur magni rerum.
+                link:
+                    type: string
+                    description: An https page the question refers to, such as the event's code of conduct, only when LFX's per-event configuration gives one. Cvent's API drops links from question text, so show this one with the question.
+                    example: https://events.linuxfoundation.org/about/code-of-conduct/
+                    format: uri
                 required:
                     type: boolean
-                    description: Whether an answer is required. Set by LFX's per-event configuration, not by Cvent; a submission without it is refused.
+                    description: Whether an answer is required. Set by LFX's per-event configuration, not by Cvent; a submission without it is refused. A required consent, such as agreeing to the code of conduct, is a choice question whose only choice must be given.
                     example: false
                 tag:
                     type: string
@@ -867,6 +874,7 @@ components:
                       text: Nam debitis aut sed cumque officia.
                 code: Voluptatum eos.
                 id: Veritatis ducimus dolor tenetur magni rerum.
+                link: https://events.linuxfoundation.org/about/code-of-conduct/
                 required: false
                 tag: Ut eius veniam fuga sint rerum et.
                 text: Id molestiae at ut dolorum ut.
@@ -1088,7 +1096,7 @@ components:
                     example: Quo veritatis id.
                 form_revision:
                     type: string
-                    description: Opaque revision of the questions, choices and required questions. Send it back on submit; a different current revision means the form changed and must be reloaded.
+                    description: Opaque revision of the questions, choices, required questions and question links. Send it back on submit; a different current revision means the form changed and must be reloaded.
                     example: Eum inventore.
                 questions:
                     type: array
@@ -1103,6 +1111,7 @@ components:
                               text: Nam debitis aut sed cumque officia.
                           code: Voluptatum eos.
                           id: Veritatis ducimus dolor tenetur magni rerum.
+                          link: https://events.linuxfoundation.org/about/code-of-conduct/
                           required: false
                           tag: Ut eius veniam fuga sint rerum et.
                           text: Id molestiae at ut dolorum ut.
@@ -1114,6 +1123,7 @@ components:
                               text: Nam debitis aut sed cumque officia.
                           code: Voluptatum eos.
                           id: Veritatis ducimus dolor tenetur magni rerum.
+                          link: https://events.linuxfoundation.org/about/code-of-conduct/
                           required: false
                           tag: Ut eius veniam fuga sint rerum et.
                           text: Id molestiae at ut dolorum ut.
@@ -1159,6 +1169,7 @@ components:
                           text: Nam debitis aut sed cumque officia.
                       code: Voluptatum eos.
                       id: Veritatis ducimus dolor tenetur magni rerum.
+                      link: https://events.linuxfoundation.org/about/code-of-conduct/
                       required: false
                       tag: Ut eius veniam fuga sint rerum et.
                       text: Id molestiae at ut dolorum ut.
@@ -1170,6 +1181,7 @@ components:
                           text: Nam debitis aut sed cumque officia.
                       code: Voluptatum eos.
                       id: Veritatis ducimus dolor tenetur magni rerum.
+                      link: https://events.linuxfoundation.org/about/code-of-conduct/
                       required: false
                       tag: Ut eius veniam fuga sint rerum et.
                       text: Id molestiae at ut dolorum ut.

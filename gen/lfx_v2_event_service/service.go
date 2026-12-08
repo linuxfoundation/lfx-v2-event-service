@@ -213,8 +213,14 @@ type FormQuestion struct {
 	// the choice text.
 	Choices []*FormChoice
 	// Whether an answer is required. Set by LFX's per-event configuration, not by
-	// Cvent; a submission without it is refused.
+	// Cvent; a submission without it is refused. A required consent, such as
+	// agreeing to the code of conduct, is a choice question whose only choice must
+	// be given.
 	Required bool
+	// An https page the question refers to, such as the event's code of conduct,
+	// only when LFX's per-event configuration gives one. Cvent's API drops links
+	// from question text, so show this one with the question.
+	Link *string
 }
 
 type FormTicket struct {
@@ -312,9 +318,9 @@ type RegistrationAttempt struct {
 type RegistrationForm struct {
 	// LFX event UID
 	EventUID string
-	// Opaque revision of the questions, choices and required questions. Send it
-	// back on submit; a different current revision means the form changed and must
-	// be reloaded.
+	// Opaque revision of the questions, choices, required questions and question
+	// links. Send it back on submit; a different current revision means the form
+	// changed and must be reloaded.
 	FormRevision string
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicket

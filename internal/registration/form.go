@@ -29,6 +29,10 @@ type Form struct {
 	// Required are the IDs of the questions the event's configuration
 	// requires. Cvent's API does not say which are.
 	Required []string
+	// Links are the configured question links, such as an event's code of
+	// conduct, by question ID as Cvent spells it. Cvent's API drops links
+	// from question text.
+	Links map[string]string
 }
 
 // Form returns the event's form: the eligible tickets and the questions, from
@@ -40,10 +44,11 @@ func (t *Tickets) Form(ctx context.Context, eventUID string) (*Form, error) {
 	}
 	return &Form{
 		CventEventID: offer.CventEventID,
-		Revision:     Revision(offer.Questions, offer.Required),
+		Revision:     Revision(offer.Questions, offer.Required, offer.Links),
 		Tickets:      offer.Tickets,
 		Questions:    offer.Questions,
 		Required:     offer.Required,
+		Links:        offer.Links,
 	}, nil
 }
 
@@ -54,14 +59,14 @@ func (t *Tickets) FallbackURL(eventUID string) (string, bool) {
 
 // revisionVersion changes whenever the revision's input or encoding does, so
 // a revision from an older release never matches a newer one by accident.
-const revisionVersion = "form-revision/v2"
+const revisionVersion = "form-revision/v3"
 
-// Revision returns an opaque digest of the questions and choices and of which
-// questions the configuration requires. It depends only on their content, not
+// Revision returns an opaque digest of the questions and choices, of which
+// questions the configuration requires, and of the configured question links. It depends only on their content, not
 // on the order Cvent returned them in, so every replica computes the same
 // revision from the same data. It holds no answers or identity, and it cannot
 // see Cvent settings the API does not return.
-func Revision(questions []cvent.Question, required []string) string {
+func Revision(questions []cvent.Question, required []string, links map[string]string) string {
 	type choice struct {
 		ID   string `json:"id"`
 		Text string `json:"text"`
@@ -105,11 +110,21 @@ func Revision(questions []cvent.Question, required []string) string {
 		requiredIDs = append(requiredIDs, strings.ToLower(id))
 	}
 	slices.Sort(requiredIDs)
+	type link struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	}
+	linkList := make([]link, 0, len(links))
+	for id, url := range links {
+		linkList = append(linkList, link{ID: strings.ToLower(id), URL: url})
+	}
+	slices.SortFunc(linkList, func(a, b link) int { return strings.Compare(a.ID, b.ID) })
 	data, err := json.Marshal(struct {
 		Version   string     `json:"version"`
 		Questions []question `json:"questions"`
 		Required  []string   `json:"required"`
-	}{revisionVersion, canonical, requiredIDs})
+		Links     []link     `json:"links"`
+	}{revisionVersion, canonical, requiredIDs, linkList})
 	if err != nil {
 		// Marshalling strings, bools and slices of them cannot fail.
 		panic(err)
@@ -165,8 +180,8 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	// offers the fallback, and before the availability checks, so a question
 	// that changed to an unsupported type reports a changed form.
 	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID,
-		func(d *cventData, required []string) error {
-			if Revision(d.questions, required) != sub.FormRevision {
+		func(d *cventData, form formConfig) error {
+			if Revision(d.questions, form.required, form.links) != sub.FormRevision {
 				return ErrFormChanged
 			}
 			return nil

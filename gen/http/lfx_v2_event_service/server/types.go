@@ -49,9 +49,9 @@ type CreateRegistrationRequestBody struct {
 type GetRegistrationFormResponseBody struct {
 	// LFX event UID
 	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
-	// Opaque revision of the questions, choices and required questions. Send it
-	// back on submit; a different current revision means the form changed and must
-	// be reloaded.
+	// Opaque revision of the questions, choices, required questions and question
+	// links. Send it back on submit; a different current revision means the form
+	// changed and must be reloaded.
 	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicketResponseBody `form:"tickets" json:"tickets" xml:"tickets"`
@@ -504,8 +504,14 @@ type FormQuestionResponseBody struct {
 	// the choice text.
 	Choices []*FormChoiceResponseBody `form:"choices" json:"choices" xml:"choices"`
 	// Whether an answer is required. Set by LFX's per-event configuration, not by
-	// Cvent; a submission without it is refused.
+	// Cvent; a submission without it is refused. A required consent, such as
+	// agreeing to the code of conduct, is a choice question whose only choice must
+	// be given.
 	Required bool `form:"required" json:"required" xml:"required"`
+	// An https page the question refers to, such as the event's code of conduct,
+	// only when LFX's per-event configuration gives one. Cvent's API drops links
+	// from question text, so show this one with the question.
+	Link *string `form:"link,omitempty" json:"link,omitempty" xml:"link,omitempty"`
 }
 
 // FormChoiceResponseBody is used to define fields on response body types.

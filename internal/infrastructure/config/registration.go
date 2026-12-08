@@ -68,9 +68,18 @@ type Questions struct {
 	Slots map[string]string `json:"slots,omitempty"`
 	// NotRequired lists the template slots this event does not require.
 	NotRequired []string `json:"not_required,omitempty"`
-	// Required lists the event's other required question IDs.
+	// Required lists the event's other required question IDs. A consent the
+	// person must give, such as agreeing to the code of conduct, is listed
+	// here: Cvent does not enforce a required consent for API registrations.
 	Required []string `json:"required,omitempty"`
+	// Links maps a question ID to an https page the question refers to, such
+	// as the event's code of conduct. Cvent's API drops links from question
+	// text, so the form returns this one with the question.
+	Links map[string]string `json:"links,omitempty"`
 }
+
+// maxLinkLength bounds a question link, in bytes.
+const maxLinkLength = 2000
 
 // QuestionTemplates are the required-question templates, by name, listing
 // their slots. Every slot is a choice question.
@@ -152,7 +161,33 @@ func validateQuestions(q *Questions) error {
 			return err
 		}
 	}
+	linked := map[string]bool{}
+	for id, link := range q.Links {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: links: %q is not a Cvent question ID", id)
+		}
+		key := strings.ToLower(id)
+		if linked[key] {
+			return fmt.Errorf("questions: links: question %s has two links", id)
+		}
+		linked[key] = true
+		if len(link) > maxLinkLength {
+			return fmt.Errorf("questions: links: the link of question %s is longer than %d bytes", id, maxLinkLength)
+		}
+		if err := validateHTTPSURL(link); err != nil {
+			return fmt.Errorf("questions: links: question %s: %w", id, err)
+		}
+	}
 	return nil
+}
+
+// QuestionLinks returns the event's question links, by question ID as
+// configured.
+func (e EventRegistration) QuestionLinks() map[string]string {
+	if e.Questions == nil {
+		return nil
+	}
+	return e.Questions.Links
 }
 
 // Registrations holds the native registration settings of every configured
@@ -167,6 +202,11 @@ type Registrations struct {
 func ParseRegistrations(enabled bool, raw string) (*Registrations, error) {
 	events := map[string]EventRegistration{}
 	if strings.TrimSpace(raw) != "" {
+		// encoding/json keeps the last of two equal keys without an error,
+		// so a key given twice would silently drop a setting.
+		if err := checkDuplicateKeys(raw); err != nil {
+			return nil, fmt.Errorf("invalid event registration config: %w", err)
+		}
 		dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&events); err != nil {
@@ -281,6 +321,13 @@ func validateHTTPURL(raw string) error {
 }
 
 func validateHTTPSURL(raw string) error {
+	// Only printable ASCII, so a URL shown to people cannot look like one
+	// address and open another: no spaces, control or bidirectional
+	// characters, and no look-alike letters in the host. An internationalized
+	// host is written in punycode.
+	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+		return errors.New("must contain only printable ASCII characters (write an internationalized host in punycode)")
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return err
@@ -289,4 +336,48 @@ func validateHTTPSURL(raw string) error {
 		return errors.New("must be an absolute https URL without credentials")
 	}
 	return nil
+}
+
+// checkDuplicateKeys reports an object anywhere in the JSON document raw that
+// has the same key twice. Keys are compared exactly; rules that also refuse
+// keys differing only in case are applied after decoding.
+func checkDuplicateKeys(raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	var walk func() error
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'):
+			keys := map[string]bool{}
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				key, _ := keyTok.(string)
+				if keys[key] {
+					return fmt.Errorf("key %q is given twice in one object", key)
+				}
+				keys[key] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		case json.Delim('['):
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		}
+		return nil
+	}
+	return walk()
 }

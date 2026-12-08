@@ -775,6 +775,7 @@ func marshalLfxv2eventserviceFormQuestionToFormQuestionResponseBody(v *lfxv2even
 		Code:     v.Code,
 		Tag:      v.Tag,
 		Required: v.Required,
+		Link:     v.Link,
 	}
 	if v.Choices != nil {
 		res.Choices = make([]*FormChoiceResponseBody, len(v.Choices))

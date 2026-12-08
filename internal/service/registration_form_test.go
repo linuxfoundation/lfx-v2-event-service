@@ -99,8 +99,11 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 			{ID: "q-1", Text: "Company", Type: "OpenEndedTextOneLine", ChoicesNotFound: true},
 			{ID: "q-2", Text: "Diet", Type: "SingleChoice", Tag: "required", Code: "DIET",
 				Choices: []cvent.Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}},
+			{ID: "q-3", Text: "I agree to the code of conduct", Type: "MultiChoice",
+				Choices: []cvent.Choice{{ID: "c-2", Text: "I agree"}}},
 		},
-		Required: []string{"q-1"},
+		Required: []string{"q-1", "q-3"},
+		Links:    map[string]string{"q-3": "https://events.example.org/coc"},
 	}}
 
 	status, body := serve(t, forms, "good")
@@ -114,10 +117,13 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 		"questions": [
 			{"id": "q-1", "text": "Company", "type": "OpenEndedTextOneLine", "choices": [], "required": true},
 			{"id": "q-2", "text": "Diet", "type": "SingleChoice", "tag": "required", "code": "DIET",
-				"choices": [{"id": "c-1", "text": "Vegan"}, {"text": "Other"}], "required": false}
+				"choices": [{"id": "c-1", "text": "Vegan"}, {"text": "Other"}], "required": false},
+			{"id": "q-3", "text": "I agree to the code of conduct", "type": "MultiChoice",
+				"choices": [{"id": "c-2", "text": "I agree"}], "required": true,
+				"link": "https://events.example.org/coc"}
 		]
 	}`, mustJSON(t, body), "absent tag, code and choice IDs are omitted, not invented; the path ID stays internal; "+
-		"required comes from the configuration, never from Cvent's tag")
+		"required and link come from the configuration, never from Cvent's tag")
 }
 
 func TestRegistrationFormErrors(t *testing.T) {

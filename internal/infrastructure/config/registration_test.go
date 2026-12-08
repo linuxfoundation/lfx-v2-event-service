@@ -120,14 +120,14 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 		},
 		{
 			name: "duplicate ticket",
-			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [
 				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"},
 				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]}}`,
 			wantErr: "duplicate ticket",
 		},
 		{
 			name: "same ticket with another eligibility or case",
-			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "tickets": [
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [
 				{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"},
 				{"registration_type_id": "T", "admission_item_id": "I", "eligibility": "entitled"}]}}`,
 			wantErr: "duplicate ticket",
@@ -197,6 +197,23 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: "fallback_url",
 		},
 		{
+			name:    "non-ASCII fallback",
+			raw:     `{"e": {"enabled": false, "fallback_url": "https://cvent.ex\u0430mple.com"}}`,
+			wantErr: "printable ASCII",
+		},
+		{
+			name:    "event given twice",
+			raw:     `{"e": {"enabled": false}, "e": {"enabled": false}}`,
+			wantErr: "given twice",
+		},
+		{
+			name: "ticket key given twice",
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [
+				{"registration_type_id": "t1", "admission_item_id": "i", "eligibility": "public"},
+				{"registration_type_id": "t2", "admission_item_id": "i", "eligibility": "entitled", "eligibility": "public"}]}}`,
+			wantErr: "given twice",
+		},
+		{
 			name:    "relative fallback",
 			raw:     `{"e": {"enabled": false, "fallback_url": "/register"}}`,
 			wantErr: "fallback_url",
@@ -251,4 +268,50 @@ func TestRequiredQuestionsResolveTheTemplateAndOverrides(t *testing.T) {
 	assert.Equal(t, []RequiredQuestion{
 		{ID: q1, Slot: "industry"}, {ID: q2, Slot: "job_function"}, {ID: q3, Slot: "areas_of_interest"}, {ID: q4},
 	}, event.RequiredQuestions(), "the slots not opted out, in template order, then the event's own")
+}
+
+func TestQuestionLinksAreValidated(t *testing.T) {
+	event := func(links string) string {
+		return `{"e": {"enabled": false, "questions": {"links": ` + links + `}}}`
+	}
+	for name, tc := range map[string]struct {
+		links   string
+		wantErr string
+	}{
+		"not a question ID":   {`{"coc": "https://example.org/coc"}`, "not a Cvent question ID"},
+		"plain HTTP":          {`{"` + q1 + `": "http://example.org/coc"}`, "https"},
+		"relative":            {`{"` + q1 + `": "/coc"}`, "https"},
+		"credentials":         {`{"` + q1 + `": "https://user:pw@example.org/coc"}`, "https"},
+		"javascript":          {`{"` + q1 + `": "javascript:alert(1)"}`, "https"},
+		"space":               {`{"` + q1 + `": "https://example.org/code of conduct"}`, "printable ASCII"},
+		"control character":   {`{"` + q1 + `": "https://example.org/coc\u0007"}`, "printable ASCII"},
+		"look-alike host":     {`{"` + q1 + `": "https://ex\u0430mple.org/coc"}`, "printable ASCII"},
+		"right-to-left mark":  {`{"` + q1 + `": "https://example.org/\u202ecoc"}`, "printable ASCII"},
+		"no-break space":      {`{"` + q1 + `": "https://example.org/co\u00a0c"}`, "printable ASCII"},
+		"same key twice":      {`{"` + q1 + `": "https://example.org/a", "` + q1 + `": "https://example.org/b"}`, "given twice"},
+		"too long":            {`{"` + q1 + `": "https://example.org/` + strings.Repeat("a", 2000) + `"}`, "longer than 2000"},
+		"two links, any case": {`{"` + q1 + `": "https://example.org/a", "` + strings.ToUpper(q1) + `": "https://example.org/b"}`, "two links"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseRegistrations(true, event(tc.links))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+
+	regs, err := ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c",
+		"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}],
+		"questions": {"required": ["`+q1+`"], "links": {"`+q1+`": "https://events.example.org/coc"}}}}`)
+	require.NoError(t, err)
+	native, err := regs.Native("e")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{q1: "https://events.example.org/coc"}, native.QuestionLinks())
+}
+
+func TestEqualKeysInDifferentObjectsAreNotDuplicates(t *testing.T) {
+	_, err := ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [
+		{"registration_type_id": "t1", "admission_item_id": "i", "eligibility": "public"},
+		{"registration_type_id": "t2", "admission_item_id": "i", "eligibility": "entitled"}]},
+		"f": {"enabled": false}}`)
+	require.NoError(t, err)
 }

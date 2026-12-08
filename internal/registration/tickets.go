@@ -57,6 +57,9 @@ type Offer struct {
 	// Required are the IDs of the questions the event's configuration
 	// requires, all on the form.
 	Required []string
+	// Links are the configured question links, by question ID as Cvent
+	// spells it, all on the form.
+	Links map[string]string
 }
 
 // Selection is a ticket confirmed eligible from a fresh read at submission.
@@ -202,7 +205,7 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		return nil, err
 	}
 	// Drift from the configuration is reported first, as at submission.
-	required, err := data.requiredOnForm(event.RequiredQuestions())
+	form, err := data.configOnForm(event)
 	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
@@ -233,7 +236,8 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions, Required: required}, nil
+	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions,
+		Required: form.required, Links: form.links}, nil
 }
 
 // CheckSelection revalidates the selected ticket against a fresh Cvent read,
@@ -247,7 +251,7 @@ func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationType
 // the configuration drift check and before the availability checks, so a
 // submission can detect a changed form first.
 func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
-	beforeChecks func(d *cventData, required []string) error) (*Selection, error) {
+	beforeChecks func(d *cventData, form formConfig) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
@@ -269,13 +273,13 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	}
 	// Drift from the configuration is reported before the form revision, so a
 	// submission gets the fallback rather than a reload that cannot help.
-	required, err := data.requiredOnForm(event.RequiredQuestions())
+	form, err := data.configOnForm(event)
 	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
 	if beforeChecks != nil {
-		if err := beforeChecks(data, required); err != nil {
+		if err := beforeChecks(data, form); err != nil {
 			return nil, err
 		}
 	}
@@ -289,7 +293,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: required}, nil
+	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required}, nil
 }
 
 // cventData is one complete read of what ticket checks need.
@@ -399,6 +403,35 @@ func (d *cventData) check() error {
 		}
 	}
 	return nil
+}
+
+// formConfig is what the event's configuration says about its form, with
+// question IDs as Cvent spells them.
+type formConfig struct {
+	required []string
+	links    map[string]string
+}
+
+// configOnForm checks the event's question configuration against the form:
+// every required or linked question is on it, and each template slot is still
+// a choice question.
+func (d *cventData) configOnForm(event config.EventRegistration) (formConfig, error) {
+	required, err := d.requiredOnForm(event.RequiredQuestions())
+	if err != nil {
+		return formConfig{}, err
+	}
+	var links map[string]string
+	for id, link := range event.QuestionLinks() {
+		i := slices.IndexFunc(d.questions, func(q cvent.Question) bool { return cvent.SameID(q.ID, id) })
+		if i < 0 {
+			return formConfig{}, &UnavailableError{Reason: ReasonFormConfigMismatch}
+		}
+		if links == nil {
+			links = map[string]string{}
+		}
+		links[d.questions[i].ID] = link
+	}
+	return formConfig{required: required, links: links}, nil
 }
 
 // requiredOnForm checks that every required question is on the form and that

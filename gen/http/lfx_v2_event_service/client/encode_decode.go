@@ -1094,6 +1094,7 @@ func unmarshalFormQuestionResponseBodyToLfxv2eventserviceFormQuestion(v *FormQue
 		Code:     v.Code,
 		Tag:      v.Tag,
 		Required: *v.Required,
+		Link:     v.Link,
 	}
 	res.Choices = make([]*lfxv2eventservice.FormChoice, len(v.Choices))
 	for i, val := range v.Choices {

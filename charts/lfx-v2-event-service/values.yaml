@@ -296,8 +296,14 @@ eventRegistration:
   #         areas_of_interest: <Cvent question ID>
   #       # Template slots this event does not require.
   #       not_required: [shirt_size]
-  #       # The event's other required questions.
+  #       # The event's other required questions, including every consent
+  #       # the person must give (Cvent does not enforce required consent for
+  #       # API registrations).
   #       required: [<Cvent question ID>]
+  #       # Optional https link per question, such as the code of conduct;
+  #       # returned with the question, since Cvent drops links from its text.
+  #       links:
+  #         <Cvent question ID>: https://...
   events: {}
 
 # serviceAccount is the configuration for the Kubernetes service account (used by multiple components)
