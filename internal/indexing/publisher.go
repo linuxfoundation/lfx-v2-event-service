@@ -60,7 +60,8 @@ const MetricPublications = "registration.publications"
 type Store interface {
 	ToPublish(ctx context.Context) ([]string, error)
 	ClaimPublication(ctx context.Context, uid string) (*attempts.Publication, bool, error)
-	ClaimUnpublications(ctx context.Context) ([]string, error)
+	DueUnpublications(ctx context.Context) ([]string, error)
+	ClaimUnpublication(ctx context.Context, uid string) (bool, error)
 	UnpublishDone(ctx context.Context, uid string) error
 }
 
@@ -198,11 +199,21 @@ func (p *Publisher) publish(ctx context.Context, pub *attempts.Publication) type
 // unpublishDue deletes the documents and access of purged or erased
 // registrations. One not applied is sent again once its claim expires.
 func (p *Publisher) unpublishDue(ctx context.Context) error {
-	uids, listErr := p.store.ClaimUnpublications(ctx)
+	uids, listErr := p.store.DueUnpublications(ctx)
+	errs := []error{listErr}
 	retries := 0
 	for _, uid := range uids {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		// Claimed just before it is sent, so the claim covers the request.
+		ok, err := p.store.ClaimUnpublication(ctx, uid)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ok {
+			continue
 		}
 		logger := slog.With("registration_uid", uid)
 		outcome, err := p.sendRequest(ctx, deleteRequest(uid))
@@ -222,11 +233,12 @@ func (p *Publisher) unpublishDue(ctx context.Context) error {
 			logger.WarnContext(ctx, "registration deletion not applied; retrying later", log.ErrKey, err)
 			p.count(ctx, "delete", "retried")
 			if retries++; retries >= maxRetries {
-				return errors.Join(listErr, errors.New("indexer unavailable; deletion paused until the next run"))
+				return errors.Join(append(errs,
+					errors.New("indexer unavailable; deletion paused until the next run"))...)
 			}
 		}
 	}
-	return listErr
+	return errors.Join(errs...)
 }
 
 // sendRequest sends req; success with an error is not trusted, and retried.

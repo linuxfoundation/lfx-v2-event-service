@@ -23,6 +23,22 @@ func published(t *testing.T, s *Store, uid string) *Publication {
 	return p
 }
 
+// claimDue claims every deletion due, as one replica's run does.
+func (s *Store) claimDue(ctx context.Context) ([]string, error) {
+	due, err := s.DueUnpublications(ctx)
+	var claimed []string
+	for _, uid := range due {
+		ok, claimErr := s.ClaimUnpublication(ctx, uid)
+		if claimErr != nil {
+			return nil, claimErr
+		}
+		if ok {
+			claimed = append(claimed, uid)
+		}
+	}
+	return claimed, err
+}
+
 func (s *Store) marked(t *testing.T, prefix string) []string {
 	t.Helper()
 	keys, err := s.listKeys(context.Background(), prefix)
@@ -265,25 +281,25 @@ func TestAnErasedRegistrationIsDeletedOnceInFlightPublicationsEnd(t *testing.T) 
 
 	assert.Empty(t, s.marked(t, publishPrefix), "nothing of the erased record is published")
 	assert.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix), "only the attempt sent is deleted")
-	due, err := s.ClaimUnpublications(ctx)
+	due, err := s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, due, "a publication in flight may still land")
 
 	c.Advance(PublishLease)
-	due, err = s.ClaimUnpublications(ctx)
+	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{a.UID}, due)
-	due, err = s.ClaimUnpublications(ctx)
+	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, due, "claimed by one replica")
 	c.Advance(PublishLease)
-	due, err = s.ClaimUnpublications(ctx)
+	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{a.UID}, due, "due again while not done")
 
 	require.NoError(t, s.UnpublishDone(ctx, a.UID))
 	c.Advance(PublishLease)
-	due, err = s.ClaimUnpublications(ctx)
+	due, err = s.claimDue(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, due)
 	assert.Empty(t, s.marked(t, unpublishPrefix))
@@ -301,7 +317,7 @@ func TestAnUnpublishMarkOfAnAttemptThatStillExistsIsDropped(t *testing.T) {
 	require.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix))
 	c.Advance(PublishLease)
 
-	due, err := s.ClaimUnpublications(ctx)
+	due, err := s.claimDue(ctx)
 
 	require.NoError(t, err)
 	assert.Empty(t, due)
@@ -318,7 +334,7 @@ func TestAnUnreadableUnpublishMarkIsReported(t *testing.T) {
 	_, err = s.kv.Put(ctx, unpublishPrefix+"good", good)
 	require.NoError(t, err)
 
-	due, err := s.ClaimUnpublications(ctx)
+	due, err := s.claimDue(ctx)
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "{")
@@ -359,12 +375,12 @@ func TestADeletionClaimedByAnotherReplicaIsLeftToIt(t *testing.T) {
 	other := newStore(t, b, c)
 	hooks.key = unpublishPrefix + a.UID
 	hooks.onUpdate = func() {
-		due, err := other.ClaimUnpublications(ctx)
+		due, err := other.claimDue(ctx)
 		require.NoError(t, err)
 		require.Equal(t, []string{a.UID}, due)
 	}
 
-	due, err := s.ClaimUnpublications(ctx)
+	due, err := s.claimDue(ctx)
 
 	require.NoError(t, err, "losing the claim is not an error")
 	assert.Empty(t, due)
@@ -380,10 +396,8 @@ func TestAPublishedRegistrationDroppedFromItsRecordIsDeleted(t *testing.T) {
 	published(t, s, a.UID)
 	_, err = s.MarkCancelled(ctx, a.UID)
 	require.NoError(t, err)
-	var others []string
 	for i := range maxAttempts {
 		c := claimNew(t, s, request("key-"+string(rune('A'+i))))
-		others = append(others, c.Attempt.UID)
 		_, err := s.Reject(ctx, c.Attempt.UID, "form_changed")
 		require.NoError(t, err)
 	}

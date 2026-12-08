@@ -193,58 +193,78 @@ func (s *Store) markUnpublish(ctx context.Context, rec *record) error {
 	return nil
 }
 
-// ClaimUnpublications claims the deletions due of the documents and access of
-// removed attempts, for one replica to send: each is held for PublishLease,
-// after which an unrecorded one is due again, so a deletion that may still
-// be applied is not sent twice at once. A mark of an attempt that still
-// exists, left by a removal that did not complete, is dropped. Marks that
-// cannot be read are skipped and reported in the error.
-func (s *Store) ClaimUnpublications(ctx context.Context) ([]string, error) {
+// DueUnpublications returns the UIDs of the removed attempts whose documents
+// and access are due for deletion. A mark of an attempt that still exists,
+// left by a removal that did not complete, is dropped. Marks that cannot be
+// read are skipped and reported in the error.
+func (s *Store) DueUnpublications(ctx context.Context) ([]string, error) {
 	uids, err := s.listKeys(ctx, unpublishPrefix)
 	if err != nil {
 		return nil, err
 	}
-	now := s.now().UTC()
 	var due []string
 	var errs []error
 	for _, uid := range uids {
-		entry, err := s.kv.Get(ctx, unpublishPrefix+uid)
-		if errors.Is(err, jetstream.ErrKeyNotFound) {
-			continue
-		}
+		_, ok, err := s.dueUnpublication(ctx, uid)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("read unpublish mark: %w", err))
-			continue
-		}
-		var m unpublishMark
-		if err := json.Unmarshal(entry.Value(), &m); err != nil {
-			errs = append(errs, fmt.Errorf("unpublish mark of %s is unreadable", uid))
-			continue
-		}
-		if now.Before(m.NotBefore) {
-			continue
-		}
-		if _, err := s.Get(ctx, uid); err == nil {
-			_ = s.forgetRevision(ctx, unpublishPrefix+uid, entry.Revision())
-			continue
-		} else if !errors.Is(err, ErrNotFound) {
 			errs = append(errs, err)
 			continue
 		}
-		held, err := json.Marshal(unpublishMark{NotBefore: now.Add(PublishLease)})
-		if err != nil {
-			return nil, err
+		if ok {
+			due = append(due, uid)
 		}
-		if _, err := s.kv.Update(ctx, unpublishPrefix+uid, held, entry.Revision()); err != nil {
-			// Claimed by another replica, or written anew by a removal.
-			if !conflict(err) {
-				errs = append(errs, fmt.Errorf("claim unpublish mark: %w", err))
-			}
-			continue
-		}
-		due = append(due, uid)
 	}
 	return due, errors.Join(errs...)
+}
+
+// ClaimUnpublication claims the deletion of the attempt's document and
+// access for this replica to send now, holding it for PublishLease: after
+// that, one not recorded done is due again, so a deletion that may still be
+// applied is not sent twice at once. It returns false when the deletion is
+// not due, is done, or another replica claimed it.
+func (s *Store) ClaimUnpublication(ctx context.Context, uid string) (bool, error) {
+	entry, ok, err := s.dueUnpublication(ctx, uid)
+	if err != nil || !ok {
+		return false, err
+	}
+	held, err := json.Marshal(unpublishMark{NotBefore: s.now().UTC().Add(PublishLease)})
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.kv.Update(ctx, unpublishPrefix+uid, held, entry.Revision()); err != nil {
+		// Claimed by another replica, or written anew by a removal.
+		if conflict(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("claim unpublish mark: %w", err)
+	}
+	return true, nil
+}
+
+// dueUnpublication reads the attempt's unpublish mark and reports whether
+// its deletion is due. A mark of an attempt that still exists is dropped.
+func (s *Store) dueUnpublication(ctx context.Context, uid string) (jetstream.KeyValueEntry, bool, error) {
+	entry, err := s.kv.Get(ctx, unpublishPrefix+uid)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read unpublish mark: %w", err)
+	}
+	var m unpublishMark
+	if err := json.Unmarshal(entry.Value(), &m); err != nil {
+		return nil, false, fmt.Errorf("unpublish mark of %s is unreadable", uid)
+	}
+	if s.now().UTC().Before(m.NotBefore) {
+		return nil, false, nil
+	}
+	if _, err := s.Get(ctx, uid); err == nil {
+		_ = s.forgetRevision(ctx, unpublishPrefix+uid, entry.Revision())
+		return nil, false, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, false, err
+	}
+	return entry, true, nil
 }
 
 // UnpublishDone removes the attempt's unpublish mark once its document and

@@ -557,3 +557,56 @@ func TestRunPublishesUntilStopped(t *testing.T) {
 		t.Fatal("Run did not stop")
 	}
 }
+
+func TestEachDeletionOfASlowBatchIsSentOnce(t *testing.T) {
+	h := erasedFour(t)
+	other := New(h.store, h.sender.send)
+	sends := 0
+	// Each deletion takes as long as a request may: by the fourth, more
+	// than a lease has passed since the batch began, and another replica
+	// runs. Sends run on this goroutine, so sends needs no lock.
+	h.sender.during = func() {
+		sends++
+		h.skew.Add(int64(RequestTimeout))
+		if sends == 4 {
+			require.NoError(t, other.PublishPending(context.Background()))
+		}
+	}
+
+	h.run(t)
+
+	deleted := map[string]int{}
+	for _, req := range h.sender.sent()[8:] {
+		deleted[req.Data.(string)]++
+	}
+	assert.Len(t, deleted, 4)
+	for uid, n := range deleted {
+		assert.Equal(t, 1, n, uid)
+	}
+}
+
+// failingClaims fails the deletion claims of one registration.
+type failingClaims struct {
+	*attempts.Store
+	uid string
+}
+
+func (f failingClaims) ClaimUnpublication(ctx context.Context, uid string) (bool, error) {
+	if uid == f.uid {
+		return false, errors.New("nats unavailable")
+	}
+	return f.Store.ClaimUnpublication(ctx, uid)
+}
+
+func TestADeletionThatCannotBeClaimedIsReportedAndTheOthersAreSent(t *testing.T) {
+	h := erasedFour(t)
+	due, err := h.store.DueUnpublications(context.Background())
+	require.NoError(t, err)
+	require.Len(t, due, 4)
+	p := New(failingClaims{Store: h.store, uid: due[0]}, h.sender.send)
+
+	err = p.PublishPending(context.Background())
+
+	require.Error(t, err)
+	assert.Len(t, h.sender.sent(), 8+3)
+}
