@@ -28,6 +28,7 @@ type Retention struct {
 	Unreserved time.Duration
 	// Unknown purges a record whose event end cannot be found, such as one
 	// whose event is no longer configured, this long after its last change.
+	// A reserved record of an EventOpen event is never purged.
 	Unknown time.Duration
 }
 
@@ -38,14 +39,29 @@ var DefaultRetention = Retention{
 	Unknown:       400 * 24 * time.Hour,
 }
 
-// EventEnd returns when an LFX event ends. known is false when it cannot be
-// told, for example because the event is no longer configured, and while the
-// event still takes registrations, whatever its end date; an error means
-// it could not be read now, and the record is kept for a later pass.
-type EventEnd func(ctx context.Context, eventUID string) (end time.Time, known bool, err error)
+// EventPhase is what is known of an event's end.
+type EventPhase int
+
+const (
+	// EventUnknown is an event whose end cannot be told, for example because
+	// it is no longer configured.
+	EventUnknown EventPhase = iota
+	// EventOpen is an event that still takes registrations, whatever its end
+	// date. Releasing a reservation could then allow a duplicate, so a
+	// reserved record is kept as long as the event is open.
+	EventOpen
+	// EventClosed is an event that takes no more registrations and has
+	// ended at its end time.
+	EventClosed
+)
+
+// EventEnd returns what is known of an LFX event's end, and the end of an
+// EventClosed event; an error means it could not be read now, and the
+// record is kept for a later pass.
+type EventEnd func(ctx context.Context, eventUID string) (end time.Time, phase EventPhase, err error)
 
 // expired reports whether the record is past retention at now.
-func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown bool) bool {
+func (r Retention) expired(rec *record, now time.Time, end time.Time, phase EventPhase) bool {
 	var last time.Time
 	reserved := false
 	for i := range rec.Attempts {
@@ -58,11 +74,11 @@ func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown b
 		}
 	}
 	switch {
-	case endKnown && now.After(end.Add(r.AfterEventEnd)):
+	case phase == EventClosed && now.After(end.Add(r.AfterEventEnd)):
 		return true
 	case !reserved && now.After(last.Add(r.Unreserved)):
 		return true
-	case !endKnown && now.After(last.Add(r.Unknown)):
+	case phase == EventUnknown && now.After(last.Add(r.Unknown)):
 		return true
 	}
 	return false
@@ -82,7 +98,7 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 	}
 	type end struct {
 		at    time.Time
-		known bool
+		phase EventPhase
 		err   error
 	}
 	ends := map[string]end{}
@@ -104,16 +120,22 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if rec == nil {
 			continue
 		}
+		// A purge that stopped after removing the pointers leaves a record
+		// that may since have changed and no longer expire.
+		if err := s.restorePointers(ctx, key, attemptUIDs(rec)); err != nil {
+			errs = append(errs, fmt.Errorf("restore pointers of %s: %w", key, err))
+			continue
+		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
-			e.at, e.known, e.err = eventEnd(ctx, rec.EventUID)
+			e.at, e.phase, e.err = eventEnd(ctx, rec.EventUID)
 			ends[rec.EventUID] = e
 		}
 		if e.err != nil {
 			errs = append(errs, fmt.Errorf("event end of %s: %w", key, e.err))
 			continue
 		}
-		if !r.expired(rec, s.now().UTC(), e.at, e.known) {
+		if !r.expired(rec, s.now().UTC(), e.at, e.phase) {
 			continue
 		}
 		err = s.purgeRecord(ctx, key, rev, rec)
@@ -126,7 +148,69 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		}
 		purged++
 	}
+	if err := s.purgeOrphanPointers(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	return purged, errors.Join(errs...)
+}
+
+// pointerGrace is how old a pointer must be before it can be removed as an
+// orphan: a claim writes its pointer before saving the attempt in the record,
+// and restorePointers writes one before checking the record.
+const pointerGrace = time.Hour
+
+func attemptUIDs(rec *record) []string {
+	uids := make([]string, 0, len(rec.Attempts))
+	for _, a := range rec.Attempts {
+		uids = append(uids, a.UID)
+	}
+	return uids
+}
+
+// purgeOrphanPointers removes every pointer older than pointerGrace whose
+// record does not hold its attempt: one left by a claim, purge or erasure
+// that stopped partway, which no record leads to. Attempt UIDs are never
+// reused, so a record that lacks an old pointer's attempt never gains it.
+func (s *Store) purgeOrphanPointers(ctx context.Context) error {
+	uids, err := s.listKeys(ctx, pointerPrefix)
+	if err != nil {
+		return fmt.Errorf("list pointers: %w", err)
+	}
+	now := s.now()
+	live := map[string]map[string]bool{}
+	var errs []error
+	for _, uid := range uids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entry, err := s.kv.Get(ctx, pointerPrefix+uid)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read pointer: %w", err))
+			continue
+		}
+		if now.Sub(entry.Created()) < pointerGrace {
+			continue
+		}
+		key := string(entry.Value())
+		l, ok := live[key]
+		if !ok {
+			if l, err = s.liveUIDs(ctx, key); err != nil {
+				errs = append(errs, fmt.Errorf("read %s: %w", key, err))
+				continue
+			}
+			live[key] = l
+		}
+		if l[uid] {
+			continue
+		}
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
+			errs = append(errs, fmt.Errorf("remove orphan pointer: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // purgeRecord removes the record's pointers, then the record if it is still
@@ -138,10 +222,9 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 // claimed. A claim made after the purge writes a new record, which dropMarker
 // keeps.
 func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
-	uids := make([]string, 0, len(rec.Attempts))
-	for _, a := range rec.Attempts {
-		uids = append(uids, a.UID)
-		if err := s.forgetPointer(ctx, pointerPrefix+a.UID); err != nil {
+	uids := attemptUIDs(rec)
+	for _, uid := range uids {
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
 			return errors.Join(err, s.restorePointers(ctx, key, uids))
 		}
 	}

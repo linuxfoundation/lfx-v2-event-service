@@ -172,8 +172,10 @@ func (r *Registrar) RunReconciliation(ctx context.Context) {
 // PurgeExpired removes the reservation records past retention (#27): 90
 // days after their event ends, 30 days after the last change of a record no
 // attempt of which holds the reservation, and 400 days after the last change
-// of one whose event end cannot be told. Event ends are read from Cvent once
-// per event per run; nothing runs while Cvent's daily quota is paused.
+// of one whose event end cannot be told. A reserved record of an event still
+// Active in Cvent is kept while the event stays Active. Event ends are read
+// from Cvent once per event per run; nothing runs while Cvent's daily quota
+// is paused.
 func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
 	if r.paused() {
 		return 0, nil
@@ -181,33 +183,39 @@ func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
 	return r.store.PurgeExpired(ctx, r.readEventEnd, r.rs.retention)
 }
 
-// readEventEnd reads an LFX event's end from Cvent. The end is not known for
-// an event no longer configured, no longer in Cvent, still Active in Cvent, or
-// whose end Cvent does not give as a time. An Active event still takes
-// registrations, whatever its end date, so purging its reserved records could
-// allow a duplicate registration.
-func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, bool, error) {
+// readEventEnd reads what is known of an LFX event's end from Cvent. An event
+// still Active in Cvent is open: it still takes registrations, whatever its
+// end date, so its reserved records are kept while it stays Active. The end
+// is unknown for an event no longer configured, no longer in Cvent, or whose
+// end Cvent does not give as a time.
+func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, attempts.EventPhase, error) {
 	eventID, ok := r.tickets.events.CventEventID(eventUID)
 	if !ok {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
 	event, err := r.tickets.cvent.GetEvent(ctx, eventID)
 	var e *cvent.Error
 	if errors.As(err, &e) && e.Reason == cvent.ReasonNotFound {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
 	if err != nil {
 		r.quotaExhausted(ctx, err)
-		return time.Time{}, false, err
+		return time.Time{}, attempts.EventUnknown, err
 	}
 	if event.Status == activeEventStatus {
-		return time.Time{}, false, nil
+		if end, err := time.Parse(time.RFC3339, event.EndDate); err == nil &&
+			time.Since(end) > r.rs.retention.AfterEventEnd {
+			// Its reservations are kept until Cvent closes it.
+			slog.WarnContext(ctx, "event still Active in Cvent long after its end; its registrations are kept",
+				"event_uid", eventUID, "end_date", event.EndDate)
+		}
+		return time.Time{}, attempts.EventOpen, nil
 	}
 	end, err := time.Parse(time.RFC3339, event.EndDate)
 	if err != nil {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
-	return end, true, nil
+	return end, attempts.EventClosed, nil
 }
 
 // purgeIfDue purges the records past retention if purgeInterval has passed
