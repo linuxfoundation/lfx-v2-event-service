@@ -21,15 +21,17 @@ var retentionStart = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 const day = 24 * time.Hour
 
 // ends answers event ends from a map and counts its reads per event. An event
-// not in the map is unknown; one in failing cannot be read.
+// in at has closed; one in open is open; any other is unknown; one in failing
+// cannot be read.
 type ends struct {
 	at      map[string]time.Time
+	open    map[string]bool
 	failing map[string]error
 	reads   map[string]int
 	during  func()
 }
 
-func (e *ends) read(_ context.Context, eventUID string) (time.Time, bool, error) {
+func (e *ends) read(_ context.Context, eventUID string) (time.Time, EventPhase, error) {
 	if e.reads == nil {
 		e.reads = map[string]int{}
 	}
@@ -38,10 +40,15 @@ func (e *ends) read(_ context.Context, eventUID string) (time.Time, bool, error)
 		e.during()
 	}
 	if err := e.failing[eventUID]; err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, EventUnknown, err
 	}
-	at, ok := e.at[eventUID]
-	return at, ok, nil
+	if e.open[eventUID] {
+		return time.Time{}, EventOpen, nil
+	}
+	if at, ok := e.at[eventUID]; ok {
+		return at, EventClosed, nil
+	}
+	return time.Time{}, EventUnknown, nil
 }
 
 // confirmed claims an attempt for the event and confirms it.
@@ -488,4 +495,27 @@ func TestOrphanPointersAreRemovedAfterTheirGrace(t *testing.T) {
 	assert.Equal(t, []string{a.UID}, pointers, "only the live attempt's pointer is left")
 	_, err = s.Get(ctx, a.UID)
 	require.NoError(t, err)
+}
+
+func TestReservationIsNeverReleasedWhileItsEventIsOpen(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	refused := request("key-2")
+	refused.Principal = "asmith"
+	r := claimNew(t, s, refused)
+	_, err := s.Reject(ctx, r.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	e := &ends{open: map[string]bool{"lfx-event": true}}
+
+	c.Advance(10 * 400 * day)
+	assert.Equal(t, 1, purge(t, s, e), "a record holding no reservation is still purged")
+
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err, "the reservation is kept while the event takes registrations")
+	assert.Equal(t, StateConfirmed, got.State)
+
+	e = &ends{at: map[string]time.Time{"lfx-event": c.Now().Add(-91 * day)}}
+	assert.Equal(t, 1, purge(t, s, e), "once the event closes, 90 days after its end")
 }

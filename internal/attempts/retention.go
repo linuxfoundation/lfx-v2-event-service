@@ -28,6 +28,7 @@ type Retention struct {
 	Unreserved time.Duration
 	// Unknown purges a record whose event end cannot be found, such as one
 	// whose event is no longer configured, this long after its last change.
+	// A reserved record of an EventOpen event is never purged.
 	Unknown time.Duration
 }
 
@@ -38,14 +39,29 @@ var DefaultRetention = Retention{
 	Unknown:       400 * 24 * time.Hour,
 }
 
-// EventEnd returns when an LFX event ends. known is false when it cannot be
-// told, for example because the event is no longer configured, and while the
-// event still takes registrations, whatever its end date; an error means
-// it could not be read now, and the record is kept for a later pass.
-type EventEnd func(ctx context.Context, eventUID string) (end time.Time, known bool, err error)
+// EventPhase is what is known of an event's end.
+type EventPhase int
+
+const (
+	// EventUnknown is an event whose end cannot be told, for example because
+	// it is no longer configured.
+	EventUnknown EventPhase = iota
+	// EventOpen is an event that still takes registrations, whatever its end
+	// date. Releasing a reservation could then allow a duplicate, so a
+	// reserved record is kept as long as the event is open.
+	EventOpen
+	// EventClosed is an event that takes no more registrations and has
+	// ended at its end time.
+	EventClosed
+)
+
+// EventEnd returns what is known of an LFX event's end, and the end of an
+// EventClosed event; an error means it could not be read now, and the
+// record is kept for a later pass.
+type EventEnd func(ctx context.Context, eventUID string) (end time.Time, phase EventPhase, err error)
 
 // expired reports whether the record is past retention at now.
-func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown bool) bool {
+func (r Retention) expired(rec *record, now time.Time, end time.Time, phase EventPhase) bool {
 	var last time.Time
 	reserved := false
 	for i := range rec.Attempts {
@@ -58,11 +74,11 @@ func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown b
 		}
 	}
 	switch {
-	case endKnown && now.After(end.Add(r.AfterEventEnd)):
+	case phase == EventClosed && now.After(end.Add(r.AfterEventEnd)):
 		return true
 	case !reserved && now.After(last.Add(r.Unreserved)):
 		return true
-	case !endKnown && now.After(last.Add(r.Unknown)):
+	case phase == EventUnknown && now.After(last.Add(r.Unknown)):
 		return true
 	}
 	return false
@@ -82,7 +98,7 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 	}
 	type end struct {
 		at    time.Time
-		known bool
+		phase EventPhase
 		err   error
 	}
 	ends := map[string]end{}
@@ -112,14 +128,14 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
-			e.at, e.known, e.err = eventEnd(ctx, rec.EventUID)
+			e.at, e.phase, e.err = eventEnd(ctx, rec.EventUID)
 			ends[rec.EventUID] = e
 		}
 		if e.err != nil {
 			errs = append(errs, fmt.Errorf("event end of %s: %w", key, e.err))
 			continue
 		}
-		if !r.expired(rec, s.now().UTC(), e.at, e.known) {
+		if !r.expired(rec, s.now().UTC(), e.at, e.phase) {
 			continue
 		}
 		err = s.purgeRecord(ctx, key, rev, rec)

@@ -181,33 +181,33 @@ func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
 	return r.store.PurgeExpired(ctx, r.readEventEnd, r.rs.retention)
 }
 
-// readEventEnd reads an LFX event's end from Cvent. The end is not known for
-// an event no longer configured, no longer in Cvent, still Active in Cvent, or
-// whose end Cvent does not give as a time. An Active event still takes
-// registrations, whatever its end date, so purging its reserved records could
-// allow a duplicate registration.
-func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, bool, error) {
+// readEventEnd reads what is known of an LFX event's end from Cvent. An event
+// still Active in Cvent is open: it still takes registrations, whatever its
+// end date, so its reserved records are kept while it stays Active. The end
+// is unknown for an event no longer configured, no longer in Cvent, or whose
+// end Cvent does not give as a time.
+func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, attempts.EventPhase, error) {
 	eventID, ok := r.tickets.events.CventEventID(eventUID)
 	if !ok {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
 	event, err := r.tickets.cvent.GetEvent(ctx, eventID)
 	var e *cvent.Error
 	if errors.As(err, &e) && e.Reason == cvent.ReasonNotFound {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
 	if err != nil {
 		r.quotaExhausted(ctx, err)
-		return time.Time{}, false, err
+		return time.Time{}, attempts.EventUnknown, err
 	}
 	if event.Status == activeEventStatus {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventOpen, nil
 	}
 	end, err := time.Parse(time.RFC3339, event.EndDate)
 	if err != nil {
-		return time.Time{}, false, nil
+		return time.Time{}, attempts.EventUnknown, nil
 	}
-	return end, true, nil
+	return end, attempts.EventClosed, nil
 }
 
 // purgeIfDue purges the records past retention if purgeInterval has passed

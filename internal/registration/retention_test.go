@@ -38,12 +38,14 @@ func TestReservationOfAnEventStillOpenInCventOutlivesItsEndDate(t *testing.T) {
 	h := newHarness(t)
 	a := h.register(t, "key-1")
 	h.reader.event.EndDate = time.Now().Add(-200 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	h.advance(100 * 24 * time.Hour)
 
-	purged, err := h.r.PurgeExpired(context.Background())
-
-	require.NoError(t, err)
-	assert.Zero(t, purged, "an Active event still takes registrations, so its reservation is kept")
+	for range 100 {
+		h.advance(10 * 24 * time.Hour)
+		require.NoError(t, h.r.ReconcileAll(context.Background()))
+		purged, err := h.r.PurgeExpired(context.Background())
+		require.NoError(t, err)
+		require.Zero(t, purged, "an Active event still takes registrations, so its reservation is kept")
+	}
 	h.attempt(t, a.UID)
 }
 
@@ -54,13 +56,13 @@ func TestEventEnd(t *testing.T) {
 		status   string
 		endDate  string
 		err      error
-		known    bool
+		phase    attempts.EventPhase
 	}{
-		"closed":         {eventUID, "Completed", "2027-02-03T03:00:00.000Z", nil, true},
-		"still active":   {eventUID, "Active", "2027-02-03T03:00:00.000Z", nil, false},
-		"not configured": {"other-event", "Completed", "2027-02-03T03:00:00.000Z", nil, false},
-		"not in Cvent":   {eventUID, "Completed", "", &cvent.Error{Reason: cvent.ReasonNotFound, Status: 404}, false},
-		"no end time":    {eventUID, "Completed", "2027-02-03", nil, false},
+		"closed":         {eventUID, "Completed", "2027-02-03T03:00:00.000Z", nil, attempts.EventClosed},
+		"still active":   {eventUID, "Active", "2027-02-03T03:00:00.000Z", nil, attempts.EventOpen},
+		"not configured": {"other-event", "Completed", "2027-02-03T03:00:00.000Z", nil, attempts.EventUnknown},
+		"not in Cvent":   {eventUID, "Completed", "", &cvent.Error{Reason: cvent.ReasonNotFound, Status: 404}, attempts.EventUnknown},
+		"no end time":    {eventUID, "Completed", "2027-02-03", nil, attempts.EventUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -68,11 +70,11 @@ func TestEventEnd(t *testing.T) {
 			h.reader.event.EndDate = tc.endDate
 			h.reader.eventErr = tc.err
 
-			at, known, err := h.r.readEventEnd(context.Background(), tc.eventUID)
+			at, phase, err := h.r.readEventEnd(context.Background(), tc.eventUID)
 
 			require.NoError(t, err)
-			assert.Equal(t, tc.known, known)
-			if tc.known {
+			assert.Equal(t, tc.phase, phase)
+			if tc.phase == attempts.EventClosed {
 				assert.True(t, end.Equal(at))
 			}
 		})
@@ -128,9 +130,9 @@ func TestDailyChecksDoNotKeepARegistrationPastRetention(t *testing.T) {
 	h.inCvent(nil)
 	h.pass(t)
 	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
-	// The event still takes registrations, so its end is unknown and the
-	// confirmed registration is checked against Cvent daily.
-	h.reader.event.Status = "Active"
+	// Cvent gives the closed event's end without a time, so its end is
+	// unknown and the confirmed registration is still checked daily.
+	h.reader.event.Status, h.reader.event.EndDate = "Completed", "2027-02-03"
 	checks := h.attempt(t, a.UID).Progress.LastReconciledAt
 
 	for range 39 {
