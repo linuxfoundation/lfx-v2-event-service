@@ -186,6 +186,32 @@ func TestACancellationIsNeverSentAgainWhileItIsReadBack(t *testing.T) {
 	assert.Len(t, h.writer.cancels, 1, "Cvent still shows it accepted, yet it is not sent again")
 }
 
+func TestCancellingAgainWhileReadBackRechecksNothing(t *testing.T) {
+	for name, set := range map[string]func(h *harness, a *attempts.Attempt){
+		"orders unreadable": func(h *harness, _ *attempts.Attempt) {
+			h.writer.ordersErr = &cvent.Error{Reason: cvent.ReasonServerError, Status: 503}
+		},
+		"now charged": func(h *harness, a *attempts.Attempt) {
+			h.writer.orders[a.AttendeeID] = []cvent.Order{{AmountDue: 10}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.confirmedRegistration(t)
+			h.writer.cancelLag = true
+			_, err := h.cancel(t, a.UID)
+			require.NoError(t, err)
+			set(h, a)
+
+			got, err := h.cancel(t, a.UID)
+
+			require.NoError(t, err, "the cancellation was sent; it is only read back")
+			assert.Equal(t, attempts.StateConfirmed, got.State)
+			assert.Len(t, h.writer.cancels, 1)
+		})
+	}
+}
+
 func TestConcurrentCancellationsSendOne(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmedRegistration(t)
@@ -208,6 +234,7 @@ func TestACancellationCventRefusesSendsThePersonToCvent(t *testing.T) {
 	for name, refusal := range map[string]error{
 		"rejected":      &cvent.Error{Reason: cvent.ReasonRejected, Status: 400},
 		"invalid input": &cvent.Error{Reason: cvent.ReasonInvalidInput},
+		"forbidden":     &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)

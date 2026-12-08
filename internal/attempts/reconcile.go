@@ -316,6 +316,10 @@ func (s *Store) ClaimCancel(ctx context.Context, uid string) (*Attempt, bool, er
 	return a, claimed, nil
 }
 
+// CancelPending reports whether a's cancellation was sent and is still read
+// back every minute, when ClaimCancel claims it again only after that.
+func (s *Store) CancelPending(a *Attempt) bool { return a.Progress.CancelPending(s.now()) }
+
 // ReleaseCancel withdraws a claimed cancellation Cvent refused, so the
 // attempt is no longer read back for it.
 func (s *Store) ReleaseCancel(ctx context.Context, uid string) error {

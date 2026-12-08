@@ -99,6 +99,10 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 		logger.WarnContext(ctx, "cancellation not sent: Cvent did not show the attendee's contact")
 		return nil, ErrCancelUnconfirmed
 	}
+	if r.store.CancelPending(a) {
+		// Sent already, and being read back: nothing is rechecked or sent.
+		return a, nil
+	}
 	if !strings.EqualFold(at.Status, acceptedStatus) {
 		logger.WarnContext(ctx, "cancellation not sent: attendee is not accepted in Cvent", "cvent_status", at.Status)
 		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
@@ -155,7 +159,7 @@ func refused(err error) bool {
 		return false
 	}
 	switch e.Reason {
-	case cvent.ReasonRejected, cvent.ReasonItemRejected, cvent.ReasonNotFound, cvent.ReasonInvalidInput:
+	case cvent.ReasonRejected, cvent.ReasonItemRejected, cvent.ReasonNotFound, cvent.ReasonInvalidInput, cvent.ReasonForbidden:
 		return true
 	}
 	return false
