@@ -81,6 +81,21 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 
 func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.Endpoints, cont *container.Container,
 	stopBackground func()) error {
+	srv := &http.Server{
+		Addr:              cfg.ServerAddress(),
+		Handler:           newHandler(cfg, endpoints),
+		ReadHeaderTimeout: constants.DefaultReadHeaderTimeout,
+		WriteTimeout:      constants.DefaultWriteTimeout,
+		IdleTimeout:       constants.DefaultIdleTimeout,
+	}
+
+	return runServerWithContext(ctx, srv, cont, stopBackground)
+}
+
+// newHandler builds the service's HTTP handler stack: the Goa routes with
+// their encoders and error formatting, then the body limit, no-store, request
+// ID and OpenTelemetry middleware.
+func newHandler(cfg *config.Config, endpoints *svc.Endpoints) http.Handler {
 	mux := goahttp.NewMuxer()
 	if cfg.Debug {
 		debug.MountPprofHandlers(debug.Adapt(mux))
@@ -105,17 +120,7 @@ func handleHTTPServer(ctx context.Context, cfg *config.Config, endpoints *svc.En
 	if cfg.Debug {
 		handler = debug.HTTP()(handler)
 	}
-	handler = otelhttp.NewHandler(handler, "lfx-v2-event-service")
-
-	srv := &http.Server{
-		Addr:              cfg.ServerAddress(),
-		Handler:           handler,
-		ReadHeaderTimeout: constants.DefaultReadHeaderTimeout,
-		WriteTimeout:      constants.DefaultWriteTimeout,
-		IdleTimeout:       constants.DefaultIdleTimeout,
-	}
-
-	return runServerWithContext(ctx, srv, cont, stopBackground)
+	return otelhttp.NewHandler(handler, "lfx-v2-event-service")
 }
 
 func errorHandler() func(context.Context, http.ResponseWriter, error) {

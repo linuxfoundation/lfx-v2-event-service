@@ -1,0 +1,1497 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	jose "gopkg.in/go-jose/go-jose.v2"
+	"gopkg.in/go-jose/go-jose.v2/jwt"
+
+	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/container"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/telemetry"
+)
+
+// The privacy regression test (#16) runs the real service, wired by the
+// container and served by the production handler stack, against an
+// in-process NATS JetStream server, a fake Cvent and a JWKS, with synthetic
+// data only. Every value that must never leave its place carries the canary
+// mark, and the fake Cvent repeats submitted values in its error bodies. The
+// test walks the success, failure, timeout, retry and webhook dead-letter
+// paths, checks that each really happened, then looks for every canary in
+// every sink: logs, spans, metrics, HTTP responses, every NATS message
+// published, and what the KV bucket and streams hold at the end.
+
+// canaryMark starts every synthetic personal value, so any value missed by
+// name is still found.
+const canaryMark = "zq7canary"
+
+const (
+	canaryFreeText       = "zq7canary free text answer"
+	canaryAccessibility  = "zq7canary wheelchair access and peanut allergy"
+	canaryGiven          = "Zq7canaryGiven"
+	canaryFamily         = "Zq7canaryFamily"
+	canaryOrg            = "Zq7canary Org"
+	canaryJobTitle       = "Zq7canary Title"
+	canaryAddress1       = "Zq7canary 1 Main Street"
+	canaryAddress2       = "Zq7canary Suite 9"
+	canaryCity           = "Zq7canaryCity"
+	canaryPostal         = "zq7canaryzip"
+	canaryClientSecret   = "zq7canary-cvent-client-secret"
+	canaryAccessToken    = "zq7canary-cvent-access-token"
+	canaryWebhookToken   = "zq7canary-webhook-token-0123456789abcdef"
+	canaryWrongToken     = "zq7canary-wrong-webhook-token-012345678"
+	canaryStateKey       = "zq7canary-state-key-32-bytes-xx!"
+	canaryBaggage        = "zq7canarybaggage"
+	canaryClientIP       = "203.0.113.77"
+	canaryRequestID      = "zq7canary-request-id"
+	canaryGCLID          = "zq7canarygclid123"
+	canaryInviteeEmail   = "zq7canary-invitee@example.test"
+	canaryInviteeFirst   = "Zq7canaryInviteeFirst"
+	canaryInviteeLast    = "Zq7canaryInviteeLast"
+	canaryInviteeAnswer  = "zq7canary invitee answer"
+	canaryCventBody      = "zq7canary-raw-cvent-body"
+	canaryProfileError   = "zq7canary profile service error"
+	canaryMalformed      = "zq7canary malformed answer"
+	canaryWrongType      = "zq7canary wrong type answer"
+	canaryNotAChoice     = "zq7canary not a choice"
+	canaryBadKey         = "zq7canary key with spaces"
+	canaryLongValue      = "zq7canary long value"
+	canaryWebhookPerson  = "zq7canary-webhook@example.test"
+	canaryWebhookBadBody = "zq7canary malformed webhook"
+
+	cventClientID = "privacy-test-client"
+	cventTimeout  = time.Second
+)
+
+// TestPrivacyRegression is the automated privacy regression check of #16.
+func TestPrivacyRegression(t *testing.T) {
+	h := newHarness(t)
+	t.Run("success", h.success)
+	t.Run("failure", h.failure)
+	t.Run("timeout", h.timeout)
+	t.Run("retry", h.retry)
+	t.Run("webhook_dead_letter", h.webhookDeadLetter)
+	h.checkSinks(t)
+}
+
+type canary struct {
+	name, value string
+}
+
+type sentRequest struct {
+	label  string
+	header http.Header
+	body   []byte
+}
+
+type harness struct {
+	ctx      context.Context
+	eventUID string
+	cont     *container.Container
+	api      string
+	cvent    *fakeCvent
+	key      *rsa.PrivateKey
+
+	js jetstream.JetStream
+	kv jetstream.KeyValue
+
+	logs   *syncBuffer
+	spans  *tracetest.InMemoryExporter
+	reader *sdkmetric.ManualReader
+
+	capture   *nats.Subscription
+	captureMu sync.Mutex
+	captured  []*nats.Msg
+	// excluded are the reply subjects of the test's own profile responder:
+	// it, not the service, publishes the profile.
+	excluded map[string]bool
+	indexed  []string
+
+	canaries  []canary
+	responses []sentRequest
+
+	revision string
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	ctx := context.Background()
+	h := &harness{ctx: ctx, eventUID: uuid.NewString(), excluded: map[string]bool{}}
+
+	// NATS, provisioned as the Helm chart does.
+	ns, err := server.NewServer(&server.Options{
+		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, JetStream: true, StoreDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	go ns.Start()
+	require.True(t, ns.ReadyForConnections(5*time.Second))
+	t.Cleanup(ns.Shutdown)
+
+	// Every message from the start, on a connection of its own.
+	capConn, err := nats.Connect(ns.ClientURL())
+	require.NoError(t, err)
+	t.Cleanup(capConn.Close)
+	h.capture, err = capConn.Subscribe(">", func(m *nats.Msg) {
+		h.captureMu.Lock()
+		h.captured = append(h.captured, m)
+		h.captureMu.Unlock()
+	})
+	require.NoError(t, err)
+	require.NoError(t, h.capture.SetPendingLimits(-1, -1))
+	require.NoError(t, capConn.Flush())
+
+	h.js, err = jetstream.New(capConn)
+	require.NoError(t, err)
+	h.kv, err = h.js.CreateKeyValue(ctx, jetstream.KeyValueConfig{
+		Bucket: constants.DefaultRegistrationStateBucket, History: 1, Storage: jetstream.FileStorage,
+		MaxValueSize: 65536, MaxBytes: 1 << 30, Compression: true, Replicas: 1,
+	})
+	require.NoError(t, err)
+	_, err = h.js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: constants.DefaultCventWebhookStream, Subjects: []string{webhook.SubjectPrefix + ".>"},
+		Retention: jetstream.WorkQueuePolicy, Discard: jetstream.DiscardNew, Storage: jetstream.FileStorage,
+		Replicas: 1, MaxBytes: 268435456, MaxMsgSize: 4096, Duplicates: time.Hour,
+	})
+	require.NoError(t, err)
+	h.startResponders(t, ns.ClientURL())
+
+	// Telemetry and logs, set before anything is built.
+	h.logs = &syncBuffer{}
+	h.spans = tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(telemetry.RedactingProcessor{}),
+		sdktrace.WithSyncer(h.spans))
+	h.reader = sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(h.reader))
+	prevTP, prevMP, prevProp, prevLog := otel.GetTracerProvider(), otel.GetMeterProvider(),
+		otel.GetTextMapPropagator(), slog.Default()
+	otel.SetTracerProvider(tp)
+	otel.SetMeterProvider(mp)
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{},
+		propagation.Baggage{}))
+	slog.SetDefault(slog.New(log.NewHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	// The fake Cvent is https; the client uses the default transport.
+	h.cvent = newFakeCvent()
+	cventSrv := httptest.NewTLSServer(h.cvent)
+	transport := http.DefaultTransport.(*http.Transport)
+	prevTLS := transport.TLSClientConfig
+	transport.TLSClientConfig = cventSrv.Client().Transport.(*http.Transport).TLSClientConfig
+	t.Cleanup(func() {
+		transport.TLSClientConfig = prevTLS
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+		otel.SetTextMapPropagator(prevProp)
+		slog.SetDefault(prevLog)
+		_ = tp.Shutdown(context.Background())
+		_ = mp.Shutdown(context.Background())
+	})
+	t.Cleanup(cventSrv.Close)
+
+	h.key, err = rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
+		Key: &h.key.PublicKey, KeyID: "privacy-test", Algorithm: string(jose.PS256), Use: "sig",
+	}}}
+	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, jwks)
+	}))
+	t.Cleanup(jwksSrv.Close)
+
+	ids := h.cvent.ids
+	eventConfig, err := json.Marshal(map[string]any{h.eventUID: map[string]any{
+		"enabled":        true,
+		"cvent_event_id": ids.event,
+		"tickets": []map[string]string{{
+			"registration_type_id": ids.regType, "admission_item_id": ids.item, "eligibility": "public",
+		}},
+		"fallback_url": "https://cvent.example.test/register",
+		"questions":    map[string]any{"required": []string{ids.qText}},
+	}})
+	require.NoError(t, err)
+	stateKey := base64.StdEncoding.EncodeToString([]byte(canaryStateKey))
+	for k, v := range map[string]string{
+		constants.EnvJWKSURL:                          jwksSrv.URL,
+		constants.EnvNATSURL:                          ns.ClientURL(),
+		constants.EnvCventBaseURL:                     cventSrv.URL,
+		constants.EnvCventClientID:                    cventClientID,
+		constants.EnvCventClientSecret:                canaryClientSecret,
+		constants.EnvCventTimeout:                     cventTimeout.String(),
+		constants.EnvCventRequestsPerSecond:           "1000",
+		constants.EnvCventBackgroundRequestsPerSecond: "1000",
+		constants.EnvRegistrationEnabled:              "true",
+		constants.EnvEventRegistrationConfig:          string(eventConfig),
+		constants.EnvRegistrationStateKey:             stateKey,
+		constants.EnvCventWebhookToken:                canaryWebhookToken,
+		constants.EnvIndexPublishingEnabled:           "true",
+		constants.EnvRegistrationCancelEnabled:        "true",
+		constants.EnvDebug:                            "",
+	} {
+		t.Setenv(k, v)
+	}
+
+	cfg, err := config.LoadConfig()
+	require.NoError(t, err)
+	h.cont, err = container.NewContainer(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = h.cont.Close() })
+	require.NotNil(t, h.cont.Registrar)
+	require.NotNil(t, h.cont.WebhookWorker)
+	require.NotNil(t, h.cont.IndexPublisher)
+
+	apiSrv := httptest.NewServer(newHandler(cfg, svc.NewEndpoints(h.cont.Service)))
+	t.Cleanup(apiSrv.Close)
+	h.api = apiSrv.URL
+
+	basic := base64.StdEncoding.EncodeToString([]byte(cventClientID + ":" + canaryClientSecret))
+	h.addCanary("cvent client secret", canaryClientSecret)
+	h.addCanary("cvent basic credentials", basic)
+	h.addCanary("cvent access token", canaryAccessToken)
+	h.addCanary("webhook token", canaryWebhookToken)
+	h.addCanary("state key", canaryStateKey)
+	h.addCanary("state key (base64)", stateKey)
+	h.addCanary("state key (hex)", hex.EncodeToString([]byte(canaryStateKey)))
+	h.addCanary("baggage", canaryBaggage)
+	h.addCanary("client IP", canaryClientIP)
+	h.addCanary("request ID", canaryRequestID)
+	for name, v := range map[string]string{
+		"free-text answer": canaryFreeText, "accessibility answer": canaryAccessibility,
+		"profile given name": canaryGiven, "profile family name": canaryFamily, "profile company": canaryOrg,
+		"profile job title": canaryJobTitle, "profile address1": canaryAddress1,
+		"profile address2": canaryAddress2, "profile city": canaryCity, "profile postal code": canaryPostal,
+		"ad click ID": canaryGCLID, "webhook invitee email": canaryInviteeEmail,
+		"webhook invitee first name": canaryInviteeFirst, "webhook invitee last name": canaryInviteeLast,
+		"webhook invitee answer": canaryInviteeAnswer, "raw Cvent body": canaryCventBody,
+		"profile service error": canaryProfileError, "wrong webhook token": canaryWrongToken,
+		"webhook contact email": canaryWebhookPerson,
+	} {
+		h.addCanary(name, v)
+	}
+	return h
+}
+
+// startResponders answers the profile and indexer requests, as the auth
+// service and indexer would.
+func (h *harness) startResponders(t *testing.T, natsURL string) {
+	t.Helper()
+	nc, err := nats.Connect(natsURL)
+	require.NoError(t, err)
+	t.Cleanup(nc.Close)
+	_, err = nc.Subscribe(constants.AuthUserMetadataSubject, func(m *nats.Msg) {
+		var reply any = map[string]any{"success": true, "data": map[string]string{
+			"given_name": canaryGiven, "family_name": canaryFamily, "job_title": canaryJobTitle,
+			"organization": canaryOrg, "address": canaryAddress1 + "\n" + canaryAddress2, "city": canaryCity,
+			"state_province": "CA", "postal_code": canaryPostal, "country": "US",
+		}}
+		if string(m.Data) == "lfx-noprofile-user" {
+			reply = map[string]any{"success": false,
+				"error": canaryProfileError + " for " + canaryMark + "-noprofile@example.test"}
+		}
+		data, _ := json.Marshal(reply)
+		h.captureMu.Lock()
+		h.excluded[m.Reply] = true
+		h.captureMu.Unlock()
+		_ = m.Respond(data)
+	})
+	require.NoError(t, err)
+	_, err = nc.Subscribe("lfx.indexer.index.>", func(m *nats.Msg) {
+		h.captureMu.Lock()
+		h.indexed = append(h.indexed, string(m.Data))
+		h.captureMu.Unlock()
+		_ = m.Respond([]byte("OK"))
+	})
+	require.NoError(t, err)
+	require.NoError(t, nc.Flush())
+}
+
+func (h *harness) addCanary(name, value string) {
+	h.canaries = append(h.canaries, canary{name: name, value: value})
+}
+
+type person struct {
+	name, principal, email, token string
+}
+
+// person is a synthetic registrant with a signed Heimdall token.
+func (h *harness) person(t *testing.T, name string) person {
+	t.Helper()
+	p := person{name: name, principal: "lfx-" + name + "-user", email: canaryMark + "-" + name + "@example.test"}
+	p.token = h.sign(t, h.key, map[string]any{"principal": p.principal, "email": p.email}, time.Now().Add(time.Hour))
+	h.addCanary("email of "+name, p.email)
+	h.addToken("JWT of "+name, p.token)
+	return p
+}
+
+func (h *harness) addToken(name, token string) {
+	h.addCanary(name, token)
+	parts := strings.Split(token, ".")
+	if len(parts) == 3 {
+		h.addCanary(name+" (claims)", parts[1])
+		h.addCanary(name+" (signature)", parts[2])
+	}
+}
+
+func (h *harness) sign(t *testing.T, key *rsa.PrivateKey, claims map[string]any, expiry time.Time) string {
+	t.Helper()
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.PS256, Key: jose.JSONWebKey{Key: key, KeyID: "privacy-test"}},
+		(&jose.SignerOptions{}).WithType("JWT"))
+	require.NoError(t, err)
+	token, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Issuer: constants.DefaultIssuer, Audience: jwt.Audience{constants.DefaultAudience},
+		IssuedAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)), Expiry: jwt.NewNumericDate(expiry),
+	}).Claims(claims).CompactSerialize()
+	require.NoError(t, err)
+	return token
+}
+
+// call sends a request through the handler stack, with a client address and
+// baggage, and records the response. strip names top-level response fields
+// that legitimately carry the caller's own data, left out of the sink check.
+func (h *harness) call(t *testing.T, method, path, token string, body any, headers map[string]string,
+	strip ...string) (int, map[string]any) {
+	t.Helper()
+	var reader io.Reader
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		reader = bytes.NewReader(b)
+	default:
+		data, err := json.Marshal(b)
+		require.NoError(t, err)
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(h.ctx, method, h.api+path, reader)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Forwarded-For", canaryClientIP)
+	req.Header.Set("Baggage", "lfx.session="+canaryBaggage)
+	req.Header.Set("X-Request-ID", canaryRequestID)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var decoded map[string]any
+	_ = json.Unmarshal(raw, &decoded)
+	recorded := raw
+	if decoded != nil && len(strip) > 0 {
+		kept := map[string]any{}
+		for k, v := range decoded {
+			kept[k] = v
+		}
+		for _, k := range strip {
+			delete(kept, k)
+		}
+		recorded, _ = json.Marshal(kept)
+	}
+	h.responses = append(h.responses, sentRequest{
+		label: fmt.Sprintf("%s %s -> %d", method, path, resp.StatusCode), header: resp.Header.Clone(), body: recorded,
+	})
+	return resp.StatusCode, decoded
+}
+
+func (h *harness) form(t *testing.T, p person) (int, map[string]any) {
+	t.Helper()
+	return h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration-form", p.token, nil, nil, "contact")
+}
+
+func (h *harness) register(t *testing.T, p person, key string, body any) (int, map[string]any) {
+	t.Helper()
+	return h.call(t, http.MethodPost, "/events/"+h.eventUID+"/registrations", p.token, body,
+		map[string]string{"Idempotency-Key": key})
+}
+
+func (h *harness) status(t *testing.T, p person, uid string) map[string]any {
+	t.Helper()
+	code, res := h.call(t, http.MethodGet, "/registrations/"+uid+"/status", p.token, nil, nil)
+	require.Equal(t, http.StatusOK, code, "status of %s", uid)
+	return res
+}
+
+// answers are the synthetic answers every registrant gives.
+func (h *harness) answers() []map[string]any {
+	ids := h.cvent.ids
+	return []map[string]any{
+		{"question_id": ids.qText, "values": []string{canaryFreeText}},
+		{"question_id": ids.qAccess, "values": []string{canaryAccessibility}},
+		{"question_id": ids.qChoice, "values": []string{"M"}},
+	}
+}
+
+func (h *harness) submission(answers []map[string]any) map[string]any {
+	return map[string]any{
+		"registration_type_id": h.cvent.ids.regType,
+		"admission_item_id":    h.cvent.ids.item,
+		"form_revision":        h.revision,
+		"answers":              answers,
+		"attribution":          map[string]string{"utm_source": "newsletter", "gclid": canaryGCLID},
+	}
+}
+
+// backdate moves the attempt's last update an hour back, so the next
+// scheduled reconciliation pass is due without waiting for its backoff.
+func (h *harness) backdate(t *testing.T, uid string) {
+	t.Helper()
+	lister, err := h.kv.ListKeys(h.ctx)
+	require.NoError(t, err)
+	defer func() { _ = lister.Stop() }()
+	for key := range lister.Keys() {
+		if !strings.HasPrefix(key, "reservations.") {
+			continue
+		}
+		entry, err := h.kv.Get(h.ctx, key)
+		require.NoError(t, err)
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(entry.Value(), &rec))
+		list, _ := rec["attempts"].([]any)
+		for _, item := range list {
+			a, _ := item.(map[string]any)
+			if a["uid"] != uid {
+				continue
+			}
+			a["updated_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+			data, err := json.Marshal(rec)
+			require.NoError(t, err)
+			_, err = h.kv.Update(h.ctx, key, data, entry.Revision())
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatalf("attempt %s not found in the state", uid)
+}
+
+func (h *harness) indexedFor(uid string) []string {
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	var out []string
+	for _, m := range h.indexed {
+		if strings.Contains(m, uid) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// counter sums a counter's data points that carry the given attributes.
+func (h *harness) counter(name string, want map[string]string) int64 {
+	var rm metricdata.ResourceMetrics
+	if err := h.reader.Collect(context.Background(), &rm); err != nil {
+		return 0
+	}
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if m.Name != name || !ok {
+				continue
+			}
+			for _, dp := range sum.DataPoints {
+				match := true
+				for k, v := range want {
+					if got, ok := dp.Attributes.Value(attribute.Key(k)); !ok || got.String() != v {
+						match = false
+					}
+				}
+				if match {
+					total += dp.Value
+				}
+			}
+		}
+	}
+	return total
+}
+
+// success: form, registration with answers, status, reconciliation to
+// confirmed, index publication, the registration read, then cancellation
+// and its read-back.
+func (h *harness) success(t *testing.T) {
+	p := h.person(t, "success")
+	code, form := h.form(t, p)
+	require.Equal(t, http.StatusOK, code)
+	contact, _ := form["contact"].(map[string]any)
+	assert.Equal(t, canaryGiven, contact["first_name"], "the form is prefilled from the profile")
+	h.revision, _ = form["form_revision"].(string)
+	require.NotEmpty(t, h.revision)
+
+	code, res := h.register(t, p, "success-key-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.Equal(t, "awaiting_confirmation", res["status"])
+	uid, _ := res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+	assert.Equal(t, 1, h.cvent.count("POST /attendees", canaryFreeText, canaryAccessibility),
+		"Cvent received the answers")
+	assert.Equal(t, 1, h.cvent.count("POST /contacts", p.email, canaryGiven, canaryOrg, canaryAddress1),
+		"Cvent received the contact from the profile")
+	assert.Equal(t, "awaiting_confirmation", h.status(t, p, uid)["status"])
+
+	h.backdate(t, uid)
+	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
+	st := h.status(t, p, uid)
+	require.Equal(t, "confirmed", st["status"])
+	assert.NotEmpty(t, st["confirmation_number"])
+
+	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
+	require.Len(t, h.indexedFor(uid), 1, "the confirmed registration is published")
+
+	code, mine := h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration", p.token, nil, nil,
+		"attendee_name")
+	require.Equal(t, http.StatusOK, code, "%v", mine)
+	assert.Equal(t, st["confirmation_number"], mine["confirmation_number"])
+	assert.Equal(t, canaryGiven+" "+canaryFamily, mine["attendee_name"], "the owner reads their own name")
+
+	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.Equal(t, 1, h.cvent.count("PUT /attendees/", "Cancelled"), "the cancellation was sent")
+	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
+	require.Equal(t, http.StatusOK, code, "the repeat reads the cancellation back: %v", res)
+	assert.Equal(t, "cancelled", h.status(t, p, uid)["status"])
+
+	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
+	published := h.indexedFor(uid)
+	require.Len(t, published, 2)
+	assert.Contains(t, published[1], `"cancelled"`)
+}
+
+// failure: Cvent refuses the contact and the attendee, repeating what was
+// sent; a 500 with a raw body; a profile read that fails.
+func (h *harness) failure(t *testing.T) {
+	require.NotEmpty(t, h.revision, "needs the success scenario's form")
+
+	refused := h.person(t, "refusedcontact")
+	hook := h.cvent.hook(false, func(r *http.Request, body []byte) bool {
+		return r.Method == http.MethodPost && r.URL.Path == "/contacts" && bytes.Contains(body, []byte(refused.email))
+	}, func(w http.ResponseWriter, _ *http.Request, body []byte) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"message": canaryCventBody + ": contact " + refused.email + " is invalid: " + string(body)})
+	})
+	code, res := h.register(t, refused, "refused-contact-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusUnprocessableEntity, code, "%v", res)
+	assert.Equal(t, "cvent_rejected", res["error_code"])
+	assert.Equal(t, 2, h.cvent.hits(hook), "refused with details, then with names only")
+	h.cvent.unhook(hook)
+
+	attendee := h.person(t, "refusedattendee")
+	hook = h.cvent.hook(true, route(http.MethodPost, "/attendees"),
+		func(w http.ResponseWriter, _ *http.Request, body []byte) {
+			writeJSON(w, http.StatusMultiStatus, []map[string]any{{"status": http.StatusBadRequest,
+				"message": canaryCventBody + ": invalid answers " + echoAnswers(body) + " for " + attendee.email}})
+		})
+	code, res = h.register(t, attendee, "refused-attendee-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusUnprocessableEntity, code, "%v", res)
+	assert.Equal(t, "cvent_rejected", res["error_code"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+
+	broken := h.person(t, "servererror")
+	hook = h.cvent.hook(true, route(http.MethodPost, "/attendees"),
+		func(w http.ResponseWriter, _ *http.Request, body []byte) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, canaryCventBody+" stack trace with "+broken.email+" "+string(body))
+		})
+	code, res = h.register(t, broken, "server-error-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.Equal(t, "outcome_unknown", res["status"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+
+	hook = h.cvent.hook(false, func(r *http.Request, _ []byte) bool {
+		return r.Method == http.MethodGet && r.URL.Path == "/contacts" &&
+			strings.Contains(r.URL.Query().Get("filter"), broken.principal)
+	}, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, canaryCventBody+" contact store failed for "+broken.email)
+	})
+	code, _ = h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration", broken.token, nil, nil)
+	require.Equal(t, http.StatusServiceUnavailable, code)
+	assert.GreaterOrEqual(t, h.cvent.hits(hook), 2, "the read was retried")
+	h.cvent.unhook(hook)
+
+	noProfile := h.person(t, "noprofile")
+	code, form := h.form(t, noProfile)
+	require.Equal(t, http.StatusOK, code)
+	assert.NotContains(t, form, "contact", "no prefill without a profile")
+	code, res = h.register(t, noProfile, "no-profile-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusUnprocessableEntity, code, "%v", res)
+	assert.Equal(t, "upstream_unavailable", res["error_code"])
+}
+
+// timeout: the attendee create outlasts CVENT_TIMEOUT after Cvent created
+// it, so the outcome is unknown; reconciliation finds and confirms it.
+func (h *harness) timeout(t *testing.T) {
+	require.NotEmpty(t, h.revision, "needs the success scenario's form")
+	p := h.person(t, "timeout")
+	hook := h.cvent.hook(true, route(http.MethodPost, "/attendees"),
+		func(_ http.ResponseWriter, r *http.Request, body []byte) {
+			h.cvent.createAttendee(body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * cventTimeout):
+			}
+		})
+	start := time.Now()
+	code, res := h.register(t, p, "timeout-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.GreaterOrEqual(t, time.Since(start), cventTimeout, "the create timed out")
+	assert.Equal(t, "outcome_unknown", res["status"])
+	assert.Equal(t, "create_outcome_unknown", res["error_code"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+	uid, _ := res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+
+	h.backdate(t, uid)
+	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
+	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"], "reconciliation read the attendee back")
+}
+
+// retry: a rate-limited read is retried; a replayed Idempotency-Key does not
+// write again; a rate-limited write is submitted again; malformed and invalid
+// requests carrying personal values are refused without repeating them.
+func (h *harness) retry(t *testing.T) {
+	require.NotEmpty(t, h.revision, "needs the success scenario's form")
+	p := h.person(t, "retry")
+	hook := h.cvent.hook(true, route(http.MethodGet, "/events/"+h.cvent.ids.event),
+		func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, "Too Many Requests "+canaryCventBody)
+		})
+	code, _ := h.form(t, p)
+	require.Equal(t, http.StatusOK, code, "the read is retried after a per-second 429")
+	assert.Equal(t, 1, h.cvent.hits(hook))
+
+	code, first := h.register(t, p, "retry-key-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", first)
+	creates := h.cvent.count("POST /attendees")
+	code, replay := h.register(t, p, "retry-key-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", replay)
+	assert.Equal(t, first["registration_uid"], replay["registration_uid"])
+	assert.Equal(t, creates, h.cvent.count("POST /attendees"), "a replay writes nothing")
+
+	limited := h.person(t, "ratelimitedwrite")
+	hook = h.cvent.hook(true, route(http.MethodPost, "/contacts"),
+		func(w http.ResponseWriter, _ *http.Request, body []byte) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, "Too Many Requests "+canaryCventBody+" "+string(body))
+		})
+	code, res := h.register(t, limited, "limited-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusUnprocessableEntity, code, "%v", res)
+	assert.Equal(t, "upstream_unavailable", res["error_code"])
+	assert.Equal(t, "submit_again", res["next_action"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+	code, res = h.register(t, limited, "limited-2", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "submitted again: %v", res)
+
+	invalid := h.person(t, "invalid")
+	ids := h.cvent.ids
+	sub := func(answers []map[string]any) map[string]any { return h.submission(answers) }
+	for name, tc := range map[string]struct {
+		body any
+		key  string
+	}{
+		"malformed JSON": {body: []byte(`{"registration_type_id":"` + ids.regType +
+			`","answers":[{"question_id":"` + ids.qText + `","values":["` + canaryMalformed + `"]}`)},
+		"wrong value type": {body: []byte(`{"registration_type_id":"` + ids.regType + `","admission_item_id":"` +
+			ids.item + `","form_revision":"` + h.revision + `","answers":[{"question_id":"` + ids.qText +
+			`","values":"` + canaryWrongType + `"}]}`)},
+		"attribution too long": {body: func() map[string]any {
+			b := sub(h.answers())
+			b["attribution"] = map[string]string{"utm_source": canaryMark + strings.Repeat("x", 250)}
+			return b
+		}()},
+		"invalid idempotency key": {body: sub(h.answers()), key: canaryBadKey},
+		"question is not an ID": {body: sub(append(h.answers(), map[string]any{
+			"question_id": canaryMark + "-question@example.test", "values": []string{canaryFreeText}}))},
+		"value too long": {body: sub([]map[string]any{{"question_id": ids.qText,
+			"values": []string{canaryLongValue + strings.Repeat(" x", 1100)}}})},
+		"not a choice": {body: sub([]map[string]any{
+			{"question_id": ids.qText, "values": []string{canaryFreeText}},
+			{"question_id": ids.qChoice, "values": []string{canaryNotAChoice}}})},
+	} {
+		key := tc.key
+		if key == "" {
+			key = "invalid-" + strings.ReplaceAll(name, " ", "-")
+		}
+		code, res := h.register(t, invalid, key, tc.body)
+		assert.Equal(t, http.StatusBadRequest, code, "%s: %v", name, res)
+	}
+
+	tooLong := h.person(t, "invalidcontact")
+	b := sub(h.answers())
+	b["contact"] = map[string]string{"first_name": canaryMark + strings.Repeat("n", 40), "last_name": canaryFamily}
+	code, res = h.register(t, tooLong, "invalid-contact-1", b)
+	assert.Equal(t, http.StatusBadRequest, code, "%v", res)
+
+	code, _ = h.call(t, http.MethodGet, "/registrations/not-a-uuid/status", p.token, nil, nil)
+	assert.Equal(t, http.StatusBadRequest, code)
+
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	forged := h.sign(t, other, map[string]any{"principal": "lfx-forged-user",
+		"email": canaryMark + "-forged@example.test"}, time.Now().Add(time.Hour))
+	expired := h.sign(t, h.key, map[string]any{"principal": "lfx-expired-user",
+		"email": canaryMark + "-expired@example.test"}, time.Now().Add(-time.Hour))
+	h.addToken("forged JWT", forged)
+	h.addToken("expired JWT", expired)
+	for _, token := range []string{forged, expired} {
+		code, _ = h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration-form", token, nil, nil)
+		assert.Equal(t, http.StatusUnauthorized, code)
+	}
+}
+
+// webhookDeadLetter: a webhook whose payload carries invitee details links a
+// registration made in Cvent; malformed ones are refused; an item whose work
+// keeps failing is given up after its last delivery.
+func (h *harness) webhookDeadLetter(t *testing.T) {
+	ids := h.cvent.ids
+	auth := map[string]string{"Authorization": canaryWebhookToken}
+	code, _ := h.call(t, http.MethodGet, "/webhooks/cvent", "", nil, auth)
+	require.Equal(t, http.StatusOK, code)
+	code, _ = h.call(t, http.MethodGet, "/webhooks/cvent", "", nil, map[string]string{"Authorization": canaryWrongToken})
+	require.Equal(t, http.StatusUnauthorized, code)
+
+	contactID, attendeeID := uuid.NewString(), uuid.NewString()
+	h.cvent.addContact(&fakeContact{ID: contactID, Email: canaryWebhookPerson, SourceID: "lfx-webhook-user",
+		FirstName: canaryInviteeFirst, LastName: canaryInviteeLast})
+	h.cvent.addAttendee(&fakeAttendee{ID: attendeeID, EventID: ids.event, ContactID: contactID,
+		Status: "Accepted", Confirmation: "WEBHOOK1", ItemID: ids.item})
+
+	deliver := func(eventType, attendee string) int {
+		msgID := uuid.NewString()
+		body := map[string]any{
+			"eventType": eventType, "messageStub": msgID, "messageTime": time.Now().UTC().Format(time.RFC3339),
+			"message": []map[string]any{{
+				"inviteeStub": attendee, "eventStub": ids.event, "email": canaryInviteeEmail,
+				"firstName": canaryInviteeFirst, "lastName": canaryInviteeLast,
+				"answers": []map[string]string{{"text": canaryInviteeAnswer}},
+			}},
+		}
+		code, _ := h.call(t, http.MethodPost, "/webhooks/cvent/"+eventType+"/"+msgID, "", body, auth)
+		return code
+	}
+
+	// Refused before anything is queued.
+	code, _ = h.call(t, http.MethodPost, "/webhooks/cvent/Bad/x", "", []byte(`{"eventType":"`+
+		canaryWebhookBadBody+`","email":"`+canaryInviteeEmail+`"`), auth)
+	assert.Equal(t, http.StatusBadRequest, code)
+	code, _ = h.call(t, http.MethodPost, "/webhooks/cvent/InviteeOrGuestAccepted/x", "", map[string]any{
+		"eventType": "InviteeOrGuestAccepted",
+		"message":   []map[string]string{{"inviteeStub": canaryInviteeEmail, "email": canaryInviteeEmail}},
+	}, auth)
+	assert.Equal(t, http.StatusUnprocessableEntity, code)
+
+	webhook.WithRetryDelays(100 * time.Millisecond)(h.cont.WebhookWorker)
+	ctx, cancel := context.WithCancel(h.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); h.cont.WebhookWorker.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	require.Equal(t, http.StatusOK, deliver("InviteeOrGuestAccepted", attendeeID))
+	require.Eventually(t, func() bool {
+		a, err := h.cont.Attempts.ByAttendee(h.ctx, attendeeID)
+		return err == nil && a.State == attempts.StateConfirmed && a.Origin == attempts.OriginCvent
+	}, 15*time.Second, 50*time.Millisecond, "the registration made in Cvent is linked")
+	linked, err := h.cont.Attempts.ByAttendee(h.ctx, attendeeID)
+	require.NoError(t, err)
+	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
+	assert.Len(t, h.indexedFor(linked.UID), 1, "the linked registration is published")
+
+	failing := uuid.NewString()
+	hook := h.cvent.hook(false, route(http.MethodGet, "/attendees/"+failing),
+		func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, canaryCventBody+" attendee "+canaryInviteeEmail+" "+canaryInviteeFirst)
+		})
+	require.Equal(t, http.StatusOK, deliver("InviteeOrGuestModified", failing))
+	failed := map[string]string{"outcome": "failed", "message_type": "InviteeOrGuestModified"}
+	require.Eventually(t, func() bool { return h.counter(webhook.MetricProcessed, failed) == 1 },
+		20*time.Second, 100*time.Millisecond, "the item is given up after its last delivery")
+	assert.Equal(t, int64(1), h.counter(webhook.MetricProcessed,
+		map[string]string{"outcome": "retried", "message_type": "InviteeOrGuestModified"}))
+	assert.GreaterOrEqual(t, h.cvent.hits(hook), 2, "each delivery read Cvent")
+	require.Eventually(t, func() bool {
+		s, err := h.js.Stream(h.ctx, constants.DefaultCventWebhookStream)
+		return err == nil && s.CachedInfo().State.Msgs == 0
+	}, 5*time.Second, 50*time.Millisecond, "the given-up item left the queue")
+	assert.Contains(t, h.logs.String(), "given up")
+}
+
+// entry is one item of a sink: a log line, a span, a message.
+type entry struct {
+	label, content string
+}
+
+// checkSinks looks for every canary in every sink.
+func (h *harness) checkSinks(t *testing.T) {
+	require.NoError(t, h.cont.Registrar.ReconcileAll(h.ctx))
+	require.NoError(t, h.cont.Registrar.CheckContactCreates(h.ctx))
+	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
+	require.NoError(t, h.capture.Unsubscribe())
+
+	sinks := map[string][]entry{}
+	for i, line := range strings.Split(h.logs.String(), "\n") {
+		if line != "" {
+			sinks["logs"] = append(sinks["logs"], entry{fmt.Sprintf("line %d", i+1), line})
+		}
+	}
+	sinks["spans"] = h.spanEntries()
+	sinks["metrics"] = h.metricEntries(t)
+	for _, r := range h.responses {
+		var b strings.Builder
+		for k, vs := range r.header {
+			fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(vs, ","))
+		}
+		b.Write(r.body)
+		sinks["HTTP responses"] = append(sinks["HTTP responses"], entry{r.label, b.String()})
+	}
+	h.captureMu.Lock()
+	for _, m := range h.captured {
+		if h.excluded[m.Subject] {
+			continue
+		}
+		sinks["NATS messages"] = append(sinks["NATS messages"], entry{m.Subject, messageText(m.Subject, m.Header, m.Data)})
+	}
+	indexed := len(h.indexed)
+	h.captureMu.Unlock()
+	sinks["KV bucket"] = h.kvEntries(t)
+	sinks["streams"] = h.streamEntries(t)
+
+	// The sinks hold what the scenarios did, so finding no canary means
+	// something.
+	for _, name := range []string{"logs", "spans", "metrics", "HTTP responses", "NATS messages", "KV bucket", "streams"} {
+		require.NotEmpty(t, sinks[name], "sink %s is empty", name)
+	}
+	assert.GreaterOrEqual(t, indexed, 3, "index messages were published")
+	assert.True(t, containsAny(sinks["NATS messages"], webhook.SubjectPrefix), "webhook work was queued")
+	assert.True(t, containsAny(sinks["NATS messages"], "$KV."+constants.DefaultRegistrationStateBucket+".reservations."),
+		"attempts were recorded")
+	assert.True(t, containsAny(sinks["logs"], "registration confirmed"))
+
+	names := make([]string, 0, len(sinks))
+	for name := range sinks {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		h.checkSink(t, name, sinks[name])
+	}
+}
+
+type leak struct {
+	sink, canary string
+}
+
+func (h *harness) checkSink(t *testing.T, sink string, entries []entry) {
+	t.Helper()
+	found := map[leak][]string{}
+	var order []leak
+	for _, e := range entries {
+		lower := strings.ToLower(e.content)
+		named := false
+		for _, c := range h.canaries {
+			for _, v := range variants(c.value) {
+				i := strings.Index(lower, v)
+				if i < 0 {
+					continue
+				}
+				named = true
+				k := leak{sink, c.name}
+				if found[k] == nil {
+					order = append(order, k)
+				}
+				found[k] = append(found[k], e.label+": "+snippet(e.content, i, len(v)))
+				break
+			}
+		}
+		if i := strings.Index(lower, canaryMark); i >= 0 && !named {
+			k := leak{sink, "unnamed canary"}
+			if found[k] == nil {
+				order = append(order, k)
+			}
+			found[k] = append(found[k], e.label+": "+snippet(e.content, i, len(canaryMark)))
+		}
+	}
+	for _, k := range order {
+		t.Errorf("privacy leak: %s in %s, %d time(s); first: %s", k.canary, k.sink, len(found[k]), found[k][0])
+	}
+}
+
+func variants(v string) []string {
+	out := []string{strings.ToLower(v)}
+	for _, e := range []string{url.QueryEscape(v), url.PathEscape(v), strings.ReplaceAll(url.QueryEscape(v), "+", "%20")} {
+		if e = strings.ToLower(e); e != out[0] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func snippet(s string, i, n int) string {
+	from, to := max(i-80, 0), min(i+n+80, len(s))
+	return "..." + s[from:to] + "..."
+}
+
+func containsAny(entries []entry, s string) bool {
+	for _, e := range entries {
+		if strings.Contains(e.content, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func messageText(subject string, header nats.Header, data []byte) string {
+	var b strings.Builder
+	b.WriteString(subject + "\n")
+	for k, vs := range header {
+		fmt.Fprintf(&b, "%s: %s\n", k, strings.Join(vs, ","))
+	}
+	b.Write(data)
+	return b.String()
+}
+
+func (h *harness) spanEntries() []entry {
+	var out []entry
+	for _, s := range h.spans.GetSpans() {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s kind=%s status=%s %q", s.Name, s.SpanKind, s.Status.Code, s.Status.Description)
+		writeAttrs(&b, s.Attributes)
+		for _, e := range s.Events {
+			b.WriteString(" event=" + e.Name)
+			writeAttrs(&b, e.Attributes)
+		}
+		for _, l := range s.Links {
+			b.WriteString(" link")
+			writeAttrs(&b, l.Attributes)
+		}
+		out = append(out, entry{"span " + s.Name, b.String()})
+	}
+	return out
+}
+
+func writeAttrs(b *strings.Builder, attrs []attribute.KeyValue) {
+	for _, kv := range attrs {
+		fmt.Fprintf(b, " %s=%s", kv.Key, kv.Value.String())
+	}
+}
+
+func (h *harness) metricEntries(t *testing.T) []entry {
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, h.reader.Collect(context.Background(), &rm))
+	var out []entry
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			for _, attrs := range pointAttributes(m.Data) {
+				out = append(out, entry{"metric " + m.Name, m.Name + " " + m.Description + " " + attrs})
+			}
+		}
+	}
+	return out
+}
+
+// pointAttributes returns each data point's attributes and those of its
+// exemplars.
+func pointAttributes(data metricdata.Aggregation) []string {
+	switch d := data.(type) {
+	case metricdata.Sum[int64]:
+		return points(d.DataPoints)
+	case metricdata.Sum[float64]:
+		return points(d.DataPoints)
+	case metricdata.Gauge[int64]:
+		return points(d.DataPoints)
+	case metricdata.Gauge[float64]:
+		return points(d.DataPoints)
+	case metricdata.Histogram[int64]:
+		return histogramPoints(d.DataPoints)
+	case metricdata.Histogram[float64]:
+		return histogramPoints(d.DataPoints)
+	}
+	return []string{fmt.Sprintf("%+v", data)}
+}
+
+func points[N int64 | float64](dps []metricdata.DataPoint[N]) []string {
+	out := make([]string, 0, len(dps))
+	for _, dp := range dps {
+		out = append(out, dp.Attributes.Encoded(attribute.DefaultEncoder())+exemplars(dp.Exemplars))
+	}
+	return out
+}
+
+func histogramPoints[N int64 | float64](dps []metricdata.HistogramDataPoint[N]) []string {
+	out := make([]string, 0, len(dps))
+	for _, dp := range dps {
+		out = append(out, dp.Attributes.Encoded(attribute.DefaultEncoder())+exemplars(dp.Exemplars))
+	}
+	return out
+}
+
+func exemplars[N int64 | float64](ex []metricdata.Exemplar[N]) string {
+	var b strings.Builder
+	for _, e := range ex {
+		writeAttrs(&b, e.FilteredAttributes)
+	}
+	return b.String()
+}
+
+func (h *harness) kvEntries(t *testing.T) []entry {
+	lister, err := h.kv.ListKeys(h.ctx)
+	require.NoError(t, err)
+	defer func() { _ = lister.Stop() }()
+	var out []entry
+	for key := range lister.Keys() {
+		e, err := h.kv.Get(h.ctx, key)
+		if err != nil {
+			continue
+		}
+		out = append(out, entry{"key " + key, key + "\n" + string(e.Value())})
+	}
+	return out
+}
+
+func (h *harness) streamEntries(t *testing.T) []entry {
+	var out []entry
+	names := h.js.StreamNames(h.ctx)
+	for name := range names.Name() {
+		s, err := h.js.Stream(h.ctx, name)
+		require.NoError(t, err)
+		info, err := s.Info(h.ctx)
+		require.NoError(t, err)
+		for seq := info.State.FirstSeq; seq > 0 && seq <= info.State.LastSeq; seq++ {
+			m, err := s.GetMsg(h.ctx, seq)
+			if err != nil {
+				continue
+			}
+			out = append(out, entry{fmt.Sprintf("%s #%d %s", name, seq, m.Subject),
+				messageText(m.Subject, m.Header, m.Data)})
+		}
+	}
+	require.NoError(t, names.Err())
+	return out
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// The fake Cvent.
+
+type fakeIDs struct {
+	event, regType, path, item, qText, qAccess, qChoice, choiceM, choiceL string
+}
+
+type fakeContact struct {
+	ID, Email, SourceID, FirstName, LastName string
+}
+
+type fakeAttendee struct {
+	ID, EventID, ContactID, Status, Confirmation, ReferenceID, ItemID string
+}
+
+type cventHook struct {
+	match   func(r *http.Request, body []byte) bool
+	respond func(w http.ResponseWriter, r *http.Request, body []byte)
+	once    bool
+	hitsN   int
+}
+
+type fakeCvent struct {
+	ids fakeIDs
+
+	mu        sync.Mutex
+	contacts  []*fakeContact
+	attendees []*fakeAttendee
+	hooks     []*cventHook
+	// requests is what Cvent received: method, path, query and body.
+	requests []string
+}
+
+func newFakeCvent() *fakeCvent {
+	return &fakeCvent{ids: fakeIDs{
+		event: uuid.NewString(), regType: uuid.NewString(), path: uuid.NewString(), item: uuid.NewString(),
+		qText: uuid.NewString(), qAccess: uuid.NewString(), qChoice: uuid.NewString(),
+		choiceM: uuid.NewString(), choiceL: uuid.NewString(),
+	}}
+}
+
+// hook answers the requests match selects with respond, once or until
+// unhooked, ahead of the fake's own behaviour.
+func (f *fakeCvent) hook(once bool, match func(*http.Request, []byte) bool,
+	respond func(http.ResponseWriter, *http.Request, []byte)) *cventHook {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := &cventHook{match: match, respond: respond, once: once}
+	f.hooks = append(f.hooks, h)
+	return h
+}
+
+func (f *fakeCvent) unhook(h *cventHook) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, c := range f.hooks {
+		if c == h {
+			f.hooks = append(f.hooks[:i:i], f.hooks[i+1:]...)
+			return
+		}
+	}
+}
+
+func (f *fakeCvent) hits(h *cventHook) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return h.hitsN
+}
+
+// count returns how many requests Cvent received that start with prefix
+// ("METHOD /path") and contain every value.
+func (f *fakeCvent) count(prefix string, values ...string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.requests {
+		if !strings.HasPrefix(r, prefix) {
+			continue
+		}
+		all := true
+		for _, v := range values {
+			all = all && strings.Contains(r, v)
+		}
+		if all {
+			n++
+		}
+	}
+	return n
+}
+
+func route(method, path string) func(*http.Request, []byte) bool {
+	return func(r *http.Request, _ []byte) bool { return r.Method == method && r.URL.Path == path }
+}
+
+func (f *fakeCvent) addContact(c *fakeContact) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.contacts = append(f.contacts, c)
+}
+
+func (f *fakeCvent) addAttendee(a *fakeAttendee) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attendees = append(f.attendees, a)
+}
+
+func (f *fakeCvent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	query, _ := url.QueryUnescape(r.URL.RawQuery)
+	f.mu.Lock()
+	f.requests = append(f.requests, r.Method+" "+r.URL.Path+"?"+query+" "+string(body))
+	var hook *cventHook
+	for i, h := range f.hooks {
+		if h.match(r, body) {
+			hook = h
+			h.hitsN++
+			if h.once {
+				f.hooks = append(f.hooks[:i:i], f.hooks[i+1:]...)
+			}
+			break
+		}
+	}
+	f.mu.Unlock()
+	if hook != nil {
+		hook.respond(w, r, body)
+		return
+	}
+	f.serve(w, r, body)
+}
+
+func (f *fakeCvent) serve(w http.ResponseWriter, r *http.Request, body []byte) {
+	if r.Method == http.MethodPost && r.URL.Path == "/oauth2/token" {
+		if id, secret, ok := r.BasicAuth(); !ok || id != cventClientID || secret != canaryClientSecret {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"access_token": canaryAccessToken, "expires_in": 3600})
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+canaryAccessToken {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "unauthorized"})
+		return
+	}
+	ids := f.ids
+	seg := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	filter := r.URL.Query().Get("filter")
+	get := r.Method == http.MethodGet
+	switch {
+	case get && len(seg) == 2 && seg[0] == "events":
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": ids.event, "title": "Synthetic Privacy Summit", "code": "SPS", "status": "Active",
+			"start": "2027-03-01T09:00:00Z", "end": "2027-03-03T17:00:00Z", "timezone": "UTC",
+			"venues": []map[string]any{{"name": "Synthetic Hall",
+				"address": map[string]string{"address1": "1 Venue Way", "city": "Venue City"}}},
+		})
+	case get && len(seg) == 3 && seg[0] == "events" && seg[2] == "registration-types":
+		page(w, []any{
+			map[string]any{"id": "00000000-0000-0000-0000-000000000000", "name": "Default"},
+			map[string]any{"id": ids.regType, "name": "Attendee", "code": "ATT", "openForRegistration": true,
+				"registrationPath": map[string]string{"id": ids.path}},
+		})
+	case get && r.URL.Path == "/admission-items":
+		page(w, []any{map[string]string{"id": ids.item, "name": "General Admission"}})
+	case get && len(seg) == 3 && seg[0] == "events" && seg[2] == "fee-items":
+		page(w, []any{map[string]any{"id": uuid.NewString(), "name": "Free", "amount": 0, "currency": "USD",
+			"active": true, "product": map[string]string{"id": ids.item}}})
+	case get && r.URL.Path == "/event-questions":
+		page(w, []any{
+			map[string]string{"id": ids.qText, "text": "What do you hope to learn?", "type": "OpenEndedTextOneLine"},
+			map[string]string{"id": ids.qAccess, "text": "Accessibility or dietary needs", "type": "OpenEndedTextCommentBox"},
+			map[string]string{"id": ids.qChoice, "text": "Shirt size", "type": "SingleChoice"},
+		})
+	case get && len(seg) == 3 && seg[0] == "event-questions" && seg[2] == "choices":
+		var choices []any
+		if seg[1] == ids.qChoice {
+			choices = []any{map[string]string{"id": ids.choiceM, "text": "M"},
+				map[string]string{"id": ids.choiceL, "text": "L"}}
+		}
+		page(w, choices)
+	case get && r.URL.Path == "/contacts":
+		page(w, f.findContacts(filter))
+	case get && len(seg) == 2 && seg[0] == "contacts":
+		if c := f.contact(seg[1]); c != nil {
+			writeJSON(w, http.StatusOK, contactJSON(c))
+			return
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"message": "not found"})
+	case r.Method == http.MethodPost && r.URL.Path == "/contacts":
+		writeJSON(w, http.StatusOK, []any{map[string]any{"status": http.StatusOK,
+			"data": map[string]string{"id": f.createContact(body)}}})
+	case r.Method == http.MethodPatch && len(seg) == 2 && seg[0] == "contacts":
+		writeJSON(w, http.StatusOK, map[string]string{})
+	case r.Method == http.MethodPost && r.URL.Path == "/attendees":
+		writeJSON(w, http.StatusOK, []any{map[string]any{"status": http.StatusOK,
+			"data": map[string]string{"id": f.createAttendee(body)}}})
+	case get && len(seg) == 2 && seg[0] == "attendees":
+		if a := f.attendee(seg[1]); a != nil {
+			writeJSON(w, http.StatusOK, f.attendeeJSON(a))
+			return
+		}
+		writeJSON(w, http.StatusNotFound, map[string]string{"message": "not found"})
+	case get && r.URL.Path == "/attendees":
+		page(w, f.findAttendees(filterValue(filter, "event.id"), filterValue(filter, "contact.id")))
+	case r.Method == http.MethodPut && len(seg) == 2 && seg[0] == "attendees":
+		f.mu.Lock()
+		for _, a := range f.attendees {
+			if strings.EqualFold(a.ID, seg[1]) {
+				a.Status = "Cancelled"
+			}
+		}
+		f.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]string{})
+	case get && len(seg) == 3 && seg[0] == "events" && seg[2] == "orders":
+		attendee := filterValue(filter, "attendee.id")
+		page(w, []any{map[string]any{"id": uuid.NewString(), "cancelled": false, "amountOrdered": 0,
+			"amountPaid": 0, "amountDue": 0, "attendee": map[string]string{"id": attendee}}})
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]string{"message": "not found"})
+	}
+}
+
+var filterPattern = regexp.MustCompile(`([A-Za-z.]+) eq '((?:[^']|'')*)'`)
+
+func filterValue(filter, field string) string {
+	for _, m := range filterPattern.FindAllStringSubmatch(filter, -1) {
+		if m[1] == field {
+			return strings.ReplaceAll(m[2], "''", "'")
+		}
+	}
+	return ""
+}
+
+func (f *fakeCvent) findContacts(filter string) []any {
+	email, source := filterValue(filter, "email"), filterValue(filter, "sourceId")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []any{}
+	for _, c := range f.contacts {
+		if (email != "" && strings.EqualFold(c.Email, email)) || (source != "" && c.SourceID == source) {
+			out = append(out, contactJSON(c))
+		}
+	}
+	return out
+}
+
+func (f *fakeCvent) contact(id string) *fakeContact {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.contacts {
+		if strings.EqualFold(c.ID, id) {
+			return c
+		}
+	}
+	return nil
+}
+
+func (f *fakeCvent) attendee(id string) *fakeAttendee {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.attendees {
+		if strings.EqualFold(a.ID, id) {
+			cp := *a
+			return &cp
+		}
+	}
+	return nil
+}
+
+func (f *fakeCvent) findAttendees(eventID, contactID string) []any {
+	f.mu.Lock()
+	var found []fakeAttendee
+	for _, a := range f.attendees {
+		if strings.EqualFold(a.EventID, eventID) && strings.EqualFold(a.ContactID, contactID) {
+			found = append(found, *a)
+		}
+	}
+	f.mu.Unlock()
+	out := []any{}
+	for i := range found {
+		out = append(out, f.attendeeJSON(&found[i]))
+	}
+	return out
+}
+
+func contactJSON(c *fakeContact) map[string]string {
+	return map[string]string{"id": c.ID, "email": c.Email, "sourceId": c.SourceID, "firstName": c.FirstName,
+		"lastName": c.LastName, "lastModified": "2026-12-01T00:00:00Z"}
+}
+
+func (f *fakeCvent) attendeeJSON(a *fakeAttendee) map[string]any {
+	contact := map[string]string{"id": a.ContactID}
+	if c := f.contact(a.ContactID); c != nil {
+		contact["firstName"], contact["lastName"] = c.FirstName, c.LastName
+	}
+	return map[string]any{
+		"id": a.ID, "confirmationNumber": a.Confirmation, "referenceId": a.ReferenceID, "status": a.Status,
+		"event": map[string]string{"id": a.EventID}, "contact": contact,
+		"admissionItem":    map[string]string{"id": a.ItemID, "name": "General Admission"},
+		"registrationType": map[string]string{"name": "Attendee"},
+	}
+}
+
+func (f *fakeCvent) createContact(body []byte) string {
+	var items []struct {
+		Email     string `json:"email"`
+		SourceID  string `json:"sourceId"`
+		FirstName string `json:"firstName"`
+		LastName  string `json:"lastName"`
+	}
+	_ = json.Unmarshal(body, &items)
+	c := &fakeContact{ID: uuid.NewString()}
+	if len(items) == 1 {
+		c.Email, c.SourceID, c.FirstName, c.LastName = items[0].Email, items[0].SourceID, items[0].FirstName,
+			items[0].LastName
+	}
+	f.addContact(c)
+	return c.ID
+}
+
+// createAttendee records the attendee a create asks for, accepted.
+func (f *fakeCvent) createAttendee(body []byte) string {
+	var items []struct {
+		Event         struct{ ID string } `json:"event"`
+		Contact       struct{ ID string } `json:"contact"`
+		AdmissionItem struct{ ID string } `json:"admissionItem"`
+		ReferenceID   string              `json:"referenceId"`
+	}
+	_ = json.Unmarshal(body, &items)
+	a := &fakeAttendee{ID: uuid.NewString(), Status: "Accepted",
+		Confirmation: strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:10])}
+	if len(items) == 1 {
+		a.EventID, a.ContactID, a.ItemID, a.ReferenceID = items[0].Event.ID, items[0].Contact.ID,
+			items[0].AdmissionItem.ID, items[0].ReferenceID
+	}
+	f.addAttendee(a)
+	return a.ID
+}
+
+// echoAnswers repeats the answer values of an attendee create, as a Cvent
+// error message might.
+func echoAnswers(body []byte) string {
+	var items []struct {
+		Answers []struct {
+			Value []string `json:"value"`
+		} `json:"answers"`
+	}
+	_ = json.Unmarshal(body, &items)
+	var values []string
+	for _, item := range items {
+		for _, a := range item.Answers {
+			values = append(values, a.Value...)
+		}
+	}
+	return strings.Join(values, "; ")
+}
+
+func page(w http.ResponseWriter, items []any) {
+	if items == nil {
+		items = []any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items, "paging": map[string]string{}})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
