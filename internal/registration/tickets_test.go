@@ -33,6 +33,8 @@ type fakeCvent struct {
 	fees      []cvent.FeeItem
 	questions []cvent.Question
 	feesErr   error
+	// eventErr fails the event read.
+	eventErr error
 	// questionsErr fails the question read, as a failed page or choices
 	// list does in the Cvent client.
 	questionsErr error
@@ -45,6 +47,9 @@ type fakeCvent struct {
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
 	f.reads.Add(1)
+	if f.eventErr != nil {
+		return nil, f.eventErr
+	}
 	e := f.event
 	return &e, nil
 }

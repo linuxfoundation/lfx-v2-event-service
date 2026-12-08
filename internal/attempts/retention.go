@@ -1,0 +1,171 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+)
+
+// Retention says how long a reservation record, with its attempts, is kept
+// (decided Dec 8, 2026, #27).
+type Retention struct {
+	// AfterEventEnd keeps every record until this long after its event ends.
+	// An EventEnd reports an end only for an event that takes no more
+	// registrations, so releasing the reservation cannot allow a duplicate,
+	// and by then operators have had time to resolve anything that needed
+	// attention.
+	AfterEventEnd time.Duration
+	// Unreserved purges a record none of whose attempts holds the
+	// reservation, such as one of only rejected attempts, this long after
+	// its last change, whatever its event's dates. Reconciliation passes and
+	// publishing are not changes: a confirmed attempt is checked daily.
+	Unreserved time.Duration
+	// Unknown purges a record whose event end cannot be found, such as one
+	// whose event is no longer configured, this long after its last change.
+	Unknown time.Duration
+}
+
+// DefaultRetention is the decided retention.
+var DefaultRetention = Retention{
+	AfterEventEnd: 90 * 24 * time.Hour,
+	Unreserved:    30 * 24 * time.Hour,
+	Unknown:       400 * 24 * time.Hour,
+}
+
+// EventEnd returns when an LFX event ends. known is false when it cannot be
+// told, for example because the event is no longer configured, and while the
+// event still takes registrations, whatever its end date; an error means
+// it could not be read now, and the record is kept for a later pass.
+type EventEnd func(ctx context.Context, eventUID string) (end time.Time, known bool, err error)
+
+// expired reports whether the record is past retention at now.
+func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown bool) bool {
+	var last time.Time
+	reserved := false
+	for i := range rec.Attempts {
+		a := &rec.Attempts[i]
+		if c := a.changed(); c.After(last) {
+			last = c
+		}
+		if a.holds(now) {
+			reserved = true
+		}
+	}
+	switch {
+	case endKnown && now.After(end.Add(r.AfterEventEnd)):
+		return true
+	case !reserved && now.After(last.Add(r.Unreserved)):
+		return true
+	case !endKnown && now.After(last.Add(r.Unknown)):
+		return true
+	}
+	return false
+}
+
+// PurgeExpired removes every reservation record past retention, with its
+// history, its attempts' pointers and their reconciliation marks. A record
+// that changes while it is purged, as when another replica purges it first,
+// is left to a later pass. A record that cannot be read, or whose event end
+// cannot be read now, is kept; such failures are joined in the error, and
+// the rest of the records are still purged. Event ends are read once per
+// event per call.
+func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention) (int, error) {
+	keys, err := s.listKeys(ctx, recordPrefix)
+	if err != nil {
+		return 0, err
+	}
+	type end struct {
+		at    time.Time
+		known bool
+		err   error
+	}
+	ends := map[string]end{}
+	purged := 0
+	var errs []error
+	for _, name := range keys {
+		if err := ctx.Err(); err != nil {
+			return purged, err
+		}
+		key := recordPrefix + name
+		rec, rev, err := s.load(ctx, key)
+		if err != nil {
+			if ctx.Err() != nil {
+				return purged, ctx.Err()
+			}
+			errs = append(errs, fmt.Errorf("read %s: %w", key, err))
+			continue
+		}
+		if rec == nil {
+			continue
+		}
+		e, ok := ends[rec.EventUID]
+		if !ok {
+			e.at, e.known, e.err = eventEnd(ctx, rec.EventUID)
+			ends[rec.EventUID] = e
+		}
+		if e.err != nil {
+			errs = append(errs, fmt.Errorf("event end of %s: %w", key, e.err))
+			continue
+		}
+		if !r.expired(rec, s.now().UTC(), e.at, e.known) {
+			continue
+		}
+		err = s.purgeRecord(ctx, key, rev, rec)
+		if conflict(err) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("purge %s: %w", key, err))
+			continue
+		}
+		purged++
+	}
+	return purged, errors.Join(errs...)
+}
+
+// purgeRecord removes the record's pointers, then the record if it is still
+// at rev, then its history, its pointers again and its reconciliation marks. Pointers go first, so an
+// interrupted purge leaves at worst a record without pointers, which the next
+// run purges, never pointers without a record, which no run would find. If the
+// record cannot be purged, the pointers of the attempts still in it are
+// written back. A reconciliation mark left behind is dropped when it is next
+// claimed. A claim made after the purge writes a new record, which dropMarker
+// keeps.
+func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
+	uids := make([]string, 0, len(rec.Attempts))
+	for _, a := range rec.Attempts {
+		uids = append(uids, a.UID)
+		if err := s.forgetPointer(ctx, pointerPrefix+a.UID); err != nil {
+			return errors.Join(err, s.restorePointers(ctx, key, uids))
+		}
+	}
+	if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); err != nil {
+		if rerr := s.restorePointers(ctx, key, uids); rerr != nil {
+			// Not a conflict to skip: the record stays, without pointers.
+			return fmt.Errorf("restore pointers after purge failed (%v): %w", err, rerr)
+		}
+		return err
+	}
+	if err := s.dropMarker(ctx, key); err != nil {
+		return err
+	}
+	for _, uid := range uids {
+		// The pointers again: another replica whose purge of an older
+		// revision failed may have written them back before this purge.
+		// restorePointers writes a pointer before it checks the record, so a
+		// pointer it writes after this removal is one it then removes itself.
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
+			return err
+		}
+		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}

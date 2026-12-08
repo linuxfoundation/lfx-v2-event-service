@@ -3,7 +3,7 @@
 ---
 {{- with .Values.nats.registrations_kv_bucket }}
 {{- if .ttl }}
-{{- fail "nats.registrations_kv_bucket.ttl is not supported: a bucket TTL expires attempt pointers separately from their records; retention is tracked in issue #27" }}
+{{- fail "nats.registrations_kv_bucket.ttl is not supported: a bucket TTL expires attempt pointers separately from their records; the service purges records past retention itself (issue #27)" }}
 {{- end }}
 {{- /* Only registration uses the bucket, so clusters without it need no NACK. */}}
 {{- if and .creation $.Values.eventRegistration.enabled }}

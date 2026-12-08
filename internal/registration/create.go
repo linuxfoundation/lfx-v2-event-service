@@ -49,6 +49,7 @@ type Attempts interface {
 	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Pass, bool, error)
 	Unsettled(ctx context.Context) ([]string, error)
 	ReconcilableAttempts(ctx context.Context) ([]string, error)
+	PurgeExpired(ctx context.Context, eventEnd attempts.EventEnd, r attempts.Retention) (int, error)
 }
 
 // Safe error codes recorded on attempts. They are returned to the client.

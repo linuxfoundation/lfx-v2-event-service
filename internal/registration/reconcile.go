@@ -35,6 +35,9 @@ const (
 
 	// reconcileScanRetry follows a scan that could not read every record.
 	reconcileScanRetry = 5 * time.Minute
+	// purgeInterval spaces the retention purges, which follow a scan, so the
+	// quicker retries of a failed scan do not repeat them.
+	purgeInterval = 24 * time.Hour
 	// reconcileStartDelay bounds the random wait before the first scan.
 	reconcileStartDelay = 5 * time.Minute
 	// reconcilePassTimeout bounds one pass over an attempt.
@@ -104,6 +107,11 @@ type reconcileState struct {
 	mu         sync.Mutex
 	// ended caches whether events have ended, for the daily comparison.
 	ended map[string]eventEnd
+	// retention is how long reservation records are kept; they are purged
+	// after a scan, at most every purgeInterval.
+	retention     attempts.Retention
+	purgeInterval time.Duration
+	lastPurge     time.Time
 }
 
 type eventEnd struct {
@@ -115,7 +123,7 @@ func newReconcileState() reconcileState {
 	return reconcileState{
 		interval: ReconcileInterval, scanInterval: ReconcileScanInterval,
 		scanRetry: reconcileScanRetry, startDelay: reconcileStartDelay,
-		ended: map[string]eventEnd{},
+		ended: map[string]eventEnd{}, retention: attempts.DefaultRetention, purgeInterval: purgeInterval,
 	}
 }
 
@@ -145,6 +153,7 @@ func (r *Registrar) RunReconciliation(ctx context.Context) {
 				r.logReconcileError(ctx, err)
 				wait = r.rs.scanRetry
 			}
+			r.purgeIfDue(ctx)
 		}
 	}()
 	defer wg.Wait()
@@ -157,6 +166,67 @@ func (r *Registrar) RunReconciliation(ctx context.Context) {
 		case <-unsettled.C:
 			r.logReconcileError(ctx, r.ReconcileUnsettled(ctx))
 		}
+	}
+}
+
+// PurgeExpired removes the reservation records past retention (#27): 90
+// days after their event ends, 30 days after the last change of a record no
+// attempt of which holds the reservation, and 400 days after the last change
+// of one whose event end cannot be told. Event ends are read from Cvent once
+// per event per run; nothing runs while Cvent's daily quota is paused.
+func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
+	if r.paused() {
+		return 0, nil
+	}
+	return r.store.PurgeExpired(ctx, r.readEventEnd, r.rs.retention)
+}
+
+// readEventEnd reads an LFX event's end from Cvent. The end is not known for
+// an event no longer configured, no longer in Cvent, still Active in Cvent, or
+// whose end Cvent does not give as a time. An Active event still takes
+// registrations, whatever its end date, so purging its reserved records could
+// allow a duplicate registration.
+func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Time, bool, error) {
+	eventID, ok := r.tickets.events.CventEventID(eventUID)
+	if !ok {
+		return time.Time{}, false, nil
+	}
+	event, err := r.tickets.cvent.GetEvent(ctx, eventID)
+	var e *cvent.Error
+	if errors.As(err, &e) && e.Reason == cvent.ReasonNotFound {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		r.quotaExhausted(ctx, err)
+		return time.Time{}, false, err
+	}
+	if event.Status == activeEventStatus {
+		return time.Time{}, false, nil
+	}
+	end, err := time.Parse(time.RFC3339, event.EndDate)
+	if err != nil {
+		return time.Time{}, false, nil
+	}
+	return end, true, nil
+}
+
+// purgeIfDue purges the records past retention if purgeInterval has passed
+// since the last purge. It is called only from the scan loop.
+func (r *Registrar) purgeIfDue(ctx context.Context) {
+	if r.paused() || time.Since(r.rs.lastPurge) < r.rs.purgeInterval {
+		return
+	}
+	r.rs.lastPurge = time.Now()
+	r.logPurge(ctx)
+}
+
+func (r *Registrar) logPurge(ctx context.Context) {
+	purged, err := r.PurgeExpired(ctx)
+	if purged > 0 {
+		slog.InfoContext(ctx, "registration records past retention purged", "count", purged)
+	}
+	if err != nil && ctx.Err() == nil {
+		slog.ErrorContext(ctx, "registration retention purge incomplete", log.ErrKey, err)
 	}
 }
 

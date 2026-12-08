@@ -89,7 +89,7 @@ func WithClock(now func() time.Time) Option {
 // New returns a store on the given bucket and its stream.
 func New(kv jetstream.KeyValue, stream jetstream.Stream, key []byte, opts ...Option) (*Store, error) {
 	// A TTL counts from each key's last write, so attempt pointers would
-	// expire while their records live on. Retention is not approved (#27).
+	// expire while their records live on. PurgeExpired applies retention.
 	if info := stream.CachedInfo(); info != nil && info.Config.MaxAge > 0 {
 		return nil, fmt.Errorf("registration state bucket %q has a TTL; it must have none", kv.Bucket())
 	}
@@ -137,7 +137,27 @@ type stored struct {
 	LeaseExpires       time.Time `json:"lease_expires,omitzero"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
-	Progress           Progress  `json:"progress,omitzero"`
+	// ChangedAt is when the attempt last changed in more than reconciliation
+	// and publishing bookkeeping (Progress), which UpdatedAt also counts.
+	// Retention counts from it. Zero in records saved before it was added,
+	// which count from UpdatedAt.
+	ChangedAt time.Time `json:"changed_at,omitzero"`
+	Progress  Progress  `json:"progress,omitzero"`
+}
+
+// changed returns when the attempt last changed in more than bookkeeping.
+func (a *stored) changed() time.Time {
+	if a.ChangedAt.IsZero() {
+		return a.UpdatedAt
+	}
+	return a.ChangedAt
+}
+
+// substantive reports whether a change turned before into after in more
+// than bookkeeping.
+func substantive(before, after stored) bool {
+	before.Progress, after.Progress = Progress{}, Progress{}
+	return before != after
 }
 
 func (a *stored) leaseLive(now time.Time) bool {
@@ -292,6 +312,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			LeaseExpires:       now.Add(s.lease),
 			CreatedAt:          now,
 			UpdatedAt:          now,
+			ChangedAt:          now,
 		})
 		dropped := prune(rec)
 		if err := s.save(ctx, key, rec, rev); conflict(err) {
@@ -682,8 +703,8 @@ func closeAbandoned(rec *record, now time.Time) bool {
 	closed := false
 	for i := range rec.Attempts {
 		if a := &rec.Attempts[i]; a.State == StateStarted && !a.leaseLive(now) {
-			a.State, a.ErrorCode, a.LeaseToken, a.LeaseExpires, a.UpdatedAt =
-				StateRejected, ErrorAbandonedBeforeCreate, "", time.Time{}, now
+			a.State, a.ErrorCode, a.LeaseToken, a.LeaseExpires, a.UpdatedAt, a.ChangedAt =
+				StateRejected, ErrorAbandonedBeforeCreate, "", time.Time{}, now, now
 			closed = true
 		}
 	}
@@ -750,13 +771,20 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			return nil, ErrNotFound
 		}
 		a := &rec.Attempts[i]
-		from := a.State
+		from, before := a.State, *a
 		now := s.now().UTC()
 		if err := checkPass(ctx, a, now); err != nil {
 			return nil, err
 		}
 		if err := change(a, now); err != nil {
 			return nil, err
+		}
+		if substantive(before, *a) {
+			a.ChangedAt = now
+		} else if a.ChangedAt.IsZero() {
+			// Saved before ChangedAt was added: its last change is no later
+			// than its last save, which this save must not move.
+			a.ChangedAt = before.UpdatedAt
 		}
 		if a.State != from {
 			// Reconciliation passes, and their backoff, count per state.
