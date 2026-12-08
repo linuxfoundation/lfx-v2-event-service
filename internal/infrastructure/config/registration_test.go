@@ -92,6 +92,16 @@ func TestCventEventIDIgnoresTheSwitches(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestHasCventEventMatchesInEitherCase(t *testing.T) {
+	off, err := ParseRegistrations(false, eventsJSON)
+	require.NoError(t, err)
+
+	assert.True(t, off.HasCventEvent("cvent-1"), "whatever the switches")
+	assert.True(t, off.HasCventEvent("CVENT-1"))
+	assert.False(t, off.HasCventEvent("cvent-9"))
+	assert.False(t, off.HasCventEvent(""))
+}
+
 func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 	tests := []struct {
 		name    string

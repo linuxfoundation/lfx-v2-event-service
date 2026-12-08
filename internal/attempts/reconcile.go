@@ -94,11 +94,21 @@ func reconcileDue(a *stored, now time.Time) bool {
 type Pass struct {
 	s     *Store
 	token string
+	// prompted is a pass ClaimReconciliationNow started, outside the schedule.
+	prompted bool
 	// Attempt is the attempt as last recorded by the pass.
 	Attempt *Attempt
 }
 
 type passKey struct{}
+
+// keepScheduleKey marks a save that must not move UpdatedAt, from which the
+// reconciliation backoff counts: the bookkeeping of a prompted pass.
+type keepScheduleKey struct{}
+
+func keepSchedule(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepScheduleKey{}, true)
+}
 
 // ctx makes the store check the pass's lease before each change.
 func (p *Pass) ctx(ctx context.Context) context.Context {
@@ -162,6 +172,9 @@ func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {
 // End releases the lease, so the next pass follows the backoff alone. A pass
 // that is not ended keeps the attempt until its lease expires.
 func (p *Pass) End(ctx context.Context) {
+	if p.prompted {
+		ctx = keepSchedule(ctx)
+	}
 	_, _ = p.s.update(p.ctx(ctx), p.Attempt.UID, func(a *stored, _ time.Time) error {
 		a.Progress.PassToken, a.Progress.PassExpires = "", time.Time{}
 		return nil
@@ -205,6 +218,35 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 		s.ensureReconcileMark(ctx, uid)
 	}
 	return &Pass{s: s, token: token, Attempt: a}, true, nil
+}
+
+// ClaimReconciliationNow starts a reconciliation pass over the attempt at
+// once, whatever its backoff, because Cvent reported a change to its
+// attendee. Claiming and ending the pass leave the schedule as it was: it
+// neither counts towards the backoff nor postpones the next scheduled pass;
+// what the pass records still does. It returns false,
+// without error, when the attempt is gone, in a state reconciliation does not
+// look at, or creating_in_cvent with a writer that may still be running; and
+// ErrPassInFlight while another pass holds the attempt.
+func (s *Store) ClaimReconciliationNow(ctx context.Context, uid string) (*Pass, bool, error) {
+	token := uuid.NewString()
+	a, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
+		switch {
+		case now.Before(a.Progress.PassExpires):
+			return ErrPassInFlight
+		case !a.State.reconciled(), a.State == StateCreatingInCvent && !reconcileDue(a, now):
+			return errNotDue
+		}
+		a.Progress.PassToken, a.Progress.PassExpires = token, now.Add(PassLease)
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNotDue), errors.Is(err, ErrNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return &Pass{s: s, token: token, Attempt: a, prompted: true}, true, nil
 }
 
 // Unsettled returns the UIDs of the attempts marked for prompt

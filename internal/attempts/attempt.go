@@ -145,6 +145,8 @@ var (
 	// ErrPassLost means a reconciliation pass's lease expired or was taken
 	// over: what it read may be stale, so it must not record anything.
 	ErrPassLost = errors.New("reconciliation pass lease lost")
+	// ErrPassInFlight means another reconciliation pass holds the attempt.
+	ErrPassInFlight = errors.New("reconciliation pass in flight")
 	// ErrInvalidRequest means the request misses a field or is malformed.
 	ErrInvalidRequest = errors.New("invalid registration attempt request")
 )

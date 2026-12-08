@@ -283,7 +283,8 @@ cventWebhook:
   # enabled routes /webhooks/cvent to the service and provisions the stream. The
   # route is not behind Heimdall, which would replace the Authorization header that
   # carries Cvent's token: the service checks the token itself. It also needs
-  # CVENT_WEBHOOK_TOKEN in app.environment, from a secret.
+  # CVENT_WEBHOOK_TOKEN in app.environment, from a secret. Queued work is processed
+  # while reconciliation runs, which needs the Cvent credentials and the state bucket.
   enabled: false
   # stream queues the answer-free work of each registration message (CVENT_WEBHOOK_STREAM):
   # its attendee, event and message IDs only, never the message itself.
