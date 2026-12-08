@@ -30,6 +30,13 @@ type CreateRegistrationRequestBody struct {
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
 	Attribution map[string]string `form:"attribution,omitempty" json:"attribution,omitempty" xml:"attribution,omitempty"`
+	// The contact details the person confirmed or edited, starting from the form's
+	// contact. first_name and last_name are required; a value Cvent would refuse
+	// gets 400 invalid_request naming the field. Used to create the person's Cvent
+	// contact when they have none; if Cvent still refuses the company, title or
+	// address, the contact is created with the names only. Without it, the contact
+	// is filled from their LFX profile. Never stored or logged.
+	Contact *ContactDetailsRequestBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
 }
 
 // GetRegistrationFormResponseBody is the type of the "lfx_v2_event_service"
@@ -46,6 +53,11 @@ type GetRegistrationFormResponseBody struct {
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
 	Questions []*FormQuestionResponseBody `form:"questions" json:"questions" xml:"questions"`
+	// The signed-in person's contact details from their LFX profile, for them to
+	// confirm or edit and send back as contact on submit. Values Cvent would
+	// refuse are left out. Absent when the profile cannot be read. Personal data:
+	// not part of form_revision.
+	Contact *ContactDetailsResponseBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
 }
 
 // CreateRegistrationOKResponseBody is the type of the "lfx_v2_event_service"
@@ -499,6 +511,30 @@ type FormChoiceResponseBody struct {
 	Text string `form:"text" json:"text" xml:"text"`
 }
 
+// ContactDetailsResponseBody is used to define fields on response body types.
+type ContactDetailsResponseBody struct {
+	// First name; required on submit
+	FirstName *string `form:"first_name,omitempty" json:"first_name,omitempty" xml:"first_name,omitempty"`
+	// Last name; required on submit
+	LastName *string `form:"last_name,omitempty" json:"last_name,omitempty" xml:"last_name,omitempty"`
+	// Company or organization
+	Company *string `form:"company,omitempty" json:"company,omitempty" xml:"company,omitempty"`
+	// Job title
+	JobTitle *string `form:"job_title,omitempty" json:"job_title,omitempty" xml:"job_title,omitempty"`
+	// Work address, first line
+	Address1 *string `form:"address1,omitempty" json:"address1,omitempty" xml:"address1,omitempty"`
+	// Work address, second line
+	Address2 *string `form:"address2,omitempty" json:"address2,omitempty" xml:"address2,omitempty"`
+	// Work city
+	City *string `form:"city,omitempty" json:"city,omitempty" xml:"city,omitempty"`
+	// US state code; only with country_code US
+	RegionCode *string `form:"region_code,omitempty" json:"region_code,omitempty" xml:"region_code,omitempty"`
+	// Work postal code
+	PostalCode *string `form:"postal_code,omitempty" json:"postal_code,omitempty" xml:"postal_code,omitempty"`
+	// ISO 3166-1 alpha-2 country code
+	CountryCode *string `form:"country_code,omitempty" json:"country_code,omitempty" xml:"country_code,omitempty"`
+}
+
 // RegistrationAnswerRequestBody is used to define fields on request body types.
 type RegistrationAnswerRequestBody struct {
 	// Question ID from the form
@@ -506,6 +542,30 @@ type RegistrationAnswerRequestBody struct {
 	// One value, or several for a MultiChoice question. A choice is answered with
 	// its text.
 	Values []string `form:"values,omitempty" json:"values,omitempty" xml:"values,omitempty"`
+}
+
+// ContactDetailsRequestBody is used to define fields on request body types.
+type ContactDetailsRequestBody struct {
+	// First name; required on submit
+	FirstName *string `form:"first_name,omitempty" json:"first_name,omitempty" xml:"first_name,omitempty"`
+	// Last name; required on submit
+	LastName *string `form:"last_name,omitempty" json:"last_name,omitempty" xml:"last_name,omitempty"`
+	// Company or organization
+	Company *string `form:"company,omitempty" json:"company,omitempty" xml:"company,omitempty"`
+	// Job title
+	JobTitle *string `form:"job_title,omitempty" json:"job_title,omitempty" xml:"job_title,omitempty"`
+	// Work address, first line
+	Address1 *string `form:"address1,omitempty" json:"address1,omitempty" xml:"address1,omitempty"`
+	// Work address, second line
+	Address2 *string `form:"address2,omitempty" json:"address2,omitempty" xml:"address2,omitempty"`
+	// Work city
+	City *string `form:"city,omitempty" json:"city,omitempty" xml:"city,omitempty"`
+	// US state code; only with country_code US
+	RegionCode *string `form:"region_code,omitempty" json:"region_code,omitempty" xml:"region_code,omitempty"`
+	// Work postal code
+	PostalCode *string `form:"postal_code,omitempty" json:"postal_code,omitempty" xml:"postal_code,omitempty"`
+	// ISO 3166-1 alpha-2 country code
+	CountryCode *string `form:"country_code,omitempty" json:"country_code,omitempty" xml:"country_code,omitempty"`
 }
 
 // NewGetRegistrationFormResponseBody builds the HTTP response body from the
@@ -539,6 +599,9 @@ func NewGetRegistrationFormResponseBody(res *lfxv2eventservice.RegistrationForm)
 		}
 	} else {
 		body.Questions = []*FormQuestionResponseBody{}
+	}
+	if res.Contact != nil {
+		body.Contact = marshalLfxv2eventserviceContactDetailsToContactDetailsResponseBody(res.Contact)
 	}
 	return body
 }
@@ -956,6 +1019,9 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 			tv := val
 			v.Attribution[tk] = tv
 		}
+	}
+	if body.Contact != nil {
+		v.Contact = unmarshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(body.Contact)
 	}
 	v.EventUID = eventUID
 	v.BearerToken = bearerToken

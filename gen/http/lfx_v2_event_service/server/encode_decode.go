@@ -804,6 +804,26 @@ func marshalLfxv2eventserviceFormChoiceToFormChoiceResponseBody(v *lfxv2eventser
 	return res
 }
 
+// marshalLfxv2eventserviceContactDetailsToContactDetailsResponseBody builds a
+// value of type *ContactDetailsResponseBody from a value of type
+// *lfxv2eventservice.ContactDetails.
+func marshalLfxv2eventserviceContactDetailsToContactDetailsResponseBody(v *lfxv2eventservice.ContactDetails) *ContactDetailsResponseBody {
+	res := &ContactDetailsResponseBody{
+		FirstName:   v.FirstName,
+		LastName:    v.LastName,
+		Company:     v.Company,
+		JobTitle:    v.JobTitle,
+		Address1:    v.Address1,
+		Address2:    v.Address2,
+		City:        v.City,
+		RegionCode:  v.RegionCode,
+		PostalCode:  v.PostalCode,
+		CountryCode: v.CountryCode,
+	}
+
+	return res
+}
+
 // unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer
 // builds a value of type *lfxv2eventservice.RegistrationAnswer from a value of
 // type *RegistrationAnswerRequestBody.
@@ -814,6 +834,26 @@ func unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer
 	res.Values = make([]string, len(v.Values))
 	for i, val := range v.Values {
 		res.Values[i] = val
+	}
+
+	return res
+}
+
+// unmarshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails builds a
+// value of type *lfxv2eventservice.ContactDetails from a value of type
+// *ContactDetailsRequestBody.
+func unmarshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(v *ContactDetailsRequestBody) *lfxv2eventservice.ContactDetails {
+	res := &lfxv2eventservice.ContactDetails{
+		FirstName:   v.FirstName,
+		LastName:    v.LastName,
+		Company:     v.Company,
+		JobTitle:    v.JobTitle,
+		Address1:    v.Address1,
+		Address2:    v.Address2,
+		City:        v.City,
+		RegionCode:  v.RegionCode,
+		PostalCode:  v.PostalCode,
+		CountryCode: v.CountryCode,
 	}
 
 	return res

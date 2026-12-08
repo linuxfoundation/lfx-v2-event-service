@@ -120,6 +120,12 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Key(func() { dsl.MaxLength(40) })
 				dsl.Elem(func() { dsl.MaxLength(200) })
 			})
+			dsl.Attribute("contact", ContactDetails, "The contact details the person confirmed or edited, "+
+				"starting from the form's contact. first_name and last_name are required; a value Cvent would "+
+				"refuse gets 400 invalid_request naming the field. Used to create the person's Cvent contact "+
+				"when they have none; if Cvent still refuses the company, title or address, the contact is "+
+				"created with the names only. Without it, the contact is filled from their LFX profile. Never stored "+
+				"or logged.")
 			dsl.Required("idempotency_key", "event_uid", "registration_type_id", "admission_item_id",
 				"form_revision", "answers")
 		})
@@ -147,6 +153,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Attribute("form_revision")
 				dsl.Attribute("answers")
 				dsl.Attribute("attribution")
+				dsl.Attribute("contact")
 				dsl.Required("registration_type_id", "admission_item_id", "form_revision", "answers")
 			})
 			dsl.Response(dsl.StatusOK, func() {
@@ -365,7 +372,47 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open and free")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
+	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+
+		"for them to confirm or edit and send back as contact on submit. Values Cvent would refuse are left "+
+		"out. Absent when the profile cannot be read. Personal data: not part of form_revision.")
 	dsl.Required("event_uid", "form_revision", "tickets", "questions")
+})
+
+// ContactDetails are a person's contact details for their Cvent contact.
+var ContactDetails = dsl.Type("ContactDetails", func() {
+	dsl.Description("Contact details for the person's Cvent contact. Cvent's limits, in characters: first_name " +
+		"30, last_name 50, company and job_title 100, address1, address2 and city 40, postal_code 25. A " +
+		"longer value gets 400 invalid_request naming the field; the request body as a whole is capped at 1 MiB.")
+	dsl.Attribute("first_name", dsl.String, "First name; required on submit", func() {
+		dsl.Example("Jane")
+	})
+	dsl.Attribute("last_name", dsl.String, "Last name; required on submit", func() {
+		dsl.Example("Doe")
+	})
+	dsl.Attribute("company", dsl.String, "Company or organization", func() {
+		dsl.Example("Example Corp")
+	})
+	dsl.Attribute("job_title", dsl.String, "Job title", func() {
+		dsl.Example("Software Engineer")
+	})
+	dsl.Attribute("address1", dsl.String, "Work address, first line", func() {
+		dsl.Example("1 Example Street")
+	})
+	dsl.Attribute("address2", dsl.String, "Work address, second line", func() {
+		dsl.Example("Suite 100")
+	})
+	dsl.Attribute("city", dsl.String, "Work city", func() {
+		dsl.Example("San Francisco")
+	})
+	dsl.Attribute("region_code", dsl.String, "US state code; only with country_code US", func() {
+		dsl.Example("CA")
+	})
+	dsl.Attribute("postal_code", dsl.String, "Work postal code", func() {
+		dsl.Example("94105")
+	})
+	dsl.Attribute("country_code", dsl.String, "ISO 3166-1 alpha-2 country code", func() {
+		dsl.Example("US")
+	})
 })
 
 // FormTicket is a ticket offered on the form.

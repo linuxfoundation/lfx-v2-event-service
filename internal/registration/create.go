@@ -130,6 +130,9 @@ type CreateRequest struct {
 	// Attribution is the raw marketing attribution; only allow-listed keys
 	// reach Cvent (see ReferenceID).
 	Attribution map[string]string
+	// Contact is the contact details the person confirmed or edited on the
+	// form. Without it a new contact is filled from their LFX profile.
+	Contact *ContactDetails
 	// Admit runs once a submission is known to be new, before Cvent is read.
 	// An error ends the request with nothing recorded.
 	Admit func() error
@@ -275,6 +278,14 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 // uid is the attempt this call claimed, empty when it claimed none; the
 // attempt is nil when the store failed before recording where it got to.
 func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateRequest, areq attempts.Request) (a *attempts.Attempt, uid string, err error) {
+	var details *ContactDetails
+	if req.Contact != nil {
+		checked, err := CheckContact(*req.Contact)
+		if err != nil {
+			return nil, "", err
+		}
+		details = &checked
+	}
 	selection, answers, err := r.tickets.CheckSubmission(ctx, req.EventUID, req.Submission)
 	if err != nil {
 		return nil, "", err
@@ -294,17 +305,20 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		// The same key was claimed concurrently.
 		return claim.Attempt, "", nil
 	}
-	c := &create{r: r, who: who, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
+	c := &create{r: r, who: who, details: details, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
 	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
 	return a, c.uid, err
 }
 
 // create is one new attempt, from its claim to its attendee write.
 type create struct {
-	r     *Registrar
-	who   Registrant
-	uid   string
-	lease string
+	r   *Registrar
+	who Registrant
+	// details are the contact details the person submitted, already checked;
+	// nil fills a new contact from their profile.
+	details *ContactDetails
+	uid     string
+	lease   string
 	// current is the attempt as last recorded.
 	current *attempts.Attempt
 }
@@ -424,11 +438,12 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	}
 	id, err := c.createContact(ctx, lock, newContact)
 	if valuesRefused(err) && newContact.HasDetails() {
-		// Cvent refused it, so nothing was created. Profile details in a
-		// form Cvent does not accept must not stop the person registering:
-		// create the contact once more without them. The names stay: Cvent
-		// does not register a contact without them.
-		slog.WarnContext(ctx, "cvent refused the contact with profile details; creating it without them",
+		// Cvent refused it, so nothing was created. Company, title or
+		// address in a form Cvent does not accept, whether from the profile
+		// or as the person submitted them, must not stop the person
+		// registering: create the contact once more without them. The names
+		// stay: Cvent does not register a contact without them.
+		slog.WarnContext(ctx, "cvent refused the contact's details; creating it with names only",
 			"registration_uid", c.uid, log.ErrKey, err)
 		lock.Resolve()
 		id, err = c.createContact(ctx, lock, cvent.NewContact{Email: newContact.Email, SourceID: newContact.SourceID,
@@ -485,13 +500,17 @@ func (c *create) createContact(ctx context.Context, lock *attempts.ContactLock, 
 	return c.r.cvent.CreateContact(createCtx, contact)
 }
 
-// newContact is the contact to create for the person: email, LFID and name,
-// with their company, job title and work address from their LFX profile when
-// it has them. Cvent registers no contact without a first and last name, so a
-// profile without a given and family name Cvent accepts fails with
-// errProfileIncomplete; any other missing detail is left out. Existing
-// contacts are never filled from it: Cvent often holds more accurate details.
+// newContact is the contact to create for the person: email and LFID, with
+// the contact details they submitted, checked by CheckContact. Without
+// submitted details, their name, company, job title and work address come
+// from their LFX profile when it has them. Cvent registers no contact without
+// a first and last name, so a profile without a given and family name Cvent
+// accepts fails with errProfileIncomplete; any other missing detail is left
+// out.
 func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
+	if c.details != nil {
+		return c.details.contact(c.who.Email, c.who.Principal), nil
+	}
 	contact := cvent.NewContact{Email: c.who.Email, SourceID: c.who.Principal}
 	if c.r.profiles == nil {
 		// Without names the contact could never be registered, and it would
@@ -502,14 +521,7 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	if err != nil {
 		return contact, err
 	}
-	address1, address2, _ := strings.Cut(p.Address, "\n")
-	contact.FirstName, contact.LastName = p.GivenName, p.FamilyName
-	contact.Company, contact.Title = p.Organization, p.JobTitle
-	contact.WorkAddress = cvent.Address{
-		Address1: strings.TrimSpace(address1), Address2: strings.TrimSpace(address2), City: p.City,
-		RegionCode: p.RegionCode(), PostalCode: p.PostalCode, CountryCode: p.CountryCode(),
-	}
-	contact = contact.WithinLimits()
+	contact = detailsFromProfile(p).contact(c.who.Email, c.who.Principal)
 	if strings.TrimSpace(contact.FirstName) == "" || strings.TrimSpace(contact.LastName) == "" {
 		return contact, errProfileIncomplete
 	}

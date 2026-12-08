@@ -57,7 +57,7 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 		}
 		err = json.Unmarshal([]byte(*lfxV2EventServiceCreateRegistrationBody), &body)
 		if err != nil {
-			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }'")
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }'")
 		}
 		if body.Answers == nil {
 			err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
@@ -155,6 +155,9 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 			tv := val
 			v.Attribution[tk] = tv
 		}
+	}
+	if body.Contact != nil {
+		v.Contact = marshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(body.Contact)
 	}
 	v.EventUID = eventUID
 	v.BearerToken = bearerToken

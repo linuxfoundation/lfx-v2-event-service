@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 
 	"goa.design/goa/v3/security"
 
@@ -48,11 +49,81 @@ func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistratio
 			RetryAfter: retryAfter,
 		}
 	}
+	// The profile is read alongside the form, and is optional: once the
+	// form is ready it gets at most prefillWait more, so a slow auth service
+	// never holds a ready form.
+	prefillCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	contact := make(chan *svc.ContactDetails, 1)
+	go func() { contact <- s.prefill(prefillCtx, principal.Principal) }()
 	form, err := s.forms.Form(ctx, p.EventUID)
 	if err != nil {
 		return nil, s.formError(ctx, p.EventUID, err)
 	}
-	return formResult(p.EventUID, form), nil
+	res := formResult(p.EventUID, form)
+	timer := time.NewTimer(s.prefillWait)
+	defer timer.Stop()
+	select {
+	case res.Contact = <-contact:
+	case <-timer.C:
+		slog.WarnContext(ctx, "registration form sent without contact details: profile read too slow")
+	}
+	return res, nil
+}
+
+// defaultPrefillWait is how long a ready form waits for the profile.
+const defaultPrefillWait = time.Second
+
+// Prefiller reads a person's contact details for the form to prefill.
+type Prefiller interface {
+	Prefill(ctx context.Context, principal string) (*registration.ContactDetails, error)
+}
+
+// WithPrefill makes the form carry the signed-in person's contact details.
+func (s *Service) WithPrefill(p Prefiller) *Service {
+	s.prefiller = p
+	return s
+}
+
+// prefill returns the person's contact details for the form, or nil. A
+// profile that cannot be read leaves the form without them rather than
+// failing it: the person can still type their details.
+func (s *Service) prefill(ctx context.Context, principal string) *svc.ContactDetails {
+	if s.prefiller == nil {
+		return nil
+	}
+	d, err := s.prefiller.Prefill(ctx, principal)
+	if err != nil {
+		slog.WarnContext(ctx, "registration form sent without contact details: profile unreadable", log.ErrKey, err)
+		return nil
+	}
+	if *d == (registration.ContactDetails{}) {
+		return nil
+	}
+	return &svc.ContactDetails{
+		FirstName: optional(d.FirstName), LastName: optional(d.LastName), Company: optional(d.Company),
+		JobTitle: optional(d.JobTitle), Address1: optional(d.Address1), Address2: optional(d.Address2),
+		City: optional(d.City), RegionCode: optional(d.RegionCode), PostalCode: optional(d.PostalCode),
+		CountryCode: optional(d.CountryCode),
+	}
+}
+
+// contactDetails is the submitted contact, or nil when none was sent.
+func contactDetails(c *svc.ContactDetails) *registration.ContactDetails {
+	if c == nil {
+		return nil
+	}
+	v := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	return &registration.ContactDetails{
+		FirstName: v(c.FirstName), LastName: v(c.LastName), Company: v(c.Company), JobTitle: v(c.JobTitle),
+		Address1: v(c.Address1), Address2: v(c.Address2), City: v(c.City), RegionCode: v(c.RegionCode),
+		PostalCode: v(c.PostalCode), CountryCode: v(c.CountryCode),
+	}
 }
 
 func (s *Service) formError(ctx context.Context, eventUID string, err error) error {

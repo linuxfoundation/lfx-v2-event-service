@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
@@ -38,6 +39,11 @@ type Service struct {
 	auth      Authenticator
 	forms     Forms
 	registrar Registrar
+	// prefiller reads the person's contact details for the form; nil sends
+	// the form without them.
+	prefiller Prefiller
+	// prefillWait bounds how long a ready form waits for the prefill.
+	prefillWait time.Duration
 	// registrations reads a person's accepted Cvent registration; nil
 	// answers not found.
 	registrations Registrations
@@ -61,6 +67,7 @@ func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ..
 		checks:      checks,
 		auth:        authn,
 		forms:       forms,
+		prefillWait: defaultPrefillWait,
 		registrar:   registrar,
 		formReads:   newPrincipalLimiter(formReadInterval, formReadBurst),
 		submissions: newPrincipalLimiter(submissionInterval, submissionBurst),

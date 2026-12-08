@@ -56,6 +56,28 @@ func (p Profile) CountryCode() string {
 	return ""
 }
 
+// IsCountryCode reports whether code is one of the ISO 3166-1 alpha-2 codes
+// the LFX profile form offers.
+func IsCountryCode(code string) bool {
+	for _, c := range countryCodes {
+		if c == code {
+			return true
+		}
+	}
+	return false
+}
+
+// IsUSStateCode reports whether code is one of the US state codes the LFX
+// profile form offers.
+func IsUSStateCode(code string) bool {
+	for _, c := range usStateCodes {
+		if c == code {
+			return true
+		}
+	}
+	return false
+}
+
 // RegionCode returns the profile's state as a two-letter code, which the LFX
 // profile form only offers for the United States, or "".
 func (p Profile) RegionCode() string {

@@ -1119,6 +1119,26 @@ func unmarshalFormChoiceResponseBodyToLfxv2eventserviceFormChoice(v *FormChoiceR
 	return res
 }
 
+// unmarshalContactDetailsResponseBodyToLfxv2eventserviceContactDetails builds
+// a value of type *lfxv2eventservice.ContactDetails from a value of type
+// *ContactDetailsResponseBody.
+func unmarshalContactDetailsResponseBodyToLfxv2eventserviceContactDetails(v *ContactDetailsResponseBody) *lfxv2eventservice.ContactDetails {
+	res := &lfxv2eventservice.ContactDetails{
+		FirstName:   v.FirstName,
+		LastName:    v.LastName,
+		Company:     v.Company,
+		JobTitle:    v.JobTitle,
+		Address1:    v.Address1,
+		Address2:    v.Address2,
+		City:        v.City,
+		RegionCode:  v.RegionCode,
+		PostalCode:  v.PostalCode,
+		CountryCode: v.CountryCode,
+	}
+
+	return res
+}
+
 // marshalLfxv2eventserviceRegistrationAnswerToRegistrationAnswerRequestBody
 // builds a value of type *RegistrationAnswerRequestBody from a value of type
 // *lfxv2eventservice.RegistrationAnswer.
@@ -1138,6 +1158,26 @@ func marshalLfxv2eventserviceRegistrationAnswerToRegistrationAnswerRequestBody(v
 	return res
 }
 
+// marshalLfxv2eventserviceContactDetailsToContactDetailsRequestBody builds a
+// value of type *ContactDetailsRequestBody from a value of type
+// *lfxv2eventservice.ContactDetails.
+func marshalLfxv2eventserviceContactDetailsToContactDetailsRequestBody(v *lfxv2eventservice.ContactDetails) *ContactDetailsRequestBody {
+	res := &ContactDetailsRequestBody{
+		FirstName:   v.FirstName,
+		LastName:    v.LastName,
+		Company:     v.Company,
+		JobTitle:    v.JobTitle,
+		Address1:    v.Address1,
+		Address2:    v.Address2,
+		City:        v.City,
+		RegionCode:  v.RegionCode,
+		PostalCode:  v.PostalCode,
+		CountryCode: v.CountryCode,
+	}
+
+	return res
+}
+
 // marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer
 // builds a value of type *lfxv2eventservice.RegistrationAnswer from a value of
 // type *RegistrationAnswerRequestBody.
@@ -1152,6 +1192,26 @@ func marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(v
 		}
 	} else {
 		res.Values = []string{}
+	}
+
+	return res
+}
+
+// marshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails builds a
+// value of type *lfxv2eventservice.ContactDetails from a value of type
+// *ContactDetailsRequestBody.
+func marshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(v *ContactDetailsRequestBody) *lfxv2eventservice.ContactDetails {
+	res := &lfxv2eventservice.ContactDetails{
+		FirstName:   v.FirstName,
+		LastName:    v.LastName,
+		Company:     v.Company,
+		JobTitle:    v.JobTitle,
+		Address1:    v.Address1,
+		Address2:    v.Address2,
+		City:        v.City,
+		RegionCode:  v.RegionCode,
+		PostalCode:  v.PostalCode,
+		CountryCode: v.CountryCode,
 	}
 
 	return res

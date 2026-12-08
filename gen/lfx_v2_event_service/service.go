@@ -118,6 +118,34 @@ type ConflictError struct {
 	FallbackURL *string
 }
 
+// Contact details for the person's Cvent contact. Cvent's limits, in
+// characters: first_name 30, last_name 50, company and job_title 100,
+// address1, address2 and city 40, postal_code 25. A longer value gets 400
+// invalid_request naming the field; the request body as a whole is capped at 1
+// MiB.
+type ContactDetails struct {
+	// First name; required on submit
+	FirstName *string
+	// Last name; required on submit
+	LastName *string
+	// Company or organization
+	Company *string
+	// Job title
+	JobTitle *string
+	// Work address, first line
+	Address1 *string
+	// Work address, second line
+	Address2 *string
+	// Work city
+	City *string
+	// US state code; only with country_code US
+	RegionCode *string
+	// Work postal code
+	PostalCode *string
+	// ISO 3166-1 alpha-2 country code
+	CountryCode *string
+}
+
 // CreateRegistrationPayload is the payload type of the lfx_v2_event_service
 // service create-registration method.
 type CreateRegistrationPayload struct {
@@ -141,6 +169,13 @@ type CreateRegistrationPayload struct {
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
 	Attribution map[string]string
+	// The contact details the person confirmed or edited, starting from the form's
+	// contact. first_name and last_name are required; a value Cvent would refuse
+	// gets 400 invalid_request naming the field. Used to create the person's Cvent
+	// contact when they have none; if Cvent still refuses the company, title or
+	// address, the contact is created with the names only. Without it, the contact
+	// is filled from their LFX profile. Never stored or logged.
+	Contact *ContactDetails
 }
 
 type ForbiddenError struct {
@@ -281,6 +316,11 @@ type RegistrationForm struct {
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
 	Questions []*FormQuestion
+	// The signed-in person's contact details from their LFX profile, for them to
+	// confirm or edit and send back as contact on submit. Values Cvent would
+	// refuse are left out. Absent when the profile cannot be read. Personal data:
+	// not part of form_revision.
+	Contact *ContactDetails
 }
 
 type RegistrationRejectedError struct {
