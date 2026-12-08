@@ -219,6 +219,11 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: "given twice",
 		},
 		{
+			name: "setting given twice with a long s",
+			raw: `{"e": {"enabled": false, "questions": {"required": ["` + q1 + `"]},
+				"queſtions": {"required": []}}}`,
+			wantErr: "given twice",
+		}, {
 			name:    "event given twice in another case",
 			raw:     `{"ab": {"enabled": false}, "AB": {"enabled": false}}`,
 			wantErr: "given twice",

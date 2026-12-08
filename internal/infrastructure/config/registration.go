@@ -357,9 +357,10 @@ func validHost(host string) bool {
 }
 
 // checkDuplicateKeys reports an object anywhere in the JSON document raw that
-// has the same key twice. Keys are compared ignoring case, because
-// encoding/json also matches field names ignoring case: "enabled" and
-// "Enabled" set one field, and the last would win. Map keys that differ only
+// has the same key twice. Keys are compared with strings.EqualFold, the
+// Unicode simple case folding encoding/json uses to match field names:
+// "enabled", "Enabled", and "queſtions" with a long s (U+017F) for
+// "questions", each set one field, and the last would win. Map keys that differ only
 // in case, such as two spellings of one event UID or question ID, name the
 // same thing too.
 func checkDuplicateKeys(raw string) error {
@@ -372,17 +373,17 @@ func checkDuplicateKeys(raw string) error {
 		}
 		switch tok {
 		case json.Delim('{'):
-			keys := map[string]bool{}
+			var keys []string
 			for dec.More() {
 				keyTok, err := dec.Token()
 				if err != nil {
 					return err
 				}
 				key, _ := keyTok.(string)
-				if keys[strings.ToLower(key)] {
+				if slices.ContainsFunc(keys, func(k string) bool { return strings.EqualFold(k, key) }) {
 					return fmt.Errorf("key %q is given twice in one object", key)
 				}
-				keys[strings.ToLower(key)] = true
+				keys = append(keys, key)
 				if err := walk(); err != nil {
 					return err
 				}
