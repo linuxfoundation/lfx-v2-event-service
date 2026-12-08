@@ -116,6 +116,9 @@ type Registrant struct {
 	// Principal is the LFID username; it is the Cvent contact's sourceId.
 	Principal string
 	Email     string
+	// EmailVerified says the identity provider verified Email. Only then may
+	// a read find the person's registration by email.
+	EmailVerified bool
 }
 
 // CreateRequest is one submission. Answers are personal data: they are sent

@@ -101,7 +101,7 @@ type reconcileState struct {
 	// startDelay bounds the random wait before the first scan, so replicas
 	// started together do not all scan at once.
 	startDelay time.Duration
-	mu sync.Mutex
+	mu         sync.Mutex
 	// ended caches whether events have ended, for the daily comparison.
 	ended map[string]eventEnd
 }

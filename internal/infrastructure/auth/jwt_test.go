@@ -97,7 +97,16 @@ func TestParsePrincipal(t *testing.T) {
 	t.Run("valid token", func(t *testing.T) {
 		p, err := a.ParsePrincipal(context.Background(), signToken(t, valid))
 		require.NoError(t, err)
-		assert.Equal(t, Principal{Principal: "jdoe", Email: "jdoe@example.com"}, p)
+		assert.Equal(t, Principal{Principal: "jdoe", Email: "jdoe@example.com", EmailVerified: true}, p,
+			"Heimdall issues only verified emails")
+	})
+
+	t.Run("token without an email", func(t *testing.T) {
+		opts := valid
+		opts.claims = map[string]any{"principal": "jdoe"}
+		p, err := a.ParsePrincipal(context.Background(), signToken(t, opts))
+		require.NoError(t, err)
+		assert.Equal(t, Principal{Principal: "jdoe"}, p, "no email, so nothing verified")
 	})
 
 	rejected := []struct {

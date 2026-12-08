@@ -27,9 +27,10 @@ type Container struct {
 	Config *config.Config
 	Auth   *auth.JWTAuth
 	NATS   *nats.Client
-	// Cvent and Tickets are nil unless native registration is enabled.
-	// Attempts is also set while it is off but Cvent and the state are
-	// configured, for reconciliation.
+	// Cvent is set whenever Cvent's credentials are configured: it also
+	// serves reads of people's registrations. Tickets is nil unless native
+	// registration is enabled. Attempts is also set while it is off but
+	// Cvent and the state are configured, for reconciliation.
 	Cvent    cvent.API
 	Tickets  *registration.Tickets
 	Attempts *attempts.Store
@@ -100,11 +101,18 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	var cventClient, backgroundClient cvent.API
 	var tickets, backgroundTickets *registration.Tickets
-	if enabled {
+	var lookup *registration.Lookup
+	reads := registrationReads(cfg)
+	if enabled || reads {
 		cventClient, err = newCventClient(cfg.Cvent, cfg.Cvent.RequestsPerSecond, gate)
 		if err != nil {
 			return fail(err)
 		}
+	}
+	if reads {
+		lookup = registration.NewLookup(cfg.Registrations, cventClient)
+	}
+	if enabled {
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
 	}
 	if recovery {
@@ -131,6 +139,11 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			registration.WithQuotaGate(gate))
 	}
 
+	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
+	if lookup != nil {
+		svcImpl.WithRegistrations(lookup)
+	}
+
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
 		Config:    cfg,
@@ -140,9 +153,18 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Tickets:   tickets,
 		Attempts:  attemptStore,
 		Registrar: background,
-		Service:   service.NewService(jwtAuth, forms, registrar, natsClient.Ready),
+		Service:   svcImpl,
 		quotaGate: sharedGate,
 	}, nil
+}
+
+// registrationReads reports whether people's registrations are read from
+// Cvent, for My Events and the wallet pass. It needs Cvent, even with native
+// registration off, and never runs with mock authentication: that accepts
+// every request as one configured person, so anyone could read their
+// registration and confirmation number.
+func registrationReads(cfg *config.Config) bool {
+	return cfg.Cvent.Configured() && cfg.JWT.MockLocalPrincipal == ""
 }
 
 // Close releases the resources held by the container.

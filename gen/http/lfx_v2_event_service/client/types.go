@@ -117,6 +117,34 @@ type GetRegistrationStatusResponseBody struct {
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
+// GetMyRegistrationResponseBody is the type of the "lfx_v2_event_service"
+// service "get-my-registration" endpoint HTTP response body.
+type GetMyRegistrationResponseBody struct {
+	// Registration status
+	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+	// Cvent confirmation number. It admits the person at check-in: clients must
+	// not log or share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+	// Name on the registration, when Cvent has one
+	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
+	// Ticket (admission item or registration type) name, when Cvent has one
+	TicketName *string `form:"ticket_name,omitempty" json:"ticket_name,omitempty" xml:"ticket_name,omitempty"`
+	// Event name
+	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`
+	// Event start, ISO 8601
+	StartDate *string `form:"start_date,omitempty" json:"start_date,omitempty" xml:"start_date,omitempty"`
+	// Event end, ISO 8601
+	EndDate *string `form:"end_date,omitempty" json:"end_date,omitempty" xml:"end_date,omitempty"`
+	// Event time zone as Cvent returns it, when it has one
+	Timezone *string `form:"timezone,omitempty" json:"timezone,omitempty" xml:"timezone,omitempty"`
+	// Venue name, when Cvent has one
+	Venue *string `form:"venue,omitempty" json:"venue,omitempty" xml:"venue,omitempty"`
+	// Venue city, when Cvent has one
+	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
+	// Venue street address, when Cvent has one
+	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -356,6 +384,56 @@ type GetRegistrationStatusUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "get-registration-status" endpoint HTTP
 // response body for the "UpstreamUnavailable" error.
 type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetMyRegistrationInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetMyRegistrationInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetMyRegistrationNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "NotFound" error.
+type GetMyRegistrationNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetMyRegistrationRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "RateLimited" error.
+type GetMyRegistrationRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetMyRegistrationUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "Unauthorized" error.
+type GetMyRegistrationUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetMyRegistrationUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type GetMyRegistrationUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -777,6 +855,82 @@ func NewGetRegistrationStatusUpstreamUnavailable(body *GetRegistrationStatusUpst
 	return v
 }
 
+// NewGetMyRegistrationAcceptedRegistrationOK builds a "lfx_v2_event_service"
+// service "get-my-registration" endpoint result from a HTTP "OK" response.
+func NewGetMyRegistrationAcceptedRegistrationOK(body *GetMyRegistrationResponseBody) *lfxv2eventservice.AcceptedRegistration {
+	v := &lfxv2eventservice.AcceptedRegistration{
+		Status:             *body.Status,
+		ConfirmationNumber: *body.ConfirmationNumber,
+		AttendeeName:       body.AttendeeName,
+		TicketName:         body.TicketName,
+		EventName:          *body.EventName,
+		StartDate:          *body.StartDate,
+		EndDate:            *body.EndDate,
+		Timezone:           body.Timezone,
+		Venue:              body.Venue,
+		VenueCity:          body.VenueCity,
+		VenueAddress:       body.VenueAddress,
+	}
+
+	return v
+}
+
+// NewGetMyRegistrationInternalServerError builds a lfx_v2_event_service
+// service get-my-registration endpoint InternalServerError error.
+func NewGetMyRegistrationInternalServerError(body *GetMyRegistrationInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetMyRegistrationNotFound builds a lfx_v2_event_service service
+// get-my-registration endpoint NotFound error.
+func NewGetMyRegistrationNotFound(body *GetMyRegistrationNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetMyRegistrationRateLimited builds a lfx_v2_event_service service
+// get-my-registration endpoint RateLimited error.
+func NewGetMyRegistrationRateLimited(body *GetMyRegistrationRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewGetMyRegistrationUnauthorized builds a lfx_v2_event_service service
+// get-my-registration endpoint Unauthorized error.
+func NewGetMyRegistrationUnauthorized(body *GetMyRegistrationUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetMyRegistrationUpstreamUnavailable builds a lfx_v2_event_service
+// service get-my-registration endpoint UpstreamUnavailable error.
+func NewGetMyRegistrationUpstreamUnavailable(body *GetMyRegistrationUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // ValidateGetRegistrationFormResponseBody runs the validations defined on
 // GetRegistrationFormResponseBody
 func ValidateGetRegistrationFormResponseBody(body *GetRegistrationFormResponseBody) (err error) {
@@ -892,6 +1046,32 @@ func ValidateGetRegistrationStatusResponseBody(body *GetRegistrationStatusRespon
 	}
 	if body.FallbackURL != nil {
 		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationResponseBody runs the validations defined on
+// GetMyRegistrationResponseBody
+func ValidateGetMyRegistrationResponseBody(body *GetMyRegistrationResponseBody) (err error) {
+	if body.Status == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("status", "body"))
+	}
+	if body.ConfirmationNumber == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("confirmation_number", "body"))
+	}
+	if body.EventName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_name", "body"))
+	}
+	if body.StartDate == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("start_date", "body"))
+	}
+	if body.EndDate == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("end_date", "body"))
+	}
+	if body.Status != nil {
+		if !(*body.Status == "Accepted") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.status", *body.Status, []any{"Accepted"}))
+		}
 	}
 	return
 }
@@ -1200,6 +1380,66 @@ func ValidateGetRegistrationStatusUnauthorizedResponseBody(body *GetRegistration
 // ValidateGetRegistrationStatusUpstreamUnavailableResponseBody runs the
 // validations defined on GetRegistrationStatusUpstreamUnavailableResponseBody
 func ValidateGetRegistrationStatusUpstreamUnavailableResponseBody(body *GetRegistrationStatusUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationInternalServerErrorResponseBody runs the
+// validations defined on GetMyRegistrationInternalServerErrorResponseBody
+func ValidateGetMyRegistrationInternalServerErrorResponseBody(body *GetMyRegistrationInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationNotFoundResponseBody runs the validations defined
+// on GetMyRegistrationNotFoundResponseBody
+func ValidateGetMyRegistrationNotFoundResponseBody(body *GetMyRegistrationNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationRateLimitedResponseBody runs the validations
+// defined on GetMyRegistrationRateLimitedResponseBody
+func ValidateGetMyRegistrationRateLimitedResponseBody(body *GetMyRegistrationRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationUnauthorizedResponseBody runs the validations
+// defined on GetMyRegistrationUnauthorizedResponseBody
+func ValidateGetMyRegistrationUnauthorizedResponseBody(body *GetMyRegistrationUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationUpstreamUnavailableResponseBody runs the
+// validations defined on GetMyRegistrationUpstreamUnavailableResponseBody
+func ValidateGetMyRegistrationUpstreamUnavailableResponseBody(body *GetMyRegistrationUpstreamUnavailableResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

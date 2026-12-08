@@ -37,6 +37,16 @@ type Service interface {
 	// service's own records, not from Cvent, so it can be polled; it keeps working
 	// after the event is switched off.
 	GetRegistrationStatus(context.Context, *GetRegistrationStatusPayload) (res *RegistrationStatus, err error)
+	// Read the signed-in user's accepted Cvent registration for an event, for My
+	// Events and the wallet pass: confirmation number, ticket and status, with the
+	// event's details. It is read from Cvent, so it also finds a registration made
+	// on Cvent's own site. The person is matched by their LFID on the contact's
+	// sourceId first, then by the email in their token, which Heimdall includes
+	// only once the identity provider verified it; a token without an email
+	// matches by LFID only. Contacts are checked newest first, at most 5. Only an
+	// Accepted registration with a confirmation number is returned; anything else
+	// is not found.
+	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
 }
 
 // Auther defines the authorization functions to be implemented by the service.
@@ -59,7 +69,35 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [5]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status"}
+var MethodNames = [6]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "get-my-registration"}
+
+// AcceptedRegistration is the result type of the lfx_v2_event_service service
+// get-my-registration method.
+type AcceptedRegistration struct {
+	// Registration status
+	Status string
+	// Cvent confirmation number. It admits the person at check-in: clients must
+	// not log or share it.
+	ConfirmationNumber string
+	// Name on the registration, when Cvent has one
+	AttendeeName *string
+	// Ticket (admission item or registration type) name, when Cvent has one
+	TicketName *string
+	// Event name
+	EventName string
+	// Event start, ISO 8601
+	StartDate string
+	// Event end, ISO 8601
+	EndDate string
+	// Event time zone as Cvent returns it, when it has one
+	Timezone *string
+	// Venue name, when Cvent has one
+	Venue *string
+	// Venue city, when Cvent has one
+	VenueCity *string
+	// Venue street address, when Cvent has one
+	VenueAddress *string
+}
 
 type BadRequestError struct {
 	// Machine-readable error code
@@ -148,6 +186,15 @@ type FormTicket struct {
 	Name string
 	// Current fee
 	Fee *TicketFee
+}
+
+// GetMyRegistrationPayload is the payload type of the lfx_v2_event_service
+// service get-my-registration method.
+type GetMyRegistrationPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
 }
 
 // GetRegistrationFormPayload is the payload type of the lfx_v2_event_service

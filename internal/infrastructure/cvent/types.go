@@ -17,6 +17,19 @@ type Event struct {
 	StartDate string
 	EndDate   string
 	Status    string
+	// Timezone is the event's time zone as Cvent returns it, often an IANA
+	// name; empty when it has none.
+	Timezone string
+	// Venue is the event's first venue, when Cvent lists one. Virtual events
+	// have none.
+	Venue Venue
+}
+
+// Venue is where an event takes place.
+type Venue struct {
+	Name     string
+	City     string
+	Address1 string
 }
 
 // RegistrationType is a kind of registrant on an event. Every event has a
@@ -159,6 +172,14 @@ type Attendee struct {
 	ContactID          string
 	ReferenceID        string
 	Status             string
+	// AdmissionItemName and RegistrationTypeName name the ticket, when Cvent
+	// returns them.
+	AdmissionItemName    string
+	RegistrationTypeName string
+	// FirstName and LastName are the registered contact's, when Cvent returns
+	// them. They are personal data: never logged or stored.
+	FirstName string
+	LastName  string
 }
 
 // NewAttendee is an attendee to create, with status Accepted.

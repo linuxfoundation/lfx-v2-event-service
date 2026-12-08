@@ -35,6 +35,8 @@ func (fakeAuth) ParsePrincipal(_ context.Context, token string) (auth.Principal,
 		return auth.Principal{Principal: "jdoe"}, nil
 	case "other":
 		return auth.Principal{Principal: "asmith"}, nil
+	case "verified":
+		return auth.Principal{Principal: "jdoe", Email: "jdoe@example.com", EmailVerified: true}, nil
 	}
 	return auth.Principal{}, auth.ErrUnauthenticated
 }

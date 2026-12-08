@@ -12,6 +12,75 @@ produces:
     - application/xml
     - application/gob
 paths:
+    /events/{event_uid}/registration:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: get-my-registration lfx_v2_event_service
+            description: 'Read the signed-in user''s accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event''s details. It is read from Cvent, so it also finds a registration made on Cvent''s own site. The person is matched by their LFID on the contact''s sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.'
+            operationId: lfx_v2_event_service#get-my-registration
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/AcceptedRegistration'
+                        required:
+                            - status
+                            - confirmation_number
+                            - event_name
+                            - start_date
+                            - end_date
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: No accepted registration for this person, or the event is not configured'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many Cvent reads by this caller; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent could not be read; retry later'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/registration-form:
         get:
             tags:
@@ -283,6 +352,74 @@ paths:
             security:
                 - jwt_header_Authorization: []
 definitions:
+    AcceptedRegistration:
+        title: AcceptedRegistration
+        type: object
+        properties:
+            attendee_name:
+                type: string
+                description: Name on the registration, when Cvent has one
+                example: Accusamus ut ea.
+            confirmation_number:
+                type: string
+                description: 'Cvent confirmation number. It admits the person at check-in: clients must not log or share it.'
+                example: Perferendis ratione.
+            end_date:
+                type: string
+                description: Event end, ISO 8601
+                example: "2027-02-03T03:00:00.000Z"
+            event_name:
+                type: string
+                description: Event name
+                example: Aliquam veritatis deleniti facilis sunt tenetur.
+            start_date:
+                type: string
+                description: Event start, ISO 8601
+                example: "2027-02-02T23:00:00.000Z"
+            status:
+                type: string
+                description: Registration status
+                example: Accepted
+                enum:
+                    - Accepted
+            ticket_name:
+                type: string
+                description: Ticket (admission item or registration type) name, when Cvent has one
+                example: Dolorem vitae ad et asperiores eveniet.
+            timezone:
+                type: string
+                description: Event time zone as Cvent returns it, when it has one
+                example: America/New_York
+            venue:
+                type: string
+                description: Venue name, when Cvent has one
+                example: At incidunt.
+            venue_address:
+                type: string
+                description: Venue street address, when Cvent has one
+                example: Facere deleniti fugit rerum velit fugiat aut.
+            venue_city:
+                type: string
+                description: Venue city, when Cvent has one
+                example: Reiciendis repellat qui velit voluptatum.
+        example:
+            attendee_name: Accusamus ut ea.
+            confirmation_number: Perferendis ratione.
+            end_date: "2027-02-03T03:00:00.000Z"
+            event_name: Aliquam veritatis deleniti facilis sunt tenetur.
+            start_date: "2027-02-02T23:00:00.000Z"
+            status: Accepted
+            ticket_name: Dolorem vitae ad et asperiores eveniet.
+            timezone: America/New_York
+            venue: At incidunt.
+            venue_address: Facere deleniti fugit rerum velit fugiat aut.
+            venue_city: Reiciendis repellat qui velit voluptatum.
+        required:
+            - status
+            - confirmation_number
+            - event_name
+            - start_date
+            - end_date
     BadRequestError:
         title: BadRequestError
         type: object

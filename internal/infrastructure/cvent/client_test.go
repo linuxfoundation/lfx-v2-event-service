@@ -1238,3 +1238,38 @@ func TestLateRejectionOfAnOlderTokenKeepsTheNewerOneRetired(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Bearer tok-1"}, fake.auth, "neither rejected token is sent")
 }
+
+func TestEventCarriesItsTimeZoneAndFirstVenue(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": eventID, "title": "Test Summit",
+			"start": "2027-02-02T23:00:00.000Z", "end": "2027-02-03T03:00:00.000Z", "timezone": "America/New_York",
+			"venues": []any{
+				map[string]any{"name": "Convention Center", "address": map[string]any{"address1": "1 Main St", "city": "Austin"}},
+				map[string]any{"name": "Annex"},
+			}})
+	})
+
+	e, err := c.GetEvent(context.Background(), eventID)
+
+	require.NoError(t, err)
+	assert.Equal(t, "America/New_York", e.Timezone)
+	assert.Equal(t, Venue{Name: "Convention Center", City: "Austin", Address1: "1 Main St"}, e.Venue)
+}
+
+func TestAttendeeCarriesItsTicketAndRegisteredName(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": "a-1", "status": "Accepted", "confirmationNumber": "CONF-1",
+			"event":            map[string]any{"id": eventID},
+			"contact":          map[string]any{"id": contactID, "firstName": "Jane", "lastName": "Doe"},
+			"admissionItem":    map[string]any{"id": itemID, "name": "General Admission"},
+			"registrationType": map[string]any{"id": typeID, "name": "Attendee"}})
+	})
+
+	a, err := c.GetAttendee(context.Background(), "3e6bac56-2bd4-4fda-947e-f778f04599ca")
+
+	require.NoError(t, err)
+	assert.Equal(t, "General Admission", a.AdmissionItemName)
+	assert.Equal(t, "Attendee", a.RegistrationTypeName)
+	assert.Equal(t, "Jane", a.FirstName)
+	assert.Equal(t, "Doe", a.LastName)
+}

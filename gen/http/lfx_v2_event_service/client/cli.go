@@ -190,3 +190,33 @@ func BuildGetRegistrationStatusPayload(lfxV2EventServiceGetRegistrationStatusReg
 
 	return v, nil
 }
+
+// BuildGetMyRegistrationPayload builds the payload for the
+// lfx_v2_event_service get-my-registration endpoint from CLI flags.
+func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *string, lfxV2EventServiceGetMyRegistrationBearerToken *string) (*lfxv2eventservice.GetMyRegistrationPayload, error) {
+	var err error
+	var eventUID string
+	{
+		if lfxV2EventServiceGetMyRegistrationEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceGetMyRegistrationEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceGetMyRegistrationBearerToken != nil {
+			bearerToken = lfxV2EventServiceGetMyRegistrationBearerToken
+		}
+	}
+	v := &lfxv2eventservice.GetMyRegistrationPayload{}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}

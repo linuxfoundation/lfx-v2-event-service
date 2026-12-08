@@ -38,6 +38,12 @@ type Principal struct {
 	// Email is present when Heimdall resolves it for the user; it is empty for
 	// machine or anonymous tokens and is not proof of registration ownership.
 	Email string
+	// EmailVerified is true when Email is one the identity provider verified.
+	// Heimdall puts an email in its JWT only then: its create_jwt finalizer
+	// fails the request when the OIDC userinfo says the email is unverified,
+	// and forwards no email_verified claim (lfx-v2-argocd
+	// values/global/lfx-platform.yaml). A mock principal's email is not.
+	EmailVerified bool
 }
 
 // heimdallClaims are the custom claims Heimdall adds to the JWT.
@@ -124,5 +130,5 @@ func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, 
 	if !ok {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Principal: custom.Principal, Email: custom.Email}, nil
+	return Principal{Principal: custom.Principal, Email: custom.Email, EmailVerified: custom.Email != ""}, nil
 }
