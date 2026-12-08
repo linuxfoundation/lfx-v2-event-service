@@ -594,14 +594,46 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(at.Status, cancelledStatus) {
+	reason := ""
+	switch {
+	case strings.EqualFold(at.Status, cancelledStatus):
+		reason = "registration cancelled in Cvent"
+	case a.ContactID != "" && at.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID):
+		// Substituted: the registration is now another contact's.
+		reason = "registration moved to another Cvent contact"
+	case a.Origin == attempts.OriginCvent:
+		if reason, err = r.unlinked(ctx, a, at); err != nil || reason == "" {
+			return err
+		}
+	default:
 		return nil
 	}
 	if _, err := p.MarkCancelled(ctx); err != nil {
 		return err
 	}
-	logger.InfoContext(ctx, "registration cancelled in Cvent")
+	logger.InfoContext(ctx, reason)
 	return nil
+}
+
+// unlinked returns why a registration made in Cvent is no longer the
+// person's, or "": its contact no longer carries their LFID, as when a
+// wrong sourceId is corrected (#13). It costs one read.
+func (r *Registrar) unlinked(ctx context.Context, a *attempts.Attempt, at *cvent.Attendee) (string, error) {
+	contactID := at.ContactID
+	if contactID == "" {
+		contactID = a.ContactID
+	}
+	contact, err := r.cvent.GetContact(ctx, contactID)
+	if notFound(err) {
+		return "registration made in Cvent unlinked: its contact is gone", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if contact.SourceID != a.Principal {
+		return "registration made in Cvent unlinked: its contact no longer carries the person's LFID", nil
+	}
+	return "", nil
 }
 
 // eventEnded reports whether the event ended more than

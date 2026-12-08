@@ -22,6 +22,11 @@ const OriginCvent = "cvent"
 // to them: they would hold two.
 var ErrReservationHeld = errors.New("another registration holds the reservation")
 
+// ErrAttendeePending means an attempt of the person on the same Cvent
+// contact holds the reservation and has not recorded its attendee yet: the
+// registration made in Cvent may be its own, which reconciliation settles.
+var ErrAttendeePending = errors.New("an attempt on the contact has not recorded its attendee yet")
+
 // External is a registration made in Cvent whose contact carries the
 // person's LFID.
 type External struct {
@@ -38,8 +43,13 @@ type External struct {
 // reservation, is published to the index for them, is compared with Cvent
 // daily like any confirmed registration, and is exported, erased and purged
 // with their other attempts. It returns the attempt and whether it was
-// recorded now: an attendee already recorded returns its attempt. It fails
-// with ErrReservationHeld while another attempt holds the reservation.
+// recorded now: an attendee already recorded returns its attempt, whose
+// attendee index and publication are written again in case a failure left
+// them out. An attendee whose newest attempt in the record is cancelled,
+// reinstated in Cvent since, is recorded anew. It fails with
+// ErrAttendeePending while an attempt on the same contact has yet to record
+// its attendee, and with ErrReservationHeld while another attempt holds the
+// reservation.
 func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool, error) {
 	switch {
 	case strings.TrimSpace(e.Principal) == "", strings.TrimSpace(e.EventUID) == "":
@@ -71,11 +81,19 @@ func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool,
 			}
 			rec = &record{Version: recordVersion, EventUID: e.EventUID, Principal: sealed}
 		}
-		for i := range rec.Attempts {
-			if a := &rec.Attempts[i]; strings.EqualFold(a.AttendeeID, attendeeID) {
-				got, err := s.attempt(key, rec, a)
-				return got, false, err
+		if a := recorded(rec, attendeeID); a != nil && a.State != StateCancelled {
+			got, err := s.attempt(key, rec, a)
+			if err != nil {
+				return nil, false, err
 			}
+			s.indexAttendee(ctx, key, attendeeID)
+			if err := s.ensurePublishMarks(ctx, key, rec); err != nil {
+				return nil, false, err
+			}
+			return got, false, nil
+		}
+		if pendingOn(rec.Attempts, e.ContactID, now) {
+			return nil, false, ErrAttendeePending
 		}
 		if holdsAny(rec.Attempts, now) {
 			return nil, false, ErrReservationHeld
@@ -124,6 +142,18 @@ func (s *Store) RecordExternal(ctx context.Context, e External) (*Attempt, bool,
 		return a, true, err
 	}
 	return nil, false, ErrContention
+}
+
+// pendingOn reports whether an attempt on the contact holds the reservation
+// without having recorded its attendee.
+func pendingOn(attempts []stored, contactID string, now time.Time) bool {
+	for i := range attempts {
+		a := &attempts[i]
+		if a.holds(now) && a.AttendeeID == "" && contactID != "" && strings.EqualFold(a.ContactID, contactID) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdsAny reports whether any of the attempts holds the reservation.

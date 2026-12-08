@@ -67,6 +67,14 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 	case err != nil:
 		return "", err
 	}
+	if a.State == attempts.StateCancelled {
+		if attendanceOnly[item.Type] || item.Type == cancelledMessage {
+			return WebhookSkipped, nil
+		}
+		// Perhaps reinstated in Cvent, or moved to another person's contact:
+		// it is linked as a registration made in Cvent if it can be.
+		return r.handleExternal(ctx, item)
+	}
 	if a.State == attempts.StateConfirmed && attendanceOnly[item.Type] {
 		// Check-in changes no registration: no Cvent read is spent on it.
 		return WebhookSkipped, nil
@@ -102,14 +110,15 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 // is never trusted. It reads the attendee and its contact, never writes to
 // Cvent, and links only an accepted registration with a confirmation
 // number. Its cancellation and later changes are found as for any confirmed
-// registration. A check-in spends no Cvent read: a registration whose
-// webhooks were missed is not looked for (no backfill, Dec 8).
+// registration. A check-in or a cancellation spends no Cvent read: neither
+// can be linked, and a registration whose webhooks were missed is not
+// looked for (no backfill, Dec 8).
 func (r *Registrar) handleExternal(ctx context.Context, item webhook.Item) (string, error) {
 	if !r.tickets.events.HasCventEvent(item.EventID) {
 		return WebhookEventNotConfigured, nil
 	}
 	eventUID, ok := r.tickets.events.EventForCvent(item.EventID)
-	if !ok || attendanceOnly[item.Type] {
+	if !ok || attendanceOnly[item.Type] || item.Type == cancelledMessage {
 		return WebhookExternal, nil
 	}
 	if r.paused() {
@@ -151,6 +160,10 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 		Principal: contact.SourceID, EventUID: eventUID, AttendeeID: item.AttendeeID, ContactID: at.ContactID,
 		AdmissionItemID: at.AdmissionItemID, ConfirmationNumber: at.ConfirmationNumber,
 	})
+	if errors.Is(err, attempts.ErrAttendeePending) {
+		logger.InfoContext(ctx, "registration made in Cvent not linked yet: an attempt on its contact has yet to record its attendee")
+		return WebhookExternal, nil
+	}
 	if errors.Is(err, attempts.ErrReservationHeld) {
 		logger.WarnContext(ctx, "registration made in Cvent not linked: the person already holds one for the event")
 		return WebhookDuplicate, nil
@@ -164,11 +177,18 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 	return WebhookLinked, nil
 }
 
-// isLFID reports whether a contact's sourceId can be an LFID username.
+// isLFID reports whether a contact's sourceId can be an LFID username. It
+// is compared exactly, as when a contact is reused (Dec 2 amendment to
+// lfx-self-serve#6524). The characters OpenFGA gives a meaning to in a user
+// (a wildcard, a type or a relation) are refused, since the LFID becomes the
+// registration's owner there.
 func isLFID(sourceID string) bool {
-	return sourceID != "" && len(sourceID) <= maxLFIDLength &&
+	return sourceID != "" && len(sourceID) <= maxLFIDLength && !strings.ContainsAny(sourceID, "*:#") &&
 		!strings.ContainsFunc(sourceID, func(r rune) bool { return r <= ' ' || r == 0x7f || unicode.IsSpace(r) })
 }
+
+// cancelledMessage is the webhook message of a cancelled attendee.
+const cancelledMessage = "InviteeOrGuestCancelled"
 
 // maxLFIDLength bounds a sourceId taken as an LFID.
 const maxLFIDLength = 255

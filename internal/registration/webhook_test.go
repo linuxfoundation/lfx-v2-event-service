@@ -245,6 +245,9 @@ func TestARegistrationMadeInCventIsNotLinkedWithoutAnLFID(t *testing.T) {
 		"a sourceId too long for one":                   {strings.Repeat("j", maxLFIDLength+1), nil},
 		"a sourceId with a control character":           {"j\x7fdoe", nil},
 		"a sourceId with a non-ASCII space":             {"j\u00a0doe", nil},
+		"a sourceId with an FGA wildcard":               {"*", nil},
+		"a sourceId naming an FGA type":                 {"user:jdoe", nil},
+		"a sourceId naming an FGA relation":             {"team#member", nil},
 		"not accepted":                                  {someoneElse, func(a *cvent.Attendee) { a.Status = "Cancelled" }},
 		"no confirmation number":                        {someoneElse, func(a *cvent.Attendee) { a.ConfirmationNumber = "" }},
 		"for another event":                             {someoneElse, func(a *cvent.Attendee) { a.EventID = "0e0e0e0e-0000-4000-8000-000000000000" }},
@@ -331,4 +334,103 @@ func TestARegistrationOfACventEventSharedByTwoLFXEventsIsNotLinked(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, WebhookExternal, outcome, "its LFX event is unknown")
 	assert.Equal(t, calls, h.writer.calls.Load())
+}
+
+func TestACancellationOfAnUnlinkedAttendeeReadsNothing(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	calls := h.writer.calls.Load()
+
+	assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestCancelled"))
+	assert.Equal(t, calls, h.writer.calls.Load())
+}
+
+func TestARegistrationReinstatedInCventIsLinkedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+	first, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	h.inCvent(func(at *cvent.Attendee) { at.ID, at.ContactID, at.Status = madeInCvent, cventOnly, "Cancelled" })
+	require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestCancelled"))
+	require.Equal(t, attempts.StateCancelled, h.attempt(t, first.UID).State)
+
+	h.inCvent(func(at *cvent.Attendee) { at.ID, at.ContactID, at.ReferenceID = madeInCvent, cventOnly, "" })
+	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+
+	again, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.UID, again.UID)
+	assert.Equal(t, attempts.StateConfirmed, again.State, "it holds the reservation again")
+}
+
+func TestARegistrationSubstitutedInCventIsReleased(t *testing.T) {
+	h := newHarness(t)
+	a := h.register(t, "key-1")
+	h.inCvent(nil)
+	require.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestAccepted"))
+	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+
+	h.inCvent(func(at *cvent.Attendee) { at.ContactID = cventOnly })
+	assert.Equal(t, WebhookReconciled, h.webhook(t, "InviteeSubstitutedInAnEvent"))
+
+	got := h.attempt(t, a.UID)
+	assert.Equal(t, attempts.StateCancelled, got.State, "the registration is another contact's now")
+	assert.Empty(t, got.ConfirmationNumber)
+}
+
+func TestARegistrationWhoseContactNoLongerCarriesTheLFIDIsUnlinked(t *testing.T) {
+	for name, change := range map[string]func(*fakeWriter){
+		"sourceId corrected": func(w *fakeWriter) { w.contacts[len(w.contacts)-1].SourceID = "bsmith" },
+		"contact gone":       func(w *fakeWriter) { w.contacts = w.contacts[:len(w.contacts)-1] },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.madeInCventFor(someoneElse, nil)
+			require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+			a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+			require.NoError(t, err)
+			require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
+			require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "kept while the contact carries the LFID")
+			h.writer.mu.Lock()
+			change(h.writer)
+			h.writer.mu.Unlock()
+
+			assert.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
+
+			assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State, "no longer the person's")
+		})
+	}
+}
+
+func TestACorrectedLinkMovesToThePersonNowOnTheContact(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	require.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+	h.writer.mu.Lock()
+	h.writer.contacts[len(h.writer.contacts)-1].SourceID = "bsmith"
+	h.writer.mu.Unlock()
+	require.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"))
+
+	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestModified"))
+
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.Equal(t, "bsmith", a.Principal)
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+}
+
+func TestARegistrationOfAnAttemptYetToRecordItsAttendeeIsNotADuplicate(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	c, err := h.store.Claim(ctx, attempts.Request{Principal: lfid, EventUID: eventUID, IdempotencyKey: "key-1",
+		RegistrationTypeID: attendeeType, AdmissionItemID: itemID, FormRevision: "rev-1"})
+	require.NoError(t, err)
+	_, err = h.store.RecordContact(ctx, c.Attempt.UID, c.LeaseToken, cventOnly)
+	require.NoError(t, err)
+	_, err = h.store.MarkCreating(ctx, c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	h.madeInCventFor(lfid, nil)
+
+	assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestAccepted"), "left to reconciliation")
 }
