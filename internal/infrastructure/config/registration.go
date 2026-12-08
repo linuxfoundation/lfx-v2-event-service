@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
@@ -161,16 +162,12 @@ func validateQuestions(q *Questions) error {
 			return err
 		}
 	}
-	linked := map[string]bool{}
+	// Two keys naming one question in different case are refused before
+	// decoding, by checkDuplicateKeys.
 	for id, link := range q.Links {
 		if !cvent.IsID(id) {
 			return fmt.Errorf("questions: links: %q is not a Cvent question ID", id)
 		}
-		key := strings.ToLower(id)
-		if linked[key] {
-			return fmt.Errorf("questions: links: question %s has two links", id)
-		}
-		linked[key] = true
 		if len(link) > maxLinkLength {
 			return fmt.Errorf("questions: links: the link of question %s is longer than %d bytes", id, maxLinkLength)
 		}
@@ -335,12 +332,36 @@ func validateHTTPSURL(raw string) error {
 	if u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return errors.New("must be an absolute https URL without credentials")
 	}
+	// url.Parse decodes a percent-encoded host, so the raw check above does
+	// not cover it: the decoded host must be an IP address or a name of
+	// ASCII letters, digits, dots and hyphens.
+	if !validHost(u.Hostname()) {
+		return errors.New("must name a host of ASCII letters, digits, dots and hyphens, or an IP address")
+	}
 	return nil
 }
 
+func validHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	for _, r := range host {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // checkDuplicateKeys reports an object anywhere in the JSON document raw that
-// has the same key twice. Keys are compared exactly; rules that also refuse
-// keys differing only in case are applied after decoding.
+// has the same key twice. Keys are compared ignoring case, because
+// encoding/json also matches field names ignoring case: "enabled" and
+// "Enabled" set one field, and the last would win. Map keys that differ only
+// in case, such as two spellings of one event UID or question ID, name the
+// same thing too.
 func checkDuplicateKeys(raw string) error {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	var walk func() error
@@ -358,10 +379,10 @@ func checkDuplicateKeys(raw string) error {
 					return err
 				}
 				key, _ := keyTok.(string)
-				if keys[key] {
+				if keys[strings.ToLower(key)] {
 					return fmt.Errorf("key %q is given twice in one object", key)
 				}
-				keys[key] = true
+				keys[strings.ToLower(key)] = true
 				if err := walk(); err != nil {
 					return err
 				}

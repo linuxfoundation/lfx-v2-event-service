@@ -214,6 +214,20 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: "given twice",
 		},
 		{
+			name:    "setting given twice in another case",
+			raw:     `{"e": {"Enabled": true, "enabled": false}}`,
+			wantErr: "given twice",
+		},
+		{
+			name:    "event given twice in another case",
+			raw:     `{"ab": {"enabled": false}, "AB": {"enabled": false}}`,
+			wantErr: "given twice",
+		},
+		{
+			name:    "fallback without a host",
+			raw:     `{"e": {"enabled": false, "fallback_url": "https://:443/register"}}`,
+			wantErr: "must name a host",
+		}, {
 			name:    "relative fallback",
 			raw:     `{"e": {"enabled": false, "fallback_url": "/register"}}`,
 			wantErr: "fallback_url",
@@ -289,8 +303,10 @@ func TestQuestionLinksAreValidated(t *testing.T) {
 		"right-to-left mark":  {`{"` + q1 + `": "https://example.org/\u202ecoc"}`, "printable ASCII"},
 		"no-break space":      {`{"` + q1 + `": "https://example.org/co\u00a0c"}`, "printable ASCII"},
 		"same key twice":      {`{"` + q1 + `": "https://example.org/a", "` + q1 + `": "https://example.org/b"}`, "given twice"},
+		"port only":           {`{"` + q1 + `": "https://:443/coc"}`, "must name a host"},
+		"encoded look-alike":  {`{"` + q1 + `": "https://ex%D0%B0mple.org/coc"}`, "must name a host"},
 		"too long":            {`{"` + q1 + `": "https://example.org/` + strings.Repeat("a", 2000) + `"}`, "longer than 2000"},
-		"two links, any case": {`{"` + q1 + `": "https://example.org/a", "` + strings.ToUpper(q1) + `": "https://example.org/b"}`, "two links"},
+		"two links, any case": {`{"` + q1 + `": "https://example.org/a", "` + strings.ToUpper(q1) + `": "https://example.org/b"}`, "given twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseRegistrations(true, event(tc.links))
