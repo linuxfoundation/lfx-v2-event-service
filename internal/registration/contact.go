@@ -168,7 +168,16 @@ func (c *create) useContact(ctx context.Context, contact cvent.Contact) (string,
 	if update.IsZero() {
 		return contact.ID, nil, true, nil
 	}
-	err := c.updateContact(ctx, contact.ID, update)
+	// The attempt may have been superseded while it looked up the contact
+	// and read the profile: a stale submission must not overwrite the edits
+	// of the one that replaced it. The update ends before the lease does.
+	if err := c.r.store.CheckLease(ctx, c.uid, c.lease); err != nil {
+		a, err := c.leaseOrStateError(ctx, err)
+		return "", a, true, err
+	}
+	updateCtx, cancel := context.WithDeadline(ctx, c.leaseExpires.Add(-contactCreateMargin))
+	defer cancel()
+	err := c.updateContact(updateCtx, contact.ID, update)
 	if err == nil || contact.Named {
 		// Details are not needed to register: a failed update of a named
 		// contact is logged and the registration goes on.

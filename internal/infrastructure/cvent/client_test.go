@@ -1313,10 +1313,10 @@ func TestUpdateContactRefusesWhatCventWouldNot(t *testing.T) {
 		id     string
 		update ContactUpdate
 	}{
-		"no change":            {contactID, ContactUpdate{}},
-		"not an id":            {"contact-1", ContactUpdate{Title: "Director"}},
-		"too long":             {contactID, ContactUpdate{FirstName: strings.Repeat("a", 31)}},
-		"control character":    {contactID, ContactUpdate{WorkAddress: Address{City: "Lon\ndon"}}},
+		"no change":                   {contactID, ContactUpdate{}},
+		"not an id":                   {"contact-1", ContactUpdate{Title: "Director"}},
+		"too long":                    {contactID, ContactUpdate{FirstName: strings.Repeat("a", 31)}},
+		"control character":           {contactID, ContactUpdate{WorkAddress: Address{City: "Lon\ndon"}}},
 		"blank address written whole": {contactID, ContactUpdate{Title: "Director", ReplaceWorkAddress: true}},
 	} {
 		t.Run(name, func(t *testing.T) {

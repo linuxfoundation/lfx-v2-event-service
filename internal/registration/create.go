@@ -306,7 +306,8 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		// The same key was claimed concurrently.
 		return claim.Attempt, "", nil
 	}
-	c := &create{r: r, who: who, details: details, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
+	c := &create{r: r, who: who, details: details, uid: claim.Attempt.UID, lease: claim.LeaseToken,
+		leaseExpires: claim.Attempt.LeaseExpires, current: claim.Attempt}
 	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
 	return a, c.uid, err
 }
@@ -320,6 +321,8 @@ type create struct {
 	details *ContactDetails
 	uid     string
 	lease   string
+	// leaseExpires is when the lease ends; it is not renewed.
+	leaseExpires time.Time
 	// current is the attempt as last recorded.
 	current *attempts.Attempt
 	// found is set once a contact carrying the person's LFID is found, which

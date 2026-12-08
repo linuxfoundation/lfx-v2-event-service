@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -295,6 +296,69 @@ func TestRefusedUpdateDoesNotBlockRegistration(t *testing.T) {
 	h.writer.refuseUpdate = func(cvent.ContactUpdate) error { return &cvent.Error{Reason: cvent.ReasonOutcomeUnknown} }
 	a = h.submit(t, "key-1", d)
 	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "an update is never required to register")
+}
+
+func TestSupersededAttemptDoesNotUpdateTheContact(t *testing.T) {
+	h := existing(t)
+	h.r.store = lostLease{h.store}
+	d := prefilled
+	d.JobTitle = "Director"
+
+	a := h.submit(t, "key-1", d)
+
+	assert.Equal(t, attempts.StateStarted, a.State, "the attempt is reported as it now is")
+	assert.Empty(t, h.writer.contactUpdates, "a stale submission never overwrites newer edits")
+	assert.Zero(t, h.writer.creates())
+}
+
+// supersededDuringProfileRead is the store with the attempt superseded while
+// the profile was read.
+type supersededDuringProfileRead struct {
+	*attempts.Store
+	profiles *fakeProfiles
+}
+
+func (s supersededDuringProfileRead) CheckLease(ctx context.Context, uid, token string) error {
+	if len(s.profiles.reads) > 0 {
+		return attempts.ErrLeaseLost
+	}
+	return s.Store.CheckLease(ctx, uid, token)
+}
+
+func TestAttemptSupersededDuringTheProfileReadDoesNotUpdateTheContact(t *testing.T) {
+	h := existing(t)
+	profiles := &fakeProfiles{profile: fullProfile}
+	h.r.profiles = profiles
+	h.r.store = supersededDuringProfileRead{Store: h.store, profiles: profiles}
+	d := prefilled
+	d.JobTitle = "Director"
+
+	a := h.submit(t, "key-1", d)
+
+	require.NotEmpty(t, profiles.reads)
+	assert.Equal(t, attempts.StateStarted, a.State)
+	assert.Empty(t, h.writer.contactUpdates, "the lease is checked after the profile read")
+}
+
+func TestContactUpdateEndsBeforeTheLease(t *testing.T) {
+	h := existing(t)
+	h.writer.refuseUpdate = func(u cvent.ContactUpdate) error {
+		if u.HasDetails() {
+			return &cvent.Error{Reason: cvent.ReasonRejected, Status: 422}
+		}
+		return nil
+	}
+	d := prefilled
+	d.FirstName, d.JobTitle = "Janet", "Director"
+	start := time.Now()
+
+	h.submit(t, "key-1", d)
+
+	require.Len(t, h.writer.updateDeadlines, 2, "the update, then the names alone")
+	for _, deadline := range h.writer.updateDeadlines {
+		assert.WithinRange(t, deadline, start.Add(attempts.DefaultLease-contactCreateMargin),
+			time.Now().Add(attempts.DefaultLease-contactCreateMargin))
+	}
 }
 
 func TestSubmittedNamesCompleteAnUnnamedContact(t *testing.T) {
