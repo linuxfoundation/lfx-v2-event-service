@@ -28,6 +28,7 @@ type Writer interface {
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
+	CancelAttendee(ctx context.Context, cancellation cvent.Cancellation) error
 	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
 }
@@ -42,6 +43,7 @@ type Attempts interface {
 	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
 	Confirm(ctx context.Context, uid, confirmationNumber string) (*attempts.Attempt, error)
 	MarkCancelled(ctx context.Context, uid string) (*attempts.Attempt, error)
+	RecordCancelSent(ctx context.Context, uid string) (*attempts.Attempt, error)
 	MarkOutcomeUnknown(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)

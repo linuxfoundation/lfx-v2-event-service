@@ -194,6 +194,34 @@ func BuildGetRegistrationStatusPayload(lfxV2EventServiceGetRegistrationStatusReg
 	return v, nil
 }
 
+// BuildCancelRegistrationPayload builds the payload for the
+// lfx_v2_event_service cancel-registration endpoint from CLI flags.
+func BuildCancelRegistrationPayload(lfxV2EventServiceCancelRegistrationRegistrationUID *string, lfxV2EventServiceCancelRegistrationBearerToken *string) (*lfxv2eventservice.CancelRegistrationPayload, error) {
+	var err error
+	var registrationUID string
+	{
+		if lfxV2EventServiceCancelRegistrationRegistrationUID == nil {
+			return nil, fmt.Errorf("missing required flag --registration-uid")
+		}
+		registrationUID = *lfxV2EventServiceCancelRegistrationRegistrationUID
+		err = goa.MergeErrors(err, goa.ValidateFormat("registration_uid", registrationUID, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceCancelRegistrationBearerToken != nil {
+			bearerToken = lfxV2EventServiceCancelRegistrationBearerToken
+		}
+	}
+	v := &lfxv2eventservice.CancelRegistrationPayload{}
+	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildGetMyRegistrationPayload builds the payload for the
 // lfx_v2_event_service get-my-registration endpoint from CLI flags.
 func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *string, lfxV2EventServiceGetMyRegistrationBearerToken *string) (*lfxv2eventservice.GetMyRegistrationPayload, error) {

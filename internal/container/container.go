@@ -61,6 +61,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"state", cfg.State,
 		"webhook", cfg.Webhook,
 		"index_publishing", cfg.IndexPublishing,
+		"registration_cancel", cfg.RegistrationCancel,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -139,10 +140,10 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var forms service.Forms
 	var registrar service.Registrar
 	var prefiller service.Prefiller
-	var background *registration.Registrar
+	var background, apiRegistrar *registration.Registrar
 	if enabled {
 		forms = tickets
-		apiRegistrar := registration.NewRegistrar(tickets, cventClient, attemptStore,
+		apiRegistrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
 			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
 		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
@@ -157,6 +158,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)
+	}
+	switch {
+	case cfg.RegistrationCancel && apiRegistrar != nil:
+		svcImpl.WithCancellation(apiRegistrar)
+	case cfg.RegistrationCancel:
+		slog.WarnContext(ctx, "registration cancellation is on but native registration is off; it stays off")
 	}
 	var worker *webhook.Worker
 	if cfg.Webhook.Enabled() {

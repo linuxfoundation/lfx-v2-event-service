@@ -599,13 +599,11 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if err != nil {
 		return err
 	}
-	reason := ""
+	gone, reason := noLongerTheirs(a, at)
 	switch {
-	case strings.EqualFold(at.Status, cancelledStatus):
-		reason = "registration cancelled in Cvent"
-	case a.ContactID != "" && at.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID):
-		// Substituted: the registration is now another contact's.
-		reason = "registration moved to another Cvent contact"
+	case gone:
+		// Cancelled, or substituted: the registration is now another
+		// contact's.
 	case a.Origin == attempts.OriginCvent:
 		if reason, err = r.unlinked(ctx, a, at); err != nil || reason == "" {
 			return err

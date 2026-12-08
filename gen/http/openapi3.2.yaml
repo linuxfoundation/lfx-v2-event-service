@@ -438,6 +438,133 @@ paths:
                                 message: Registration data is temporarily unavailable. Try again.
             security:
                 - jwt_header_Authorization: []
+    /registrations/{registration_uid}:
+        delete:
+            tags:
+                - lfx_v2_event_service
+            summary: cancel-registration lfx_v2_event_service
+            description: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).
+            operationId: lfx_v2_event_service#cancel-registration
+            parameters:
+                - name: registration_uid
+                  in: path
+                  description: Registration attempt UID
+                  required: true
+                  schema:
+                    type: string
+                    description: Registration attempt UID
+                    example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                    format: uuid
+                  example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+            responses:
+                "200":
+                    description: The registration is cancelled
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/LfxV2EventServicecancelRegistrationResponseBody'
+                            example:
+                                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                                next_action: none
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: cancelled
+                "202":
+                    description: Cvent accepted the cancellation; it is being read back
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RegistrationStatus'
+                            example:
+                                confirmation_number: EXAMPLE1234
+                                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                                next_action: none
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                                status: confirmed
+                "400":
+                    description: 'BadRequest: The registration UID is malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "403":
+                    description: 'Forbidden: The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ForbiddenError'
+                            example:
+                                code: forbidden
+                                message: This ticket is not available to you.
+                "404":
+                    description: 'NotFound: No such registration, or cancellation is off'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "409":
+                    description: 'Conflict: The registration is not confirmed (not_cancellable), or is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ConflictError'
+                            example:
+                                code: form_changed
+                                fallback_url: https://cvent.me/example
+                                message: The registration form changed. Reload it and try again.
+                                reason: ticket_unavailable
+                "429":
+                    description: 'RateLimited: Too many cancellations by this caller; retry after the given delay'
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            schema:
+                                type: integer
+                                description: Seconds to wait before retrying
+                                example: 6
+                                format: int64
+                            example: 6
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RateLimitedError'
+                            example:
+                                code: rate_limited
+                                message: Too many requests. Try again later.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the attempt store is unavailable, or Cvent did not confirm the cancellation; read the status, then retry'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpstreamUnavailableError'
+                            example:
+                                code: upstream_unavailable
+                                message: Registration data is temporarily unavailable. Try again.
+            security:
+                - jwt_header_Authorization: []
     /registrations/{registration_uid}/status:
         get:
             tags:
@@ -741,6 +868,8 @@ components:
                         - form_changed
                         - registration_unavailable
                         - idempotency_conflict
+                        - not_cancellable
+                        - cancel_in_cvent
                 fallback_url:
                     type: string
                     description: Operator-configured Cvent registration page, for registration_unavailable when one is configured
@@ -1051,6 +1180,50 @@ components:
             required:
                 - code
                 - message
+        LfxV2EventServicecancelRegistrationResponseBody:
+            type: object
+            properties:
+                event_uid:
+                    type: string
+                    description: LFX event UID
+                    example: Quos doloremque soluta sapiente aut aspernatur.
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: none
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
+                registration_uid:
+                    type: string
+                    description: Registration attempt UID
+                    example: Qui ut.
+                status:
+                    type: string
+                    description: Where the attempt is. Only confirmed is a registration.
+                    example: failed_needs_attention
+                    enum:
+                        - started
+                        - creating_in_cvent
+                        - awaiting_confirmation
+                        - confirmed
+                        - rejected
+                        - outcome_unknown
+                        - failed_needs_attention
+                        - cancelled
+            example:
+                event_uid: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                next_action: none
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: cancelled
+            required:
+                - registration_uid
+                - event_uid
+                - status
+                - next_action
         LfxV2EventServicecreateRegistrationResponseBody:
             type: object
             properties:

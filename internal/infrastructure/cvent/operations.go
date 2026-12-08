@@ -238,6 +238,30 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 	return contacts, nil
 }
 
+// CancelAttendee cancels an attendee: a PUT of the attendee with status
+// Cancelled, which is how Cvent's API cancels one. Verified in the sandbox
+// (Dec 8): it answers 200; the attendee keeps its confirmation number and
+// loses its answers and admission item; cancelling a cancelled attendee
+// answers 200 again and changes nothing; without the admission item it is
+// refused (400); and the cancellation shows in a read only seconds later.
+// Cvent sends whatever cancellation email the event is set up to send.
+//
+// A PUT replaces the attendee, so it is sent only to cancel. On
+// ReasonOutcomeUnknown Cvent may have cancelled it: read the attendee back
+// before sending it again.
+func (c *Client) CancelAttendee(ctx context.Context, x Cancellation) error {
+	if !IsID(x.AttendeeID) || !IsID(x.EventID) || !IsID(x.ContactID) || !IsID(x.AdmissionItemID) {
+		return fail(ReasonInvalidInput, 0)
+	}
+	body := map[string]any{
+		"event":         map[string]string{"id": x.EventID},
+		"contact":       map[string]string{"id": x.ContactID},
+		"admissionItem": map[string]string{"id": x.AdmissionItemID},
+		"status":        "Cancelled",
+	}
+	return c.write(ctx, http.MethodPut, "/attendees/"+url.PathEscape(x.AttendeeID), body, nil)
+}
+
 // GetContact reads a contact by id. Only its identity and whether it is named
 // are kept; names and other details are not.
 func (c *Client) GetContact(ctx context.Context, contactID string) (*Contact, error) {

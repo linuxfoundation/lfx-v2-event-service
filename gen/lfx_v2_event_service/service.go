@@ -38,6 +38,17 @@ type Service interface {
 	// service's own records, not from Cvent, so it can be polled; it keeps working
 	// after the event is switched off.
 	GetRegistrationStatus(context.Context, *GetRegistrationStatusPayload) (res *RegistrationStatus, err error)
+	// Cancel the signed-in user's confirmed registration (#14). Only its owner may
+	// cancel it, and not while impersonated. Cvent is read first, so a
+	// cancellation is never sent again without looking. Cvent sends whatever
+	// cancellation email the event is set up to send. Cvent shows a cancellation
+	// seconds after accepting it, so one it accepts is answered 202, still
+	// confirmed with next_action check_status, and read back within minutes; poll
+	// the status. 200 means it is cancelled, which releases the reservation.
+	// Cancelling a cancelled registration answers 200 again. Only registrations
+	// made here are cancelled here; one made in Cvent may have been paid for and
+	// is cancelled there (cancel_in_cvent).
+	CancelRegistration(context.Context, *CancelRegistrationPayload) (res *RegistrationStatus, err error)
 	// Read the signed-in user's accepted Cvent registration for an event, for My
 	// Events and the wallet pass: confirmation number, ticket and status, with the
 	// event's details. It is read from Cvent, so it also finds a registration made
@@ -83,7 +94,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [8]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
+var MethodNames = [9]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -118,6 +129,15 @@ type BadRequestError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// CancelRegistrationPayload is the payload type of the lfx_v2_event_service
+// service cancel-registration method.
+type CancelRegistrationPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Registration attempt UID
+	RegistrationUID string
 }
 
 type ConflictError struct {

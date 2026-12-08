@@ -34,6 +34,9 @@ type Config struct {
 	// IndexPublishing turns on publishing registrations to the LFX index and
 	// FGA (#12).
 	IndexPublishing bool
+	// RegistrationCancel turns on DELETE /registrations/{registration_uid}
+	// (#14). It needs native registration.
+	RegistrationCancel bool
 
 	Registrations *Registrations
 }
@@ -244,6 +247,7 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	}
 
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
+	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),

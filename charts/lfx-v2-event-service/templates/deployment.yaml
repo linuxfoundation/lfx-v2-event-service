@@ -60,6 +60,8 @@ spec:
             value: {{ .Values.cventWebhook.stream.name | quote }}
           - name: INDEX_PUBLISHING_ENABLED
             value: {{ .Values.indexPublishing.enabled | toString | quote }}
+          - name: REGISTRATION_CANCEL_ENABLED
+            value: {{ .Values.registrationCancel.enabled | toString | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

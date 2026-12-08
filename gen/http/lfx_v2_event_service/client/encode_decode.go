@@ -848,6 +848,262 @@ func DecodeGetRegistrationStatusResponse(decoder func(*http.Response) goahttp.De
 	}
 }
 
+// BuildCancelRegistrationRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "cancel-registration" endpoint
+func (c *Client) BuildCancelRegistrationRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		registrationUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.CancelRegistrationPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "cancel-registration", "*lfxv2eventservice.CancelRegistrationPayload", v)
+		}
+		registrationUID = p.RegistrationUID
+	}
+
+	rawPath := fmt.Sprintf("/registrations/%v", url.PathEscape(fmt.Sprint(registrationUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CancelRegistrationLfxV2EventServicePath(registrationUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("DELETE", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "cancel-registration", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeCancelRegistrationRequest returns an encoder for requests sent to the
+// lfx_v2_event_service cancel-registration server.
+func EncodeCancelRegistrationRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.CancelRegistrationPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "cancel-registration", "*lfxv2eventservice.CancelRegistrationPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeCancelRegistrationResponse returns a decoder for responses returned by
+// the lfx_v2_event_service cancel-registration endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeCancelRegistrationResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeCancelRegistrationResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body CancelRegistrationOKResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationOKResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			res := NewCancelRegistrationRegistrationStatusOK(&body)
+			res.Status = "cancelled"
+			return res, nil
+		case http.StatusAccepted:
+			var (
+				body CancelRegistrationAcceptedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationAcceptedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			res := NewCancelRegistrationRegistrationStatusAccepted(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body CancelRegistrationBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body CancelRegistrationConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body CancelRegistrationForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body CancelRegistrationInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body CancelRegistrationNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body CancelRegistrationRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body CancelRegistrationUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body CancelRegistrationUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			err = ValidateCancelRegistrationUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, NewCancelRegistrationUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "cancel-registration", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "cancel-registration", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildGetMyRegistrationRequest instantiates a HTTP request object with method
 // and path set to call the "lfx_v2_event_service" service
 // "get-my-registration" endpoint

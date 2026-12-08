@@ -269,3 +269,87 @@ func TestAStalePassCannotRecordAnything(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StateFailedNeedsAttention, got.State)
 }
+
+func TestASentCancellationIsReadBackPromptlyForAWhile(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	claim := func() bool {
+		t.Helper()
+		p, ok, err := s.ClaimReconciliation(ctx, a.UID)
+		require.NoError(t, err)
+		if ok {
+			p.End(ctx)
+		}
+		return ok
+	}
+	c.Advance(time.Hour)
+
+	got, err := s.RecordCancelSent(ctx, a.UID)
+
+	require.NoError(t, err)
+	assert.Equal(t, c.Now(), got.Progress.CancelSentAt)
+	assert.True(t, got.Progress.CancelPending(c.Now()))
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, unsettled, "marked for prompt reconciliation")
+
+	c.Advance(CancelRecheck - time.Second)
+	assert.False(t, claim(), "not yet")
+	unsettled, _ = s.Unsettled(ctx)
+	assert.Equal(t, []string{a.UID}, unsettled, "the mark is kept while it waits")
+	c.Advance(time.Second)
+	assert.True(t, claim(), "read back a minute after it was sent")
+	c.Advance(CancelRecheck - time.Second)
+	assert.False(t, claim())
+	c.Advance(time.Second)
+	assert.True(t, claim(), "and every minute after")
+
+	c.Advance(CancelReadBack)
+	assert.False(t, cancelPendingAt(t, s, a.UID, c.Now()))
+	c.Advance(CancelRecheck)
+	assert.False(t, claim(), "then daily, like any confirmed attempt")
+	unsettled, _ = s.Unsettled(ctx)
+	assert.Empty(t, unsettled)
+}
+
+// cancelPendingAt reports whether the attempt's cancellation is still read
+// back at now.
+func cancelPendingAt(t *testing.T, s *Store, uid string, now time.Time) bool {
+	t.Helper()
+	a, err := s.Get(context.Background(), uid)
+	require.NoError(t, err)
+	return a.Progress.CancelPending(now)
+}
+
+func TestACancellationIsSentOnlyForAConfirmedAttempt(t *testing.T) {
+	s := newStore(t, newBucket(t)(), nil)
+	a := awaiting(t, s, "key-1", "attendee-1")
+
+	_, err := s.RecordCancelSent(context.Background(), a.UID)
+
+	require.ErrorIs(t, err, ErrInvalidTransition)
+	unsettled, err := s.Unsettled(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, unsettled, "only its own mark")
+}
+
+func TestARecordedCancellationEndsThePromptReadBack(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	_, err := s.RecordCancelSent(ctx, a.UID)
+	require.NoError(t, err)
+	_, err = s.MarkCancelled(ctx, a.UID)
+	require.NoError(t, err)
+
+	_, ok, err := s.ClaimReconciliation(ctx, a.UID)
+
+	require.NoError(t, err)
+	assert.False(t, ok)
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled)
+}

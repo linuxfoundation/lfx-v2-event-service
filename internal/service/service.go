@@ -47,6 +47,8 @@ type Service struct {
 	// registrations reads a person's accepted Cvent registration; nil
 	// answers not found.
 	registrations Registrations
+	// canceller cancels registrations; nil turns cancellation off.
+	canceller Canceller
 	// webhooks receives Cvent webhook messages; nil turns the webhook
 	// endpoints off.
 	webhooks Webhooks

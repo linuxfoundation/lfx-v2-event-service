@@ -1376,3 +1376,61 @@ func TestUpdateContactRefusalIsReported(t *testing.T) {
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, http.StatusUnprocessableEntity, e.Status)
 }
+
+func TestCancelAttendeeSendsTheVerifiedShape(t *testing.T) {
+	var got map[string]any
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusOK, map[string]any{"id": attendeeID, "status": "Cancelled"})
+	})
+
+	require.NoError(t, c.CancelAttendee(context.Background(),
+		Cancellation{AttendeeID: attendeeID, EventID: eventID, ContactID: contactID, AdmissionItemID: itemID}))
+
+	assert.Equal(t, []string{"PUT /ea/attendees/" + attendeeID}, fake.calls)
+	assert.Equal(t, map[string]any{
+		"event":         map[string]any{"id": eventID},
+		"contact":       map[string]any{"id": contactID},
+		"admissionItem": map[string]any{"id": itemID},
+		"status":        "Cancelled",
+	}, got)
+}
+
+func TestCancelAttendeeRefusesAnIncompleteCancellation(t *testing.T) {
+	full := Cancellation{AttendeeID: attendeeID, EventID: eventID, ContactID: contactID, AdmissionItemID: itemID}
+	for name, change := range map[string]func(*Cancellation){
+		"attendee":       func(x *Cancellation) { x.AttendeeID = "a/../b" },
+		"event":          func(x *Cancellation) { x.EventID = "" },
+		"contact":        func(x *Cancellation) { x.ContactID = "" },
+		"admission item": func(x *Cancellation) { x.AdmissionItemID = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{})
+			})
+			x := full
+			change(&x)
+
+			err := c.CancelAttendee(context.Background(), x)
+
+			assert.Equal(t, ReasonInvalidInput, reason(t, err))
+			assert.Empty(t, fake.calls, "nothing is sent")
+		})
+	}
+}
+
+func TestACancelWithoutAnAnswerIsUnknown(t *testing.T) {
+	c, _, _ := newTestClient(t, func(_ http.ResponseWriter, r *http.Request, _ int) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	})
+	c.http.Timeout = 200 * time.Millisecond
+
+	err := c.CancelAttendee(context.Background(),
+		Cancellation{AttendeeID: attendeeID, EventID: eventID, ContactID: contactID, AdmissionItemID: itemID})
+
+	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err), "it may have been applied: read it back")
+}

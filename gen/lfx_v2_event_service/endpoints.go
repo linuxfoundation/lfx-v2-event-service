@@ -22,6 +22,7 @@ type Endpoints struct {
 	GetRegistrationForm   goa.Endpoint
 	CreateRegistration    goa.Endpoint
 	GetRegistrationStatus goa.Endpoint
+	CancelRegistration    goa.Endpoint
 	GetMyRegistration     goa.Endpoint
 	ValidateCventWebhook  goa.Endpoint
 	ReceiveCventWebhook   goa.Endpoint
@@ -47,6 +48,7 @@ func NewEndpoints(s Service) *Endpoints {
 		GetRegistrationForm:   NewGetRegistrationFormEndpoint(s, a.JWTAuth),
 		CreateRegistration:    NewCreateRegistrationEndpoint(s, a.JWTAuth),
 		GetRegistrationStatus: NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
+		CancelRegistration:    NewCancelRegistrationEndpoint(s, a.JWTAuth),
 		GetMyRegistration:     NewGetMyRegistrationEndpoint(s, a.JWTAuth),
 		ValidateCventWebhook:  NewValidateCventWebhookEndpoint(s),
 		ReceiveCventWebhook:   NewReceiveCventWebhookEndpoint(s),
@@ -61,6 +63,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetRegistrationForm = m(e.GetRegistrationForm)
 	e.CreateRegistration = m(e.CreateRegistration)
 	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
+	e.CancelRegistration = m(e.CancelRegistration)
 	e.GetMyRegistration = m(e.GetMyRegistration)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
@@ -148,6 +151,29 @@ func NewGetRegistrationStatusEndpoint(s Service, authJWTFn security.AuthJWTFunc)
 			return nil, err
 		}
 		return s.GetRegistrationStatus(ctx, p)
+	}
+}
+
+// NewCancelRegistrationEndpoint returns an endpoint function that calls the
+// method "cancel-registration" of service "lfx_v2_event_service".
+func NewCancelRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CancelRegistrationPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.CancelRegistration(ctx, p)
 	}
 }
 

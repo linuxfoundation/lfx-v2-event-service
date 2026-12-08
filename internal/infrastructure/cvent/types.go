@@ -250,6 +250,15 @@ type Attendee struct {
 	LastName  string
 }
 
+// Cancellation names the attendee to cancel. Cvent requires its event,
+// contact and admission item with the new status.
+type Cancellation struct {
+	AttendeeID      string
+	EventID         string
+	ContactID       string
+	AdmissionItemID string
+}
+
 // NewAttendee is an attendee to create, with status Accepted.
 type NewAttendee struct {
 	EventID            string
