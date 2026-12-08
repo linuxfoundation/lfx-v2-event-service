@@ -97,7 +97,26 @@ func TestParsePrincipal(t *testing.T) {
 	t.Run("valid token", func(t *testing.T) {
 		p, err := a.ParsePrincipal(context.Background(), signToken(t, valid))
 		require.NoError(t, err)
-		assert.Equal(t, Principal{Principal: "jdoe", Email: "jdoe@example.com"}, p)
+		assert.Equal(t, Principal{Principal: "jdoe", Email: "jdoe@example.com"}, p, "no email_verified claim: unverified")
+	})
+
+	t.Run("verified email", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			claims map[string]any
+			want   bool
+		}{
+			"verified":           {map[string]any{"principal": "jdoe", "email": "jdoe@example.com", "email_verified": true}, true},
+			"not verified":       {map[string]any{"principal": "jdoe", "email": "jdoe@example.com", "email_verified": false}, false},
+			"verified, no email": {map[string]any{"principal": "jdoe", "email_verified": true}, false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				opts := valid
+				opts.claims = tc.claims
+				p, err := a.ParsePrincipal(context.Background(), signToken(t, opts))
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, p.EmailVerified)
+			})
+		}
 	})
 
 	rejected := []struct {

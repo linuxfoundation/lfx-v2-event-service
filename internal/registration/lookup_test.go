@@ -23,9 +23,12 @@ type lookupFake struct {
 	attendees map[string][]cvent.Attendee
 	event     cvent.Event
 	err       error
+	// emailErr fails only the email lookup.
+	emailErr error
 	// checked are the contacts whose attendees were read, in order.
-	checked []string
-	calls   int
+	checked     []string
+	calls       int
+	emailLookup bool
 }
 
 func (f *lookupFake) GetEvent(context.Context, string) (*cvent.Event, error) {
@@ -44,6 +47,10 @@ func (f *lookupFake) ListContactsBySourceID(_ context.Context, sourceID string) 
 
 func (f *lookupFake) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
 	f.calls++
+	f.emailLookup = true
+	if f.emailErr != nil {
+		return nil, f.emailErr
+	}
 	if e != email {
 		return nil, nil
 	}
@@ -61,6 +68,9 @@ func acceptedAttendee(contact string) cvent.Attendee {
 		ConfirmationNumber: "CONF-1", AdmissionItemName: "General Admission", RegistrationTypeName: "Attendee",
 		FirstName: "Jane", LastName: "Doe"}
 }
+
+// verified is the registrant with an email the identity provider verified.
+var verified = Registrant{Principal: lfid, Email: email, EmailVerified: true}
 
 func newLookup(t *testing.T, f *lookupFake) *Lookup {
 	t.Helper()
@@ -82,10 +92,13 @@ func TestAcceptedRegistrationIsFoundByLFIDFirst(t *testing.T) {
 			Venue: cvent.Venue{Name: "Convention Center", City: "Austin", Address1: "1 Main St"}},
 	}
 
-	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+	f.emailErr = errors.New("email lookup down")
+
+	got, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{contactID}, f.checked, "the LFID's contact first; email matches are not read once it is found")
+	assert.Equal(t, []string{contactID}, f.checked, "the LFID's contact first")
+	assert.False(t, f.emailLookup, "the email is not looked up once the LFID's contact has the registration, so its failure cannot hide it")
 	assert.Equal(t, &Accepted{ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe", TicketName: "General Admission",
 		Event: f.event}, got)
 }
@@ -100,7 +113,7 @@ func TestAcceptedRegistrationFallsBackToTheEmailNewestFirst(t *testing.T) {
 		event:     cvent.Event{Name: "Test Summit"},
 	}
 
-	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+	got, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{otherID, contactID}, f.checked, "the most recently modified contact first")
@@ -146,7 +159,7 @@ func TestLookupChecksAtMostFiveContacts(t *testing.T) {
 		f.byEmail = append(f.byEmail, cvent.Contact{ID: fmt.Sprintf("c%d", i), Email: email})
 	}
 
-	_, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+	_, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
 
 	assert.ErrorIs(t, err, ErrNoAcceptedRegistration)
 	assert.Len(t, f.checked, maxContactsChecked)
@@ -168,4 +181,39 @@ func TestCventFailureIsAnUpstreamError(t *testing.T) {
 
 	var upstream *UpstreamError
 	assert.ErrorAs(t, err, &upstream)
+}
+
+func TestNewestLFIDContactsAreCheckedFirst(t *testing.T) {
+	f := &lookupFake{attendees: map[string][]cvent.Attendee{"newest": {acceptedAttendee("newest")}}}
+	for i := range 6 {
+		f.bySource = append(f.bySource, cvent.Contact{ID: fmt.Sprintf("old-%d", i), SourceID: lfid,
+			LastModified: fmt.Sprintf("2026-01-0%dT00:00:00Z", i+1)})
+	}
+	f.bySource = append(f.bySource, cvent.Contact{ID: "newest", SourceID: lfid, LastModified: "2026-06-01T00:00:00Z"})
+
+	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	require.NoError(t, err, "the newest of more than five LFID contacts is not cut off")
+	assert.Equal(t, "CONF-1", got.ConfirmationNumber)
+	assert.Equal(t, []string{"newest"}, f.checked)
+}
+
+func TestUnverifiedEmailIsNeverMatched(t *testing.T) {
+	f := &lookupFake{byEmail: []cvent.Contact{{ID: contactID, Email: email}},
+		attendees: map[string][]cvent.Attendee{contactID: {acceptedAttendee(contactID)}}}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
+
+	assert.ErrorIs(t, err, ErrNoAcceptedRegistration)
+	assert.False(t, f.emailLookup, "an email the identity provider did not verify proves nothing")
+}
+
+func TestEmailFailureAfterAnLFIDMissIsAnUpstreamError(t *testing.T) {
+	f := &lookupFake{bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}}, emailErr: errors.New("down"),
+		attendees: map[string][]cvent.Attendee{}}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
+
+	var upstream *UpstreamError
+	assert.ErrorAs(t, err, &upstream, "a miss is only reported once every allowed source was read")
 }

@@ -38,12 +38,17 @@ type Principal struct {
 	// Email is present when Heimdall resolves it for the user; it is empty for
 	// machine or anonymous tokens and is not proof of registration ownership.
 	Email string
+	// EmailVerified is true only when the token says the identity provider
+	// verified Email (`email_verified`). A token without the claim is
+	// unverified.
+	EmailVerified bool
 }
 
 // heimdallClaims are the custom claims Heimdall adds to the JWT.
 type heimdallClaims struct {
-	Principal string `json:"principal"`
-	Email     string `json:"email"`
+	Principal     string `json:"principal"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
 }
 
 // Validate requires the principal claim.
@@ -124,5 +129,6 @@ func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, 
 	if !ok {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Principal: custom.Principal, Email: custom.Email}, nil
+	return Principal{Principal: custom.Principal, Email: custom.Email,
+		EmailVerified: custom.EmailVerified && custom.Email != ""}, nil
 }

@@ -48,7 +48,8 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 			RetryAfter: retryAfter,
 		}
 	}
-	who := registration.Registrant{Principal: principal.Principal, Email: principal.Email}
+	who := registration.Registrant{Principal: principal.Principal, Email: principal.Email,
+		EmailVerified: principal.EmailVerified}
 	a, err := s.registrations.Accepted(ctx, who, p.EventUID)
 	var upstream *registration.UpstreamError
 	switch {

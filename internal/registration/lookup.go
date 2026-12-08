@@ -57,10 +57,12 @@ func NewLookup(events *config.Registrations, reader LookupReader) *Lookup {
 }
 
 // Accepted returns the person's accepted registration for the event. The
-// person is matched by their LFID on a contact's sourceId first, then by the
-// email in their token (Dec 8 decision; this match is for reading only).
-// Only an Accepted attendee with a confirmation number counts. It fails with
-// config.ErrEventNotConfigured for an event without a Cvent event,
+// person is matched by their LFID on a contact's sourceId first; only if
+// none of those contacts has one, by their token's email, and only when the
+// identity provider verified it (Dec 8 decision; this match is for reading
+// only). Contacts are checked newest first, at most maxContactsChecked in
+// all. Only an Accepted attendee with a confirmation number counts. It fails
+// with config.ErrEventNotConfigured for an event without a Cvent event,
 // ErrNoAcceptedRegistration when nothing matches, and an *UpstreamError when
 // Cvent cannot be read.
 func (l *Lookup) Accepted(ctx context.Context, who Registrant, eventUID string) (*Accepted, error) {
@@ -71,71 +73,81 @@ func (l *Lookup) Accepted(ctx context.Context, who Registrant, eventUID string) 
 	ctx, done := l.metrics.measure(ctx, opRegistrationRead)
 	defer done()
 
-	contacts, err := l.candidates(ctx, who)
-	if err != nil {
-		return nil, &UpstreamError{Err: err}
+	m := &match{l: l, eventID: cventEventID}
+	type source struct {
+		rule string
+		list func() ([]cvent.Contact, error)
 	}
-	for _, c := range contacts {
-		attendees, err := l.cvent.ListAttendeesForContact(ctx, cventEventID, c.contact.ID)
+	sources := []source{{"source_id", func() ([]cvent.Contact, error) {
+		if who.Principal == "" {
+			return nil, nil
+		}
+		return l.cvent.ListContactsBySourceID(ctx, who.Principal)
+	}}}
+	if who.EmailVerified && strings.TrimSpace(who.Email) != "" {
+		sources = append(sources, source{"email", func() ([]cvent.Contact, error) {
+			return l.cvent.ListContactsByEmail(ctx, who.Email)
+		}})
+	}
+	// The email is looked up only once the LFID's contacts have no
+	// registration, so its failure cannot hide one they have.
+	for _, src := range sources {
+		contacts, err := src.list()
 		if err != nil {
 			return nil, &UpstreamError{Err: err}
 		}
-		i := slices.IndexFunc(attendees, func(a cvent.Attendee) bool {
-			return strings.EqualFold(a.Status, acceptedStatus) && a.ConfirmationNumber != "" &&
-				cvent.SameID(a.EventID, cventEventID)
-		})
-		if i < 0 {
+		found, err := m.check(ctx, contacts)
+		if err != nil {
+			return nil, &UpstreamError{Err: err}
+		}
+		if found == nil {
 			continue
 		}
 		event, err := l.cvent.GetEvent(ctx, cventEventID)
 		if err != nil {
 			return nil, &UpstreamError{Err: err}
 		}
-		slog.InfoContext(ctx, "accepted registration found", "event_uid", eventUID, "matched_by", c.rule,
-			"contacts_found", len(contacts))
-		return accepted(attendees[i], event), nil
+		slog.InfoContext(ctx, "accepted registration found", "event_uid", eventUID, "matched_by", src.rule,
+			"contacts_checked", len(m.checked))
+		return accepted(*found, event), nil
 	}
-	slog.InfoContext(ctx, "no accepted registration", "event_uid", eventUID, "contacts_found", len(contacts))
+	slog.InfoContext(ctx, "no accepted registration", "event_uid", eventUID, "contacts_checked", len(m.checked))
 	return nil, ErrNoAcceptedRegistration
 }
 
-type candidate struct {
-	contact cvent.Contact
-	// rule is how the contact was matched, safe to log.
-	rule string
+// match checks contacts for an accepted registration on the event, each
+// contact once and at most maxContactsChecked in all.
+type match struct {
+	l       *Lookup
+	eventID string
+	checked []string
 }
 
-// candidates lists the contacts carrying the LFID, then those with the email,
-// most recently modified first, without repeats and at most
-// maxContactsChecked.
-func (l *Lookup) candidates(ctx context.Context, who Registrant) ([]candidate, error) {
-	var out []candidate
-	add := func(contacts []cvent.Contact, rule string) {
-		for _, c := range contacts {
-			if !slices.ContainsFunc(out, func(o candidate) bool { return cvent.SameID(o.contact.ID, c.ID) }) {
-				out = append(out, candidate{contact: c, rule: rule})
+// check reads the attendees of the contacts not checked yet, most recently
+// modified first, and returns the first accepted one.
+func (m *match) check(ctx context.Context, contacts []cvent.Contact) (*cvent.Attendee, error) {
+	contacts = slices.Clone(contacts)
+	slices.SortStableFunc(contacts, func(a, b cvent.Contact) int { return strings.Compare(b.LastModified, a.LastModified) })
+	for _, c := range contacts {
+		if len(m.checked) >= maxContactsChecked {
+			return nil, nil
+		}
+		if slices.ContainsFunc(m.checked, func(id string) bool { return cvent.SameID(id, c.ID) }) {
+			continue
+		}
+		m.checked = append(m.checked, c.ID)
+		attendees, err := m.l.cvent.ListAttendeesForContact(ctx, m.eventID, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range attendees {
+			if strings.EqualFold(a.Status, acceptedStatus) && a.ConfirmationNumber != "" &&
+				cvent.SameID(a.EventID, m.eventID) {
+				return &a, nil
 			}
 		}
 	}
-	if who.Principal != "" {
-		bySource, err := l.cvent.ListContactsBySourceID(ctx, who.Principal)
-		if err != nil {
-			return nil, err
-		}
-		add(bySource, "source_id")
-	}
-	if strings.TrimSpace(who.Email) != "" {
-		byEmail, err := l.cvent.ListContactsByEmail(ctx, who.Email)
-		if err != nil {
-			return nil, err
-		}
-		slices.SortStableFunc(byEmail, func(a, b cvent.Contact) int { return strings.Compare(b.LastModified, a.LastModified) })
-		add(byEmail, "email")
-	}
-	if len(out) > maxContactsChecked {
-		out = out[:maxContactsChecked]
-	}
-	return out, nil
+	return nil, nil
 }
 
 func accepted(a cvent.Attendee, event *cvent.Event) *Accepted {

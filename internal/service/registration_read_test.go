@@ -74,6 +74,17 @@ func TestAcceptedRegistrationIsReturned(t *testing.T) {
 	assert.Equal(t, "jdoe", r.who.Principal, "the person comes from the token")
 }
 
+func TestRegistrationReadPassesOnWhetherTheEmailIsVerified(t *testing.T) {
+	for token, want := range map[string]registration.Registrant{
+		"verified": {Principal: "jdoe", Email: "jdoe@example.com", EmailVerified: true},
+		"good":     {Principal: "jdoe"},
+	} {
+		r := &fakeRegistrations{err: registration.ErrNoAcceptedRegistration}
+		getRegistration(t, readHandler(r), token)
+		assert.Equal(t, want, r.who, token)
+	}
+}
+
 func TestRegistrationReadErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err    error
