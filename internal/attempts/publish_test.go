@@ -370,3 +370,25 @@ func TestADeletionClaimedByAnotherReplicaIsLeftToIt(t *testing.T) {
 	assert.Empty(t, due)
 	require.Nil(t, hooks.onUpdate, "the interleaving ran")
 }
+
+func TestAPublishedRegistrationDroppedFromItsRecordIsDeleted(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	a := awaiting(t, s, "key-0", "attendee-1")
+	_, err := s.Confirm(ctx, a.UID, "ABC123")
+	require.NoError(t, err)
+	published(t, s, a.UID)
+	_, err = s.MarkCancelled(ctx, a.UID)
+	require.NoError(t, err)
+	var others []string
+	for i := range maxAttempts {
+		c := claimNew(t, s, request("key-"+string(rune('A'+i))))
+		others = append(others, c.Attempt.UID)
+		_, err := s.Reject(ctx, c.Attempt.UID, "form_changed")
+		require.NoError(t, err)
+	}
+
+	_, err = s.Get(ctx, a.UID)
+	require.ErrorIs(t, err, ErrNotFound, "dropped as the oldest released attempt")
+	assert.Equal(t, []string{a.UID}, s.marked(t, unpublishPrefix), "only the attempt sent")
+}

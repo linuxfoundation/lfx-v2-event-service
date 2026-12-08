@@ -314,7 +314,10 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			UpdatedAt:          now,
 			ChangedAt:          now,
 		})
-		dropped := prune(rec)
+		dropped, err := s.prune(ctx, rec)
+		if err != nil {
+			return nil, err
+		}
 		if err := s.save(ctx, key, rec, rev); conflict(err) {
 			// Definitely not saved: another update won the race.
 			continue
@@ -875,18 +878,27 @@ func (s *Store) byKey(rec *record, req Request) (*stored, error) {
 }
 
 // prune keeps the record bounded by dropping the oldest released attempts,
-// and returns the UIDs dropped.
-func prune(rec *record) []string {
-	var dropped []string
+// and returns the UIDs dropped. Their published documents and access are
+// marked for deletion first, before the record is saved without them; a mark
+// of an attempt the save did not drop is discarded unused.
+func (s *Store) prune(ctx context.Context, rec *record) ([]string, error) {
+	var dropped []stored
 	for len(rec.Attempts) > maxAttempts {
 		i := slices.IndexFunc(rec.Attempts, func(a stored) bool { return !a.State.holdsReservation() })
 		if i < 0 {
 			break
 		}
-		dropped = append(dropped, rec.Attempts[i].UID)
+		dropped = append(dropped, rec.Attempts[i])
 		rec.Attempts = slices.Delete(rec.Attempts, i, i+1)
 	}
-	return dropped
+	if err := s.markUnpublish(ctx, &record{Attempts: dropped}); err != nil {
+		return nil, err
+	}
+	uids := make([]string, 0, len(dropped))
+	for _, a := range dropped {
+		uids = append(uids, a.UID)
+	}
+	return uids, nil
 }
 
 // dropPointers removes the pointers of pruned attempts. A pointer left behind
