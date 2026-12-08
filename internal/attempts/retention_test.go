@@ -1,0 +1,232 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package attempts
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var retentionStart = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+const day = 24 * time.Hour
+
+// ends answers event ends from a map and counts its reads per event. An event
+// not in the map is unknown; one in failing cannot be read.
+type ends struct {
+	at      map[string]time.Time
+	failing map[string]error
+	reads   map[string]int
+	during  func()
+}
+
+func (e *ends) read(_ context.Context, eventUID string) (time.Time, bool, error) {
+	if e.reads == nil {
+		e.reads = map[string]int{}
+	}
+	e.reads[eventUID]++
+	if e.during != nil {
+		e.during()
+	}
+	if err := e.failing[eventUID]; err != nil {
+		return time.Time{}, false, err
+	}
+	at, ok := e.at[eventUID]
+	return at, ok, nil
+}
+
+// confirmed claims an attempt for the event and confirms it.
+func confirmed(t *testing.T, s *Store, key, eventUID string) *Attempt {
+	t.Helper()
+	req := request(key)
+	req.EventUID = eventUID
+	c := claimNew(t, s, req)
+	ctx := context.Background()
+	_, err := s.RecordContact(ctx, c.Attempt.UID, c.LeaseToken, "contact-1")
+	require.NoError(t, err)
+	_, err = s.MarkCreating(ctx, c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, c.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	a, err := s.Confirm(ctx, c.Attempt.UID, "ABC123")
+	require.NoError(t, err)
+	return a
+}
+
+func purge(t *testing.T, s *Store, e *ends) int {
+	t.Helper()
+	n, err := s.PurgeExpired(context.Background(), e.read, DefaultRetention)
+	require.NoError(t, err)
+	return n
+}
+
+func TestRecordIsPurgedOnlyOnceRetentionAfterItsEventEnds(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: retentionStart}
+	s := newStore(t, kv, c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	_, err := kv.Put(ctx, reconcilePrefix+a.UID, []byte("mark"))
+	require.NoError(t, err)
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(10 * day)}}
+
+	c.Advance(100 * day)
+	assert.Zero(t, purge(t, s, e), "a confirmed registration is kept until 90 days after its event")
+	_, err = s.Get(ctx, a.UID)
+	require.NoError(t, err)
+
+	c.Advance(time.Minute)
+	assert.Equal(t, 1, purge(t, s, e))
+
+	_, err = s.Get(ctx, a.UID)
+	assert.ErrorIs(t, err, ErrNotFound)
+	unsettled, err := s.Unsettled(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, unsettled)
+	assert.Equal(t, uint64(0), kv.messages(t), "record, history, pointer and mark are all gone")
+
+	claimNew(t, s, request("key-1"))
+}
+
+func TestUnreservedRecordIsPurgedAMonthAfterItsLastChange(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: retentionStart}
+	s := newStore(t, kv, c)
+	first := claimNew(t, s, request("key-1"))
+	c.Advance(5 * day)
+	_, err := s.Reject(ctx, first.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	// The event ends far in the future; a refused attempt holds nothing.
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(1000 * day)}}
+
+	c.Advance(30 * day)
+	assert.Zero(t, purge(t, s, e), "counted from the last change, not the claim")
+
+	c.Advance(time.Minute)
+	assert.Equal(t, 1, purge(t, s, e))
+	assert.Equal(t, uint64(0), kv.messages(t))
+}
+
+func TestReservedRecordOfAnUnknownEventIsKeptLongest(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "gone-event")
+	e := &ends{}
+
+	c.Advance(400 * day)
+	assert.Zero(t, purge(t, s, e), "a held reservation is not released after 30 days")
+	_, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+
+	c.Advance(time.Minute)
+	assert.Equal(t, 1, purge(t, s, e))
+}
+
+func TestRetentionAfterTheEventEndDoesNotWaitOnALease(t *testing.T) {
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	claimNew(t, s, request("key-1"))
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-1000 * day)}}
+
+	// The event ended long ago, so the record is past retention whatever it
+	// holds: retention after the event end does not wait on a lease.
+	assert.Equal(t, 1, purge(t, s, e))
+
+	e = &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(day)}}
+	claimNew(t, s, request("key-2"))
+	c.Advance(31 * day)
+	assert.Equal(t, 1, purge(t, s, e), "an expired lease holds nothing")
+}
+
+func TestUnreadableEventEndKeepsOnlyItsRecords(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	kept := confirmed(t, s, "key-1", "busy-event")
+	other := request("key-2")
+	other.Principal = "asmith"
+	other.EventUID = "busy-event"
+	claimNew(t, s, other)
+	confirmed(t, s, "key-3", "old-event")
+	quota := errors.New("quota exhausted")
+	e := &ends{
+		at:      map[string]time.Time{"old-event": retentionStart.Add(-100 * day)},
+		failing: map[string]error{"busy-event": quota},
+	}
+
+	n, err := s.PurgeExpired(ctx, e.read, DefaultRetention)
+
+	assert.ErrorIs(t, err, quota)
+	assert.Equal(t, 1, n, "the other event's record is still purged")
+	_, err = s.Get(ctx, kept.UID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{"busy-event": 1, "old-event": 1}, e.reads, "each event's end is read once")
+}
+
+func TestRecordChangedDuringThePurgeIsKept(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	c.Advance(200 * day)
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart}}
+	e.during = func() {
+		e.during = nil
+		_, err := s.MarkCancelled(ctx, a.UID)
+		require.NoError(t, err)
+	}
+
+	n, err := s.PurgeExpired(ctx, e.read, DefaultRetention)
+
+	require.NoError(t, err, "a lost race, as with another replica's purge, is not a failure")
+	assert.Zero(t, n)
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, StateCancelled, got.State, "the newer record is kept for a later pass")
+
+	assert.Equal(t, 1, purge(t, s, e))
+}
+
+func TestUnreadableRecordDoesNotStopThePurge(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: retentionStart}
+	s := newStore(t, kv, c)
+	confirmed(t, s, "key-1", "lfx-event")
+	_, err := kv.Put(ctx, recordPrefix+"bad", []byte("not json"))
+	require.NoError(t, err)
+
+	n, err := s.PurgeExpired(ctx, (&ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}).read,
+		DefaultRetention)
+
+	require.Error(t, err)
+	assert.Equal(t, 1, n)
+}
+
+func TestUnreservedRetentionCountsFromTheRecordsLatestAttempt(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	first := claimNew(t, s, request("key-1"))
+	_, err := s.Reject(ctx, first.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	c.Advance(20 * day)
+	second := claimNew(t, s, request("key-2"))
+	_, err = s.Reject(ctx, second.Attempt.UID, "form_changed")
+	require.NoError(t, err)
+	e := &ends{}
+
+	c.Advance(25 * day)
+	assert.Zero(t, purge(t, s, e), "the newer attempt changed 25 days ago")
+
+	c.Advance(6 * day)
+	assert.Equal(t, 1, purge(t, s, e))
+}

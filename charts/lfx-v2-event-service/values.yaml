@@ -128,7 +128,7 @@ nats:
     replicas: 1
     # ttl must stay empty: a bucket TTL would expire attempt pointers separately
     # from their records, and expiring a record releases its reservation.
-    # Retention has not been approved by operations and privacy yet (issue #27).
+    # The service purges records past retention itself (issue #27).
     ttl: ""
 
 # app is the configuration for the application
