@@ -28,6 +28,7 @@ type Writer interface {
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
+	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
 }
 
@@ -50,6 +51,7 @@ type Attempts interface {
 	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Pass, bool, error)
 	ClaimReconciliationNow(ctx context.Context, uid string) (*attempts.Pass, bool, error)
 	ByAttendee(ctx context.Context, attendeeID string) (*attempts.Attempt, error)
+	RecordExternal(ctx context.Context, e attempts.External) (*attempts.Attempt, bool, error)
 	Unsettled(ctx context.Context) ([]string, error)
 	ReconcilableAttempts(ctx context.Context) ([]string, error)
 	PurgeExpired(ctx context.Context, eventEnd attempts.EventEnd, r attempts.Retention) (int, error)

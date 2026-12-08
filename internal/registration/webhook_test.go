@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
 )
@@ -108,23 +109,23 @@ func TestACheckInOfAConfirmedRegistrationReadsNothingFromCvent(t *testing.T) {
 	assert.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestModified"))
 }
 
-func TestAWebhookForAnotherAttendeeReadsNothingFromCvent(t *testing.T) {
+func TestAWebhookForAnotherAttendeeIsLookedAtOnlyForAConfiguredEvent(t *testing.T) {
 	h := newHarness(t)
 	h.register(t, "key-1")
-	calls := h.writer.calls.Load()
 	stranger := "1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d"
 
-	outcome, err := h.r.HandleWebhook(context.Background(), item("InviteeOrGuestAccepted", stranger))
-	require.NoError(t, err)
-	assert.Equal(t, WebhookExternal, outcome, "registered in Cvent directly")
-
+	calls := h.writer.calls.Load()
 	other := item("InviteeOrGuestAccepted", stranger)
 	other.EventID = "e2e2e2e2-0000-4000-8000-000000000002"
-	outcome, err = h.r.HandleWebhook(context.Background(), other)
+	outcome, err := h.r.HandleWebhook(context.Background(), other)
 	require.NoError(t, err)
 	assert.Equal(t, WebhookEventNotConfigured, outcome)
+	assert.Equal(t, calls, h.writer.calls.Load(), "Cvent is not read")
 
-	assert.Equal(t, calls, h.writer.calls.Load())
+	outcome, err = h.r.HandleWebhook(context.Background(), item("InviteeOrGuestAccepted", stranger))
+	require.NoError(t, err)
+	assert.Equal(t, WebhookExternal, outcome, "registered in Cvent directly, not linkable")
+	assert.Equal(t, calls+1, h.writer.calls.Load(), "its attendee is read to link it")
 }
 
 func TestAWebhookWaitsForTheQuotaAndForAPassInFlight(t *testing.T) {
@@ -180,5 +181,154 @@ func TestAWebhookForARegistrationOfAnEventNoLongerConfiguredReadsNothing(t *test
 	calls := h.writer.calls.Load()
 
 	assert.Equal(t, WebhookSkipped, h.webhook(t, "InviteeOrGuestCancelled"), "Cvent was not read")
+	assert.Equal(t, calls, h.writer.calls.Load())
+}
+
+const (
+	madeInCvent = "e7e7e7e7-0000-4000-8000-000000000007"
+	cventOnly   = "c7c7c7c7-0000-4000-8000-000000000007"
+	someoneElse = "asmith"
+)
+
+// madeInCventFor records in the fake Cvent an accepted registration made
+// there, on a contact carrying sourceID.
+func (h *harness) madeInCventFor(sourceID string, change func(*cvent.Attendee)) {
+	h.inCvent(func(a *cvent.Attendee) {
+		a.ID, a.ContactID, a.ReferenceID, a.AdmissionItemID = madeInCvent, cventOnly, "", itemID
+		if change != nil {
+			change(a)
+		}
+	})
+	h.writer.mu.Lock()
+	defer h.writer.mu.Unlock()
+	h.writer.contacts = append(h.writer.contacts, cvent.Contact{ID: cventOnly, Email: email, SourceID: sourceID})
+}
+
+func (h *harness) external(t *testing.T, typ string) string {
+	t.Helper()
+	outcome, err := h.r.HandleWebhook(context.Background(), item(typ, madeInCvent))
+	require.NoError(t, err)
+	return outcome
+}
+
+func TestARegistrationMadeInCventIsLinkedToTheLFIDOnItsContact(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	calls := h.writer.calls.Load()
+
+	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+
+	assert.Equal(t, calls+2, h.writer.calls.Load(), "the attendee and its contact are read")
+	assert.Equal(t, 0, h.writer.creates(), "nothing is written to Cvent")
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.Equal(t, attempts.OriginCvent, a.Origin)
+	assert.Equal(t, someoneElse, a.Principal, "the person whose LFID the contact carries")
+	assert.Equal(t, eventUID, a.EventUID)
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Equal(t, itemID, a.AdmissionItemID)
+	assert.Equal(t, confirmation, a.ConfirmationNumber)
+
+	assert.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestModified"), "found like any registration")
+	h.inCvent(func(at *cvent.Attendee) { at.ID, at.Status = madeInCvent, "Cancelled" })
+	assert.Equal(t, WebhookReconciled, h.external(t, "InviteeOrGuestCancelled"))
+	assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State)
+}
+
+func TestARegistrationMadeInCventIsNotLinkedWithoutAnLFID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		sourceID string
+		change   func(*cvent.Attendee)
+	}{
+		"no sourceId, though the email is the person's": {"", nil},
+		"a sourceId that is not a username":             {"j doe", nil},
+		"a sourceId too long for one":                   {strings.Repeat("j", maxLFIDLength+1), nil},
+		"a sourceId with a control character":           {"j\x7fdoe", nil},
+		"a sourceId with a non-ASCII space":             {"j\u00a0doe", nil},
+		"not accepted":                                  {someoneElse, func(a *cvent.Attendee) { a.Status = "Cancelled" }},
+		"no confirmation number":                        {someoneElse, func(a *cvent.Attendee) { a.ConfirmationNumber = "" }},
+		"for another event":                             {someoneElse, func(a *cvent.Attendee) { a.EventID = "0e0e0e0e-0000-4000-8000-000000000000" }},
+		"without a contact":                             {someoneElse, func(a *cvent.Attendee) { a.ContactID = "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.madeInCventFor(tc.sourceID, tc.change)
+
+			assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestAccepted"))
+
+			_, err := h.store.ByAttendee(context.Background(), madeInCvent)
+			assert.ErrorIs(t, err, attempts.ErrNotFound)
+		})
+	}
+}
+
+func TestAnLFIDAtTheLengthLimitIsLinked(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(strings.Repeat("j", maxLFIDLength), nil)
+	assert.Equal(t, WebhookLinked, h.external(t, "InviteeOrGuestAccepted"))
+}
+
+func TestAnAttendeeOrContactCventCannotFindIsNotLinked(t *testing.T) {
+	h := newHarness(t)
+	assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestAccepted"), "no attendee")
+
+	h.inCvent(func(a *cvent.Attendee) { a.ID, a.ContactID = madeInCvent, cventOnly })
+	assert.Equal(t, WebhookExternal, h.external(t, "InviteeOrGuestAccepted"), "no contact")
+}
+
+func TestACheckInOfAnUnlinkedAttendeeReadsNothing(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	calls := h.writer.calls.Load()
+
+	for _, typ := range []string{"InviteeOrGuestMarkedAsParticipant", "InviteeOrGuestUnmarkedAsParticipant"} {
+		assert.Equal(t, WebhookExternal, h.external(t, typ), typ)
+	}
+	assert.Equal(t, calls, h.writer.calls.Load())
+}
+
+func TestARegistrationMadeInCventIsNotLinkedToSomeoneAlreadyRegistered(t *testing.T) {
+	h := newHarness(t)
+	h.register(t, "key-1")
+	h.madeInCventFor(lfid, nil)
+
+	assert.Equal(t, WebhookDuplicate, h.external(t, "InviteeOrGuestAccepted"))
+
+	_, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	assert.ErrorIs(t, err, attempts.ErrNotFound)
+}
+
+func TestLinkingWaitsForTheQuotaAndForCvent(t *testing.T) {
+	h := newHarness(t)
+	h.madeInCventFor(someoneElse, nil)
+	ctx := context.Background()
+
+	h.r.quota.Pause(ctx, time.Now().Add(time.Hour))
+	calls := h.writer.calls.Load()
+	_, err := h.r.HandleWebhook(ctx, item("InviteeOrGuestAccepted", madeInCvent))
+	require.ErrorIs(t, err, ErrQuotaPaused)
+	assert.Equal(t, calls, h.writer.calls.Load())
+
+	h.r.quota = &cvent.LocalQuotaGate{}
+	h.writer.readErr = &cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}
+	_, err = h.r.HandleWebhook(ctx, item("InviteeOrGuestAccepted", madeInCvent))
+	require.Error(t, err, "retried later")
+	assert.True(t, h.r.paused(), "and background reads pause")
+}
+
+func TestARegistrationOfACventEventSharedByTwoLFXEventsIsNotLinked(t *testing.T) {
+	h := newHarness(t)
+	regs, err := config.ParseRegistrations(true, `{
+		"lfx-a": {"enabled": false, "cvent_event_id": "`+cventEventID+`"},
+		"lfx-b": {"enabled": false, "cvent_event_id": "`+cventEventID+`"}}`)
+	require.NoError(t, err)
+	r := NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+	h.madeInCventFor(someoneElse, nil)
+	calls := h.writer.calls.Load()
+
+	outcome, err := r.HandleWebhook(context.Background(), item("InviteeOrGuestAccepted", madeInCvent))
+
+	require.NoError(t, err)
+	assert.Equal(t, WebhookExternal, outcome, "its LFX event is unknown")
 	assert.Equal(t, calls, h.writer.calls.Load())
 }

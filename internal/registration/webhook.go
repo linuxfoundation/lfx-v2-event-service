@@ -6,8 +6,12 @@ package registration
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
+	"unicode"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
 )
 
@@ -22,13 +26,20 @@ const (
 	// longer configured: Cvent is not read.
 	WebhookSkipped = "skipped"
 	// WebhookExternal is an attendee of a configured event that no LFX
-	// attempt recorded: registered in Cvent directly or by another
-	// integration (#13), or by an attempt yet to record its attendee, which
-	// scheduled reconciliation settles.
+	// attempt recorded and that is not linked: its contact carries no LFID,
+	// it is not accepted, or the message is a check-in. It may also be the
+	// attendee of an attempt yet to record it, which scheduled reconciliation
+	// settles.
 	WebhookExternal = "external"
 	// WebhookEventNotConfigured is an attendee of a Cvent event no LFX event
 	// is configured with.
 	WebhookEventNotConfigured = "event_not_configured"
+	// WebhookLinked is a registration made in Cvent, accepted, whose contact
+	// carries an LFID: it was linked to that person (#13).
+	WebhookLinked = "linked"
+	// WebhookDuplicate is a registration made in Cvent for a person who
+	// already holds a registration for the event here: it is not linked.
+	WebhookDuplicate = "duplicate"
 )
 
 // attendanceOnly are the message types that record attendance, which does
@@ -52,10 +63,7 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 	a, err := r.store.ByAttendee(ctx, item.AttendeeID)
 	switch {
 	case errors.Is(err, attempts.ErrNotFound):
-		if r.tickets.events.HasCventEvent(item.EventID) {
-			return WebhookExternal, nil
-		}
-		return WebhookEventNotConfigured, nil
+		return r.handleExternal(ctx, item)
 	case err != nil:
 		return "", err
 	}
@@ -86,4 +94,86 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 		return WebhookSkipped, nil
 	}
 	return WebhookReconciled, nil
+}
+
+// handleExternal links an attendee no LFX attempt recorded, made in Cvent,
+// to the person whose LFID its contact carries (#13): the contact's sourceId,
+// the identity this service trusts for Cvent contacts. An email match alone
+// is never trusted. It reads the attendee and its contact, never writes to
+// Cvent, and links only an accepted registration with a confirmation
+// number. Its cancellation and later changes are found as for any confirmed
+// registration. A check-in spends no Cvent read: a registration whose
+// webhooks were missed is not looked for (no backfill, Dec 8).
+func (r *Registrar) handleExternal(ctx context.Context, item webhook.Item) (string, error) {
+	if !r.tickets.events.HasCventEvent(item.EventID) {
+		return WebhookEventNotConfigured, nil
+	}
+	eventUID, ok := r.tickets.events.EventForCvent(item.EventID)
+	if !ok || attendanceOnly[item.Type] {
+		return WebhookExternal, nil
+	}
+	if r.paused() {
+		return "", ErrQuotaPaused
+	}
+	ctx, done := r.metrics.measure(ctx, opWebhookLink)
+	defer done()
+	outcome, err := r.link(ctx, item, eventUID)
+	if err != nil {
+		r.quotaExhausted(ctx, err)
+	}
+	return outcome, err
+}
+
+func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string) (string, error) {
+	logger := slog.With("event_uid", eventUID)
+	at, err := r.cvent.GetAttendee(ctx, item.AttendeeID)
+	if notFound(err) {
+		return WebhookExternal, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(at.EventID, item.EventID) || !strings.EqualFold(at.Status, acceptedStatus) ||
+		at.ConfirmationNumber == "" || at.ContactID == "" {
+		return WebhookExternal, nil
+	}
+	contact, err := r.cvent.GetContact(ctx, at.ContactID)
+	if notFound(err) {
+		return WebhookExternal, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isLFID(contact.SourceID) {
+		return WebhookExternal, nil
+	}
+	a, recorded, err := r.store.RecordExternal(ctx, attempts.External{
+		Principal: contact.SourceID, EventUID: eventUID, AttendeeID: item.AttendeeID, ContactID: at.ContactID,
+		AdmissionItemID: at.AdmissionItemID, ConfirmationNumber: at.ConfirmationNumber,
+	})
+	if errors.Is(err, attempts.ErrReservationHeld) {
+		logger.WarnContext(ctx, "registration made in Cvent not linked: the person already holds one for the event")
+		return WebhookDuplicate, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if recorded {
+		logger.InfoContext(ctx, "registration made in Cvent linked", "registration_uid", a.UID)
+	}
+	return WebhookLinked, nil
+}
+
+// isLFID reports whether a contact's sourceId can be an LFID username.
+func isLFID(sourceID string) bool {
+	return sourceID != "" && len(sourceID) <= maxLFIDLength &&
+		!strings.ContainsFunc(sourceID, func(r rune) bool { return r <= ' ' || r == 0x7f || unicode.IsSpace(r) })
+}
+
+// maxLFIDLength bounds a sourceId taken as an LFID.
+const maxLFIDLength = 255
+
+func notFound(err error) bool {
+	var e *cvent.Error
+	return errors.As(err, &e) && e.Reason == cvent.ReasonNotFound
 }

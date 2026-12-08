@@ -346,3 +346,22 @@ func TestEqualKeysInDifferentObjectsAreNotDuplicates(t *testing.T) {
 		"f": {"enabled": false}}`)
 	require.NoError(t, err)
 }
+
+func TestEventForCventFindsTheOneEventConfiguredWithIt(t *testing.T) {
+	r, err := ParseRegistrations(false, eventsJSON)
+	require.NoError(t, err)
+
+	uid, ok := r.EventForCvent("CVENT-1")
+	assert.True(t, ok, "whatever the switches, in either case")
+	assert.Equal(t, "enabled-event", uid)
+	_, ok = r.EventForCvent("unknown")
+	assert.False(t, ok)
+
+	shared, err := ParseRegistrations(true, `{
+		"a": {"enabled": false, "cvent_event_id": "cvent-9"},
+		"b": {"enabled": false, "cvent_event_id": "cvent-9"}
+	}`)
+	require.NoError(t, err)
+	_, ok = shared.EventForCvent("cvent-9")
+	assert.False(t, ok, "two LFX events with one Cvent event: unknown, not a guess")
+}

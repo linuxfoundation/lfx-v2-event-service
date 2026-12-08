@@ -125,8 +125,11 @@ type stored struct {
 	ErrorCode          string `json:"error_code,omitempty"`
 	RegistrationTypeID string `json:"registration_type_id"`
 	AdmissionItemID    string `json:"admission_item_id"`
-	ContactID          string `json:"contact_id,omitempty"`
-	AttendeeID         string `json:"attendee_id,omitempty"`
+	// Origin is OriginCvent for a registration made in Cvent, empty for one
+	// made through this service.
+	Origin     string `json:"origin,omitempty"`
+	ContactID  string `json:"contact_id,omitempty"`
+	AttendeeID string `json:"attendee_id,omitempty"`
 	// ReferenceID is the attribution sent with the attendee create, which
 	// identifies its attendee when the create's outcome is unknown. It can
 	// hold ad click IDs, so it is sealed.
@@ -935,6 +938,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		ErrorCode:          code,
 		RegistrationTypeID: a.RegistrationTypeID,
 		AdmissionItemID:    a.AdmissionItemID,
+		Origin:             a.Origin,
 		ContactID:          a.ContactID,
 		AttendeeID:         a.AttendeeID,
 		ReferenceID:        reference,
