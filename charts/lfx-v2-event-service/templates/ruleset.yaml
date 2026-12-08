@@ -77,8 +77,8 @@ spec:
               aud: {{ .Values.app.audience }}
     # A person's own accepted registration for an event, for My Events and
     # the wallet pass. The service reads only the JWT's person: their LFID,
-    # then their email only when the JWT says it is verified
-    # (email_verified). No OpenFGA relation applies.
+    # then their email, which Heimdall's create_jwt includes only once
+    # verified. No OpenFGA relation applies.
     - id: "rule:lfx:lfx-v2-event-service:registrations:mine:get"
       match:
         methods:
