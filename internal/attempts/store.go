@@ -472,14 +472,6 @@ func (s *Store) RecordReconciliation(ctx context.Context, uid string) (*Attempt,
 	})
 }
 
-// RecordPublished records the state last published to the index and FGA.
-func (s *Store) RecordPublished(ctx context.Context, uid string, state State) (*Attempt, error) {
-	return s.update(ctx, uid, func(a *stored, _ time.Time) error {
-		a.Progress.PublishedState = state
-		return nil
-	})
-}
-
 // Export returns every stored attempt of one person for one event, with
 // identity decrypted, for a data subject access request. It returns none
 // when nothing is stored. Records are keyed by person and event, so a request
@@ -557,6 +549,9 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 				return &BusyError{Attempt: busy}
 			}
 		}
+		if err := s.markUnpublish(ctx, rec); err != nil {
+			return err
+		}
 		if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); conflict(err) {
 			// A concurrent claim or update: check the reservation again.
 			continue
@@ -579,7 +574,10 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if err := s.purgeAttendees(ctx, key); err != nil {
 		return err
 	}
-	return s.purgeReconcileMarks(ctx, key)
+	if err := s.purgeMarks(ctx, publishPrefix, key); err != nil {
+		return err
+	}
+	return s.purgeMarks(ctx, reconcilePrefix, key)
 }
 
 // dropMarker removes the delete or purge marker left on a key, and anything
@@ -802,6 +800,7 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			return nil, err
 		}
 		s.markReconcile(ctx, k, uid, from, a.State)
+		s.markPublish(ctx, k, uid, a, from)
 		if a.AttendeeID != "" && !strings.EqualFold(a.AttendeeID, before.AttendeeID) {
 			s.indexAttendee(ctx, k, a.AttendeeID)
 		}

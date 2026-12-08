@@ -286,8 +286,9 @@ func TestReconciliationAndPublishingDoNotPostponeRetention(t *testing.T) {
 		_, err = p.RecordMiss(ctx)
 		require.NoError(t, err)
 		p.End(ctx)
-		_, err = s.RecordPublished(ctx, a.UID, StateConfirmed)
-		require.NoError(t, err)
+		if c.Now().Sub(retentionStart) == 200*day {
+			published(t, s, a.UID)
+		}
 	}
 	got, err := s.Get(ctx, a.UID)
 	require.NoError(t, err)
@@ -363,8 +364,7 @@ func TestConcurrentPurgesLeaveNoPointers(t *testing.T) {
 	stale, staleRev, err := a.load(ctx, key)
 	require.NoError(t, err)
 	// Reconciliation saves the record after replica A read it.
-	_, err = a.RecordPublished(ctx, stale.Attempts[0].UID, StateConfirmed)
-	require.NoError(t, err)
+	published(t, a, stale.Attempts[0].UID)
 	// Replica B removes the pointers; before it purges the record, A's purge
 	// of the older revision fails and writes them back.
 	hook.before = func() {
@@ -379,7 +379,11 @@ func TestConcurrentPurgesLeaveNoPointers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	require.Nil(t, hook.before, "the interleaving ran")
-	assert.Equal(t, uint64(0), b.messages(t), "no pointer is left behind")
+	// The registration was published, so its deletion is left marked.
+	marks, err := a.listKeys(ctx, unpublishPrefix)
+	require.NoError(t, err)
+	assert.Equal(t, []string{stale.Attempts[0].UID}, marks)
+	assert.Equal(t, uint64(1), b.messages(t), "no pointer is left behind")
 }
 
 // conflictingPurge loses every record purge to a newer revision, and then
@@ -429,13 +433,10 @@ func TestRetentionCountsFromCreationAndFromClosingAnExpiredClaim(t *testing.T) {
 	s := newStore(t, newBucket(t)(), c)
 	e := &ends{}
 
-	// Created, then only published: counted from creation.
-	created := claimNew(t, s, request("key-1"))
-	c.Advance(20 * day)
-	_, err := s.RecordPublished(ctx, created.Attempt.UID, StateStarted)
-	require.NoError(t, err)
-	c.Advance(10*day + time.Minute)
-	assert.Equal(t, 1, purge(t, s, e), "publishing is not a change")
+	// Created: counted from creation.
+	claimNew(t, s, request("key-1"))
+	c.Advance(30*day + time.Minute)
+	assert.Equal(t, 1, purge(t, s, e))
 
 	// Expired, then closed by a replay: counted from the close.
 	claimNew(t, s, request("key-2"))

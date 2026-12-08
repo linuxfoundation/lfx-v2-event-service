@@ -101,6 +101,15 @@ type Progress struct {
 	LastReconciledAt time.Time `json:"last_reconciled_at,omitzero"`
 	// PublishedState is the last state published to the index and FGA.
 	PublishedState State `json:"published_state,omitempty"`
+	// PublishSent records that a publication was claimed and may have
+	// reached the index or FGA, even when none was recorded as done: a
+	// request can land after its reply was lost, or land in part. It is never
+	// cleared, so what was sent is later corrected or deleted.
+	PublishSent bool `json:"publish_sent,omitempty"`
+	// PublishToken and PublishExpires are the claim of the publication in
+	// flight (ClaimPublication).
+	PublishToken   string    `json:"publish_token,omitempty"`
+	PublishExpires time.Time `json:"publish_expires,omitzero"`
 }
 
 // Request is the non-sensitive part of a submission: who, for which event,

@@ -470,9 +470,6 @@ func TestTransitionsAreChecked(t *testing.T) {
 	a, err := s.RecordReconciliation(ctx, uid)
 	require.NoError(t, err)
 	assert.Equal(t, 1, a.Progress.ReconcileCount)
-	a, err = s.RecordPublished(ctx, uid, StateAwaitingConfirmation)
-	require.NoError(t, err)
-	assert.Equal(t, StateAwaitingConfirmation, a.Progress.PublishedState)
 }
 
 func TestRecordsStayBounded(t *testing.T) {

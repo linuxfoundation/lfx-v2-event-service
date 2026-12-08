@@ -53,6 +53,9 @@ const (
 	EnvCventWebhookToken = "CVENT_WEBHOOK_TOKEN"
 	// EnvCventWebhookStream is the JetStream stream webhook work is queued in.
 	EnvCventWebhookStream = "CVENT_WEBHOOK_STREAM"
+	// EnvIndexPublishingEnabled turns on publishing registrations to the LFX
+	// index and FGA (#12). Off by default.
+	EnvIndexPublishingEnabled = "INDEX_PUBLISHING_ENABLED"
 )
 
 // Default values

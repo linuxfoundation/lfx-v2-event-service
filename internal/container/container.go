@@ -13,6 +13,7 @@ import (
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/indexing"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -42,6 +43,9 @@ type Container struct {
 	// WebhookWorker does the queued Cvent webhook work with Registrar. It is
 	// set while webhooks are on and Registrar is set.
 	WebhookWorker *webhook.Worker
+	// IndexPublisher publishes registrations to the LFX index and FGA. It is
+	// set while index publishing is on and the registration state is open.
+	IndexPublisher *indexing.Publisher
 
 	Service svc.Service
 
@@ -56,6 +60,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"cvent", cfg.Cvent,
 		"state", cfg.State,
 		"webhook", cfg.Webhook,
+		"index_publishing", cfg.IndexPublishing,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -172,18 +177,29 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 	}
 
+	var publisher *indexing.Publisher
+	if cfg.IndexPublishing {
+		if attemptStore != nil {
+			publisher = indexing.New(attemptStore, indexing.NATSSender(natsClient.Conn()))
+		} else {
+			// Marks wait in the state; nothing is published until it opens.
+			slog.WarnContext(ctx, "index publishing is on but the registration state is not open: nothing is published")
+		}
+	}
+
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
-		Config:        cfg,
-		Auth:          jwtAuth,
-		NATS:          natsClient,
-		Cvent:         cventClient,
-		Tickets:       tickets,
-		Attempts:      attemptStore,
-		Registrar:     background,
-		WebhookWorker: worker,
-		Service:       svcImpl,
-		quotaGate:     sharedGate,
+		Config:         cfg,
+		Auth:           jwtAuth,
+		NATS:           natsClient,
+		Cvent:          cventClient,
+		Tickets:        tickets,
+		Attempts:       attemptStore,
+		Registrar:      background,
+		WebhookWorker:  worker,
+		IndexPublisher: publisher,
+		Service:        svcImpl,
+		quotaGate:      sharedGate,
 	}, nil
 }
 

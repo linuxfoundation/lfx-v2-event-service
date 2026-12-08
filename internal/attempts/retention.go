@@ -132,6 +132,9 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if err := s.ensureAttendees(ctx, key, rec); err != nil {
 			errs = append(errs, fmt.Errorf("index attendees of %s: %w", key, err))
 		}
+		if err := s.ensurePublishMarks(ctx, key, rec); err != nil {
+			errs = append(errs, fmt.Errorf("mark publications of %s: %w", key, err))
+		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
 			e.at, e.phase, e.err = eventEnd(ctx, rec.EventUID)
@@ -232,6 +235,9 @@ func (s *Store) purgeOrphanPointers(ctx context.Context) error {
 // claimed. A claim made after the purge writes a new record, which dropMarker
 // keeps.
 func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
+	if err := s.markUnpublish(ctx, rec); err != nil {
+		return err
+	}
 	uids := attemptUIDs(rec)
 	for _, uid := range uids {
 		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
@@ -257,6 +263,9 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 			return err
 		}
 		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
+			return err
+		}
+		if err := s.forgetPointer(ctx, publishPrefix+uid); err != nil {
 			return err
 		}
 	}

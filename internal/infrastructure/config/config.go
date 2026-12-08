@@ -31,6 +31,9 @@ type Config struct {
 	State StateConfig
 	// Webhook configures the Cvent webhook endpoints.
 	Webhook WebhookConfig
+	// IndexPublishing turns on publishing registrations to the LFX index and
+	// FGA (#12).
+	IndexPublishing bool
 
 	Registrations *Registrations
 }
@@ -239,6 +242,8 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 		}
 		cfg.State.Key = key
 	}
+
+	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),
