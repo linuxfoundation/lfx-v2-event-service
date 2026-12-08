@@ -38,6 +38,9 @@ type Service struct {
 	auth      Authenticator
 	forms     Forms
 	registrar Registrar
+	// prefiller reads the person's contact details for the form; nil sends
+	// the form without them.
+	prefiller Prefiller
 	// registrations reads a person's accepted Cvent registration; nil
 	// answers not found.
 	registrations Registrations

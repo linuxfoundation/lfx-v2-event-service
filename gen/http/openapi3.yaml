@@ -134,6 +134,17 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/RegistrationForm'
                             example:
+                                contact:
+                                    address1: 1 Example Street
+                                    address2: Suite 100
+                                    city: San Francisco
+                                    company: Example Corp
+                                    country_code: US
+                                    first_name: Jane
+                                    job_title: Software Engineer
+                                    last_name: Doe
+                                    postal_code: "94105"
+                                    region_code: CA
                                 event_uid: Quo veritatis id.
                                 form_revision: Eum inventore.
                                 questions:
@@ -291,6 +302,17 @@ paths:
                                 abh: wkn
                                 g6f: kit
                                 vkd: whq
+                            contact:
+                                address1: 1 Example Street
+                                address2: Suite 100
+                                city: San Francisco
+                                company: Example Corp
+                                country_code: US
+                                first_name: Jane
+                                job_title: Software Engineer
+                                last_name: Doe
+                                postal_code: "94105"
+                                region_code: CA
                             form_revision: x2
                             registration_type_id: mv
             responses:
@@ -624,6 +646,71 @@ components:
             required:
                 - code
                 - message
+        ContactDetails:
+            type: object
+            properties:
+                address1:
+                    type: string
+                    description: Work address, first line
+                    example: 1 Example Street
+                    maxLength: 200
+                address2:
+                    type: string
+                    description: Work address, second line
+                    example: Suite 100
+                    maxLength: 200
+                city:
+                    type: string
+                    description: Work city
+                    example: San Francisco
+                    maxLength: 200
+                company:
+                    type: string
+                    description: Company or organization
+                    example: Example Corp
+                    maxLength: 200
+                country_code:
+                    type: string
+                    description: ISO 3166-1 alpha-2 country code
+                    example: US
+                    maxLength: 10
+                first_name:
+                    type: string
+                    description: First name; required on submit
+                    example: Jane
+                    maxLength: 200
+                job_title:
+                    type: string
+                    description: Job title
+                    example: Software Engineer
+                    maxLength: 200
+                last_name:
+                    type: string
+                    description: Last name; required on submit
+                    example: Doe
+                    maxLength: 200
+                postal_code:
+                    type: string
+                    description: Work postal code
+                    example: "94105"
+                    maxLength: 200
+                region_code:
+                    type: string
+                    description: US state code; only with country_code US
+                    example: CA
+                    maxLength: 10
+            description: 'Contact details for the person''s Cvent contact. Cvent''s limits, in characters: first_name 30, last_name 50, company and job_title 100, address1, address2 and city 40, postal_code 25.'
+            example:
+                address1: 1 Example Street
+                address2: Suite 100
+                city: San Francisco
+                company: Example Corp
+                country_code: US
+                first_name: Jane
+                job_title: Software Engineer
+                last_name: Doe
+                postal_code: "94105"
+                region_code: CA
         CreateRegistrationRequestBody:
             type: object
             properties:
@@ -660,6 +747,8 @@ components:
                         example: whq
                         maxLength: 200
                     maxProperties: 20
+                contact:
+                    $ref: '#/components/schemas/ContactDetails'
                 form_revision:
                     type: string
                     description: form_revision of the form the answers were given on
@@ -687,6 +776,17 @@ components:
                     abh: wkn
                     g6f: kit
                     vkd: whq
+                contact:
+                    address1: 1 Example Street
+                    address2: Suite 100
+                    city: San Francisco
+                    company: Example Corp
+                    country_code: US
+                    first_name: Jane
+                    job_title: Software Engineer
+                    last_name: Doe
+                    postal_code: "94105"
+                    region_code: CA
                 form_revision: x2
                 registration_type_id: mv
             required:
@@ -990,6 +1090,8 @@ components:
         RegistrationForm:
             type: object
             properties:
+                contact:
+                    $ref: '#/components/schemas/ContactDetails'
                 event_uid:
                     type: string
                     description: LFX event UID
@@ -1046,6 +1148,17 @@ components:
                           registration_type_id: Tempore placeat non.
             description: An event's registration form, read from Cvent when requested.
             example:
+                contact:
+                    address1: 1 Example Street
+                    address2: Suite 100
+                    city: San Francisco
+                    company: Example Corp
+                    country_code: US
+                    first_name: Jane
+                    job_title: Software Engineer
+                    last_name: Doe
+                    postal_code: "94105"
+                    region_code: CA
                 event_uid: Quo veritatis id.
                 form_revision: Eum inventore.
                 questions:

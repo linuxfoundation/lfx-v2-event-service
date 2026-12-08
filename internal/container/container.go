@@ -128,11 +128,13 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	// A nil pointer in an interface would look like a configured reader.
 	var forms service.Forms
 	var registrar service.Registrar
+	var prefiller service.Prefiller
 	var background *registration.Registrar
 	if enabled {
 		forms = tickets
-		registrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
+		apiRegistrar := registration.NewRegistrar(tickets, cventClient, attemptStore,
 			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
+		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
 	if recovery {
 		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore,
@@ -142,6 +144,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
+	}
+	if prefiller != nil {
+		svcImpl.WithPrefill(prefiller)
 	}
 
 	slog.InfoContext(ctx, "dependency container initialized")

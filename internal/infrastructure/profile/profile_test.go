@@ -103,3 +103,14 @@ func TestCountryAndRegionCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestKnownCodes(t *testing.T) {
+	assert.True(t, IsCountryCode("US"))
+	assert.True(t, IsCountryCode("JP"))
+	assert.False(t, IsCountryCode("us"), "codes are upper case, as Cvent requires")
+	assert.False(t, IsCountryCode("United States"))
+	assert.False(t, IsCountryCode(""))
+	assert.True(t, IsUSStateCode("CA"))
+	assert.False(t, IsUSStateCode("California"))
+	assert.False(t, IsUSStateCode("ZZ"))
+}

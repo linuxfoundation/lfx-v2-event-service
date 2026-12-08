@@ -69,6 +69,7 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 				Answers:            answers,
 			},
 			Attribution: p.Attribution,
+			Contact:     contactDetails(p.Contact),
 			Admit: func() error {
 				if allowed, retryAfter := s.submissions.allow(principal.Principal); !allowed {
 					return &svc.RateLimitedError{

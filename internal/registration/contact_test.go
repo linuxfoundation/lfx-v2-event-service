@@ -1,0 +1,183 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
+)
+
+var submitted = ContactDetails{FirstName: "Janet", LastName: "Doe-Smith", Company: "Initech", JobTitle: "Director",
+	Address1: "2 Elm St", Address2: "Suite 5", City: "Austin", RegionCode: "TX", PostalCode: "73301",
+	CountryCode: "US"}
+
+func TestPrefillComesFromTheProfileWithinCventsLimits(t *testing.T) {
+	h := newHarness(t)
+	p := fullProfile
+	p.Address = "1 Main St\nFloor 2"
+	p.Organization = strings.Repeat("a", 101)
+	profiles := &fakeProfiles{profile: p}
+	h.r.profiles = profiles
+
+	d, err := h.r.Prefill(context.Background(), lfid)
+
+	require.NoError(t, err)
+	assert.Equal(t, ContactDetails{FirstName: "Jane", LastName: "Doe", JobTitle: "Engineer",
+		Address1: "1 Main St", Address2: "Floor 2", City: "Springfield", RegionCode: "CA", PostalCode: "90210",
+		CountryCode: "US"}, *d, "an over-long company is left out, so the prefill is valid as shown")
+	assert.Equal(t, []string{lfid}, profiles.reads)
+	_, err = CheckContact(*d)
+	assert.NoError(t, err, "a prefill with names passes the submission check unchanged")
+}
+
+func TestPrefillFailsWithoutAReadableProfile(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{err: profile.ErrUnavailable}
+	_, err := h.r.Prefill(context.Background(), lfid)
+	assert.ErrorIs(t, err, profile.ErrUnavailable)
+
+	h.r.profiles = nil
+	_, err = h.r.Prefill(context.Background(), lfid)
+	assert.ErrorIs(t, err, errNoProfiles)
+}
+
+func TestCheckContact(t *testing.T) {
+	with := func(change func(*ContactDetails)) ContactDetails {
+		d := submitted
+		change(&d)
+		return d
+	}
+	t.Run("valid, trimmed", func(t *testing.T) {
+		d, err := CheckContact(with(func(d *ContactDetails) { d.FirstName, d.City = "  Janet ", "Austin  " }))
+		require.NoError(t, err)
+		assert.Equal(t, submitted, d)
+	})
+	t.Run("only names", func(t *testing.T) {
+		_, err := CheckContact(ContactDetails{FirstName: "Janet", LastName: "Doe"})
+		assert.NoError(t, err)
+	})
+	for name, tc := range map[string]struct {
+		details ContactDetails
+		message string
+	}{
+		"no first name":      {with(func(d *ContactDetails) { d.FirstName = " " }), "contact.first_name is required"},
+		"no last name":       {with(func(d *ContactDetails) { d.LastName = "" }), "contact.last_name is required"},
+		"long first name":    {with(func(d *ContactDetails) { d.FirstName = strings.Repeat("é", 31) }), "contact.first_name is longer than Cvent accepts"},
+		"long address":       {with(func(d *ContactDetails) { d.Address1 = strings.Repeat("a", 41) }), "contact.address1 is longer than Cvent accepts"},
+		"long postal code":   {with(func(d *ContactDetails) { d.PostalCode = strings.Repeat("1", 26) }), "contact.postal_code is longer than Cvent accepts"},
+		"line break":         {with(func(d *ContactDetails) { d.Address1 = "2 Elm St\nSuite 5" }), "contact details must not contain control characters"},
+		"unknown country":    {with(func(d *ContactDetails) { d.CountryCode = "XX" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
+		"country name":       {with(func(d *ContactDetails) { d.CountryCode = "United States" }), "contact.country_code must be an ISO 3166-1 alpha-2 code"},
+		"unknown state":      {with(func(d *ContactDetails) { d.RegionCode = "ZZ" }), "contact.region_code must be a US state code, with country_code US"},
+		"region outside US":  {with(func(d *ContactDetails) { d.CountryCode = "CA" }), "contact.region_code must be a US state code, with country_code US"},
+		"region, no country": {with(func(d *ContactDetails) { d.CountryCode = "" }), "contact.region_code must be a US state code, with country_code US"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := CheckContact(tc.details)
+			var invalid *InvalidRequestError
+			require.ErrorAs(t, err, &invalid)
+			assert.Equal(t, tc.message, invalid.Message, "the field is named, never its value")
+		})
+	}
+}
+
+func TestSubmittedContactDetailsCreateTheContact(t *testing.T) {
+	h := newHarness(t)
+	profiles := &fakeProfiles{profile: fullProfile}
+	h.r.profiles = profiles
+	req := h.request("key-1")
+	d := submitted
+	d.FirstName = " Janet "
+	req.Contact = &d
+
+	a, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	require.Len(t, h.writer.contactCreates, 1)
+	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Janet", LastName: "Doe-Smith",
+		Company: "Initech", Title: "Director", WorkAddress: cvent.Address{Address1: "2 Elm St", Address2: "Suite 5",
+			City: "Austin", RegionCode: "TX", PostalCode: "73301", CountryCode: "US"}},
+		h.writer.contactCreates[0], "the person's confirmed details, not the profile's")
+	assert.Empty(t, profiles.reads, "the profile is not read when the person sent their details")
+}
+
+func TestSubmittedDetailsCanLeaveOptionalFieldsOut(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{profile: fullProfile}
+	req := h.request("key-1")
+	req.Contact = &ContactDetails{FirstName: "Janet", LastName: "Doe"}
+
+	_, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.contactCreates, 1)
+	assert.Equal(t, cvent.NewContact{Email: email, SourceID: lfid, FirstName: "Janet", LastName: "Doe"},
+		h.writer.contactCreates[0], "a field the person cleared is not filled back from the profile")
+}
+
+func TestInvalidContactDetailsStopBeforeAnythingIsRecorded(t *testing.T) {
+	h := newHarness(t)
+	req := h.request("key-1")
+	req.Contact = &ContactDetails{FirstName: "Janet"}
+
+	a, err := h.r.Register(context.Background(), who, req)
+
+	var invalid *InvalidRequestError
+	require.ErrorAs(t, err, &invalid)
+	assert.Nil(t, a)
+	assert.Zero(t, h.writer.calls.Load(), "nothing was sent to Cvent")
+
+	// Nothing was recorded under the key, so a corrected submission is new
+	// rather than a replay of a refused one.
+	fixed := h.register(t, "key-1")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, fixed.State)
+	assert.Len(t, h.writer.contactCreates, 1)
+}
+
+func TestSubmittedDetailsAreNotUsedForAnExistingContact(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
+	req := h.request("key-1")
+	req.Contact = &submitted
+
+	a, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Empty(t, h.writer.contactCreates)
+}
+
+func TestSubmittedDetailsAreNeverLogged(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+	h.writer.refuseContact = func(c cvent.NewContact) error {
+		if c.HasDetails() {
+			return &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}
+		}
+		return nil
+	}
+	req := h.request("key-1")
+	req.Contact = &submitted
+	_, err := h.r.Register(context.Background(), who, req)
+	require.NoError(t, err)
+
+	require.NotEmpty(t, logs.String())
+	for _, value := range []string{"Janet", "Doe-Smith", "Initech", "Director", "2 Elm St", "Suite 5", "73301"} {
+		assert.NotContains(t, logs.String(), value)
+	}
+}

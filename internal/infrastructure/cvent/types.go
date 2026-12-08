@@ -132,13 +132,43 @@ const (
 	maxPostalCode = 25
 )
 
+// Overlong returns the name of the first field longer than Cvent accepts,
+// as the API names it, or "" when every field fits. Email and source ID are
+// not checked.
+func (c NewContact) Overlong() string {
+	for _, f := range []struct {
+		name  string
+		value string
+		max   int
+	}{
+		{"first_name", c.FirstName, maxFirstName},
+		{"last_name", c.LastName, maxLastName},
+		{"company", c.Company, maxCompany},
+		{"job_title", c.Title, maxTitle},
+		{"address1", c.WorkAddress.Address1, maxAddress},
+		{"address2", c.WorkAddress.Address2, maxAddress},
+		{"city", c.WorkAddress.City, maxCity},
+		{"postal_code", c.WorkAddress.PostalCode, maxPostalCode},
+	} {
+		if tooLong(f.value, f.max) {
+			return f.name
+		}
+	}
+	return ""
+}
+
+// tooLong reports whether s is longer than max in UTF-16 units, which Cvent
+// measures and which are never fewer than characters.
+func tooLong(s string, max int) bool {
+	return len(utf16.Encode([]rune(s))) > max
+}
+
 // WithinLimits returns the contact with each optional detail longer than
 // Cvent allows left out, so one long value does not get the contact refused.
 // Values are never truncated. Email and source ID are left as they are.
 func (c NewContact) WithinLimits() NewContact {
 	fit := func(s *string, max int) {
-		// Cvent measures UTF-16 units, which are never fewer than characters.
-		if len(utf16.Encode([]rune(*s))) > max {
+		if tooLong(*s, max) {
 			*s = ""
 		}
 	}
