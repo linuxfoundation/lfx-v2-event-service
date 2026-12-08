@@ -903,6 +903,7 @@ func EncodeGetMyRegistrationRequest(encoder func(*http.Request) goahttp.Encoder)
 // the lfx_v2_event_service get-my-registration endpoint. restoreBody controls
 // whether the response body should be restored after having been read.
 // DecodeGetMyRegistrationResponse may return the following errors:
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
 //   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
 //   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
 //   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
@@ -945,6 +946,20 @@ func DecodeGetMyRegistrationResponse(decoder func(*http.Response) goahttp.Decode
 			}
 			res := NewGetMyRegistrationAcceptedRegistrationOK(&body)
 			return res, nil
+		case http.StatusForbidden:
+			var (
+				body GetMyRegistrationForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			err = ValidateGetMyRegistrationForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-my-registration", err)
+			}
+			return nil, NewGetMyRegistrationForbidden(&body)
 		case http.StatusInternalServerError:
 			var (
 				body GetMyRegistrationInternalServerErrorResponseBody

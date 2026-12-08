@@ -41,6 +41,9 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	if !ok {
 		return nil, errUnauthorized()
 	}
+	if principal.Impersonated {
+		return nil, errImpersonated(ctx, "create-registration")
+	}
 	if s.registrar == nil {
 		return nil, errNotFound()
 	}

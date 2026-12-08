@@ -55,14 +55,16 @@ func newMetrics(mp metric.MeterProvider) *metrics {
 }
 
 // measure returns a context counting the Cvent requests of one operation and
-// a function recording them.
-func (m *metrics) measure(ctx context.Context, operation string) (context.Context, func()) {
+// a function recording them, once, which also returns the count recorded.
+func (m *metrics) measure(ctx context.Context, operation string) (context.Context, func() int64) {
 	ctx, n := cvent.WithOperation(ctx, operation)
-	return ctx, func() { m.recordCalls(ctx, operation, n) }
+	return ctx, func() int64 { return m.recordCalls(ctx, operation, n) }
 }
 
-func (m *metrics) recordCalls(ctx context.Context, operation string, n *atomic.Int64) {
-	m.calls.Record(ctx, n.Load(), metric.WithAttributes(attribute.String("operation", operation)))
+func (m *metrics) recordCalls(ctx context.Context, operation string, n *atomic.Int64) int64 {
+	calls := n.Load()
+	m.calls.Record(ctx, calls, metric.WithAttributes(attribute.String("operation", operation)))
+	return calls
 }
 
 func (m *metrics) recordAttempt(ctx context.Context, a *attempts.Attempt) {

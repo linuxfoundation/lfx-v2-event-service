@@ -4,10 +4,17 @@
 package registration
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -248,4 +255,130 @@ func TestEscalationThatCouldNotBeSavedIsCountedOnRetry(t *testing.T) {
 	check()
 	check()
 	assert.EqualValues(t, 1, escalations(), "a later check asks once")
+}
+
+func TestEachNewSubmissionLogsItsCventCalls(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+
+	a := h.register(t, "key-1")
+	h.register(t, "key-1") // a replay makes no Cvent call and logs nothing
+
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line))
+		if line["msg"] == "registration submission finished" {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "one line per new submission")
+	assert.Equal(t, a.UID, lines[0]["registration_uid"])
+	assert.Equal(t, string(attempts.StateAwaitingConfirmation), lines[0]["state"])
+	assert.Contains(t, lines[0], "cvent_calls")
+	assert.NotContains(t, logs.String(), email)
+}
+
+// failingContactRecord is the real store, except that recording the contact
+// fails, after the contact lookup has already spent Cvent calls.
+type failingContactRecord struct{ Attempts }
+
+func (failingContactRecord) RecordContact(context.Context, string, string, string) (*attempts.Attempt, error) {
+	return nil, errors.New("store down")
+}
+
+func TestSubmissionLoggedWhenTheStoreFailsAfterItsClaim(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+	h.r.store = failingContactRecord{h.store}
+
+	a, err := h.r.Register(context.Background(), who, h.request("key-1"))
+
+	require.Error(t, err)
+	require.Nil(t, a)
+	var found map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line))
+		if line["msg"] == "registration submission finished" {
+			found = line
+		}
+	}
+	require.NotNil(t, found, "a claimed submission is logged even when its state was not recorded")
+	assert.Equal(t, "unrecorded", found["state"])
+	assert.NotEmpty(t, found["registration_uid"])
+	assert.Contains(t, found, "cvent_calls")
+}
+
+// realLookupWriter is the fake writer, except that each LFID contact lookup
+// also sends one request through the real Cvent client with the caller's
+// context, so the client's own counting is what the submission measures.
+type realLookupWriter struct {
+	*fakeWriter
+	client *cvent.Client
+}
+
+func (w realLookupWriter) ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error) {
+	if _, err := w.client.ListContactsBySourceID(ctx, sourceID); err != nil {
+		return nil, err
+	}
+	return w.fakeWriter.ListContactsBySourceID(ctx, sourceID)
+}
+
+func TestLoggedCventCallsMatchTheRequestsSent(t *testing.T) {
+	var apiRequests atomic.Int64
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/ea/oauth2/token" {
+			_, _ = w.Write([]byte(`{"access_token":"tok","expires_in":3600}`))
+			return
+		}
+		apiRequests.Add(1)
+		_, _ = w.Write([]byte(`{"data":[],"paging":{}}`))
+	}))
+	t.Cleanup(srv.Close)
+	client, err := cvent.New(cvent.Config{ClientID: "id", ClientSecret: "secret", BaseURL: srv.URL + "/ea/",
+		Timeout: time.Second, RequestsPerSecond: 1000, HTTPClient: srv.Client()})
+	require.NoError(t, err)
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+	reader := sdkmetric.NewManualReader()
+	WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))(h.r)
+	h.r.cvent = realLookupWriter{fakeWriter: h.writer, client: client}
+
+	h.register(t, "key-1")
+
+	sent := apiRequests.Load()
+	require.Positive(t, sent, "the submission reached the real client")
+	var logged float64 = -1
+	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line))
+		if line["msg"] == "registration submission finished" {
+			logged = line["cvent_calls"].(float64)
+		}
+	}
+	assert.Equal(t, float64(sent), logged, "the log counts every request sent, token requests excluded")
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var recorded int64 = -1
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if h, ok := m.Data.(metricdata.Histogram[int64]); ok && m.Name == MetricCventCalls {
+				recorded = h.DataPoints[0].Sum
+			}
+		}
+	}
+	assert.Equal(t, sent, recorded, "the log and the metric agree")
 }

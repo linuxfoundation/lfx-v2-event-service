@@ -390,6 +390,16 @@ type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// GetMyRegistrationForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "Forbidden" error.
+type GetMyRegistrationForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // GetMyRegistrationInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
 // body for the "InternalServerError" error.
@@ -870,6 +880,17 @@ func NewGetMyRegistrationAcceptedRegistrationOK(body *GetMyRegistrationResponseB
 		Venue:              body.Venue,
 		VenueCity:          body.VenueCity,
 		VenueAddress:       body.VenueAddress,
+	}
+
+	return v
+}
+
+// NewGetMyRegistrationForbidden builds a lfx_v2_event_service service
+// get-my-registration endpoint Forbidden error.
+func NewGetMyRegistrationForbidden(body *GetMyRegistrationForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
 	}
 
 	return v
@@ -1380,6 +1401,18 @@ func ValidateGetRegistrationStatusUnauthorizedResponseBody(body *GetRegistration
 // ValidateGetRegistrationStatusUpstreamUnavailableResponseBody runs the
 // validations defined on GetRegistrationStatusUpstreamUnavailableResponseBody
 func ValidateGetRegistrationStatusUpstreamUnavailableResponseBody(body *GetRegistrationStatusUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetMyRegistrationForbiddenResponseBody runs the validations defined
+// on GetMyRegistrationForbiddenResponseBody
+func ValidateGetMyRegistrationForbiddenResponseBody(body *GetMyRegistrationForbiddenResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

@@ -109,6 +109,16 @@ func TestParsePrincipal(t *testing.T) {
 		assert.Equal(t, Principal{Principal: "jdoe"}, p, "no email, so nothing verified")
 	})
 
+	t.Run("impersonated token", func(t *testing.T) {
+		opts := valid
+		opts.claims = map[string]any{"principal": "jdoe", "email": "jdoe@example.com",
+			"act": map[string]any{"sub": "auth0|staff", "username": "staff"}}
+		p, err := a.ParsePrincipal(context.Background(), signToken(t, opts))
+		require.NoError(t, err)
+		assert.Equal(t, Principal{Principal: "jdoe", Email: "jdoe@example.com", EmailVerified: true,
+			Impersonated: true}, p, "the person impersonated, marked as such")
+	})
+
 	rejected := []struct {
 		name   string
 		token  func() string
@@ -121,6 +131,15 @@ func TestParsePrincipal(t *testing.T) {
 		{name: "expired", change: func(o *tokenOptions) { o.expiry = time.Now().Add(-time.Hour) }},
 		{name: "missing principal", change: func(o *tokenOptions) { o.claims = map[string]any{"email": "jdoe@example.com"} }},
 		{name: "signed by another key", change: func(o *tokenOptions) { o.key = newKey(t) }},
+		{name: "unreadable actor", change: func(o *tokenOptions) {
+			o.claims = map[string]any{"principal": "jdoe", "act": "staff"}
+		}},
+		{name: "null actor", change: func(o *tokenOptions) {
+			o.claims = map[string]any{"principal": "jdoe", "act": nil}
+		}},
+		{name: "actor without identity", change: func(o *tokenOptions) {
+			o.claims = map[string]any{"principal": "jdoe", "act": map[string]any{"sub": "", "username": "staff"}}
+		}},
 	}
 	for _, tt := range rejected {
 		t.Run(tt.name, func(t *testing.T) {

@@ -390,6 +390,16 @@ type GetRegistrationStatusUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// GetMyRegistrationForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
+// body for the "Forbidden" error.
+type GetMyRegistrationForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // GetMyRegistrationInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
 // body for the "InternalServerError" error.
@@ -841,6 +851,17 @@ func NewGetRegistrationStatusUnauthorizedResponseBody(res *lfxv2eventservice.Una
 // the "lfx_v2_event_service" service.
 func NewGetRegistrationStatusUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *GetRegistrationStatusUpstreamUnavailableResponseBody {
 	body := &GetRegistrationStatusUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetMyRegistrationForbiddenResponseBody builds the HTTP response body from
+// the result of the "get-my-registration" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetMyRegistrationForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *GetMyRegistrationForbiddenResponseBody {
+	body := &GetMyRegistrationForbiddenResponseBody{
 		Code:    res.Code,
 		Message: res.Message,
 	}
