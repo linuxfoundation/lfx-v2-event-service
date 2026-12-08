@@ -18,8 +18,9 @@ import (
 
 const streamName = "event-cvent-webhooks"
 
-// newJetStream starts a JetStream server and returns a client of it.
-func newJetStream(t *testing.T) (jetstream.JetStream, *server.Server) {
+// newJetStream starts a JetStream server and returns a connection to it and
+// a JetStream client on that connection.
+func newJetStream(t *testing.T) (jetstream.JetStream, *nats.Conn, *server.Server) {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
@@ -34,7 +35,7 @@ func newJetStream(t *testing.T) (jetstream.JetStream, *server.Server) {
 	t.Cleanup(nc.Close)
 	js, err := jetstream.New(nc)
 	require.NoError(t, err)
-	return js, srv
+	return js, nc, srv
 }
 
 // createStream makes the stream as the Helm chart does.
@@ -52,14 +53,14 @@ func createStream(t *testing.T, js jetstream.JetStream, subjects ...string) jets
 }
 
 func TestTheQueueNeedsItsStream(t *testing.T) {
-	js, _ := newJetStream(t)
+	js, nc, _ := newJetStream(t)
 	ctx := context.Background()
 
-	_, err := OpenQueue(ctx, js, streamName)
+	_, err := OpenQueue(ctx, nc, streamName)
 	require.ErrorIs(t, err, jetstream.ErrStreamNotFound, "a missing stream stops startup")
 
 	createStream(t, js, "other.>")
-	_, err = OpenQueue(ctx, js, streamName)
+	_, err = OpenQueue(ctx, nc, streamName)
 	require.ErrorContains(t, err, "does not take "+SubjectPrefix+".>")
 }
 
@@ -77,23 +78,23 @@ func TestTheQueueNeedsAStreamThatKeepsEveryItem(t *testing.T) {
 		"expiring":         {func(c *jetstream.StreamConfig) { c.MaxAge = 720 * time.Hour }, "must not expire"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			js, _ := newJetStream(t)
+			js, nc, _ := newJetStream(t)
 			cfg := durable
 			tc.change(&cfg)
 			cfg.Name, cfg.Subjects = streamName, []string{SubjectPrefix + ".>"}
 			_, err := js.CreateStream(context.Background(), cfg)
 			require.NoError(t, err)
-			_, err = OpenQueue(context.Background(), js, streamName)
+			_, err = OpenQueue(context.Background(), nc, streamName)
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
 
 func TestQueuedItemsAreStoredOnceAndHoldOnlyIdentifiers(t *testing.T) {
-	js, _ := newJetStream(t)
+	js, nc, _ := newJetStream(t)
 	ctx := context.Background()
 	stream := createStream(t, js)
-	q, err := OpenQueue(ctx, js, streamName)
+	q, err := OpenQueue(ctx, nc, streamName)
 	require.NoError(t, err)
 
 	m, err := Parse(strings.NewReader(registrationBody("InviteeOrGuestAccepted",
@@ -118,10 +119,10 @@ func TestQueuedItemsAreStoredOnceAndHoldOnlyIdentifiers(t *testing.T) {
 }
 
 func TestItemsWithoutAMessageIDAreAllStored(t *testing.T) {
-	js, _ := newJetStream(t)
+	js, nc, _ := newJetStream(t)
 	ctx := context.Background()
 	stream := createStream(t, js)
-	q, err := OpenQueue(ctx, js, streamName)
+	q, err := OpenQueue(ctx, nc, streamName)
 	require.NoError(t, err)
 
 	item := Item{Type: "InviteeOrGuestModified", AttendeeID: strings.ToLower(inviteeA), EventID: strings.ToLower(eventStub)}
@@ -133,10 +134,10 @@ func TestItemsWithoutAMessageIDAreAllStored(t *testing.T) {
 }
 
 func TestAPublishFailsWhenJetStreamDoesNotAcknowledge(t *testing.T) {
-	js, srv := newJetStream(t)
+	js, nc, srv := newJetStream(t)
 	ctx := context.Background()
 	createStream(t, js)
-	q, err := OpenQueue(ctx, js, streamName)
+	q, err := OpenQueue(ctx, nc, streamName)
 	require.NoError(t, err)
 
 	srv.Shutdown()
@@ -146,14 +147,14 @@ func TestAPublishFailsWhenJetStreamDoesNotAcknowledge(t *testing.T) {
 }
 
 func TestAFullStreamRefusesNewWork(t *testing.T) {
-	js, _ := newJetStream(t)
+	js, nc, _ := newJetStream(t)
 	ctx := context.Background()
 	_, err := js.CreateStream(ctx, jetstream.StreamConfig{
 		Name: streamName, Subjects: []string{SubjectPrefix + ".>"}, Retention: jetstream.WorkQueuePolicy,
 		Discard: jetstream.DiscardNew, MaxMsgs: 1,
 	})
 	require.NoError(t, err)
-	q, err := OpenQueue(ctx, js, streamName)
+	q, err := OpenQueue(ctx, nc, streamName)
 	require.NoError(t, err)
 
 	err = q.PublishAll(ctx, []Item{
@@ -164,10 +165,10 @@ func TestAFullStreamRefusesNewWork(t *testing.T) {
 }
 
 func TestAMessageWithManyEntriesIsStoredWhole(t *testing.T) {
-	js, _ := newJetStream(t)
+	js, nc, _ := newJetStream(t)
 	ctx := context.Background()
 	stream := createStream(t, js)
-	q, err := OpenQueue(ctx, js, streamName)
+	q, err := OpenQueue(ctx, nc, streamName)
 	require.NoError(t, err)
 
 	n := 2*publishWindow + 3
@@ -183,4 +184,31 @@ func TestAMessageWithManyEntriesIsStoredWhole(t *testing.T) {
 	info, err := stream.Info(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, n, info.State.Msgs, "every window is acknowledged, each entry stored once")
+}
+
+func TestAPublishWhoseAckNeverComesIsReleased(t *testing.T) {
+	js, nc, _ := newJetStream(t)
+	ctx := context.Background()
+	createStream(t, js)
+	q, err := OpenQueue(ctx, nc, streamName, WithAckTimeout(200*time.Millisecond))
+	require.NoError(t, err)
+
+	// The stream goes, and something takes its subject without answering:
+	// the connection stays up, but no acknowledgement comes.
+	require.NoError(t, js.DeleteStream(ctx, streamName))
+	sub, err := nc.Subscribe(SubjectPrefix+".>", func(*nats.Msg) {})
+	require.NoError(t, err)
+
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	err = q.PublishAll(waitCtx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}})
+	require.ErrorIs(t, err, jetstream.ErrAsyncPublishTimeout)
+	assert.Less(t, time.Since(start), 5*time.Second, "the ack timeout, not the caller's deadline, ends the wait")
+	assert.Zero(t, q.js.PublishAsyncPending(), "nothing is left pending to block later deliveries")
+
+	require.NoError(t, sub.Unsubscribe())
+	createStream(t, js)
+	require.NoError(t, q.PublishAll(ctx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}}),
+		"deliveries succeed again once JetStream answers")
 }

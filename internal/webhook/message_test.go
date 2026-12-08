@@ -90,13 +90,12 @@ func TestOtherMessagesAreNotHandedOff(t *testing.T) {
 	}
 }
 
-func TestATypeThatIsNotAPlainNameIsInvalid(t *testing.T) {
+func TestATypeThatIsNotAPlainNameIsRefused(t *testing.T) {
 	for _, typ := range []string{"", "Invitee.Accepted", "Invitee Accepted", `InviteeOrGuestAccepted\n`,
 		"lfx.>", strings.Repeat("a", maxTypeLength+1)} {
 		m, err := Parse(strings.NewReader(registrationBody(typ)), now)
-		require.NoError(t, err, "%q", typ)
-		assert.Equal(t, "invalid", m.Type, "%q", typ)
-		assert.False(t, m.Registration, "%q", typ)
+		require.ErrorIs(t, err, ErrMalformed, "%q: refused and alerted on, not ignored", typ)
+		assert.Nil(t, m, "%q", typ)
 	}
 	m, err := Parse(strings.NewReader(registrationBody(strings.Repeat("a", maxTypeLength))), now)
 	require.NoError(t, err)

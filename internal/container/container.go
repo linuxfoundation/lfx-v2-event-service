@@ -221,11 +221,7 @@ func stateOpened(err error, enabled bool) (bool, error) {
 }
 
 func openWebhookQueue(ctx context.Context, natsClient *nats.Client, stream string) (*webhook.Queue, error) {
-	js, err := jetstream.New(natsClient.Conn())
-	if err != nil {
-		return nil, err
-	}
-	return webhook.OpenQueue(ctx, js, stream)
+	return webhook.OpenQueue(ctx, natsClient.Conn(), stream)
 }
 
 func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig) (*attempts.Store, error) {

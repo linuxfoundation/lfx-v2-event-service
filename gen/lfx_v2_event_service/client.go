@@ -157,7 +157,7 @@ func (c *Client) ValidateCventWebhook(ctx context.Context, p *ValidateCventWebho
 // ReceiveCventWebhook calls the "receive-cvent-webhook" endpoint of the
 // "lfx_v2_event_service" service.
 // ReceiveCventWebhook may return the following errors:
-//   - "BadRequest" (type *BadRequestError): The body is not a Cvent webhook message
+//   - "BadRequest" (type *BadRequestError): The body is not a Cvent webhook message, or its type is not a plain name
 //   - "Unauthorized" (type *UnauthorizedError): Missing or wrong webhook token
 //   - "NotFound" (type *NotFoundError): No webhook token is configured: webhooks are off
 //   - "PayloadTooLarge" (type *PayloadTooLargeError): The body is larger than 1 MiB

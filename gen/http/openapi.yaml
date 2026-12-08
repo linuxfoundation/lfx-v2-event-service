@@ -412,7 +412,7 @@ paths:
                 "200":
                     description: OK response.
                 "400":
-                    description: 'BadRequest: The body is not a Cvent webhook message'
+                    description: 'BadRequest: The body is not a Cvent webhook message, or its type is not a plain name'
                     schema:
                         $ref: '#/definitions/BadRequestError'
                         required:

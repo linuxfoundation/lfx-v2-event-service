@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -22,9 +23,33 @@ type Queue struct {
 	js jetstream.JetStream
 }
 
+// QueueOption configures a Queue.
+type QueueOption func(*queueOptions)
+
+type queueOptions struct {
+	ackTimeout time.Duration
+}
+
+// WithAckTimeout sets how long a publish waits for JetStream's
+// acknowledgement before it fails. It defaults to the handoff budget.
+func WithAckTimeout(d time.Duration) QueueOption {
+	return func(o *queueOptions) { o.ackTimeout = d }
+}
+
 // OpenQueue binds to the stream, provisioned by the Helm chart, and checks
-// that it takes the queue's subjects.
-func OpenQueue(ctx context.Context, js jetstream.JetStream, stream string) (*Queue, error) {
+// that it takes the queue's subjects and keeps every item. The queue has its
+// own JetStream client, whose asynchronous publishes time out: one whose
+// acknowledgement never comes is then released, rather than held until the
+// client's limit on pending publishes blocks every later delivery.
+func OpenQueue(ctx context.Context, nc *nats.Conn, stream string, opts ...QueueOption) (*Queue, error) {
+	o := queueOptions{ackTimeout: handOffTimeout}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	js, err := jetstream.New(nc, jetstream.WithPublishAsyncTimeout(o.ackTimeout))
+	if err != nil {
+		return nil, err
+	}
 	s, err := js.Stream(ctx, stream)
 	if err != nil {
 		return nil, fmt.Errorf("open webhook stream %s: %w", stream, err)

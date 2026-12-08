@@ -302,7 +302,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Attribute("token", dsl.String, "The webhook token configured in Cvent")
 			dsl.Attribute("route", dsl.String, "The event type and message ID Cvent appends to the path; ignored")
 		})
-		dsl.Error("BadRequest", BadRequestError, "The body is not a Cvent webhook message")
+		dsl.Error("BadRequest", BadRequestError, "The body is not a Cvent webhook message, or its type is not a plain name")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or wrong webhook token")
 		dsl.Error("NotFound", NotFoundError, "No webhook token is configured: webhooks are off")
 		dsl.Error("PayloadTooLarge", PayloadTooLargeError, "The body is larger than 1 MiB")

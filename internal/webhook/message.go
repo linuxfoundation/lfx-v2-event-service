@@ -76,7 +76,7 @@ func (i Item) DedupID() string {
 
 // Message is what is kept of a webhook message.
 type Message struct {
-	// Type is the message type; "invalid" when it is not a plain name.
+	// Type is the message type, a plain name.
 	Type string
 	// MessageID is Cvent's messageStub, when it is a valid ID.
 	MessageID string
@@ -124,7 +124,12 @@ func Parse(body io.Reader, now time.Time) (*Message, error) {
 	if env.EventType == nil {
 		return nil, ErrMalformed
 	}
-	m := &Message{Type: messageType(*env.EventType)}
+	// A type that is not a plain name is not one of Cvent's: the delivery
+	// is refused, so it is alerted on, rather than ignored.
+	if !plainName(*env.EventType) {
+		return nil, ErrMalformed
+	}
+	m := &Message{Type: *env.EventType}
 	if validID(env.MessageStub) {
 		m.MessageID = strings.ToLower(env.MessageStub)
 	}
@@ -161,16 +166,16 @@ func validID(id string) bool {
 	return cvent.IsID(id) && id != nilID
 }
 
-// messageType returns t when it is a plain name that is safe to log and to
-// use in a subject, or "invalid".
-func messageType(t string) string {
+// plainName reports whether t is a plain name, safe to log and to use in a
+// subject: every message type Cvent documents is one.
+func plainName(t string) bool {
 	if t == "" || len(t) > maxTypeLength {
-		return "invalid"
+		return false
 	}
 	for _, r := range t {
 		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
-			return "invalid"
+			return false
 		}
 	}
-	return t
+	return true
 }
