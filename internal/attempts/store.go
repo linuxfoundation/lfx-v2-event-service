@@ -505,8 +505,8 @@ func (s *Store) Export(ctx context.Context, principal, eventUID string) ([]*Atte
 }
 
 // Erase removes everything stored about one person for one event: the
-// reservation record, with its history, and every pointer to it, including
-// ones left by an interrupted claim. Erasing releases the reservation, so it
+// reservation record, with its history, every pointer to it, including
+// ones left by an interrupted claim, and its attendees' index entries. Erasing releases the reservation, so it
 // fails with *BusyError while an attempt still holds it; an attendee that may
 // exist in Cvent is cancelled (MarkCancelled) or rejected first. Erasing
 // nothing succeeds, and an interrupted erase is completed by calling it again.
@@ -574,6 +574,9 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 		return err
 	}
 	if err := s.purgePointers(ctx, key); err != nil {
+		return err
+	}
+	if err := s.purgeAttendees(ctx, key); err != nil {
 		return err
 	}
 	return s.purgeReconcileMarks(ctx, key)
@@ -797,6 +800,9 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			return nil, err
 		}
 		s.markReconcile(ctx, k, uid, from, a.State)
+		if a.AttendeeID != "" && !strings.EqualFold(a.AttendeeID, before.AttendeeID) {
+			s.indexAttendee(ctx, k, a.AttendeeID)
+		}
 		return s.attempt(k, rec, a)
 	}
 	return nil, ErrContention

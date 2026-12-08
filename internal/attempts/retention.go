@@ -85,7 +85,9 @@ func (r Retention) expired(rec *record, now time.Time, end time.Time, phase Even
 }
 
 // PurgeExpired removes every reservation record past retention, with its
-// history, its attempts' pointers and their reconciliation marks. A record
+// history, its attempts' pointers, their reconciliation marks and their
+// attendees' index entries; it writes the missing index entries of the
+// records it keeps. A record
 // that changes while it is purged, as when another replica purges it first,
 // is left to a later pass. A record that cannot be read, or whose event end
 // cannot be read now, is kept; such failures are joined in the error, and
@@ -126,6 +128,10 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 			errs = append(errs, fmt.Errorf("restore pointers of %s: %w", key, err))
 			continue
 		}
+		// Also indexes the attendees of attempts recorded before the index.
+		if err := s.ensureAttendees(ctx, key, rec); err != nil {
+			errs = append(errs, fmt.Errorf("index attendees of %s: %w", key, err))
+		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
 			e.at, e.phase, e.err = eventEnd(ctx, rec.EventUID)
@@ -149,6 +155,9 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		purged++
 	}
 	if err := s.purgeOrphanPointers(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	if err := s.purgeOrphanAttendees(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	return purged, errors.Join(errs...)
@@ -214,7 +223,8 @@ func (s *Store) purgeOrphanPointers(ctx context.Context) error {
 }
 
 // purgeRecord removes the record's pointers, then the record if it is still
-// at rev, then its history, its pointers again and its reconciliation marks. Pointers go first, so an
+// at rev, then its history, its pointers again, its reconciliation marks and
+// its attendees' index entries. Pointers go first, so an
 // interrupted purge leaves at worst a record without pointers, which the next
 // run purges, never pointers without a record, which no run would find. If the
 // record cannot be purged, the pointers of the attempts still in it are
@@ -250,5 +260,5 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 			return err
 		}
 	}
-	return nil
+	return s.forgetAttendees(ctx, key, rec)
 }

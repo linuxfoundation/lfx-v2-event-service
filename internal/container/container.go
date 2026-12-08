@@ -39,6 +39,9 @@ type Container struct {
 	// on its own Cvent client. It is set while native registration is on, and
 	// while it is off but Cvent and the state are configured.
 	Registrar *registration.Registrar
+	// WebhookWorker does the queued Cvent webhook work with Registrar. It is
+	// set while webhooks are on and Registrar is set.
+	WebhookWorker *webhook.Worker
 
 	Service svc.Service
 
@@ -150,6 +153,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)
 	}
+	var worker *webhook.Worker
 	if cfg.Webhook.Enabled() {
 		// A missing stream stops startup, like a missing state bucket: the
 		// Helm chart provisions it, and Cvent does not resend a message
@@ -159,19 +163,27 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			return fail(err)
 		}
 		svcImpl.WithWebhooks(webhook.NewReceiver(cfg.Webhook.Token, queue))
+		if background != nil {
+			worker = webhook.NewWorker(queue, background)
+		} else {
+			// Queued work waits in the stream until reconciliation runs.
+			slog.WarnContext(ctx, "cvent webhooks are queued but not processed: "+
+				"Cvent or the registration state is not configured")
+		}
 	}
 
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
-		Config:    cfg,
-		Auth:      jwtAuth,
-		NATS:      natsClient,
-		Cvent:     cventClient,
-		Tickets:   tickets,
-		Attempts:  attemptStore,
-		Registrar: background,
-		Service:   svcImpl,
-		quotaGate: sharedGate,
+		Config:        cfg,
+		Auth:          jwtAuth,
+		NATS:          natsClient,
+		Cvent:         cventClient,
+		Tickets:       tickets,
+		Attempts:      attemptStore,
+		Registrar:     background,
+		WebhookWorker: worker,
+		Service:       svcImpl,
+		quotaGate:     sharedGate,
 	}, nil
 }
 

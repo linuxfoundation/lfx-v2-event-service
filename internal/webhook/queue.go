@@ -20,7 +20,8 @@ const SubjectPrefix = "lfx.event-service.cvent-webhook"
 
 // Queue durably stores handed-off items in a JetStream stream.
 type Queue struct {
-	js jetstream.JetStream
+	js     jetstream.JetStream
+	stream jetstream.Stream
 }
 
 // QueueOption configures a Queue.
@@ -84,7 +85,7 @@ func OpenQueue(ctx context.Context, nc *nats.Conn, stream string, opts ...QueueO
 		// whatever Discard says, unless it too discards new ones.
 		return nil, fmt.Errorf("webhook stream %s must discard new messages at its per-subject limit", stream)
 	}
-	return &Queue{js: js}, nil
+	return &Queue{js: js, stream: s}, nil
 }
 
 const (

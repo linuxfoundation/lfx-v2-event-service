@@ -48,6 +48,8 @@ type Attempts interface {
 	LockContact(ctx context.Context, principal string) (*attempts.ContactLock, error)
 	UnresolvedContactCreates(ctx context.Context) ([]string, error)
 	ClaimReconciliation(ctx context.Context, uid string) (*attempts.Pass, bool, error)
+	ClaimReconciliationNow(ctx context.Context, uid string) (*attempts.Pass, bool, error)
+	ByAttendee(ctx context.Context, attendeeID string) (*attempts.Attempt, error)
 	Unsettled(ctx context.Context) ([]string, error)
 	ReconcilableAttempts(ctx context.Context) ([]string, error)
 	PurgeExpired(ctx context.Context, eventEnd attempts.EventEnd, r attempts.Retention) (int, error)

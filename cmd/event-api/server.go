@@ -44,10 +44,10 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 	return handleHTTPServer(ctx, cfg, endpoints, cont, stopBackground)
 }
 
-// startBackground runs reconciliation and contact checks until the returned
-// stop is called. Stop cancels them and waits, bounded by the shutdown
-// timeout, so no pass outlives the dependencies it uses; it may be called
-// more than once.
+// startBackground runs reconciliation, contact checks and the Cvent webhook
+// work until the returned stop is called. Stop cancels them and waits,
+// bounded by the shutdown timeout, so no pass outlives the dependencies it
+// uses; it may be called more than once.
 func startBackground(ctx context.Context, cont *container.Container) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -55,6 +55,10 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 		wg.Add(2)
 		go func() { defer wg.Done(); cont.Registrar.RunContactChecks(ctx, registration.ContactCheckInterval) }()
 		go func() { defer wg.Done(); cont.Registrar.RunReconciliation(ctx) }()
+	}
+	if cont.WebhookWorker != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.WebhookWorker.Run(ctx) }()
 	}
 	var once sync.Once
 	return func() {

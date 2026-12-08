@@ -207,6 +207,33 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 	return &Pass{s: s, token: token, Attempt: a}, true, nil
 }
 
+// ClaimReconciliationNow starts a reconciliation pass over the attempt at
+// once, whatever its backoff, because Cvent reported a change to its
+// attendee. The pass does not count towards the backoff. It returns false,
+// without error, when the attempt is gone, in a state reconciliation does not
+// look at, or creating_in_cvent with a writer that may still be running; and
+// ErrPassInFlight while another pass holds the attempt.
+func (s *Store) ClaimReconciliationNow(ctx context.Context, uid string) (*Pass, bool, error) {
+	token := uuid.NewString()
+	a, err := s.update(ctx, uid, func(a *stored, now time.Time) error {
+		switch {
+		case now.Before(a.Progress.PassExpires):
+			return ErrPassInFlight
+		case !a.State.reconciled(), a.State == StateCreatingInCvent && !reconcileDue(a, now):
+			return errNotDue
+		}
+		a.Progress.PassToken, a.Progress.PassExpires = token, now.Add(PassLease)
+		return nil
+	})
+	switch {
+	case errors.Is(err, errNotDue), errors.Is(err, ErrNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return &Pass{s: s, token: token, Attempt: a}, true, nil
+}
+
 // Unsettled returns the UIDs of the attempts marked for prompt
 // reconciliation. A mark can be lost if the service stops between saving an
 // attempt and writing it; ReconcilableAttempts finds those, and claiming a

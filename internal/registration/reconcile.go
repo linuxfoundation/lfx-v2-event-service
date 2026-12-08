@@ -338,14 +338,22 @@ func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err er
 	if !ok {
 		return false, nil
 	}
+	return true, r.runPass(ctx, p, false)
+}
+
+// runPass runs a claimed pass and ends it. A pass Cvent prompted (now) adds
+// a look to the schedule: one that cannot settle the attempt is not counted
+// as a miss, so it never hastens escalation.
+func (r *Registrar) runPass(ctx context.Context, p *attempts.Pass, now bool) error {
 	defer p.End(context.WithoutCancel(ctx))
-	a := p.Attempt
+	a, uid := p.Attempt, p.Attempt.UID
+	var err error
 	logger := slog.With("registration_uid", uid, "event_uid", a.EventUID)
 	eventID, configured := r.tickets.events.CventEventID(a.EventUID)
 	if !configured && !unsettled(a.State) {
 		// Confirmed and escalated attempts are looked at only while their
 		// event is configured; removing a past event's configuration ends that.
-		return true, nil
+		return nil
 	}
 	code := CodeEventNotConfigured
 	if configured {
@@ -353,25 +361,29 @@ func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err er
 	}
 	if err != nil {
 		logger.WarnContext(ctx, "reconciliation pass incomplete", "state", a.State, log.ErrKey, err)
-		return true, err
+		return err
 	}
 	if code == "" || !unsettled(a.State) {
-		return true, nil
+		return nil
+	}
+	if now {
+		logger.InfoContext(ctx, "registration not settled yet", "state", a.State, "reason", code)
+		return nil
 	}
 	if a, err = p.RecordMiss(ctx); err != nil {
 		logger.WarnContext(ctx, "reconciliation miss not recorded", log.ErrKey, err)
-		return true, err
+		return err
 	}
 	if a.Progress.Misses < ReconcileEscalateAfter {
 		logger.InfoContext(ctx, "registration not settled yet", "state", a.State, "reason", code,
 			"misses", a.Progress.Misses)
-		return true, nil
+		return nil
 	}
 	if _, _, err := r.escalate(ctx, logger, p, code); err != nil {
 		logger.WarnContext(ctx, "registration escalation not recorded", "reason", code, log.ErrKey, err)
-		return true, err
+		return err
 	}
-	return true, nil
+	return nil
 }
 
 func unsettled(s attempts.State) bool {

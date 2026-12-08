@@ -297,6 +297,17 @@ func (r *Registrations) CventEventID(eventUID string) (string, bool) {
 	return event.CventEventID, true
 }
 
+// HasCventEvent reports whether an LFX event is configured with the Cvent
+// event. Cvent writes its IDs in either case.
+func (r *Registrations) HasCventEvent(cventEventID string) bool {
+	for _, event := range r.events {
+		if event.CventEventID != "" && strings.EqualFold(event.CventEventID, cventEventID) {
+			return true
+		}
+	}
+	return false
+}
+
 // FallbackURL returns the event's configured Cvent registration page, if any.
 func (r *Registrations) FallbackURL(eventUID string) (string, bool) {
 	event, ok := r.events[eventUID]

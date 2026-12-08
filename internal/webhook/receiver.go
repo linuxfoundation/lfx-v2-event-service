@@ -82,7 +82,7 @@ func newCounter(mp metric.MeterProvider) metric.Int64Counter {
 	}
 	// Instrument creation only fails on an invalid name; a failed
 	// instrument is a no-op.
-	c, _ := mp.Meter("github.com/linuxfoundation/lfx-v2-event-service/webhook").Int64Counter(MetricMessages,
+	c, _ := mp.Meter(meterName).Int64Counter(MetricMessages,
 		metric.WithDescription("Cvent webhook requests by outcome (handed_off, ignored, rejected, failed, "+
 			"unauthorized), registration message type (other for the rest) and reason. Cvent does not "+
 			"retry: alert on any rejected or failed message."))
