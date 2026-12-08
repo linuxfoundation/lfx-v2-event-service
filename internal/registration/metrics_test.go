@@ -4,8 +4,11 @@
 package registration
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -248,4 +251,63 @@ func TestEscalationThatCouldNotBeSavedIsCountedOnRetry(t *testing.T) {
 	check()
 	check()
 	assert.EqualValues(t, 1, escalations(), "a later check asks once")
+}
+
+func TestEachNewSubmissionLogsItsCventCalls(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+
+	a := h.register(t, "key-1")
+	h.register(t, "key-1") // a replay makes no Cvent call and logs nothing
+
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line))
+		if line["msg"] == "registration submission finished" {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "one line per new submission")
+	assert.Equal(t, a.UID, lines[0]["registration_uid"])
+	assert.Equal(t, string(attempts.StateAwaitingConfirmation), lines[0]["state"])
+	assert.Contains(t, lines[0], "cvent_calls")
+	assert.NotContains(t, logs.String(), email)
+}
+
+// failingContactRecord is the real store, except that recording the contact
+// fails, after the contact lookup has already spent Cvent calls.
+type failingContactRecord struct{ Attempts }
+
+func (failingContactRecord) RecordContact(context.Context, string, string, string) (*attempts.Attempt, error) {
+	return nil, errors.New("store down")
+}
+
+func TestSubmissionLoggedWhenTheStoreFailsAfterItsClaim(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+	h.r.store = failingContactRecord{h.store}
+
+	a, err := h.r.Register(context.Background(), who, h.request("key-1"))
+
+	require.Error(t, err)
+	require.Nil(t, a)
+	var found map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line))
+		if line["msg"] == "registration submission finished" {
+			found = line
+		}
+	}
+	require.NotNil(t, found, "a claimed submission is logged even when its state was not recorded")
+	assert.Equal(t, "unrecorded", found["state"])
+	assert.NotEmpty(t, found["registration_uid"])
+	assert.Contains(t, found, "cvent_calls")
 }

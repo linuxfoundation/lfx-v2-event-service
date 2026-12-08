@@ -254,10 +254,30 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	}
 
 	ctx, done := r.metrics.measure(ctx, opSubmission)
-	defer done()
+	a, uid, err := r.submit(ctx, who, req, areq)
+	calls := done()
+	if uid != "" {
+		// One line per new submission, so Cvent usage can be read per
+		// registration from the logs as well as from the metric.
+		state, code := "unrecorded", ""
+		if a != nil {
+			r.metrics.recordAttempt(ctx, a)
+			state, code = string(a.State), a.ErrorCode
+		}
+		slog.InfoContext(ctx, "registration submission finished",
+			"event_uid", req.EventUID, "registration_uid", uid,
+			"state", state, "error_code", code, "cvent_calls", calls)
+	}
+	return a, err
+}
+
+// submit checks a new submission, claims its attempt and runs the create.
+// uid is the attempt this call claimed, empty when it claimed none; the
+// attempt is nil when the store failed before recording where it got to.
+func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateRequest, areq attempts.Request) (a *attempts.Attempt, uid string, err error) {
 	selection, answers, err := r.tickets.CheckSubmission(ctx, req.EventUID, req.Submission)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	claim, err := r.store.Claim(ctx, areq)
@@ -265,19 +285,18 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	switch {
 	case errors.As(err, &busy):
 		// Another attempt holds the reservation: report it, write nothing.
-		return busy.Attempt, nil
+		return busy.Attempt, "", nil
 	case errors.Is(err, attempts.ErrIdempotencyConflict):
-		return nil, err
+		return nil, "", err
 	case err != nil:
-		return nil, &StateError{Err: err}
+		return nil, "", &StateError{Err: err}
 	case !claim.New:
 		// The same key was claimed concurrently.
-		return claim.Attempt, nil
+		return claim.Attempt, "", nil
 	}
 	c := &create{r: r, who: who, uid: claim.Attempt.UID, lease: claim.LeaseToken, current: claim.Attempt}
-	a, err := c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
-	r.metrics.recordAttempt(ctx, a)
-	return a, err
+	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
+	return a, c.uid, err
 }
 
 // create is one new attempt, from its claim to its attendee write.
