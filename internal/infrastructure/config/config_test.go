@@ -212,3 +212,16 @@ func TestWebhookConfigLogValueOmitsToken(t *testing.T) {
 	assert.Contains(t, out.String(), "webhook.enabled=true")
 	assert.Contains(t, out.String(), "webhook.stream=webhooks")
 }
+
+func TestIndexPublishingIsOffUnlessSwitchedOn(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.IndexPublishing)
+
+	cfg, err = loadFromEnv(getenv(map[string]string{"INDEX_PUBLISHING_ENABLED": "true"}))
+	require.NoError(t, err)
+	assert.True(t, cfg.IndexPublishing)
+
+	_, err = loadFromEnv(getenv(map[string]string{"INDEX_PUBLISHING_ENABLED": "yes please"}))
+	require.ErrorContains(t, err, "INDEX_PUBLISHING_ENABLED")
+}

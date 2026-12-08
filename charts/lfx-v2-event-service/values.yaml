@@ -311,6 +311,13 @@ cventWebhook:
     # duplicateWindow is how long a redelivered message is recognized and stored once.
     duplicateWindow: 1h
 
+# indexPublishing publishes registrations to the LFX index and FGA, readable by their
+# registrant only (INDEX_PUBLISHING_ENABLED; see the README). Turn it on only where the
+# platform's OpenFGA model defines event_registration and the indexer answers
+# lfx.indexer.index.<type>. It needs the registration state bucket.
+indexPublishing:
+  enabled: false
+
 # eventRegistration configures native LFX registration on Cvent events.
 eventRegistration:
   # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is

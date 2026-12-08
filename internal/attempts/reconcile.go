@@ -326,11 +326,11 @@ func (s *Store) markReconcile(ctx context.Context, key, uid string, from, to Sta
 	}
 }
 
-// purgeReconcileMarks removes the marks left for a record's attempts, except
-// those of attempts it still holds, which a claim made during an erase may
-// have marked.
-func (s *Store) purgeReconcileMarks(ctx context.Context, key string) error {
-	lister, err := s.kv.ListKeysFiltered(ctx, reconcilePrefix+">")
+// purgeMarks removes the marks under prefix left for a record's attempts,
+// except those of attempts it still holds, which a claim made during an
+// erase may have marked.
+func (s *Store) purgeMarks(ctx context.Context, prefix, key string) error {
+	lister, err := s.kv.ListKeysFiltered(ctx, prefix+">")
 	if err != nil {
 		return err
 	}
@@ -345,7 +345,7 @@ func (s *Store) purgeReconcileMarks(ctx context.Context, key string) error {
 			return err
 		}
 		if string(entry.Value()) == key {
-			matched = append(matched, strings.TrimPrefix(k, reconcilePrefix))
+			matched = append(matched, strings.TrimPrefix(k, prefix))
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -359,7 +359,7 @@ func (s *Store) purgeReconcileMarks(ctx context.Context, key string) error {
 		if live[uid] {
 			continue
 		}
-		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
+		if err := s.forgetPointer(ctx, prefix+uid); err != nil {
 			return err
 		}
 	}

@@ -58,6 +58,8 @@ spec:
             value: {{ .Values.nats.registrations_kv_bucket.name | quote }}
           - name: CVENT_WEBHOOK_STREAM
             value: {{ .Values.cventWebhook.stream.name | quote }}
+          - name: INDEX_PUBLISHING_ENABLED
+            value: {{ .Values.indexPublishing.enabled | toString | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
