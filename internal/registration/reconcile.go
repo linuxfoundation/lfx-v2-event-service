@@ -172,8 +172,10 @@ func (r *Registrar) RunReconciliation(ctx context.Context) {
 // PurgeExpired removes the reservation records past retention (#27): 90
 // days after their event ends, 30 days after the last change of a record no
 // attempt of which holds the reservation, and 400 days after the last change
-// of one whose event end cannot be told. Event ends are read from Cvent once
-// per event per run; nothing runs while Cvent's daily quota is paused.
+// of one whose event end cannot be told. A reserved record of an event still
+// Active in Cvent is kept while the event stays Active. Event ends are read
+// from Cvent once per event per run; nothing runs while Cvent's daily quota
+// is paused.
 func (r *Registrar) PurgeExpired(ctx context.Context) (int, error) {
 	if r.paused() {
 		return 0, nil
@@ -201,6 +203,12 @@ func (r *Registrar) readEventEnd(ctx context.Context, eventUID string) (time.Tim
 		return time.Time{}, attempts.EventUnknown, err
 	}
 	if event.Status == activeEventStatus {
+		if end, err := time.Parse(time.RFC3339, event.EndDate); err == nil &&
+			time.Since(end) > r.rs.retention.AfterEventEnd {
+			// Its reservations are kept until Cvent closes it.
+			slog.WarnContext(ctx, "event still Active in Cvent long after its end; its registrations are kept",
+				"event_uid", eventUID, "end_date", event.EndDate)
+		}
 		return time.Time{}, attempts.EventOpen, nil
 	}
 	end, err := time.Parse(time.RFC3339, event.EndDate)

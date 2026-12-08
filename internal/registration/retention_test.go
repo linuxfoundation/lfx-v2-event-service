@@ -4,7 +4,9 @@
 package registration
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -152,4 +154,25 @@ func TestDailyChecksDoNotKeepARegistrationPastRetention(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, purged, "400 days after confirmation, however often it was checked")
+}
+
+func TestEventLeftActiveLongAfterItsEndIsReported(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	h := newHarness(t)
+
+	h.reader.event.EndDate = time.Now().Add(-89 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	_, phase, err := h.r.readEventEnd(context.Background(), eventUID)
+	require.NoError(t, err)
+	require.Equal(t, attempts.EventOpen, phase)
+	assert.NotContains(t, logs.String(), "still Active")
+
+	h.reader.event.EndDate = time.Now().Add(-91 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	_, phase, err = h.r.readEventEnd(context.Background(), eventUID)
+	require.NoError(t, err)
+	assert.Equal(t, attempts.EventOpen, phase, "its registrations are still kept")
+	assert.Contains(t, logs.String(), "event still Active in Cvent long after its end")
+	assert.Contains(t, logs.String(), "event_uid="+eventUID)
 }
