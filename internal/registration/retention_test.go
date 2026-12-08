@@ -120,3 +120,34 @@ func TestScansPurgeAtMostDaily(t *testing.T) {
 	_, err = h.store.Get(context.Background(), second.UID)
 	assert.ErrorIs(t, err, attempts.ErrNotFound, "a day later the next scan purges")
 }
+
+func TestDailyChecksDoNotKeepARegistrationPastRetention(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	a := h.register(t, "key-1")
+	h.inCvent(nil)
+	h.pass(t)
+	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+	// The event still takes registrations, so its end is unknown and the
+	// confirmed registration is checked against Cvent daily.
+	h.reader.event.Status = "Active"
+	checks := h.attempt(t, a.UID).Progress.LastReconciledAt
+
+	for range 39 {
+		h.advance(10 * 24 * time.Hour)
+		require.NoError(t, h.r.ReconcileAll(ctx))
+		purged, err := h.r.PurgeExpired(ctx)
+		require.NoError(t, err)
+		require.Zero(t, purged)
+	}
+	got := h.attempt(t, a.UID)
+	require.Equal(t, attempts.StateConfirmed, got.State)
+	require.True(t, got.Progress.LastReconciledAt.After(checks), "the checks ran")
+
+	h.advance(time.Minute + 10*24*time.Hour)
+	require.NoError(t, h.r.ReconcileAll(ctx))
+	purged, err := h.r.PurgeExpired(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, purged, "400 days after confirmation, however often it was checked")
+}

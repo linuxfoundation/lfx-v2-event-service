@@ -6,6 +6,7 @@ package attempts
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,4 +260,180 @@ func TestFailedPurgeKeepsTheRecordReachable(t *testing.T) {
 	got, err := s.Get(ctx, a.UID)
 	require.NoError(t, err, "the pointer removed before the purge is written back")
 	assert.Equal(t, StateConfirmed, got.State)
+}
+
+func TestReconciliationAndPublishingDoNotPostponeRetention(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "gone-event")
+	e := &ends{}
+
+	// A confirmed attempt is checked daily, and each check is saved.
+	for range 400 {
+		c.Advance(day)
+		p, ok, err := s.ClaimReconciliation(ctx, a.UID)
+		require.NoError(t, err)
+		require.True(t, ok)
+		_, err = p.RecordMiss(ctx)
+		require.NoError(t, err)
+		p.End(ctx)
+		_, err = s.RecordPublished(ctx, a.UID, StateConfirmed)
+		require.NoError(t, err)
+	}
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	require.Equal(t, c.Now(), got.UpdatedAt, "the checks were saved")
+	assert.Zero(t, purge(t, s, e))
+
+	c.Advance(time.Minute)
+	assert.Equal(t, 1, purge(t, s, e), "400 days after the last change, however often it was checked")
+}
+
+func TestRecordSavedBeforeChangedAtIsStillPurged(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: retentionStart}
+	s := newStore(t, kv, c)
+	a := confirmed(t, s, "key-1", "gone-event")
+	keys, err := s.listKeys(ctx, recordPrefix)
+	require.NoError(t, err)
+	key := recordPrefix + keys[0]
+	rec, rev, err := s.load(ctx, key)
+	require.NoError(t, err)
+	rec.Attempts[0].ChangedAt = time.Time{}
+	require.NoError(t, s.save(ctx, key, rec, rev))
+
+	for range 400 {
+		c.Advance(day)
+		p, ok, err := s.ClaimReconciliation(ctx, a.UID)
+		require.NoError(t, err)
+		require.True(t, ok)
+		p.End(ctx)
+	}
+	c.Advance(time.Minute)
+
+	assert.Equal(t, 1, purge(t, s, &ends{}), "checks do not postpone an older record either")
+}
+
+func TestChangedCountsFromUpdatedAtInOlderRecords(t *testing.T) {
+	updated := retentionStart.Add(day)
+	assert.Equal(t, updated, (&stored{UpdatedAt: updated}).changed())
+	assert.Equal(t, retentionStart, (&stored{UpdatedAt: updated, ChangedAt: retentionStart}).changed())
+}
+
+// hookedPurge runs before, once, ahead of the first purge of a record key.
+type hookedPurge struct {
+	*bucket
+	before func()
+}
+
+func (h *hookedPurge) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
+	if f := h.before; f != nil && strings.HasPrefix(key, recordPrefix) {
+		h.before = nil
+		f()
+	}
+	return h.bucket.Purge(ctx, key, opts...)
+}
+
+func TestConcurrentPurgesLeaveNoPointers(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	c := &clock{now: retentionStart}
+	a := newStore(t, b, c)
+	hook := &hookedPurge{bucket: b}
+	other, err := New(hook, b.stream, testKey)
+	require.NoError(t, err)
+	other.now = c.Now
+	confirmed(t, a, "key-1", "lfx-event")
+	c.Advance(200 * day)
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart}}
+
+	keys, err := a.listKeys(ctx, recordPrefix)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	key := recordPrefix + keys[0]
+	stale, staleRev, err := a.load(ctx, key)
+	require.NoError(t, err)
+	// Reconciliation saves the record after replica A read it.
+	_, err = a.RecordPublished(ctx, stale.Attempts[0].UID, StateConfirmed)
+	require.NoError(t, err)
+	// Replica B removes the pointers; before it purges the record, A's purge
+	// of the older revision fails and writes them back.
+	hook.before = func() {
+		err := a.purgeRecord(ctx, key, staleRev, stale)
+		require.True(t, conflict(err), "A lost the race: %v", err)
+		_, err = a.Get(ctx, stale.Attempts[0].UID)
+		require.NoError(t, err, "A wrote the pointer back")
+	}
+
+	n, err := other.PurgeExpired(ctx, e.read, DefaultRetention)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	require.Nil(t, hook.before, "the interleaving ran")
+	assert.Equal(t, uint64(0), b.messages(t), "no pointer is left behind")
+}
+
+// conflictingPurge loses every record purge to a newer revision and cannot
+// write pointers back.
+type conflictingPurge struct{ *bucket }
+
+var errRestore = errors.New("nats unavailable")
+
+func (f conflictingPurge) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
+	if strings.HasPrefix(key, recordPrefix) {
+		return jetstream.ErrKeyRevisionMismatch
+	}
+	return f.bucket.Purge(ctx, key, opts...)
+}
+
+func (f conflictingPurge) Create(ctx context.Context, key string, value []byte, opts ...jetstream.KVCreateOpt) (uint64, error) {
+	if strings.HasPrefix(key, pointerPrefix) {
+		return 0, errRestore
+	}
+	return f.bucket.Create(ctx, key, value, opts...)
+}
+
+func TestLostPurgeWhosePointersCannotBeRestoredIsReported(t *testing.T) {
+	ctx := context.Background()
+	b := newBucket(t)()
+	c := &clock{now: retentionStart}
+	confirmed(t, newStore(t, b, c), "key-1", "lfx-event")
+	s, err := New(conflictingPurge{b}, b.stream, testKey)
+	require.NoError(t, err)
+	s.now = c.Now
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}
+
+	n, err := s.PurgeExpired(ctx, e.read, DefaultRetention)
+
+	assert.ErrorIs(t, err, errRestore, "a record left without pointers is not a race to skip")
+	assert.False(t, conflict(err))
+	assert.Zero(t, n)
+}
+
+func TestRetentionCountsFromCreationAndFromClosingAnExpiredClaim(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	e := &ends{}
+
+	// Created, then only published: counted from creation.
+	created := claimNew(t, s, request("key-1"))
+	c.Advance(20 * day)
+	_, err := s.RecordPublished(ctx, created.Attempt.UID, StateStarted)
+	require.NoError(t, err)
+	c.Advance(10*day + time.Minute)
+	assert.Equal(t, 1, purge(t, s, e), "publishing is not a change")
+
+	// Expired, then closed by a replay: counted from the close.
+	claimNew(t, s, request("key-2"))
+	c.Advance(10 * day)
+	replay, err := s.Claim(ctx, request("key-2"))
+	require.NoError(t, err)
+	require.Equal(t, StateRejected, replay.Attempt.State)
+	c.Advance(21 * day)
+	assert.Zero(t, purge(t, s, e), "closed 21 days ago")
+	c.Advance(9*day + time.Minute)
+	assert.Equal(t, 1, purge(t, s, e))
 }

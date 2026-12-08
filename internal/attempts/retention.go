@@ -23,7 +23,8 @@ type Retention struct {
 	AfterEventEnd time.Duration
 	// Unreserved purges a record none of whose attempts holds the
 	// reservation, such as one of only rejected attempts, this long after
-	// its last change, whatever its event's dates.
+	// its last change, whatever its event's dates. Reconciliation passes and
+	// publishing are not changes: a confirmed attempt is checked daily.
 	Unreserved time.Duration
 	// Unknown purges a record whose event end cannot be found, such as one
 	// whose event is no longer configured, this long after its last change.
@@ -49,8 +50,8 @@ func (r Retention) expired(rec *record, now time.Time, end time.Time, endKnown b
 	reserved := false
 	for i := range rec.Attempts {
 		a := &rec.Attempts[i]
-		if a.UpdatedAt.After(last) {
-			last = a.UpdatedAt
+		if c := a.changed(); c.After(last) {
+			last = c
 		}
 		if a.holds(now) {
 			reserved = true
@@ -129,7 +130,7 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 }
 
 // purgeRecord removes the record's pointers, then the record if it is still
-// at rev, then its history and reconciliation marks. Pointers go first, so an
+// at rev, then its history, its pointers again and its reconciliation marks. Pointers go first, so an
 // interrupted purge leaves at worst a record without pointers, which the next
 // run purges, never pointers without a record, which no run would find. If the
 // record cannot be purged, the pointers of the attempts still in it are
@@ -146,7 +147,8 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 	}
 	if err := s.kv.Purge(ctx, key, jetstream.LastRevision(rev)); err != nil {
 		if rerr := s.restorePointers(ctx, key, uids); rerr != nil {
-			return errors.Join(err, rerr)
+			// Not a conflict to skip: the record stays, without pointers.
+			return fmt.Errorf("restore pointers after purge failed (%v): %w", err, rerr)
 		}
 		return err
 	}
@@ -154,6 +156,13 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 		return err
 	}
 	for _, uid := range uids {
+		// The pointers again: another replica whose purge of an older
+		// revision failed may have written them back before this purge.
+		// restorePointers writes a pointer before it checks the record, so a
+		// pointer it writes after this removal is one it then removes itself.
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
+			return err
+		}
 		if err := s.forgetPointer(ctx, reconcilePrefix+uid); err != nil {
 			return err
 		}
