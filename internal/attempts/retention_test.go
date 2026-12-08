@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -339,15 +340,14 @@ func (h *hookedPurge) Purge(ctx context.Context, key string, opts ...jetstream.K
 func TestConcurrentPurgesLeaveNoPointers(t *testing.T) {
 	ctx := context.Background()
 	b := newBucket(t)()
-	c := &clock{now: retentionStart}
-	a := newStore(t, b, c)
+	// The real clock: pointers written back during the purge are within
+	// their grace, so the purge itself must remove them.
+	a := newStore(t, b, nil)
 	hook := &hookedPurge{bucket: b}
 	other, err := New(hook, b.stream, testKey)
 	require.NoError(t, err)
-	other.now = c.Now
 	confirmed(t, a, "key-1", "lfx-event")
-	c.Advance(200 * day)
-	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart}}
+	e := &ends{at: map[string]time.Time{"lfx-event": time.Now().Add(-200 * day)}}
 
 	keys, err := a.listKeys(ctx, recordPrefix)
 	require.NoError(t, err)
@@ -375,21 +375,25 @@ func TestConcurrentPurgesLeaveNoPointers(t *testing.T) {
 	assert.Equal(t, uint64(0), b.messages(t), "no pointer is left behind")
 }
 
-// conflictingPurge loses every record purge to a newer revision and cannot
-// write pointers back.
-type conflictingPurge struct{ *bucket }
+// conflictingPurge loses every record purge to a newer revision, and then
+// cannot write pointers back.
+type conflictingPurge struct {
+	*bucket
+	lost *bool
+}
 
 var errRestore = errors.New("nats unavailable")
 
 func (f conflictingPurge) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
 	if strings.HasPrefix(key, recordPrefix) {
+		*f.lost = true
 		return jetstream.ErrKeyRevisionMismatch
 	}
 	return f.bucket.Purge(ctx, key, opts...)
 }
 
 func (f conflictingPurge) Create(ctx context.Context, key string, value []byte, opts ...jetstream.KVCreateOpt) (uint64, error) {
-	if strings.HasPrefix(key, pointerPrefix) {
+	if *f.lost && strings.HasPrefix(key, pointerPrefix) {
 		return 0, errRestore
 	}
 	return f.bucket.Create(ctx, key, value, opts...)
@@ -400,7 +404,7 @@ func TestLostPurgeWhosePointersCannotBeRestoredIsReported(t *testing.T) {
 	b := newBucket(t)()
 	c := &clock{now: retentionStart}
 	confirmed(t, newStore(t, b, c), "key-1", "lfx-event")
-	s, err := New(conflictingPurge{b}, b.stream, testKey)
+	s, err := New(conflictingPurge{bucket: b, lost: new(bool)}, b.stream, testKey)
 	require.NoError(t, err)
 	s.now = c.Now
 	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}
@@ -436,4 +440,52 @@ func TestRetentionCountsFromCreationAndFromClosingAnExpiredClaim(t *testing.T) {
 	assert.Zero(t, purge(t, s, e), "closed 21 days ago")
 	c.Advance(9*day + time.Minute)
 	assert.Equal(t, 1, purge(t, s, e))
+}
+
+func TestPointersLostToAnInterruptedPurgeAreWrittenBack(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	// A purge removed the pointer and stopped; the record no longer expires.
+	require.NoError(t, s.forgetPointer(ctx, pointerPrefix+a.UID))
+	e := &ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(day)}}
+
+	assert.Zero(t, purge(t, s, e))
+
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err, "the attempt is reachable again")
+	assert.Equal(t, StateConfirmed, got.State)
+}
+
+func TestOrphanPointersAreRemovedAfterTheirGrace(t *testing.T) {
+	ctx := context.Background()
+	kv := newBucket(t)()
+	c := &clock{now: time.Now()}
+	s := newStore(t, kv, c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	keys, err := s.listKeys(ctx, recordPrefix)
+	require.NoError(t, err)
+	// Left by a claim that stopped before saving its attempt, and by a purge
+	// that stopped after removing its record.
+	unsaved, purged := uuid.NewString(), uuid.NewString()
+	_, err = kv.Create(ctx, pointerPrefix+unsaved, []byte(recordPrefix+keys[0]))
+	require.NoError(t, err)
+	_, err = kv.Create(ctx, pointerPrefix+purged, []byte(recordPrefix+"gone"))
+	require.NoError(t, err)
+	e := &ends{at: map[string]time.Time{"lfx-event": c.Now().Add(day)}}
+
+	assert.Zero(t, purge(t, s, e))
+	pointers, err := s.listKeys(ctx, pointerPrefix)
+	require.NoError(t, err)
+	assert.Len(t, pointers, 3, "a claim may still be saving its attempt")
+
+	c.Advance(pointerGrace + time.Minute)
+	assert.Zero(t, purge(t, s, e))
+
+	pointers, err = s.listKeys(ctx, pointerPrefix)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, pointers, "only the live attempt's pointer is left")
+	_, err = s.Get(ctx, a.UID)
+	require.NoError(t, err)
 }

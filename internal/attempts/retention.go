@@ -104,6 +104,12 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if rec == nil {
 			continue
 		}
+		// A purge that stopped after removing the pointers leaves a record
+		// that may since have changed and no longer expire.
+		if err := s.restorePointers(ctx, key, attemptUIDs(rec)); err != nil {
+			errs = append(errs, fmt.Errorf("restore pointers of %s: %w", key, err))
+			continue
+		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
 			e.at, e.known, e.err = eventEnd(ctx, rec.EventUID)
@@ -126,7 +132,69 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		}
 		purged++
 	}
+	if err := s.purgeOrphanPointers(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	return purged, errors.Join(errs...)
+}
+
+// pointerGrace is how old a pointer must be before it can be removed as an
+// orphan: a claim writes its pointer before saving the attempt in the record,
+// and restorePointers writes one before checking the record.
+const pointerGrace = time.Hour
+
+func attemptUIDs(rec *record) []string {
+	uids := make([]string, 0, len(rec.Attempts))
+	for _, a := range rec.Attempts {
+		uids = append(uids, a.UID)
+	}
+	return uids
+}
+
+// purgeOrphanPointers removes every pointer older than pointerGrace whose
+// record does not hold its attempt: one left by a claim, purge or erasure
+// that stopped partway, which no record leads to. Attempt UIDs are never
+// reused, so a record that lacks an old pointer's attempt never gains it.
+func (s *Store) purgeOrphanPointers(ctx context.Context) error {
+	uids, err := s.listKeys(ctx, pointerPrefix)
+	if err != nil {
+		return fmt.Errorf("list pointers: %w", err)
+	}
+	now := s.now()
+	live := map[string]map[string]bool{}
+	var errs []error
+	for _, uid := range uids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entry, err := s.kv.Get(ctx, pointerPrefix+uid)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read pointer: %w", err))
+			continue
+		}
+		if now.Sub(entry.Created()) < pointerGrace {
+			continue
+		}
+		key := string(entry.Value())
+		l, ok := live[key]
+		if !ok {
+			if l, err = s.liveUIDs(ctx, key); err != nil {
+				errs = append(errs, fmt.Errorf("read %s: %w", key, err))
+				continue
+			}
+			live[key] = l
+		}
+		if l[uid] {
+			continue
+		}
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
+			errs = append(errs, fmt.Errorf("remove orphan pointer: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // purgeRecord removes the record's pointers, then the record if it is still
@@ -138,10 +206,9 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 // claimed. A claim made after the purge writes a new record, which dropMarker
 // keeps.
 func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *record) error {
-	uids := make([]string, 0, len(rec.Attempts))
-	for _, a := range rec.Attempts {
-		uids = append(uids, a.UID)
-		if err := s.forgetPointer(ctx, pointerPrefix+a.UID); err != nil {
+	uids := attemptUIDs(rec)
+	for _, uid := range uids {
+		if err := s.forgetPointer(ctx, pointerPrefix+uid); err != nil {
 			return errors.Join(err, s.restorePointers(ctx, key, uids))
 		}
 	}
