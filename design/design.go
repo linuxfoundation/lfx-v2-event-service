@@ -370,7 +370,7 @@ func nextActionAttributes() {
 var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Description("An event's registration form, read from Cvent when requested.")
 	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
-	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices and required questions. "+
+	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices, required questions and question links. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open and free")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
@@ -446,7 +446,14 @@ var FormQuestion = dsl.Type("FormQuestion", func() {
 	dsl.Attribute("choices", dsl.ArrayOf(FormChoice), "Available choices; empty for text questions. "+
 		"Answer a choice question with the choice text.")
 	dsl.Attribute("required", dsl.Boolean, "Whether an answer is required. Set by LFX's per-event "+
-		"configuration, not by Cvent; a submission without it is refused.")
+		"configuration, not by Cvent; a submission without it is refused. A required consent, such as "+
+		"agreeing to the code of conduct, is a choice question whose only choice must be given.")
+	dsl.Attribute("link", dsl.String, "An https page the question refers to, such as the event's code of "+
+		"conduct, only when LFX's per-event configuration gives one. Cvent's API drops links from "+
+		"question text, so show this one with the question.", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://events.linuxfoundation.org/about/code-of-conduct/")
+	})
 	dsl.Required("id", "text", "type", "choices", "required")
 })
 

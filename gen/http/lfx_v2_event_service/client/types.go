@@ -49,9 +49,9 @@ type CreateRegistrationRequestBody struct {
 type GetRegistrationFormResponseBody struct {
 	// LFX event UID
 	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
-	// Opaque revision of the questions, choices and required questions. Send it
-	// back on submit; a different current revision means the form changed and must
-	// be reloaded.
+	// Opaque revision of the questions, choices, required questions and question
+	// links. Send it back on submit; a different current revision means the form
+	// changed and must be reloaded.
 	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
 	// Approved tickets that Cvent currently shows open and free
 	Tickets []*FormTicketResponseBody `form:"tickets,omitempty" json:"tickets,omitempty" xml:"tickets,omitempty"`
@@ -504,8 +504,14 @@ type FormQuestionResponseBody struct {
 	// the choice text.
 	Choices []*FormChoiceResponseBody `form:"choices,omitempty" json:"choices,omitempty" xml:"choices,omitempty"`
 	// Whether an answer is required. Set by LFX's per-event configuration, not by
-	// Cvent; a submission without it is refused.
+	// Cvent; a submission without it is refused. A required consent, such as
+	// agreeing to the code of conduct, is a choice question whose only choice must
+	// be given.
 	Required *bool `form:"required,omitempty" json:"required,omitempty" xml:"required,omitempty"`
+	// An https page the question refers to, such as the event's code of conduct,
+	// only when LFX's per-event configuration gives one. Cvent's API drops links
+	// from question text, so show this one with the question.
+	Link *string `form:"link,omitempty" json:"link,omitempty" xml:"link,omitempty"`
 }
 
 // FormChoiceResponseBody is used to define fields on response body types.
@@ -1650,6 +1656,9 @@ func ValidateFormQuestionResponseBody(body *FormQuestionResponseBody) (err error
 			}
 		}
 	}
+	if body.Link != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.link", *body.Link, goa.FormatURI))
+	}
 	return
 }
 
@@ -1682,6 +1691,9 @@ func validateFormQuestionResponseBody(body *FormQuestionResponseBody, path strin
 				err = goa.MergeErrors(err, err2)
 			}
 		}
+	}
+	if body.Link != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat(path+".link", *body.Link, goa.FormatURI))
 	}
 	return
 }

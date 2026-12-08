@@ -179,6 +179,7 @@ func formResult(eventUID string, form *registration.Form) *svc.RegistrationForm 
 			Tag:      optional(q.Tag),
 			Choices:  make([]*svc.FormChoice, 0, len(q.Choices)),
 			Required: slices.ContainsFunc(form.Required, func(id string) bool { return cvent.SameID(id, q.ID) }),
+			Link:     optional(form.Links[q.ID]),
 		}
 		for _, c := range q.Choices {
 			question.Choices = append(question.Choices, &svc.FormChoice{ID: optional(c.ID), Text: c.Text})

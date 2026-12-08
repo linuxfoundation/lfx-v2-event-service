@@ -187,7 +187,7 @@ func TestFormFailsWhenQuestionsCannotBeReadCompletely(t *testing.T) {
 
 func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
 	questions := newFormFake().questions
-	base := Revision(questions, nil)
+	base := Revision(questions, nil, nil)
 
 	reordered := []cvent.Question{questions[2], questions[0], questions[1]}
 	reordered[2].Choices = []cvent.Choice{questions[1].Choices[2], questions[1].Choices[0], questions[1].Choices[1]}
@@ -196,13 +196,13 @@ func TestRevisionIsStableAcrossOrderAndIDCase(t *testing.T) {
 	require.NotEqual(t, questions[0].ID, reordered[1].ID, "the question ID case really changed")
 	require.NotEqual(t, questions[1].Choices[0].ID, reordered[2].Choices[1].ID, "the choice ID case really changed")
 
-	assert.Equal(t, base, Revision(reordered, nil))
-	assert.Equal(t, base, Revision(newFormFake().questions, nil), "same data, same revision")
+	assert.Equal(t, base, Revision(reordered, nil, nil))
+	assert.Equal(t, base, Revision(newFormFake().questions, nil, nil), "same data, same revision")
 	assert.NotContains(t, base, "Company", "the revision is an opaque digest")
 }
 
 func TestRevisionChangesWithAnyFetchedQuestionData(t *testing.T) {
-	base := Revision(newFormFake().questions, nil)
+	base := Revision(newFormFake().questions, nil, nil)
 	changes := map[string]func(qs []cvent.Question) []cvent.Question{
 		"question text":    func(qs []cvent.Question) []cvent.Question { qs[0].Text = "Employer"; return qs },
 		"question type":    func(qs []cvent.Question) []cvent.Question { qs[1].Type = "MultiChoice"; return qs },
@@ -222,7 +222,7 @@ func TestRevisionChangesWithAnyFetchedQuestionData(t *testing.T) {
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
-			assert.NotEqual(t, base, Revision(change(newFormFake().questions), nil))
+			assert.NotEqual(t, base, Revision(change(newFormFake().questions), nil, nil))
 		})
 	}
 }
@@ -346,11 +346,11 @@ func TestFormThatDriftedFromTheConfigurationIsUnavailable(t *testing.T) {
 
 func TestRevisionCoversTheRequiredQuestions(t *testing.T) {
 	questions := newFormFake().questions
-	base := Revision(questions, []string{companyQ, dietQ})
+	base := Revision(questions, []string{companyQ, dietQ}, nil)
 
-	assert.Equal(t, base, Revision(questions, []string{strings.ToUpper(dietQ), companyQ}), "order and case do not matter")
-	assert.NotEqual(t, base, Revision(questions, []string{companyQ}))
-	assert.NotEqual(t, Revision(questions, nil), Revision(questions, []string{companyQ}))
+	assert.Equal(t, base, Revision(questions, []string{strings.ToUpper(dietQ), companyQ}, nil), "order and case do not matter")
+	assert.NotEqual(t, base, Revision(questions, []string{companyQ}, nil))
+	assert.NotEqual(t, Revision(questions, nil, nil), Revision(questions, []string{companyQ}, nil))
 }
 
 func TestConfigurationOnlyChangeReportsAChangedForm(t *testing.T) {
