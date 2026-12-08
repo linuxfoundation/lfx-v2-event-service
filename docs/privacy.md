@@ -16,7 +16,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 ## Controls by sink
 
-- **Logs.** Fields are IDs, states, error codes, counts and field names, never values. Cvent paths are logged as templates without the query, so a contact lookup by email is never logged. Cvent errors carry only a reason and a status; response bodies, including 207 item messages that may repeat submitted values, are never read into an error or a log. Configuration redacts its secrets when logged. Request baggage is not copied into records (`pkg/log`).
+- **Logs.** Fields are IDs, states, error codes, counts and field names, never values. Cvent paths are logged as templates without the query, so a contact lookup by email is never logged. Cvent errors carry only a reason and a status; response bodies, including 207 item messages that may repeat submitted values, are never read into an error or a log. Configuration redacts its secrets when logged. A rejected token is logged by kind of failure only, never the validator's error, which can quote parts of the token. Request baggage is not copied into records (`pkg/log`).
 - **Traces.** Server spans are recorded by `otelhttp`. It records the method, the scheme, the status, the protocol, the server address, the path, the client address and the user agent, but no other header and no query string. Before export (`telemetry.RedactingProcessor`):
   - the client address, the user agent and a nonstandard method (`http.request.method_original`) are blanked;
   - the path is kept as a template, with IDs as `{id}` and any segment that is not a word of the service's routes as `{redacted}`.

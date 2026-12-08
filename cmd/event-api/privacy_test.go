@@ -88,6 +88,7 @@ const (
 	canaryPath           = "zq7canary-path@example.test"
 	canaryMethod         = "ZQ7CANARY-METHOD"
 	canaryQuery          = "zq7canary-query@example.test"
+	canaryJWTHeader      = "zq7canary-jwt-header@example.test"
 	canaryGCLID          = "zq7canarygclid123"
 	canaryInviteeEmail   = "zq7canary-invitee@example.test"
 	canaryInviteeFirst   = "Zq7canaryInviteeFirst"
@@ -302,6 +303,7 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("path", canaryPath)
 	h.addCanary("method", canaryMethod)
 	h.addCanary("query", canaryQuery)
+	h.addCanary("JWT header", canaryJWTHeader)
 	for name, v := range map[string]string{
 		"free-text answer": canaryFreeText, "accessibility answer": canaryAccessibility,
 		"profile given name": canaryGiven, "profile family name": canaryFamily, "profile company": canaryOrg,
@@ -799,7 +801,12 @@ func (h *harness) retry(t *testing.T) {
 		"email": canaryMark + "-expired@example.test"}, time.Now().Add(-time.Hour))
 	h.addToken("forged JWT", forged)
 	h.addToken("expired JWT", expired)
-	for _, token := range []string{forged, expired} {
+	// A header crafted so the token library quotes it in its error.
+	header, err := json.Marshal(map[string]any{"alg": []string{canaryJWTHeader}, "typ": "JWT"})
+	require.NoError(t, err)
+	crafted := base64.RawURLEncoding.EncodeToString(header) + "." +
+		base64.RawURLEncoding.EncodeToString([]byte(`{"principal":"lfx-crafted-user"}`)) + ".c2ln"
+	for _, token := range []string{forged, expired, crafted} {
 		code, _ = h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration-form", token, nil, nil)
 		assert.Equal(t, http.StatusUnauthorized, code)
 	}
