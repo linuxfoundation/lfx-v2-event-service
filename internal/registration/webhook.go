@@ -17,7 +17,8 @@ const (
 	// registration was compared with Cvent at once.
 	WebhookReconciled = "reconciled"
 	// WebhookSkipped is an attendee an LFX attempt recorded whose state
-	// reconciliation does not look at, such as cancelled.
+	// reconciliation does not look at, such as cancelled, or a check-in of
+	// a confirmed registration.
 	WebhookSkipped = "skipped"
 	// WebhookExternal is an attendee of a configured event that no LFX
 	// attempt recorded: registered in Cvent directly or by another
@@ -28,6 +29,13 @@ const (
 	// is configured with.
 	WebhookEventNotConfigured = "event_not_configured"
 )
+
+// attendanceOnly are the message types that record attendance, which does
+// not change a confirmed registration. Event day brings one per check-in.
+var attendanceOnly = map[string]bool{
+	"InviteeOrGuestMarkedAsParticipant":   true,
+	"InviteeOrGuestUnmarkedAsParticipant": true,
+}
 
 // ErrQuotaPaused means background Cvent reads wait for the daily quota to
 // reset; the work is retried later.
@@ -49,6 +57,10 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 		return WebhookEventNotConfigured, nil
 	case err != nil:
 		return "", err
+	}
+	if a.State == attempts.StateConfirmed && attendanceOnly[item.Type] {
+		// Check-in changes no registration: no Cvent read is spent on it.
+		return WebhookSkipped, nil
 	}
 	if r.paused() {
 		return "", ErrQuotaPaused

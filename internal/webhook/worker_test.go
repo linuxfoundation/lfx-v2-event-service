@@ -22,19 +22,21 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-// fakeHandler fails the first failures calls, then returns outcome.
+// fakeHandler fails the first failures calls, and every item whose index
+// is below failBelow, then returns outcome.
 type fakeHandler struct {
-	mu       sync.Mutex
-	items    []Item
-	failures int
-	outcome  string
+	mu        sync.Mutex
+	items     []Item
+	failures  int
+	failBelow int
+	outcome   string
 }
 
 func (h *fakeHandler) HandleWebhook(_ context.Context, item Item) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.items = append(h.items, item)
-	if len(h.items) <= h.failures {
+	if len(h.items) <= h.failures || item.Index < h.failBelow {
 		return "", errors.New("cvent: unavailable")
 	}
 	return h.outcome, nil
@@ -191,10 +193,10 @@ func TestWorkThatKeepsFailingIsGivenUpWithAnAlert(t *testing.T) {
 	logs := h.logs.String()
 	assert.Contains(t, logs, "level=ERROR")
 	assert.Contains(t, logs, `msg="cvent webhook work needs attention; given up"`)
-	for _, id := range []string{"message_id=" + strings.ToLower(messageStub), "index=3",
-		"attendee_id=" + strings.ToLower(inviteeA), "deliveries=3"} {
-		assert.Contains(t, logs, id, "an operator can find the registration")
+	for _, id := range []string{"message_id=" + strings.ToLower(messageStub), "index=3", "deliveries=3"} {
+		assert.Contains(t, logs, id, "an operator can find the delivery in Cvent's reports")
 	}
+	assert.NotContains(t, strings.ToLower(logs), strings.ToLower(inviteeA), "logs outlive an erasure")
 }
 
 func TestAnUnreadableItemIsDroppedWithAnAlert(t *testing.T) {
@@ -244,6 +246,38 @@ func TestWorkStoppedByShutdownIsNotCountedAsFailed(t *testing.T) {
 	info, err := stream.Info(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), info.State.Msgs, "the item waits for the next replica")
+
+	// Its only delivery is spent, yet it is still worked and given up, not
+	// stranded in the stream.
+	next := &fakeHandler{failures: 100}
+	nextReader := sdkmetric.NewManualReader()
+	ctx, cancel = context.WithCancel(context.Background())
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		NewWorker(q, next, WithRetryDelays(),
+			WithWorkerMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(nextReader)))).Run(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+	(&workerHarness{stream: stream}).drained(t)
+	assert.Len(t, next.handled(), 1)
+	assert.Equal(t, map[[2]string]int64{{outcomeFailed, "InviteeOrGuestAccepted"}: 1},
+		(&workerHarness{reader: nextReader}).processed(t))
+}
+
+func TestWorkWaitingToBeRetriedDoesNotHoldUpNewWork(t *testing.T) {
+	// More failing items than a small pending limit would allow.
+	h := runWorker(t, &fakeHandler{failBelow: 80, outcome: "reconciled"}, time.Hour)
+	var failing []Item
+	for i := range 80 {
+		failing = append(failing, queued("InviteeOrGuestModified", strings.ToLower(messageStub), i))
+	}
+	h.publish(t, failing...)
+	require.Eventually(t, func() bool { return len(h.handler.handled()) == 80 }, 10*time.Second, 10*time.Millisecond)
+
+	h.publish(t, queued("InviteeOrGuestAccepted", strings.ToLower(messageStub), 100))
+
+	require.Eventually(t, func() bool { return len(h.handler.handled()) == 81 }, 10*time.Second, 10*time.Millisecond)
 }
 
 func TestReplicasShareTheQueue(t *testing.T) {

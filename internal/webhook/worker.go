@@ -40,8 +40,11 @@ const (
 	// ackWait is how long an item stays with a replica that stopped before
 	// finishing it, before it is delivered again.
 	ackWait = 5 * time.Minute
-	// maxAckPending bounds the items delivered and not yet finished.
-	maxAckPending = 64
+	// maxAckPending bounds the items delivered and not yet finished, which
+	// include every item waiting for its retry delay: during a Cvent quota
+	// pause that can be most of a day's work, which must not hold up the
+	// rest. Each replica still works one item at a time.
+	maxAckPending = 100_000
 	// restartDelay follows a failure to bind the consumer or to consume.
 	restartDelay = 30 * time.Second
 )
@@ -124,7 +127,11 @@ func (w *Worker) consume(ctx context.Context) error {
 		FilterSubject: SubjectPrefix + ".>",
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       ackWait,
-		MaxDeliver:    len(w.delays) + 1,
+		// Unlimited: handle gives an item up after its last retry. A limit
+		// here would strand, unprocessed and unreported in the stream, an
+		// item whose last delivery ended without reaching handle's decision,
+		// as when its replica stopped.
+		MaxDeliver:    -1,
 		MaxAckPending: maxAckPending,
 	})
 	if err != nil {
@@ -167,11 +174,13 @@ func (w *Worker) handle(ctx context.Context, msg jetstream.Msg) {
 		// stream holds only what the receiver wrote.
 		slog.ErrorContext(ctx, "cvent webhook work unreadable; dropped", "subject", msg.Subject())
 		w.count(ctx, outcomeUnreadable, "")
-		_ = msg.Term()
+		w.term(ctx, msg)
 		return
 	}
+	// The message ID and position find the delivery in Cvent's webhook
+	// reports. The attendee ID is not logged: logs outlive an erasure.
 	logger := slog.With("message_type", item.Type, "message_id", item.MessageID, "index", item.Index,
-		"attendee_id", item.AttendeeID, "event_id", item.EventID)
+		"event_id", item.EventID)
 	hctx, cancel := context.WithTimeout(ctx, handleTimeout)
 	outcome, err := w.handler.HandleWebhook(hctx, item)
 	cancel()
@@ -189,7 +198,8 @@ func (w *Worker) handle(ctx context.Context, msg jetstream.Msg) {
 		_ = msg.Nak()
 		return
 	}
-	delivered := uint64(1)
+	// Without its metadata, an item is retried at the longest delay.
+	delivered := uint64(len(w.delays))
 	if md, mdErr := msg.Metadata(); mdErr == nil {
 		delivered = md.NumDelivered
 	}
@@ -197,14 +207,22 @@ func (w *Worker) handle(ctx context.Context, msg jetstream.Msg) {
 		logger.ErrorContext(ctx, "cvent webhook work needs attention; given up", "deliveries", delivered,
 			log.ErrKey, err)
 		w.count(ctx, outcomeFailed, item.Type)
-		_ = msg.Term()
+		w.term(ctx, msg)
 		return
 	}
-	delay := w.delays[delivered-1]
+	delay := w.delays[max(delivered, 1)-1]
 	logger.WarnContext(ctx, "cvent webhook work failed; retrying", "deliveries", delivered, "retry_in", delay,
 		log.ErrKey, err)
 	w.count(ctx, outcomeRetried, item.Type)
 	_ = msg.NakWithDelay(delay)
+}
+
+// term removes the item for good. If that fails it is delivered again, and
+// given up again.
+func (w *Worker) term(ctx context.Context, msg jetstream.Msg) {
+	if err := msg.Term(); err != nil {
+		slog.WarnContext(ctx, "cvent webhook work not removed", log.ErrKey, err)
+	}
 }
 
 func (w *Worker) count(ctx context.Context, outcome, messageType string) {

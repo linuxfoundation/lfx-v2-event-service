@@ -793,7 +793,9 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 			// Reconciliation passes, and their backoff, count per state.
 			a.Progress.ReconcileCount, a.Progress.Misses = 0, 0
 		}
-		a.UpdatedAt = now
+		if ctx.Value(keepScheduleKey{}) == nil {
+			a.UpdatedAt = now
+		}
 		if err := s.save(ctx, k, rec, rev); conflict(err) {
 			continue
 		} else if err != nil {

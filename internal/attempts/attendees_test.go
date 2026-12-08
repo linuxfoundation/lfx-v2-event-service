@@ -310,6 +310,24 @@ func TestAPromptedPassIgnoresTheBackoff(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestAPromptedPassDoesNotPostponeTheSchedule(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	a := awaiting(t, s, "key-1", cventAttendee)
+
+	c.Advance(reconcileBackoff[0] - time.Second)
+	pass, ok, err := s.ClaimReconciliationNow(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	pass.End(ctx)
+	c.Advance(time.Second)
+
+	_, ok, err = s.ClaimReconciliation(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, ok, "the scheduled pass is due when it was")
+}
+
 func TestAPromptedPassWaitsForAWriterThatMayStillRun(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}

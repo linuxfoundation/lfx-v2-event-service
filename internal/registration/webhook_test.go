@@ -93,6 +93,21 @@ func TestWebhooksInAnyOrderEndInCventsCurrentState(t *testing.T) {
 	}
 }
 
+func TestACheckInOfAConfirmedRegistrationReadsNothingFromCvent(t *testing.T) {
+	h := newHarness(t)
+	a := h.register(t, "key-1")
+	h.inCvent(nil)
+	assert.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestMarkedAsParticipant"), "it may confirm")
+	require.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+	calls := h.writer.calls.Load()
+
+	for _, typ := range []string{"InviteeOrGuestMarkedAsParticipant", "InviteeOrGuestUnmarkedAsParticipant"} {
+		assert.Equal(t, WebhookSkipped, h.webhook(t, typ), typ)
+	}
+	assert.Equal(t, calls, h.writer.calls.Load())
+	assert.Equal(t, WebhookReconciled, h.webhook(t, "InviteeOrGuestModified"))
+}
+
 func TestAWebhookForAnotherAttendeeReadsNothingFromCvent(t *testing.T) {
 	h := newHarness(t)
 	h.register(t, "key-1")
