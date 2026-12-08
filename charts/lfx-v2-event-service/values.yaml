@@ -289,18 +289,19 @@ cventWebhook:
   # its attendee, event and message IDs only, never the message itself.
   stream:
     # creation is a boolean to determine if the stream should be created via the helm
-    # chart, with the NACK Stream resource, while cventWebhook.enabled is true.
+    # chart, with the NACK Stream resource, while cventWebhook.enabled is true. An existing
+    # stream must be a work queue on file storage that discards new messages when full and
+    # never expires them, or the service does not start.
     creation: true
     # keep preserves the stream, and work not yet processed, during helm uninstall.
     keep: true
     name: event-cvent-webhooks
-    storage: file
     # replicas: Cvent does not resend a delivery the stream loses, so use 3 where the
     # NATS cluster has 3 servers.
     replicas: 1
-    # maxAge is empty: work is never expired, since that would drop it without notice.
-    # Unprocessed work stays until processed (alert on pending work; see the README).
-    maxAge: ""
+    # Work is never expired, since that would drop it without notice: the stream has no
+    # maxAge, and the service refuses one that has. Unprocessed work stays until processed
+    # (alert on pending work; see the README).
     # maxBytes bounds the stream. When full, new work is refused, so the delivery fails
     # with an alert rather than silently dropping older work.
     maxBytes: 268435456  # 256MiB

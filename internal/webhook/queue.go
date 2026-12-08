@@ -34,9 +34,18 @@ func OpenQueue(ctx context.Context, js jetstream.JetStream, stream string) (*Que
 	if !slices.Contains(cfg.Subjects, subject) {
 		return nil, fmt.Errorf("webhook stream %s does not take %s", stream, subject)
 	}
-	// Each item is processed once, then removed.
-	if cfg.Retention != jetstream.WorkQueuePolicy {
+	// Cvent is told a delivery is stored once the stream acknowledges it, so
+	// the stream must keep every item until it is processed: a work queue,
+	// on file, that refuses new items when full and never expires them.
+	switch {
+	case cfg.Retention != jetstream.WorkQueuePolicy:
 		return nil, fmt.Errorf("webhook stream %s must be a work queue", stream)
+	case cfg.Storage != jetstream.FileStorage:
+		return nil, fmt.Errorf("webhook stream %s must use file storage", stream)
+	case cfg.Discard != jetstream.DiscardNew:
+		return nil, fmt.Errorf("webhook stream %s must discard new messages when full", stream)
+	case cfg.MaxAge != 0:
+		return nil, fmt.Errorf("webhook stream %s must not expire messages", stream)
 	}
 	return &Queue{js: js}, nil
 }

@@ -3,7 +3,7 @@
 ---
 {{- if .Values.cventWebhook.enabled }}
 {{- $token := index .Values.app.environment "CVENT_WEBHOOK_TOKEN" }}
-{{- if not (and $token $token.valueFrom) }}
+{{- if or (not (and $token $token.valueFrom)) $token.value }}
 {{- fail "cventWebhook.enabled needs app.environment.CVENT_WEBHOOK_TOKEN with valueFrom: the token comes from a secret, never a plain value" }}
 {{- end }}
 {{- with .Values.cventWebhook.stream }}
@@ -28,11 +28,10 @@ spec:
   retention: workqueue
   # A full stream refuses new work, so the delivery fails with an alert.
   discard: new
-  storage: {{ .storage }}
+  # The service refuses a stream that could lose acknowledged work: file
+  # storage, discard new, and no maxAge.
+  storage: file
   replicas: {{ .replicas }}
-  {{- if .maxAge }}
-  maxAge: {{ .maxAge }}
-  {{- end }}
   maxBytes: {{ .maxBytes | int64 }}
   maxMsgSize: {{ .maxMsgSize | int64 }}
   duplicateWindow: {{ .duplicateWindow }}

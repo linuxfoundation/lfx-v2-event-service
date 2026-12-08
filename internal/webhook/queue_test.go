@@ -45,7 +45,7 @@ func createStream(t *testing.T, js jetstream.JetStream, subjects ...string) jets
 	}
 	s, err := js.CreateStream(context.Background(), jetstream.StreamConfig{
 		Name: streamName, Subjects: subjects, Retention: jetstream.WorkQueuePolicy,
-		Storage: jetstream.FileStorage, Duplicates: time.Hour,
+		Storage: jetstream.FileStorage, Discard: jetstream.DiscardNew, Duplicates: time.Hour,
 	})
 	require.NoError(t, err)
 	return s
@@ -63,18 +63,28 @@ func TestTheQueueNeedsItsStream(t *testing.T) {
 	require.ErrorContains(t, err, "does not take "+SubjectPrefix+".>")
 }
 
-func TestTheQueueNeedsAWorkQueue(t *testing.T) {
-	for name, cfg := range map[string]jetstream.StreamConfig{
-		"limits retention": {Retention: jetstream.LimitsPolicy, Duplicates: time.Hour},
-		"interest":         {Retention: jetstream.InterestPolicy, Duplicates: time.Hour},
+func TestTheQueueNeedsAStreamThatKeepsEveryItem(t *testing.T) {
+	durable := jetstream.StreamConfig{Retention: jetstream.WorkQueuePolicy, Storage: jetstream.FileStorage,
+		Discard: jetstream.DiscardNew}
+	for name, tc := range map[string]struct {
+		change  func(*jetstream.StreamConfig)
+		wantErr string
+	}{
+		"limits retention": {func(c *jetstream.StreamConfig) { c.Retention = jetstream.LimitsPolicy }, "must be a work queue"},
+		"interest":         {func(c *jetstream.StreamConfig) { c.Retention = jetstream.InterestPolicy }, "must be a work queue"},
+		"memory":           {func(c *jetstream.StreamConfig) { c.Storage = jetstream.MemoryStorage }, "must use file storage"},
+		"discard old":      {func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }, "must discard new"},
+		"expiring":         {func(c *jetstream.StreamConfig) { c.MaxAge = 720 * time.Hour }, "must not expire"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			js, _ := newJetStream(t)
+			cfg := durable
+			tc.change(&cfg)
 			cfg.Name, cfg.Subjects = streamName, []string{SubjectPrefix + ".>"}
 			_, err := js.CreateStream(context.Background(), cfg)
 			require.NoError(t, err)
 			_, err = OpenQueue(context.Background(), js, streamName)
-			require.ErrorContains(t, err, "must be a work queue")
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }
