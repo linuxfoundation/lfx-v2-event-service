@@ -41,9 +41,11 @@ type Service interface {
 	// Events and the wallet pass: confirmation number, ticket and status, with the
 	// event's details. It is read from Cvent, so it also finds a registration made
 	// on Cvent's own site. The person is matched by their LFID on the contact's
-	// sourceId first, then by the email in their token. Only an Accepted
-	// registration with a confirmation number is returned; anything else is not
-	// found.
+	// sourceId first, then by the email in their token, which Heimdall includes
+	// only once the identity provider verified it; a token without an email
+	// matches by LFID only. Contacts are checked newest first, at most 5. Only an
+	// Accepted registration with a confirmation number is returned; anything else
+	// is not found.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
 }
 

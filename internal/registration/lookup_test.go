@@ -217,3 +217,19 @@ func TestEmailFailureAfterAnLFIDMissIsAnUpstreamError(t *testing.T) {
 	var upstream *UpstreamError
 	assert.ErrorAs(t, err, &upstream, "a miss is only reported once every allowed source was read")
 }
+
+func TestContactsAreCheckedOnceAndAtMostFiveAcrossBothSources(t *testing.T) {
+	at := func(day int) string { return fmt.Sprintf("2026-01-%02dT00:00:00Z", day) }
+	f := &lookupFake{
+		bySource: []cvent.Contact{{ID: "A", LastModified: at(20)}, {ID: "B", LastModified: at(19)}},
+		byEmail: []cvent.Contact{{ID: "B", LastModified: at(19)}, {ID: "C", LastModified: at(18)},
+			{ID: "D", LastModified: at(17)}, {ID: "E", LastModified: at(16)}, {ID: "F", LastModified: at(15)},
+			{ID: "G", LastModified: at(14)}},
+		attendees: map[string][]cvent.Attendee{"G": {acceptedAttendee("G")}},
+	}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
+
+	assert.ErrorIs(t, err, ErrNoAcceptedRegistration, "G is the sixth contact")
+	assert.Equal(t, []string{"A", "B", "C", "D", "E"}, f.checked, "B once, and five in all")
+}
