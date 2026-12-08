@@ -81,14 +81,16 @@ func detailsFromProfile(p profile.Profile) ContactDetails {
 type field struct {
 	name  string
 	value *string
+	// address is whether the field is part of the work address.
+	address bool
 }
 
 func (d *ContactDetails) fields() []field {
 	return []field{
-		{"first_name", &d.FirstName}, {"last_name", &d.LastName}, {"company", &d.Company},
-		{"job_title", &d.JobTitle}, {"address1", &d.Address1}, {"address2", &d.Address2},
-		{"city", &d.City}, {"region_code", &d.RegionCode}, {"postal_code", &d.PostalCode},
-		{"country_code", &d.CountryCode},
+		{"first_name", &d.FirstName, false}, {"last_name", &d.LastName, false}, {"company", &d.Company, false},
+		{"job_title", &d.JobTitle, false}, {"address1", &d.Address1, true}, {"address2", &d.Address2, true},
+		{"city", &d.City, true}, {"region_code", &d.RegionCode, true}, {"postal_code", &d.PostalCode, true},
+		{"country_code", &d.CountryCode, true},
 	}
 }
 
@@ -150,17 +152,19 @@ func CheckContact(d ContactDetails) (ContactDetails, error) {
 // submitted contact details, those they changed are written to it first
 // (#47): a confirmed edit by the person, never an overwrite from LFX. A
 // contact without a first or last name ends the attempt unless the person
-// submitted names to complete it: Cvent would refuse to register it.
+// submitted names to complete it: Cvent would refuse to register it. A
+// contact this attempt created, found after a create whose outcome was
+// unknown, already holds what was sent and is not updated.
 func (c *create) useContact(ctx context.Context, contact cvent.Contact) (string, *attempts.Attempt, bool, error) {
 	c.found = true
-	if c.details == nil {
+	if c.details == nil || c.createSent {
 		if !contact.Named {
 			id, a, err := c.stop(ctx, CodeContactIncomplete, nil)
 			return id, a, true, err
 		}
 		return contact.ID, nil, true, nil
 	}
-	update := c.changes(ctx, contact.Named)
+	update := c.changes(ctx, contact)
 	if update.IsZero() {
 		return contact.ID, nil, true, nil
 	}
@@ -182,17 +186,19 @@ func (c *create) useContact(ctx context.Context, contact cvent.Contact) (string,
 // submitted detail that differs from their LFX profile, which the form
 // prefills, so a value the person left as prefilled never overwrites Cvent's.
 // A detail the person cleared is not cleared in Cvent, which may hold a value
-// they were never shown. When the country changes without a region, the old
-// region is cleared. Without a readable profile no
-// change can be told, and only the names of a contact missing one are
+// they were never shown. The work address is one unit: Cvent merges a partial
+// address into the stored one, which may differ from the prefill, so if any
+// part of it changed, the address is written whole as submitted. A contact
+// missing a name gets the submitted one, which the person confirmed. Without
+// a readable profile no change can be told, and only missing names are
 // written.
-func (c *create) changes(ctx context.Context, named bool) cvent.ContactUpdate {
+func (c *create) changes(ctx context.Context, contact cvent.Contact) cvent.ContactUpdate {
 	var changed ContactDetails
+	submitted := *c.details
 	if shown, err := c.shown(ctx); err != nil {
 		slog.WarnContext(ctx, "contact details not compared: profile unreadable", "registration_uid", c.uid,
 			log.ErrKey, err)
 	} else {
-		submitted := *c.details
 		sf, pf, cf := submitted.fields(), shown.fields(), changed.fields()
 		for i := range sf {
 			// A blank value is left out of the update, so a detail the
@@ -202,14 +208,17 @@ func (c *create) changes(ctx context.Context, named bool) cvent.ContactUpdate {
 			}
 		}
 	}
-	if !named {
-		changed.FirstName, changed.LastName = c.details.FirstName, c.details.LastName
+	if !contact.Named && !contact.HasFirstName {
+		changed.FirstName = submitted.FirstName
+	}
+	if !contact.Named && !contact.HasLastName {
+		changed.LastName = submitted.LastName
 	}
 	update := changed.update()
-	// A changed country carries any submitted region with it: only a US
-	// address prefills a region, so a region submitted with a new country
-	// differs from the prefill. Without one, the old region is cleared.
-	update.ClearRegionCode = changed.CountryCode != "" && c.details.RegionCode == ""
+	if update.WorkAddress != (cvent.Address{}) {
+		update.WorkAddress = submitted.update().WorkAddress
+		update.ReplaceWorkAddress = true
+	}
 	return update
 }
 
@@ -259,7 +268,7 @@ func updatedFields(u cvent.ContactUpdate) []string {
 		Title: u.Title, WorkAddress: u.WorkAddress})
 	var names []string
 	for _, f := range d.fields() {
-		if *f.value != "" || (f.name == "region_code" && u.ClearRegionCode) {
+		if *f.value != "" || (u.ReplaceWorkAddress && f.address) {
 			names = append(names, f.name)
 		}
 	}

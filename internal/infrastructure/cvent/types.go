@@ -98,6 +98,9 @@ type Contact struct {
 	// Named is whether the contact has a first and a last name, without
 	// which Cvent refuses to register it. The names themselves are not kept.
 	Named bool
+	// HasFirstName and HasLastName say which names the contact has.
+	HasFirstName bool
+	HasLastName  bool
 }
 
 // NewContact is a contact to create.
@@ -123,10 +126,9 @@ type ContactUpdate struct {
 	Company     string
 	Title       string
 	WorkAddress Address
-	// ClearRegionCode removes the work address's region code, which a
-	// country change would otherwise leave pointing at a region of the old
-	// country.
-	ClearRegionCode bool
+	// ReplaceWorkAddress writes the work address whole: its blank fields are
+	// cleared, so no part of the stored address is merged with it.
+	ReplaceWorkAddress bool
 }
 
 // IsZero reports whether the update changes nothing.
@@ -135,7 +137,7 @@ func (u ContactUpdate) IsZero() bool { return u == ContactUpdate{} }
 // HasDetails reports whether the update changes a company, title or work
 // address: the details a contact can do without.
 func (u ContactUpdate) HasDetails() bool {
-	return u.Company != "" || u.Title != "" || u.WorkAddress != Address{} || u.ClearRegionCode
+	return u.Company != "" || u.Title != "" || u.WorkAddress != Address{} || u.ReplaceWorkAddress
 }
 
 // Names returns the update's name changes alone.

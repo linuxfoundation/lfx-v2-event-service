@@ -153,8 +153,11 @@ func (f *fakeWriter) UpdateContact(_ context.Context, id string, u cvent.Contact
 	}
 	f.contactUpdates = append(f.contactUpdates, u)
 	for i := range f.contacts {
-		if f.contacts[i].ID == id && u.FirstName != "" && u.LastName != "" {
-			f.contacts[i].Named = true
+		if f.contacts[i].ID == id {
+			c := &f.contacts[i]
+			c.HasFirstName = c.HasFirstName || c.Named || u.FirstName != ""
+			c.HasLastName = c.HasLastName || c.Named || u.LastName != ""
+			c.Named = c.HasFirstName && c.HasLastName
 		}
 	}
 	return nil

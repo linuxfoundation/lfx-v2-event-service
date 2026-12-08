@@ -325,6 +325,9 @@ type create struct {
 	// found is set once a contact carrying the person's LFID is found, which
 	// settles any earlier contact create, even if the attempt then stops.
 	found bool
+	// createSent is set once this attempt sent a contact create: a contact
+	// found afterwards holds what it sent, so it is not updated.
+	createSent bool
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -495,6 +498,7 @@ func (c *create) createContact(ctx context.Context, lock *attempts.ContactLock, 
 	}
 	createCtx, cancel := context.WithDeadline(ctx, expires.Add(-contactCreateMargin))
 	defer cancel()
+	c.createSent = true
 	return c.r.cvent.CreateContact(createCtx, contact)
 }
 

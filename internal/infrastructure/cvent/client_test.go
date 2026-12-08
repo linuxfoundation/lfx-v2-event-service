@@ -1285,9 +1285,11 @@ func TestUpdateContactPatchesOnlyTheFieldsSet(t *testing.T) {
 			map[string]any{"id": contactID, "firstName": "Ada", "lastName": "Lovelace",
 				"workAddress": map[string]any{"city": "London"}},
 		},
-		"country change clears the region": {
-			ContactUpdate{WorkAddress: Address{CountryCode: "GB"}, ClearRegionCode: true},
-			map[string]any{"id": contactID, "workAddress": map[string]any{"countryCode": "GB", "regionCode": nil}},
+		"whole address clears its blank fields": {
+			ContactUpdate{WorkAddress: Address{Address1: "9 New St", City: "Leeds", CountryCode: "GB"},
+				ReplaceWorkAddress: true},
+			map[string]any{"id": contactID, "workAddress": map[string]any{"address1": "9 New St", "address2": nil,
+				"city": "Leeds", "regionCode": nil, "postalCode": nil, "countryCode": "GB"}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1315,7 +1317,7 @@ func TestUpdateContactRefusesWhatCventWouldNot(t *testing.T) {
 		"not an id":            {"contact-1", ContactUpdate{Title: "Director"}},
 		"too long":             {contactID, ContactUpdate{FirstName: strings.Repeat("a", 31)}},
 		"control character":    {contactID, ContactUpdate{WorkAddress: Address{City: "Lon\ndon"}}},
-		"region set and clear": {contactID, ContactUpdate{WorkAddress: Address{RegionCode: "TX"}, ClearRegionCode: true}},
+		"blank address written whole": {contactID, ContactUpdate{Title: "Director", ReplaceWorkAddress: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {

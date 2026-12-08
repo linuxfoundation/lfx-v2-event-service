@@ -235,7 +235,8 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 			return nil, fail(ReasonBadResponse, 0)
 		}
 		contact := Contact{ID: raw.ID, Email: raw.Email, SourceID: raw.SourceID, LastModified: raw.LastModified,
-			Named: strings.TrimSpace(raw.FirstName) != "" && strings.TrimSpace(raw.LastName) != ""}
+			HasFirstName: strings.TrimSpace(raw.FirstName) != "", HasLastName: strings.TrimSpace(raw.LastName) != ""}
+		contact.Named = contact.HasFirstName && contact.HasLastName
 		matches, complete := match(contact)
 		if !complete {
 			return nil, fail(ReasonBadResponse, 0)
@@ -276,7 +277,8 @@ func (c *Client) CreateContact(ctx context.Context, contact NewContact) (string,
 
 // UpdateContact writes the fields set in u to the contact, and only those,
 // with a PATCH. Cvent merges a partial work address into the stored one and
-// leaves a field sent blank as it is; null clears a field. A PUT, single or
+// leaves a field sent blank as it is; null clears a field, so a work address
+// written whole sends null for its blank fields. A PUT, single or
 // bulk, replaces the whole contact instead, erasing every field it leaves
 // out, email and source ID included (sandbox, Dec 8), so it is never used.
 //
@@ -293,7 +295,8 @@ func (c *Client) UpdateContact(ctx context.Context, id string, u ContactUpdate) 
 			return fail(ReasonInvalidInput, 0)
 		}
 	}
-	if u.ClearRegionCode && a.RegionCode != "" {
+	// Replacing an address with a blank one would clear it.
+	if u.ReplaceWorkAddress && a == (Address{}) {
 		return fail(ReasonInvalidInput, 0)
 	}
 	// Cvent requires the id in the body as well as the path.
@@ -301,13 +304,18 @@ func (c *Client) UpdateContact(ctx context.Context, id string, u ContactUpdate) 
 	setPresent(body, map[string]string{
 		"firstName": u.FirstName, "lastName": u.LastName, "company": u.Company, "title": u.Title,
 	})
-	address := map[string]any{}
-	setPresent(address, map[string]string{
+	fields := map[string]string{
 		"address1": a.Address1, "address2": a.Address2, "city": a.City, "regionCode": a.RegionCode,
 		"postalCode": a.PostalCode, "countryCode": a.CountryCode,
-	})
-	if u.ClearRegionCode {
-		address["regionCode"] = nil
+	}
+	address := map[string]any{}
+	setPresent(address, fields)
+	if u.ReplaceWorkAddress {
+		for key, value := range fields {
+			if value == "" {
+				address[key] = nil
+			}
+		}
 	}
 	if len(address) > 0 {
 		body["workAddress"] = address

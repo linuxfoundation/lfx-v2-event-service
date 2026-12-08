@@ -210,8 +210,9 @@ func TestChangedDetailsUpdateTheExistingContact(t *testing.T) {
 	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
 	assert.Equal(t, contactID, a.ContactID)
 	assert.Empty(t, h.writer.contactCreates)
-	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director", WorkAddress: cvent.Address{City: "Los Angeles"}}},
-		h.writer.contactUpdates, "only what the person changed from the prefill")
+	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director", WorkAddress: cvent.Address{Address1: "1 Main St",
+		City: "Los Angeles", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"}, ReplaceWorkAddress: true}},
+		h.writer.contactUpdates, "only what the person changed, with the address written whole, as Cvent's may differ")
 }
 
 func TestUnchangedDetailsLeaveTheExistingContactAlone(t *testing.T) {
@@ -233,29 +234,33 @@ func TestClearedDetailsAreNotClearedInCvent(t *testing.T) {
 	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director"}}, h.writer.contactUpdates)
 }
 
-func TestCountryChangeWritesTheRegionWithIt(t *testing.T) {
+func TestChangedAddressIsWrittenWhole(t *testing.T) {
 	h := existing(t)
 	d := prefilled
-	d.CountryCode, d.RegionCode, d.City = "GB", "", "London"
+	d.CountryCode, d.RegionCode, d.City, d.PostalCode = "GB", "", "London", ""
 
 	h.submit(t, "key-1", d)
 
-	assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{City: "London", CountryCode: "GB"},
-		ClearRegionCode: true}}, h.writer.contactUpdates, "a region of the old country is not left behind")
-
-	h = existing(t)
-	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe", Country: "Canada"}}
-	d = ContactDetails{FirstName: "Jane", LastName: "Doe", CountryCode: "US", RegionCode: "TX"}
-	h.submit(t, "key-1", d)
-	assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{CountryCode: "US", RegionCode: "TX"}}},
-		h.writer.contactUpdates)
+	assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{Address1: "1 Main St", City: "London",
+		CountryCode: "GB"}, ReplaceWorkAddress: true}}, h.writer.contactUpdates,
+		"no part of Cvent's address, such as a region of the old country, is left behind")
 
 	h = existing(t)
 	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe", Country: "United Kingdom"}}
 	d = ContactDetails{FirstName: "Jane", LastName: "Doe", CountryCode: "GB", JobTitle: "Director"}
 	h.submit(t, "key-1", d)
 	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director"}}, h.writer.contactUpdates,
-		"an unchanged country keeps its region")
+		"an unchanged address is not written")
+}
+
+func TestClearedAddressLineDoesNotWriteTheAddress(t *testing.T) {
+	h := existing(t)
+	d := prefilled
+	d.Address1, d.PostalCode = "", ""
+
+	h.submit(t, "key-1", d)
+
+	assert.Empty(t, h.writer.contactUpdates, "clearing is not a change to write")
 }
 
 func TestUnreadableProfileLeavesTheExistingContactAlone(t *testing.T) {
@@ -304,6 +309,28 @@ func TestSubmittedNamesCompleteAnUnnamedContact(t *testing.T) {
 		"the names the person confirmed are written, though they match the profile")
 }
 
+func TestOnlyTheMissingNameIsWritten(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hasFirst, hasLast bool
+		want              cvent.ContactUpdate
+	}{
+		"last name missing":  {true, false, cvent.ContactUpdate{LastName: "Doe"}},
+		"first name missing": {false, true, cvent.ContactUpdate{FirstName: "Jane"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := existing(t)
+			c := &h.writer.contacts[0]
+			c.Named, c.HasFirstName, c.HasLastName = false, tc.hasFirst, tc.hasLast
+
+			a := h.submit(t, "key-1", prefilled)
+
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+			assert.Equal(t, []cvent.ContactUpdate{tc.want}, h.writer.contactUpdates,
+				"the name Cvent holds is not overwritten")
+		})
+	}
+}
+
 func TestUnnamedContactThatCannotBeCompletedIsNotRegistered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err  error
@@ -334,12 +361,13 @@ func TestContactUpdateLogsFieldsNeverValues(t *testing.T) {
 	h := existing(t)
 	d := prefilled
 	d.JobTitle, d.PostalCode = "Chief Wizard", "73301"
+	d.City = "Austin"
 
 	h.submit(t, "key-1", d)
 
 	require.Len(t, h.writer.contactUpdates, 1)
-	assert.Contains(t, logs.String(), "fields=\"[job_title postal_code]\"")
-	for _, value := range []string{"Chief Wizard", "73301", "Jane", "Springfield"} {
+	assert.Contains(t, logs.String(), "fields=\"[job_title address1 address2 city region_code postal_code country_code]\"")
+	for _, value := range []string{"Chief Wizard", "73301", "Austin", "1 Main St", "Jane"} {
 		assert.NotContains(t, logs.String(), value)
 	}
 }
@@ -369,4 +397,17 @@ func TestSubmittedDetailsAreNeverLogged(t *testing.T) {
 	for _, value := range []string{"Janet", "Doe-Smith", "Initech", "Director", "2 Elm St", "Suite 5", "73301"} {
 		assert.NotContains(t, logs.String(), value)
 	}
+}
+
+func TestContactThisAttemptCreatedIsNotUpdated(t *testing.T) {
+	h := newHarness(t)
+	h.r.profiles = &fakeProfiles{profile: fullProfile}
+	h.writer.createContactErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.writer.createdOnError = true
+
+	a := h.submit(t, "key-1", submitted)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Len(t, h.writer.contactCreates, 1)
+	assert.Empty(t, h.writer.contactUpdates, "the contact found holds what the create sent")
 }
