@@ -119,16 +119,23 @@ Status errors: `400 invalid_request` for a malformed UID, `401 unauthorized`, `4
 
 ### Cancelling a registration
 
-With `REGISTRATION_CANCEL_ENABLED=true`, `DELETE /registrations/{registration_uid}` cancels the signed-in person's confirmed registration made here ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)). Only its owner may cancel it, and not while impersonated. Cvent is always read first, so a cancellation is never sent again without looking: an attendee already cancelled in Cvent, or moved to another contact, is recorded `cancelled` without a write. Otherwise the attendee is cancelled with `PUT /attendees/{id}` and status `Cancelled`, the call Cvent's API cancels with. Cvent then sends whatever cancellation email the event is set up to send; this service sends none (decided Dec 8).
+With `REGISTRATION_CANCEL_ENABLED=true`, `DELETE /registrations/{registration_uid}` cancels the signed-in person's confirmed registration made here ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)). Only its owner may cancel it, and not while impersonated.
+
+Cvent is always read first:
+- An attendee already cancelled in Cvent, or moved to another contact, is recorded `cancelled` without a write.
+- An attendee shown for another event, or without its contact, is not cancelled (`503 cancellation_unconfirmed`): the registration cannot be shown to be still the person's.
+- An attendee that is not `Accepted`, or whose open orders show any amount ordered, paid or due (or amounts that cannot be read), is cancelled in Cvent instead (`409 cancel_in_cvent`): only Cvent refunds.
+
+The cancellation is then claimed in the state bucket, by compare-and-set, before it is sent, so it is sent once: by one request, and not again while it is read back. It is sent with `PUT /attendees/{id}` and status `Cancelled`, the call Cvent's API cancels with. Cvent then sends whatever cancellation email the event is set up to send; this service sends none (decided Dec 8).
 
 Verified in the sandbox (Dec 8):
 - Cvent accepts a cancellation in about a second, but a read shows it only about 7 seconds later.
 - A cancelled attendee keeps its confirmation number and loses its answers and admission item.
 - Cancelling it again answers 200 and changes nothing.
 
-So a cancellation Cvent accepted is answered `202` with `status` `confirmed` and `next_action` `check_status`. It is recorded as sent, and reconciliation reads the attendee back every minute for 10 minutes, then daily. Cvent's cancellation webhook also prompts a read. The status endpoint answers `check_status` while the cancellation is read back. Once Cvent shows it, the registration is `cancelled`: the reservation is released and, with publishing on, the cancellation is published to the person's index. A cancelled registration answers `200` with `status` `cancelled` and `next_action` `none`. A cancellation whose outcome is unknown (no reply) is also read back, and answers `503 cancellation_unconfirmed`.
+So a cancellation Cvent accepted, or whose outcome is unknown, is answered `202` with `status` `confirmed` and `next_action` `check_status`. Reconciliation reads the attendee back every minute for 10 minutes, then daily, even after the event's daily checks have stopped, and Cvent's cancellation webhook also prompts a read. A replica that stops after claiming the cancellation leaves it read back the same way. The status endpoint answers `check_status` while the cancellation is read back, and a DELETE meanwhile answers `202` without sending anything. Once Cvent shows it, the registration is `cancelled`: the reservation is released and, with publishing on, the cancellation is published to the person's index. A cancelled registration answers `200` with `status` `cancelled` and `next_action` `none`. A cancellation Cvent refuses is withdrawn and answered `409 cancel_in_cvent`; one not sent because of an outage or a rate limit is withdrawn and answered `503 upstream_unavailable`, and may be sent again.
 
-Each cancellation costs 2 Cvent calls (`operation="cancel"`), or 1 when Cvent already shows it cancelled, and shares the per-principal limit of submissions.
+Each cancellation costs 3 Cvent calls (`operation="cancel"`): the attendee, its orders and the cancellation. It costs 1 when Cvent already shows it cancelled, or nothing can be sent. It shares the per-principal limit of submissions.
 
 Errors:
 - `400 invalid_request` for a malformed UID.
@@ -136,10 +143,14 @@ Errors:
 - `403 forbidden` for someone else's registration, and `403 impersonation_not_allowed` while acting as another user.
 - `404 not_found` for an unknown registration, or while cancellation is off.
 - `409 not_cancellable` for a registration that is not confirmed.
-- `409 cancel_in_cvent`, with `fallback_url` when one is configured, for a registration made in Cvent (#13), which may have been paid for and only Cvent can refund, or for one of an event no longer configured here.
+- `409 cancel_in_cvent`, with `fallback_url` when one is configured, for:
+  - a registration made in Cvent (#13);
+  - one that is not `Accepted` or that is charged there;
+  - one Cvent refused to cancel;
+  - one of an event no longer configured here.
 - `429 rate_limited`.
-- `503 cancellation_unconfirmed` when Cvent did not confirm it: the attendee was not found or not accepted, or the outcome is unknown. Read the status, then retry.
-- `503 upstream_unavailable` when Cvent or the state store is unavailable, or Cvent refused the cancellation.
+- `503 cancellation_unconfirmed` when Cvent could not show the registration as the person's (not found, another event, or no contact). Nothing was sent.
+- `503 upstream_unavailable` when Cvent or the state store is unavailable.
 
 Editing a registration (`PUT /registrations/{registration_uid}`) stays off until its Cvent contract is verified.
 

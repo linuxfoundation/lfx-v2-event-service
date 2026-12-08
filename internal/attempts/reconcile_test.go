@@ -286,9 +286,10 @@ func TestASentCancellationIsReadBackPromptlyForAWhile(t *testing.T) {
 	}
 	c.Advance(time.Hour)
 
-	got, err := s.RecordCancelSent(ctx, a.UID)
+	got, claimed, err := s.ClaimCancel(ctx, a.UID)
 
 	require.NoError(t, err)
+	assert.True(t, claimed)
 	assert.Equal(t, c.Now(), got.Progress.CancelSentAt)
 	assert.True(t, got.Progress.CancelPending(c.Now()))
 	unsettled, err := s.Unsettled(ctx)
@@ -323,11 +324,11 @@ func cancelPendingAt(t *testing.T, s *Store, uid string, now time.Time) bool {
 	return a.Progress.CancelPending(now)
 }
 
-func TestACancellationIsSentOnlyForAConfirmedAttempt(t *testing.T) {
+func TestACancellationIsClaimedOnlyForAConfirmedAttempt(t *testing.T) {
 	s := newStore(t, newBucket(t)(), nil)
 	a := awaiting(t, s, "key-1", "attendee-1")
 
-	_, err := s.RecordCancelSent(context.Background(), a.UID)
+	_, _, err := s.ClaimCancel(context.Background(), a.UID)
 
 	require.ErrorIs(t, err, ErrInvalidTransition)
 	unsettled, err := s.Unsettled(context.Background())
@@ -340,7 +341,7 @@ func TestARecordedCancellationEndsThePromptReadBack(t *testing.T) {
 	c := &clock{now: retentionStart}
 	s := newStore(t, newBucket(t)(), c)
 	a := confirmed(t, s, "key-1", "lfx-event")
-	_, err := s.RecordCancelSent(ctx, a.UID)
+	_, _, err := s.ClaimCancel(ctx, a.UID)
 	require.NoError(t, err)
 	_, err = s.MarkCancelled(ctx, a.UID)
 	require.NoError(t, err)
@@ -352,4 +353,43 @@ func TestARecordedCancellationEndsThePromptReadBack(t *testing.T) {
 	unsettled, err := s.Unsettled(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, unsettled)
+}
+
+func TestACancellationIsClaimedOnceWhileItIsReadBack(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	first, claimed, err := s.ClaimCancel(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	again, claimed, err := s.ClaimCancel(ctx, a.UID)
+
+	require.NoError(t, err)
+	assert.False(t, claimed, "never sent twice while it is read back")
+	assert.Equal(t, first.Progress.CancelSentAt, again.Progress.CancelSentAt)
+
+	c.Advance(CancelReadBack)
+	_, claimed, err = s.ClaimCancel(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, claimed, "claimed again once it is no longer read back")
+}
+
+func TestARefusedCancellationIsNoLongerReadBack(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	_, _, err := s.ClaimCancel(ctx, a.UID)
+	require.NoError(t, err)
+
+	require.NoError(t, s.ReleaseCancel(ctx, a.UID))
+
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.False(t, got.Progress.CancelPending(c.Now()))
+	_, claimed, err := s.ClaimCancel(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, claimed, "it may be claimed again at once")
 }

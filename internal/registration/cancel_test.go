@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestACancellationIsSentToCventAndReadBack(t *testing.T) {
 	got, err := h.cancel(t, a.UID)
 
 	require.NoError(t, err)
-	assert.Equal(t, calls+2, h.writer.calls.Load(), "the attendee is read, then cancelled")
+	assert.Equal(t, calls+3, h.writer.calls.Load(), "the attendee and its orders are read, then it is cancelled")
 	assert.Equal(t, []cvent.Cancellation{{AttendeeID: attendee, EventID: cventEventID, ContactID: contactID,
 		AdmissionItemID: itemID}}, h.writer.cancels)
 	assert.Equal(t, attempts.StateConfirmed, got.State, "until Cvent shows it")
@@ -142,52 +143,138 @@ func TestOnlyTheOwnersConfirmedRegistrationMadeHereIsCancelled(t *testing.T) {
 	})
 }
 
+func TestACancellationSendsTheTicketCventHolds(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	const changed = "d1d1d1d1-0000-4000-8000-000000000001"
+	h.inCvent(func(at *cvent.Attendee) { at.AdmissionItemID = changed })
+
+	_, err := h.cancel(t, a.UID)
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.cancels, 1)
+	assert.Equal(t, changed, h.writer.cancels[0].AdmissionItemID, "Cvent's current ticket, which it requires")
+}
+
 func TestACancellationWhoseOutcomeIsUnknownIsReadBack(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmedRegistration(t)
 	h.writer.cancelErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
 	h.writer.cancelApplied = true
 
-	_, err := h.cancel(t, a.UID)
+	got, err := h.cancel(t, a.UID)
 
-	require.ErrorIs(t, err, ErrCancelUnconfirmed)
-	assert.True(t, h.attempt(t, a.UID).Progress.CancelPending(time.Now().Add(time.Duration(h.skew.Load()))),
-		"read back, since Cvent may have applied it")
+	require.NoError(t, err, "answered as pending: Cvent may have applied it")
+	assert.Equal(t, attempts.StateConfirmed, got.State)
+	assert.True(t, got.Progress.CancelPending(time.Now().Add(time.Duration(h.skew.Load()))))
 	h.advance(attempts.CancelRecheck)
 	require.NoError(t, h.r.ReconcileUnsettled(context.Background()))
 	assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State)
 }
 
-func TestACancellationCventRefusesIsNotRecorded(t *testing.T) {
+func TestACancellationIsNeverSentAgainWhileItIsReadBack(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmedRegistration(t)
-	h.writer.cancelErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400}
+	h.writer.cancelLag = true
+	_, err := h.cancel(t, a.UID)
+	require.NoError(t, err)
+
+	got, err := h.cancel(t, a.UID)
+
+	require.NoError(t, err)
+	assert.Equal(t, attempts.StateConfirmed, got.State, "still pending")
+	assert.Len(t, h.writer.cancels, 1, "Cvent still shows it accepted, yet it is not sent again")
+}
+
+func TestConcurrentCancellationsSendOne(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	h.writer.cancelLag = true
+	const n = 4
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Go(func() { _, errs[i] = h.cancel(t, a.UID) })
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Len(t, h.writer.cancels, 1)
+}
+
+func TestACancellationCventRefusesSendsThePersonToCvent(t *testing.T) {
+	for name, refusal := range map[string]error{
+		"rejected":      &cvent.Error{Reason: cvent.ReasonRejected, Status: 400},
+		"invalid input": &cvent.Error{Reason: cvent.ReasonInvalidInput},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.confirmedRegistration(t)
+			h.writer.cancelErr = refusal
+
+			_, err := h.cancel(t, a.UID)
+
+			var ce *CancelError
+			require.ErrorAs(t, err, &ce)
+			assert.Equal(t, CodeCancelInCvent, ce.Code, "retrying would be refused again")
+			got := h.attempt(t, a.UID)
+			assert.Equal(t, attempts.StateConfirmed, got.State)
+			assert.True(t, got.Progress.CancelSentAt.IsZero(), "not read back")
+		})
+	}
+}
+
+func TestACancellationNotSentForAnOutageCanBeSentAgain(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	h.writer.cancelErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
 
 	_, err := h.cancel(t, a.UID)
 
 	var ce *cvent.Error
 	require.ErrorAs(t, err, &ce)
-	got := h.attempt(t, a.UID)
-	assert.Equal(t, attempts.StateConfirmed, got.State)
-	assert.True(t, got.Progress.CancelSentAt.IsZero())
+	assert.True(t, h.attempt(t, a.UID).Progress.CancelSentAt.IsZero())
+	h.writer.cancelErr = nil
+	_, err = h.cancel(t, a.UID)
+	require.NoError(t, err)
+	assert.Len(t, h.writer.cancels, 2)
 }
 
-func TestNothingIsCancelledWhenCventCannotBeReadOrShowsNoRegistration(t *testing.T) {
+func TestNothingIsSentWhenCventCannotShowTheRegistrationAsTheirs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change  func(*harness)
 		wantErr error
+		code    string
 	}{
-		"unavailable": {func(h *harness) {
+		"unavailable": {change: func(h *harness) {
 			h.writer.readErr = &cvent.Error{Reason: cvent.ReasonServerError, Status: 503}
-		}, nil},
-		"not found": {func(h *harness) {
+		}},
+		"not found": {change: func(h *harness) {
 			h.writer.mu.Lock()
 			delete(h.writer.byID, attendee)
 			h.writer.mu.Unlock()
-		}, ErrCancelUnconfirmed},
-		"not accepted": {func(h *harness) {
+		}, wantErr: ErrCancelUnconfirmed},
+		"no contact shown": {change: func(h *harness) {
+			h.inCvent(func(at *cvent.Attendee) { at.ContactID = "" })
+		}, wantErr: ErrCancelUnconfirmed},
+		"another event": {change: func(h *harness) {
+			h.inCvent(func(at *cvent.Attendee) { at.EventID = "0e0e0e0e-0000-4000-8000-000000000000" })
+		}, wantErr: ErrCancelUnconfirmed},
+		"not accepted": {change: func(h *harness) {
 			h.inCvent(func(at *cvent.Attendee) { at.Status = "Pending Approval" })
-		}, ErrCancelUnconfirmed},
+		}, code: CodeCancelInCvent},
+		"charged": {change: func(h *harness) {
+			h.writer.mu.Lock()
+			h.writer.orders[attendee] = []cvent.Order{{ID: "order-1", AttendeeID: attendee, AmountDue: 50}}
+			h.writer.mu.Unlock()
+		}, code: CodeCancelInCvent},
+		"orders unreadable": {change: func(h *harness) {
+			h.writer.mu.Lock()
+			h.writer.ordersErr = &cvent.Error{Reason: cvent.ReasonBadResponse}
+			h.writer.mu.Unlock()
+		}, code: CodeCancelInCvent},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -200,6 +287,11 @@ func TestNothingIsCancelledWhenCventCannotBeReadOrShowsNoRegistration(t *testing
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 			}
+			if tc.code != "" {
+				var ce *CancelError
+				require.ErrorAs(t, err, &ce)
+				assert.Equal(t, tc.code, ce.Code)
+			}
 			assert.Empty(t, h.writer.cancels)
 			got := h.attempt(t, a.UID)
 			assert.Equal(t, attempts.StateConfirmed, got.State)
@@ -208,15 +300,17 @@ func TestNothingIsCancelledWhenCventCannotBeReadOrShowsNoRegistration(t *testing
 	}
 }
 
-func TestACancellationSendsTheTicketCventHolds(t *testing.T) {
+func TestACancellationOfAPastEventIsStillReadBack(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmedRegistration(t)
-	const changed = "d1d1d1d1-0000-4000-8000-000000000001"
-	h.inCvent(func(at *cvent.Attendee) { at.AdmissionItemID = changed })
-
+	h.reader.event.EndDate = time.Now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	h.writer.cancelLag = true
 	_, err := h.cancel(t, a.UID)
-
 	require.NoError(t, err)
-	require.Len(t, h.writer.cancels, 1)
-	assert.Equal(t, changed, h.writer.cancels[0].AdmissionItemID, "Cvent's current ticket, which it requires")
+	h.writer.showCancellation(attendee)
+
+	h.advance(attempts.CancelRecheck)
+	require.NoError(t, h.r.ReconcileUnsettled(context.Background()))
+
+	assert.Equal(t, attempts.StateCancelled, h.attempt(t, a.UID).State)
 }

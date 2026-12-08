@@ -110,6 +110,9 @@ type Pass struct {
 	token string
 	// prompted is a pass ClaimReconciliationNow started, outside the schedule.
 	prompted bool
+	// cancelPending is a pass over a confirmed attempt whose cancellation is
+	// being read back.
+	cancelPending bool
 	// Attempt is the attempt as last recorded by the pass.
 	Attempt *Attempt
 }
@@ -183,6 +186,10 @@ func (p *Pass) Unlink(ctx context.Context) error {
 // schedule.
 func (p *Pass) Prompted() bool { return p.prompted }
 
+// ReadsBackCancel reports whether the pass reads back a cancellation sent
+// to Cvent.
+func (p *Pass) ReadsBackCancel() bool { return p.cancelPending }
+
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
 func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {
@@ -242,7 +249,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 		// once the daily scan finds the attempt.
 		s.ensureReconcileMark(ctx, uid)
 	}
-	return &Pass{s: s, token: token, Attempt: a}, true, nil
+	return &Pass{s: s, token: token, Attempt: a, cancelPending: pending}, true, nil
 }
 
 // ClaimReconciliationNow starts a reconciliation pass over the attempt at
@@ -274,25 +281,48 @@ func (s *Store) ClaimReconciliationNow(ctx context.Context, uid string) (*Pass, 
 	return &Pass{s: s, token: token, Attempt: a, prompted: true}, true, nil
 }
 
-// RecordCancelSent records that the registrant's cancellation of a confirmed
-// attempt was sent to Cvent, and marks it for prompt reconciliation, which
-// reads the attendee back every CancelRecheck for CancelReadBack and records
-// the cancellation it finds. It fails with ErrInvalidTransition unless the
-// attempt is confirmed.
-func (s *Store) RecordCancelSent(ctx context.Context, uid string) (*Attempt, error) {
+// ClaimCancel claims the cancellation of a confirmed attempt before it is
+// sent to Cvent, so it is sent once: by one request, and not again while it
+// is read back. It records when it was claimed and marks the attempt for
+// prompt reconciliation, which reads the attendee back every CancelRecheck
+// for CancelReadBack and records the cancellation it finds; a claim whose
+// sender stopped before sending is read back the same way. It returns false,
+// with the attempt, while an earlier cancellation is still read back. It
+// fails with ErrInvalidTransition unless the attempt is confirmed.
+func (s *Store) ClaimCancel(ctx context.Context, uid string) (*Attempt, bool, error) {
 	var key string
+	claimed := false
 	a, err := s.updateWithKey(keepSchedule(ctx), uid, &key, func(a *stored, now time.Time) error {
-		if a.State != StateConfirmed {
-			return fmt.Errorf("%w: cancel sent for %s", ErrInvalidTransition, a.State)
+		claimed = false
+		switch {
+		case a.State != StateConfirmed:
+			return fmt.Errorf("%w: cancel of %s", ErrInvalidTransition, a.State)
+		case a.Progress.CancelPending(now):
+			return errNotDue
 		}
 		a.Progress.CancelSentAt = now
+		claimed = true
 		return nil
 	})
+	if errors.Is(err, errNotDue) {
+		a, err = s.Get(ctx, uid)
+		return a, false, err
+	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	_, _ = s.kv.Put(ctx, reconcilePrefix+uid, []byte(key))
-	return a, nil
+	return a, claimed, nil
+}
+
+// ReleaseCancel withdraws a claimed cancellation Cvent refused, so the
+// attempt is no longer read back for it.
+func (s *Store) ReleaseCancel(ctx context.Context, uid string) error {
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, _ time.Time) error {
+		a.Progress.CancelSentAt = time.Time{}
+		return nil
+	})
+	return err
 }
 
 // Unsettled returns the UIDs of the attempts marked for prompt

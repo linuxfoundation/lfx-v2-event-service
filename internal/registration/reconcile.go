@@ -585,9 +585,10 @@ func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID st
 	if err != nil {
 		return err
 	}
-	if ended && !p.Prompted() {
+	if ended && !p.Prompted() && !p.ReadsBackCancel() {
 		// The daily check of a past event stops; a webhook still prompts
-		// one, so a link that is no longer the person's is still released.
+		// one, so a link that is no longer the person's is still released,
+		// and a cancellation sent is still read back.
 		return nil
 	}
 	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
