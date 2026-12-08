@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,6 +30,7 @@ type lookupFake struct {
 	checked     []string
 	calls       int
 	emailLookup bool
+	slow        bool
 }
 
 func (f *lookupFake) GetEvent(context.Context, string) (*cvent.Event, error) {
@@ -57,8 +59,13 @@ func (f *lookupFake) ListContactsByEmail(_ context.Context, e string) ([]cvent.C
 	return f.byEmail, f.err
 }
 
-func (f *lookupFake) ListAttendeesForContact(_ context.Context, _, contactID string) ([]cvent.Attendee, error) {
+func (f *lookupFake) ListAttendeesForContact(ctx context.Context, _, contactID string) ([]cvent.Attendee, error) {
 	f.calls++
+	if f.slow {
+		// A slow Cvent: the read ends only with the caller's deadline.
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	f.checked = append(f.checked, contactID)
 	return f.attendees[contactID], nil
 }
@@ -244,4 +251,17 @@ func TestEmailIsNotLookedUpOnceFiveLFIDContactsMissed(t *testing.T) {
 
 	assert.ErrorIs(t, err, ErrNoAcceptedRegistration, "an email lookup no contact could be checked from is not made")
 	assert.False(t, f.emailLookup)
+}
+
+func TestLookupEndsWithinItsTimeout(t *testing.T) {
+	f := &lookupFake{bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}}, slow: true}
+	l := newLookup(t, f)
+	l.timeout = 50 * time.Millisecond
+
+	start := time.Now()
+	_, err := l.Accepted(context.Background(), who, eventUID)
+
+	var upstream *UpstreamError
+	assert.ErrorAs(t, err, &upstream, "a slow Cvent is unavailable, answered in time")
+	assert.Less(t, time.Since(start), 2*time.Second)
 }

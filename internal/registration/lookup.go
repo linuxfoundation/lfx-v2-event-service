@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -49,11 +50,14 @@ type Lookup struct {
 	events  *config.Registrations
 	cvent   LookupReader
 	metrics *metrics
+	// timeout bounds a whole lookup, its Cvent reads made one after another,
+	// so it ends early enough to answer within the server's write deadline.
+	timeout time.Duration
 }
 
 // NewLookup returns a Lookup reading the given configuration and Cvent.
 func NewLookup(events *config.Registrations, reader LookupReader) *Lookup {
-	return &Lookup{events: events, cvent: reader, metrics: newMetrics(nil)}
+	return &Lookup{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout}
 }
 
 // Accepted returns the person's accepted registration for the event. The
@@ -70,6 +74,8 @@ func (l *Lookup) Accepted(ctx context.Context, who Registrant, eventUID string) 
 	if !ok {
 		return nil, config.ErrEventNotConfigured
 	}
+	ctx, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
 	ctx, done := l.metrics.measure(ctx, opRegistrationRead)
 	defer done()
 
