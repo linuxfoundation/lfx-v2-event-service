@@ -46,3 +46,22 @@ spec:
         name: {{ .Chart.Name }}
         port: {{ .Values.service.port }}
         weight: 1
+  {{- if .Values.cventWebhook.enabled }}
+  # Cvent webhooks. Not behind Heimdall: it would replace the Authorization header
+  # that carries Cvent's token, which the service checks itself.
+  - matches:
+    - path:
+        type: Exact
+        value: /webhooks/cvent
+      method: GET
+    - path:
+        type: PathPrefix
+        value: /webhooks/cvent/
+      method: POST
+    backendRefs:
+      - group: ''
+        kind: Service
+        name: {{ .Chart.Name }}
+        port: {{ .Values.service.port }}
+        weight: 1
+  {{- end }}

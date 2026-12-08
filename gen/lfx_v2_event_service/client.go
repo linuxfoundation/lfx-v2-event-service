@@ -9,6 +9,7 @@ package lfxv2eventservice
 
 import (
 	"context"
+	"io"
 
 	goa "goa.design/goa/v3/pkg"
 )
@@ -21,11 +22,13 @@ type Client struct {
 	CreateRegistrationEndpoint    goa.Endpoint
 	GetRegistrationStatusEndpoint goa.Endpoint
 	GetMyRegistrationEndpoint     goa.Endpoint
+	ValidateCventWebhookEndpoint  goa.Endpoint
+	ReceiveCventWebhookEndpoint   goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, getMyRegistration goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, getMyRegistration, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                 livez,
 		ReadyzEndpoint:                readyz,
@@ -33,6 +36,8 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegist
 		CreateRegistrationEndpoint:    createRegistration,
 		GetRegistrationStatusEndpoint: getRegistrationStatus,
 		GetMyRegistrationEndpoint:     getMyRegistration,
+		ValidateCventWebhookEndpoint:  validateCventWebhook,
+		ReceiveCventWebhookEndpoint:   receiveCventWebhook,
 	}
 }
 
@@ -136,4 +141,30 @@ func (c *Client) GetMyRegistration(ctx context.Context, p *GetMyRegistrationPayl
 		return
 	}
 	return ires.(*AcceptedRegistration), nil
+}
+
+// ValidateCventWebhook calls the "validate-cvent-webhook" endpoint of the
+// "lfx_v2_event_service" service.
+// ValidateCventWebhook may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or wrong webhook token
+//   - "NotFound" (type *NotFoundError): No webhook token is configured: webhooks are off
+//   - error: internal error
+func (c *Client) ValidateCventWebhook(ctx context.Context, p *ValidateCventWebhookPayload) (err error) {
+	_, err = c.ValidateCventWebhookEndpoint(ctx, p)
+	return
+}
+
+// ReceiveCventWebhook calls the "receive-cvent-webhook" endpoint of the
+// "lfx_v2_event_service" service.
+// ReceiveCventWebhook may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The body is not a Cvent webhook message
+//   - "Unauthorized" (type *UnauthorizedError): Missing or wrong webhook token
+//   - "NotFound" (type *NotFoundError): No webhook token is configured: webhooks are off
+//   - "PayloadTooLarge" (type *PayloadTooLargeError): The body is larger than 1 MiB
+//   - "Unprocessable" (type *UnprocessableError): A registration message lacks a valid attendee or event ID
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): The message could not be queued
+//   - error: internal error
+func (c *Client) ReceiveCventWebhook(ctx context.Context, p *ReceiveCventWebhookPayload, req io.ReadCloser) (err error) {
+	_, err = c.ReceiveCventWebhookEndpoint(ctx, &ReceiveCventWebhookRequestData{Payload: p, Body: req})
+	return
 }

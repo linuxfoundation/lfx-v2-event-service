@@ -56,6 +56,8 @@ spec:
             value: {{ .Values.eventRegistration.events | toJson | quote }}
           - name: REGISTRATION_STATE_BUCKET
             value: {{ .Values.nats.registrations_kv_bucket.name | quote }}
+          - name: CVENT_WEBHOOK_STREAM
+            value: {{ .Values.cventWebhook.stream.name | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

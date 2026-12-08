@@ -39,6 +39,14 @@ type Client struct {
 	// get-my-registration endpoint.
 	GetMyRegistrationDoer goahttp.Doer
 
+	// ValidateCventWebhook Doer is the HTTP client used to make requests to the
+	// validate-cvent-webhook endpoint.
+	ValidateCventWebhookDoer goahttp.Doer
+
+	// ReceiveCventWebhook Doer is the HTTP client used to make requests to the
+	// receive-cvent-webhook endpoint.
+	ReceiveCventWebhookDoer goahttp.Doer
+
 	// RestoreResponseBody controls whether the response bodies are reset after
 	// decoding so they can be read again.
 	RestoreResponseBody bool
@@ -73,6 +81,8 @@ func NewClient(
 		CreateRegistrationDoer:    doer,
 		GetRegistrationStatusDoer: doer,
 		GetMyRegistrationDoer:     doer,
+		ValidateCventWebhookDoer:  doer,
+		ReceiveCventWebhookDoer:   doer,
 		RestoreResponseBody:       restoreBody,
 		scheme:                    scheme,
 		host:                      host,
@@ -210,6 +220,54 @@ func (c *Client) GetMyRegistration() goa.Endpoint {
 		resp, err := c.GetMyRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-my-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ValidateCventWebhook returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service validate-cvent-webhook server.
+func (c *Client) ValidateCventWebhook() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeValidateCventWebhookRequest(c.encoder)
+		decodeResponse = DecodeValidateCventWebhookResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildValidateCventWebhookRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ValidateCventWebhookDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "validate-cvent-webhook", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ReceiveCventWebhook returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service receive-cvent-webhook server.
+func (c *Client) ReceiveCventWebhook() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeReceiveCventWebhookRequest(c.encoder)
+		decodeResponse = DecodeReceiveCventWebhookResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildReceiveCventWebhookRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ReceiveCventWebhookDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "receive-cvent-webhook", err)
 		}
 		return decodeResponse(resp)
 	}

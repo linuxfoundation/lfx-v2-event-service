@@ -1,0 +1,41 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+{{- if .Values.cventWebhook.enabled }}
+{{- $token := index .Values.app.environment "CVENT_WEBHOOK_TOKEN" }}
+{{- if not (and $token $token.valueFrom) }}
+{{- fail "cventWebhook.enabled needs app.environment.CVENT_WEBHOOK_TOKEN with valueFrom: the token comes from a secret, never a plain value" }}
+{{- end }}
+{{- with .Values.cventWebhook.stream }}
+{{- if .creation }}
+apiVersion: jetstream.nats.io/v1beta2
+kind: Stream
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  {{- if .keep }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  {{- end }}
+  labels:
+    {{- include "lfx-v2-event-service.labels" $ | nindent 4 }}
+spec:
+  name: {{ .name }}
+  # The service publishes to this subject prefix, followed by the message type.
+  subjects:
+    - lfx.event-service.cvent-webhook.>
+  # Each item is removed once processed.
+  retention: workqueue
+  # A full stream refuses new work, so the delivery fails with an alert.
+  discard: new
+  storage: {{ .storage }}
+  replicas: {{ .replicas }}
+  {{- if .maxAge }}
+  maxAge: {{ .maxAge }}
+  {{- end }}
+  maxBytes: {{ .maxBytes | int64 }}
+  maxMsgSize: {{ .maxMsgSize | int64 }}
+  duplicateWindow: {{ .duplicateWindow }}
+{{- end }}
+{{- end }}
+{{- end }}

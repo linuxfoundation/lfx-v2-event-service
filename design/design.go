@@ -272,6 +272,55 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
 	})
+
+	dsl.Method("validate-cvent-webhook", func() {
+		dsl.Description("Cvent's check of the webhook endpoint, sent when a webhook configuration is " +
+			"activated or validated. It answers 200 when the Authorization header holds the configured " +
+			"webhook token. This route is not behind Heimdall: Heimdall would replace the header.")
+		dsl.Payload(func() {
+			dsl.Attribute("token", dsl.String, "The webhook token configured in Cvent")
+		})
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or wrong webhook token")
+		dsl.Error("NotFound", NotFoundError, "No webhook token is configured: webhooks are off")
+		dsl.HTTP(func() {
+			dsl.GET("/webhooks/cvent")
+			dsl.Header("token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+		})
+	})
+
+	dsl.Method("receive-cvent-webhook", func() {
+		dsl.Description("A Cvent webhook message. Cvent appends the event type and message ID to the " +
+			"configured path. The body is read as a stream, at most 1 MiB, and never logged. For a " +
+			"registration message, each entry's message ID, attendee and event IDs are durably queued " +
+			"before 200 is returned; nothing else in the message, such as answers or contact details, is " +
+			"kept. Other message types are acknowledged without being queued. Cvent does not retry a " +
+			"failed delivery, so every failure is logged as an error to alert on.")
+		dsl.Payload(func() {
+			dsl.Attribute("token", dsl.String, "The webhook token configured in Cvent")
+			dsl.Attribute("route", dsl.String, "The event type and message ID Cvent appends to the path; ignored")
+		})
+		dsl.Error("BadRequest", BadRequestError, "The body is not a Cvent webhook message")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or wrong webhook token")
+		dsl.Error("NotFound", NotFoundError, "No webhook token is configured: webhooks are off")
+		dsl.Error("PayloadTooLarge", PayloadTooLargeError, "The body is larger than 1 MiB")
+		dsl.Error("Unprocessable", UnprocessableError, "A registration message lacks a valid attendee or event ID")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The message could not be queued")
+		dsl.HTTP(func() {
+			dsl.POST("/webhooks/cvent/{*route}")
+			dsl.Header("token:Authorization")
+			dsl.SkipRequestBodyEncodeDecode()
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("PayloadTooLarge", dsl.StatusRequestEntityTooLarge)
+			dsl.Response("Unprocessable", dsl.StatusUnprocessableEntity)
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+		})
+	})
 })
 
 // AcceptedRegistration is a person's accepted Cvent registration for an event.
@@ -598,4 +647,21 @@ var RegistrationRejectedError = dsl.Type("RegistrationRejectedError", func() {
 		"next_action":      "use_fallback",
 		"fallback_url":     "https://cvent.me/example",
 	})
+})
+
+// PayloadTooLargeError is returned for a request body over the size limit.
+var PayloadTooLargeError = dsl.Type("PayloadTooLargeError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("payload_too_large") })
+	dsl.Attribute("message", dsl.String, "Error message", func() { dsl.Example("The request body is too large.") })
+	dsl.Required("code", "message")
+})
+
+// UnprocessableError is returned for a well-formed request the service cannot
+// act on. It names no submitted value.
+var UnprocessableError = dsl.Type("UnprocessableError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("missing_identifier") })
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("A registration message has no valid attendee or event ID.")
+	})
+	dsl.Required("code", "message")
 })

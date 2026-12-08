@@ -1,0 +1,176 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package webhook
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const streamName = "event-cvent-webhooks"
+
+// newJetStream starts a JetStream server and returns a client of it.
+func newJetStream(t *testing.T) (jetstream.JetStream, *server.Server) {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{
+		Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true,
+		JetStream: true, StoreDir: t.TempDir(),
+	})
+	require.NoError(t, err)
+	go srv.Start()
+	require.True(t, srv.ReadyForConnections(5*time.Second))
+	t.Cleanup(srv.Shutdown)
+	nc, err := nats.Connect(srv.ClientURL())
+	require.NoError(t, err)
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	require.NoError(t, err)
+	return js, srv
+}
+
+// createStream makes the stream as the Helm chart does.
+func createStream(t *testing.T, js jetstream.JetStream, subjects ...string) jetstream.Stream {
+	t.Helper()
+	if len(subjects) == 0 {
+		subjects = []string{SubjectPrefix + ".>"}
+	}
+	s, err := js.CreateStream(context.Background(), jetstream.StreamConfig{
+		Name: streamName, Subjects: subjects, Retention: jetstream.WorkQueuePolicy,
+		Storage: jetstream.FileStorage, Duplicates: time.Hour,
+	})
+	require.NoError(t, err)
+	return s
+}
+
+func TestTheQueueNeedsItsStream(t *testing.T) {
+	js, _ := newJetStream(t)
+	ctx := context.Background()
+
+	_, err := OpenQueue(ctx, js, streamName)
+	require.ErrorIs(t, err, jetstream.ErrStreamNotFound, "a missing stream stops startup")
+
+	createStream(t, js, "other.>")
+	_, err = OpenQueue(ctx, js, streamName)
+	require.ErrorContains(t, err, "does not take "+SubjectPrefix+".>")
+}
+
+func TestTheQueueNeedsAWorkQueue(t *testing.T) {
+	for name, cfg := range map[string]jetstream.StreamConfig{
+		"limits retention": {Retention: jetstream.LimitsPolicy, Duplicates: time.Hour},
+		"interest":         {Retention: jetstream.InterestPolicy, Duplicates: time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			js, _ := newJetStream(t)
+			cfg.Name, cfg.Subjects = streamName, []string{SubjectPrefix + ".>"}
+			_, err := js.CreateStream(context.Background(), cfg)
+			require.NoError(t, err)
+			_, err = OpenQueue(context.Background(), js, streamName)
+			require.ErrorContains(t, err, "must be a work queue")
+		})
+	}
+}
+
+func TestQueuedItemsAreStoredOnceAndHoldOnlyIdentifiers(t *testing.T) {
+	js, _ := newJetStream(t)
+	ctx := context.Background()
+	stream := createStream(t, js)
+	q, err := OpenQueue(ctx, js, streamName)
+	require.NoError(t, err)
+
+	m, err := Parse(strings.NewReader(registrationBody("InviteeOrGuestAccepted",
+		entryJSON(inviteeA, eventStub), entryJSON(inviteeB, eventStub))), now)
+	require.NoError(t, err)
+	for range 2 { // Cvent delivers the same message twice
+		require.NoError(t, q.PublishAll(ctx, m.Items))
+	}
+
+	info, err := stream.Info(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, info.State.Msgs, "a redelivered entry is stored once")
+
+	msg, err := stream.GetMsg(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, SubjectPrefix+".InviteeOrGuestAccepted", msg.Subject)
+	assert.Equal(t, strings.ToLower(messageStub)+"/0", msg.Header.Get(jetstream.MsgIDHeader))
+	assert.Contains(t, string(msg.Data), strings.ToLower(inviteeA))
+	for _, v := range personalValues {
+		assert.NotContains(t, strings.ToLower(string(msg.Data)), strings.ToLower(v), "only identifiers are stored")
+	}
+}
+
+func TestItemsWithoutAMessageIDAreAllStored(t *testing.T) {
+	js, _ := newJetStream(t)
+	ctx := context.Background()
+	stream := createStream(t, js)
+	q, err := OpenQueue(ctx, js, streamName)
+	require.NoError(t, err)
+
+	item := Item{Type: "InviteeOrGuestModified", AttendeeID: strings.ToLower(inviteeA), EventID: strings.ToLower(eventStub)}
+	require.NoError(t, q.PublishAll(ctx, []Item{item, item}))
+
+	info, err := stream.Info(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, info.State.Msgs, "without Cvent's ID nothing is deduplicated; processing is idempotent")
+}
+
+func TestAPublishFailsWhenJetStreamDoesNotAcknowledge(t *testing.T) {
+	js, srv := newJetStream(t)
+	ctx := context.Background()
+	createStream(t, js)
+	q, err := OpenQueue(ctx, js, streamName)
+	require.NoError(t, err)
+
+	srv.Shutdown()
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	assert.Error(t, q.PublishAll(ctx, []Item{{Type: "InviteeOrGuestAccepted", AttendeeID: "a", EventID: "e"}}))
+}
+
+func TestAFullStreamRefusesNewWork(t *testing.T) {
+	js, _ := newJetStream(t)
+	ctx := context.Background()
+	_, err := js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: streamName, Subjects: []string{SubjectPrefix + ".>"}, Retention: jetstream.WorkQueuePolicy,
+		Discard: jetstream.DiscardNew, MaxMsgs: 1,
+	})
+	require.NoError(t, err)
+	q, err := OpenQueue(ctx, js, streamName)
+	require.NoError(t, err)
+
+	err = q.PublishAll(ctx, []Item{
+		{Type: "InviteeOrGuestAccepted", MessageID: "m-1", Index: 0, AttendeeID: "a", EventID: "e"},
+		{Type: "InviteeOrGuestAccepted", MessageID: "m-1", Index: 1, AttendeeID: "b", EventID: "e"},
+	})
+	assert.Error(t, err, "the item JetStream refuses fails the handoff, so the delivery is not acknowledged")
+}
+
+func TestAMessageWithManyEntriesIsStoredWhole(t *testing.T) {
+	js, _ := newJetStream(t)
+	ctx := context.Background()
+	stream := createStream(t, js)
+	q, err := OpenQueue(ctx, js, streamName)
+	require.NoError(t, err)
+
+	n := 2*publishWindow + 3
+	items := make([]Item, n)
+	for i := range items {
+		items[i] = Item{Type: "AttendeeManualSynced", MessageID: "m-1", Index: i, AttendeeID: "a", EventID: "e"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, handOffTimeout)
+	defer cancel()
+	require.NoError(t, q.PublishAll(ctx, items))
+	require.NoError(t, q.PublishAll(ctx, items), "a redelivery")
+
+	info, err := stream.Info(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, n, info.State.Msgs, "every window is acknowledged, each entry stored once")
+}

@@ -9,6 +9,7 @@ package lfxv2eventservice
 
 import (
 	"context"
+	"io"
 
 	"goa.design/goa/v3/security"
 )
@@ -47,6 +48,19 @@ type Service interface {
 	// Accepted registration with a confirmation number is returned; anything else
 	// is not found.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
+	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
+	// activated or validated. It answers 200 when the Authorization header holds
+	// the configured webhook token. This route is not behind Heimdall: Heimdall
+	// would replace the header.
+	ValidateCventWebhook(context.Context, *ValidateCventWebhookPayload) (err error)
+	// A Cvent webhook message. Cvent appends the event type and message ID to the
+	// configured path. The body is read as a stream, at most 1 MiB, and never
+	// logged. For a registration message, each entry's message ID, attendee and
+	// event IDs are durably queued before 200 is returned; nothing else in the
+	// message, such as answers or contact details, is kept. Other message types
+	// are acknowledged without being queued. Cvent does not retry a failed
+	// delivery, so every failure is logged as an error to alert on.
+	ReceiveCventWebhook(context.Context, *ReceiveCventWebhookPayload, io.ReadCloser) (err error)
 }
 
 // Auther defines the authorization functions to be implemented by the service.
@@ -69,7 +83,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [6]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "get-my-registration"}
+var MethodNames = [8]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -275,6 +289,13 @@ type NotFoundError struct {
 	Message string
 }
 
+type PayloadTooLargeError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
 type RateLimitedError struct {
 	// Machine-readable error code
 	Code string
@@ -282,6 +303,15 @@ type RateLimitedError struct {
 	Message string
 	// Seconds to wait before retrying
 	RetryAfter int
+}
+
+// ReceiveCventWebhookPayload is the payload type of the lfx_v2_event_service
+// service receive-cvent-webhook method.
+type ReceiveCventWebhookPayload struct {
+	// The webhook token configured in Cvent
+	Token *string
+	// The event type and message ID Cvent appends to the path; ignored
+	Route *string
 }
 
 type RegistrationAnswer struct {
@@ -415,11 +445,25 @@ type UnauthorizedError struct {
 	Message string
 }
 
+type UnprocessableError struct {
+	// Machine-readable error code
+	Code string
+	// Error message
+	Message string
+}
+
 type UpstreamUnavailableError struct {
 	// Machine-readable error code
 	Code string
 	// Error message
 	Message string
+}
+
+// ValidateCventWebhookPayload is the payload type of the lfx_v2_event_service
+// service validate-cvent-webhook method.
+type ValidateCventWebhookPayload struct {
+	// The webhook token configured in Cvent
+	Token *string
 }
 
 // Error returns an error description.
@@ -508,6 +552,23 @@ func (e *NotFoundError) GoaErrorName() string {
 }
 
 // Error returns an error description.
+func (e *PayloadTooLargeError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *PayloadTooLargeError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *PayloadTooLargeError) GoaErrorName() string {
+	return "PayloadTooLarge"
+}
+
+// Error returns an error description.
 func (e *RateLimitedError) Error() string {
 	return ""
 }
@@ -590,6 +651,23 @@ func (e *UnauthorizedError) ErrorName() string {
 // GoaErrorName returns the error name.
 func (e *UnauthorizedError) GoaErrorName() string {
 	return "Unauthorized"
+}
+
+// Error returns an error description.
+func (e *UnprocessableError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *UnprocessableError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *UnprocessableError) GoaErrorName() string {
+	return "Unprocessable"
 }
 
 // Error returns an error description.

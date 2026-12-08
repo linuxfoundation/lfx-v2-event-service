@@ -171,3 +171,44 @@ func TestRecoveryNeedsCventAndTheStateKey(t *testing.T) {
 		})
 	}
 }
+
+func TestWebhooksAreOffWithoutAToken(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.Webhook.Enabled())
+	assert.Equal(t, "event-cvent-webhooks", cfg.Webhook.Stream)
+}
+
+func TestTheWebhookTokenIsValidated(t *testing.T) {
+	valid := strings.Repeat("a", 32)
+	for name, token := range map[string]string{
+		"too short": valid[:31],
+		"too long":  strings.Repeat("a", 151),
+		"space":     valid + " x",
+		"control":   valid + "\t",
+		"non-ASCII": valid + "é",
+		"DEL":       valid + "\x7f",
+	} {
+		_, err := loadFromEnv(getenv(map[string]string{"CVENT_WEBHOOK_TOKEN": token}))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "CVENT_WEBHOOK_TOKEN", name)
+		assert.NotContains(t, err.Error(), token, "the token is never quoted: %s", name)
+	}
+	for _, token := range []string{valid, strings.Repeat("a", 150), valid + "-_.~!#$%&'*+/=?^`|"} {
+		cfg, err := loadFromEnv(getenv(map[string]string{"CVENT_WEBHOOK_TOKEN": token,
+			"CVENT_WEBHOOK_STREAM": "webhooks"}))
+		require.NoError(t, err)
+		assert.True(t, cfg.Webhook.Enabled())
+		assert.Equal(t, token, cfg.Webhook.Token)
+		assert.Equal(t, "webhooks", cfg.Webhook.Stream)
+	}
+}
+
+func TestWebhookConfigLogValueOmitsToken(t *testing.T) {
+	c := WebhookConfig{Token: strings.Repeat("s", 40), Stream: "webhooks"}
+	var out strings.Builder
+	slog.New(slog.NewTextHandler(&out, nil)).Info("config", "webhook", c)
+	assert.NotContains(t, out.String(), c.Token)
+	assert.Contains(t, out.String(), "webhook.enabled=true")
+	assert.Contains(t, out.String(), "webhook.stream=webhooks")
+}

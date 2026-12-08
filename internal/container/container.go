@@ -20,6 +20,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
 )
 
 // Container holds all application dependencies.
@@ -51,6 +52,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"registration_enabled", cfg.Registrations.Enabled(),
 		"cvent", cfg.Cvent,
 		"state", cfg.State,
+		"webhook", cfg.Webhook,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -148,6 +150,16 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)
 	}
+	if cfg.Webhook.Enabled() {
+		// A missing stream stops startup, like a missing state bucket: the
+		// Helm chart provisions it, and Cvent does not resend a message
+		// that could not be queued.
+		queue, err := openWebhookQueue(ctx, natsClient, cfg.Webhook.Stream)
+		if err != nil {
+			return fail(err)
+		}
+		svcImpl.WithWebhooks(webhook.NewReceiver(cfg.Webhook.Token, queue))
+	}
 
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
@@ -206,6 +218,14 @@ func stateOpened(err error, enabled bool) (bool, error) {
 		return false, nil
 	}
 	return false, err
+}
+
+func openWebhookQueue(ctx context.Context, natsClient *nats.Client, stream string) (*webhook.Queue, error) {
+	js, err := jetstream.New(natsClient.Conn())
+	if err != nil {
+		return nil, err
+	}
+	return webhook.OpenQueue(ctx, js, stream)
 }
 
 func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig) (*attempts.Store, error) {

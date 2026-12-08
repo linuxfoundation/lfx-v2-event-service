@@ -47,6 +47,12 @@ const (
 	// EnvRegistrationStateKey is the base64 32-byte key protecting identity in
 	// registration attempt state.
 	EnvRegistrationStateKey = "REGISTRATION_STATE_KEY"
+
+	// EnvCventWebhookToken is the token Cvent sends in the Authorization
+	// header of webhook requests. Unset turns the webhook endpoints off.
+	EnvCventWebhookToken = "CVENT_WEBHOOK_TOKEN"
+	// EnvCventWebhookStream is the JetStream stream webhook work is queued in.
+	EnvCventWebhookStream = "CVENT_WEBHOOK_STREAM"
 )
 
 // Default values
@@ -75,6 +81,7 @@ const (
 	DefaultCventBackgroundRequestsPerSecond = 1.0
 
 	DefaultRegistrationStateBucket = "event-registrations"
+	DefaultCventWebhookStream      = "event-cvent-webhooks"
 )
 
 // AuthUserMetadataSubject is the platform auth service's NATS request/reply

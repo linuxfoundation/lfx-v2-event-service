@@ -87,6 +87,10 @@ func designedBody(err error) (any, bool) {
 		return svcsvr.NewGetRegistrationFormUpstreamUnavailableResponseBody(e), true
 	case *svc.ServiceUnavailableError:
 		return svcsvr.NewReadyzServiceUnavailableResponseBody(e), true
+	case *svc.PayloadTooLargeError:
+		return svcsvr.NewReceiveCventWebhookPayloadTooLargeResponseBody(e), true
+	case *svc.UnprocessableError:
+		return svcsvr.NewReceiveCventWebhookUnprocessableResponseBody(e), true
 	}
 	return nil, false
 }

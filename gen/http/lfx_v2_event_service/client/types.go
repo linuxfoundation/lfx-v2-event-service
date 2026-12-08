@@ -467,6 +467,86 @@ type GetMyRegistrationUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// ValidateCventWebhookNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "validate-cvent-webhook" endpoint HTTP
+// response body for the "NotFound" error.
+type ValidateCventWebhookNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ValidateCventWebhookUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "validate-cvent-webhook" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ValidateCventWebhookUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "BadRequest" error.
+type ReceiveCventWebhookBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "NotFound" error.
+type ReceiveCventWebhookNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookPayloadTooLargeResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "PayloadTooLarge" error.
+type ReceiveCventWebhookPayloadTooLargeResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ReceiveCventWebhookUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookUnprocessableResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "Unprocessable" error.
+type ReceiveCventWebhookUnprocessableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ReceiveCventWebhookUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type ReceiveCventWebhookUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // FormTicketResponseBody is used to define fields on response body types.
 type FormTicketResponseBody struct {
 	// Cvent registration type ID
@@ -1029,6 +1109,94 @@ func NewGetMyRegistrationUpstreamUnavailable(body *GetMyRegistrationUpstreamUnav
 	return v
 }
 
+// NewValidateCventWebhookNotFound builds a lfx_v2_event_service service
+// validate-cvent-webhook endpoint NotFound error.
+func NewValidateCventWebhookNotFound(body *ValidateCventWebhookNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewValidateCventWebhookUnauthorized builds a lfx_v2_event_service service
+// validate-cvent-webhook endpoint Unauthorized error.
+func NewValidateCventWebhookUnauthorized(body *ValidateCventWebhookUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookBadRequest builds a lfx_v2_event_service service
+// receive-cvent-webhook endpoint BadRequest error.
+func NewReceiveCventWebhookBadRequest(body *ReceiveCventWebhookBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookNotFound builds a lfx_v2_event_service service
+// receive-cvent-webhook endpoint NotFound error.
+func NewReceiveCventWebhookNotFound(body *ReceiveCventWebhookNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookPayloadTooLarge builds a lfx_v2_event_service service
+// receive-cvent-webhook endpoint PayloadTooLarge error.
+func NewReceiveCventWebhookPayloadTooLarge(body *ReceiveCventWebhookPayloadTooLargeResponseBody) *lfxv2eventservice.PayloadTooLargeError {
+	v := &lfxv2eventservice.PayloadTooLargeError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookUnauthorized builds a lfx_v2_event_service service
+// receive-cvent-webhook endpoint Unauthorized error.
+func NewReceiveCventWebhookUnauthorized(body *ReceiveCventWebhookUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookUnprocessable builds a lfx_v2_event_service service
+// receive-cvent-webhook endpoint Unprocessable error.
+func NewReceiveCventWebhookUnprocessable(body *ReceiveCventWebhookUnprocessableResponseBody) *lfxv2eventservice.UnprocessableError {
+	v := &lfxv2eventservice.UnprocessableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewReceiveCventWebhookUpstreamUnavailable builds a lfx_v2_event_service
+// service receive-cvent-webhook endpoint UpstreamUnavailable error.
+func NewReceiveCventWebhookUpstreamUnavailable(body *ReceiveCventWebhookUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // ValidateGetRegistrationFormResponseBody runs the validations defined on
 // GetRegistrationFormResponseBody
 func ValidateGetRegistrationFormResponseBody(body *GetRegistrationFormResponseBody) (err error) {
@@ -1550,6 +1718,102 @@ func ValidateGetMyRegistrationUnauthorizedResponseBody(body *GetMyRegistrationUn
 // ValidateGetMyRegistrationUpstreamUnavailableResponseBody runs the
 // validations defined on GetMyRegistrationUpstreamUnavailableResponseBody
 func ValidateGetMyRegistrationUpstreamUnavailableResponseBody(body *GetMyRegistrationUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateValidateCventWebhookNotFoundResponseBody runs the validations
+// defined on ValidateCventWebhookNotFoundResponseBody
+func ValidateValidateCventWebhookNotFoundResponseBody(body *ValidateCventWebhookNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateValidateCventWebhookUnauthorizedResponseBody runs the validations
+// defined on ValidateCventWebhookUnauthorizedResponseBody
+func ValidateValidateCventWebhookUnauthorizedResponseBody(body *ValidateCventWebhookUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookBadRequestResponseBody runs the validations
+// defined on ReceiveCventWebhookBadRequestResponseBody
+func ValidateReceiveCventWebhookBadRequestResponseBody(body *ReceiveCventWebhookBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookNotFoundResponseBody runs the validations defined
+// on ReceiveCventWebhookNotFoundResponseBody
+func ValidateReceiveCventWebhookNotFoundResponseBody(body *ReceiveCventWebhookNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookPayloadTooLargeResponseBody runs the validations
+// defined on ReceiveCventWebhookPayloadTooLargeResponseBody
+func ValidateReceiveCventWebhookPayloadTooLargeResponseBody(body *ReceiveCventWebhookPayloadTooLargeResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookUnauthorizedResponseBody runs the validations
+// defined on ReceiveCventWebhookUnauthorizedResponseBody
+func ValidateReceiveCventWebhookUnauthorizedResponseBody(body *ReceiveCventWebhookUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookUnprocessableResponseBody runs the validations
+// defined on ReceiveCventWebhookUnprocessableResponseBody
+func ValidateReceiveCventWebhookUnprocessableResponseBody(body *ReceiveCventWebhookUnprocessableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateReceiveCventWebhookUpstreamUnavailableResponseBody runs the
+// validations defined on ReceiveCventWebhookUpstreamUnavailableResponseBody
+func ValidateReceiveCventWebhookUpstreamUnavailableResponseBody(body *ReceiveCventWebhookUpstreamUnavailableResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}
