@@ -233,3 +233,15 @@ func TestContactsAreCheckedOnceAndAtMostFiveAcrossBothSources(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoAcceptedRegistration, "G is the sixth contact")
 	assert.Equal(t, []string{"A", "B", "C", "D", "E"}, f.checked, "B once, and five in all")
 }
+
+func TestEmailIsNotLookedUpOnceFiveLFIDContactsMissed(t *testing.T) {
+	f := &lookupFake{emailErr: errors.New("down"), attendees: map[string][]cvent.Attendee{}}
+	for i := range maxContactsChecked {
+		f.bySource = append(f.bySource, cvent.Contact{ID: fmt.Sprintf("c%d", i), SourceID: lfid})
+	}
+
+	_, err := newLookup(t, f).Accepted(context.Background(), verified, eventUID)
+
+	assert.ErrorIs(t, err, ErrNoAcceptedRegistration, "an email lookup no contact could be checked from is not made")
+	assert.False(t, f.emailLookup)
+}

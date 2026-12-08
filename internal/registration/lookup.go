@@ -92,6 +92,10 @@ func (l *Lookup) Accepted(ctx context.Context, who Registrant, eventUID string) 
 	// The email is looked up only once the LFID's contacts have no
 	// registration, so its failure cannot hide one they have.
 	for _, src := range sources {
+		if len(m.checked) >= maxContactsChecked {
+			// No contact could be checked, so the lookup is not made.
+			break
+		}
 		contacts, err := src.list()
 		if err != nil {
 			return nil, &UpstreamError{Err: err}
