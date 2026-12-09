@@ -1561,7 +1561,7 @@ func (f *fakeCvent) attendeeJSON(a *fakeAttendee) map[string]any {
 		"id": a.ID, "confirmationNumber": a.Confirmation, "referenceId": a.ReferenceID, "status": a.Status,
 		"event": map[string]string{"id": a.EventID}, "contact": contact,
 		"admissionItem":    map[string]string{"id": a.ItemID, "name": "General Admission"},
-		"registrationType": map[string]string{"name": "Attendee"},
+		"registrationType": map[string]string{"id": f.ids.regType, "name": "Attendee"},
 	}
 }
 

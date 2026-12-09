@@ -105,6 +105,8 @@ func TestCancellationErrors(t *testing.T) {
 			"https://cvent.me/example", http.StatusConflict,
 			map[string]any{"code": "cancel_in_cvent", "message": "This registration is cancelled through Cvent.",
 				"fallback_url": "https://cvent.me/example"}},
+		"edit in flight": {attempts.ErrEditInProgress, "", http.StatusConflict,
+			map[string]any{"code": "edit_in_progress", "message": "A change to this registration is in progress. Try again in a minute."}},
 		"unconfirmed": {registration.ErrCancelUnconfirmed, "", http.StatusServiceUnavailable,
 			map[string]any{"code": "cancellation_unconfirmed",
 				"message": "The cancellation could not be confirmed yet. Check the registration's status, then try again."}},

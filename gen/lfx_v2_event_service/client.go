@@ -137,7 +137,7 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or cancellation is off
-//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), or is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)
+//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight (edit_in_progress; retry once it ends)
 //   - "RateLimited" (type *RateLimitedError): Too many cancellations by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, or Cvent did not confirm the cancellation; read the status, then retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
@@ -158,7 +158,7 @@ func (c *Client) CancelRegistration(ctx context.Context, p *CancelRegistrationPa
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or editing is off
-//   - "Conflict" (type *ConflictError): The registration is not confirmed or no longer the person's in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)
+//   - "Conflict" (type *ConflictError): The registration is not confirmed, is being cancelled or is no longer the person's in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)
 //   - "RateLimited" (type *RateLimitedError): Too many form reads by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, or Cvent could not show the registration as the person's; retry later
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
@@ -179,7 +179,7 @@ func (c *Client) GetRegistrationEditForm(ctx context.Context, p *GetRegistration
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or editing is off
-//   - "Conflict" (type *ConflictError): The form changed (form_changed), the registration is not confirmed or no longer the person's in Cvent (not_editable), or it is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)
+//   - "Conflict" (type *ConflictError): The form changed (form_changed), the registration is not confirmed, is being cancelled or is no longer the person's in Cvent (not_editable), it is edited in Cvent (edit_in_cvent, with fallback_url when one is configured), or another edit of it is in flight (edit_in_progress; retry once it ends)
 //   - "RateLimited" (type *RateLimitedError): Too many submissions by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, Cvent could not show the registration as the person's, or Cvent did not show the edit in time (edit_unconfirmed); retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error

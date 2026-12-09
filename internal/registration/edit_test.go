@@ -321,6 +321,9 @@ func TestNothingIsEditedWhenCventCannotShowTheRegistrationAsTheirs(t *testing.T)
 		"not accepted": {change: func(h *harness) {
 			h.inCvent(func(at *cvent.Attendee) { at.Status = "Pending Approval" })
 		}, code: CodeEditInCvent},
+		"no registration type shown": {change: func(h *harness) {
+			h.inCvent(func(at *cvent.Attendee) { at.RegistrationTypeID = "" })
+		}, wantErr: ErrRegistrationUnconfirmed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, a := newEditHarness(t)
@@ -462,4 +465,121 @@ func TestEditErrorsSayWhy(t *testing.T) {
 	err := error(&EditError{Code: CodeEditInCvent})
 	assert.Equal(t, "registration not editable: edit_in_cvent", err.Error())
 	assert.False(t, errors.Is(err, ErrEditUnconfirmed))
+}
+
+func TestAnEditIsNeverSentOverACancellation(t *testing.T) {
+	h, a := newEditHarness(t)
+	h.writer.cancelLag = true
+	_, err := h.cancel(t, a.UID)
+	require.NoError(t, err)
+	require.Len(t, h.writer.cancels, 1)
+
+	_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+	var ee *EditError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, CodeNotEditable, ee.Code, "the registration is being cancelled")
+	_, err = h.r.EditForm(context.Background(), lfid, a.UID)
+	require.ErrorAs(t, err, &ee)
+	assert.Empty(t, h.writer.answerUpdates)
+}
+
+func TestACancellationClaimedDuringTheChecksStopsTheEdit(t *testing.T) {
+	h, a := newEditHarness(t)
+	reads := 0
+	h.writer.onAnswerRead = func(*fakeWriter) {
+		reads++
+		if reads == 1 {
+			// As if a cancellation were claimed after the edit's checks.
+			_, _, err := h.store.ClaimCancel(context.Background(), a.UID)
+			require.NoError(t, err)
+		}
+	}
+
+	_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+
+	var ee *EditError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, CodeNotEditable, ee.Code)
+	assert.Empty(t, h.writer.answerUpdates)
+}
+
+func TestNoCancellationIsSentWhileAnEditIsInFlight(t *testing.T) {
+	h, a := newEditHarness(t)
+	token, err := h.store.ClaimEdit(context.Background(), a.UID)
+	require.NoError(t, err)
+
+	_, err = h.cancel(t, a.UID)
+	require.ErrorIs(t, err, attempts.ErrEditInProgress)
+	var stateErr *StateError
+	assert.NotErrorAs(t, err, &stateErr, "not a store failure")
+	_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+	require.ErrorIs(t, err, attempts.ErrEditInProgress, "one edit at a time")
+	assert.Empty(t, h.writer.cancels)
+	assert.Empty(t, h.writer.answerUpdates)
+
+	require.NoError(t, h.store.ReleaseEdit(context.Background(), a.UID, token))
+	h.writer.cancelLag = true
+	_, err = h.cancel(t, a.UID)
+	require.NoError(t, err)
+	assert.Len(t, h.writer.cancels, 1)
+}
+
+func TestAnEditReleasesItsClaimHoweverItEnds(t *testing.T) {
+	for name, change := range map[string]func(*fakeWriter){
+		"shown":       func(*fakeWriter) {},
+		"refused":     func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400} },
+		"outage":      func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonServerError, Status: 503} },
+		"unconfirmed": func(f *fakeWriter) { f.answerLag = 100 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, a := newEditHarness(t)
+			change(h.writer)
+
+			_, _ = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+
+			require.Len(t, h.writer.answerUpdates, 1)
+			got := h.attempt(t, a.UID)
+			assert.Empty(t, got.Progress.EditToken, "a cancellation can follow at once")
+		})
+	}
+}
+
+func TestAnEditSendsTheRegistrationTypeCventHolds(t *testing.T) {
+	h, a := newEditHarness(t)
+	h.inCvent(func(at *cvent.Attendee) { at.RegistrationTypeID = speakerType })
+
+	_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.answerUpdates, 1)
+	assert.Equal(t, speakerType, h.writer.answerUpdates[0].RegistrationTypeID, "a change made in Cvent is kept")
+}
+
+func TestAnEditIsNotShownOnAnAttendeeCancelledMeanwhile(t *testing.T) {
+	h, a := newEditHarness(t)
+	reads := 0
+	h.writer.onAnswerRead = func(f *fakeWriter) {
+		reads++
+		if reads == 2 {
+			at := f.byID[attendee]
+			at.Status = "Cancelled"
+			f.byID[attendee] = at
+		}
+	}
+
+	_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ})
+
+	require.ErrorIs(t, err, ErrEditUnconfirmed, "a cancelled attendee shows no answers, which is not a clear")
+}
+
+func TestAnEditCountsItsFormReads(t *testing.T) {
+	h, a := newEditHarness(t)
+
+	_, err := h.r.EditForm(context.Background(), lfid, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, opEditForm, h.reader.questionsOp.Load())
+
+	_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+	require.NoError(t, err)
+	assert.Equal(t, opEdit, h.reader.questionsOp.Load())
 }

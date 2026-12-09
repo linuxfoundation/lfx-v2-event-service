@@ -1299,6 +1299,7 @@ func TestAttendeeCarriesItsTicketAndRegisteredName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "General Admission", a.AdmissionItemName)
 	assert.Equal(t, "Attendee", a.RegistrationTypeName)
+	assert.Equal(t, typeID, a.RegistrationTypeID)
 	assert.Equal(t, "Jane", a.FirstName)
 	assert.Equal(t, "Doe", a.LastName)
 }

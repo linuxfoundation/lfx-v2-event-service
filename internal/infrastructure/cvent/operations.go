@@ -642,6 +642,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 			Name string `json:"name"`
 		} `json:"admissionItem"`
 		RegistrationType *struct {
+			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"registrationType"`
 	}
@@ -653,7 +654,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		a.AdmissionItemID, a.AdmissionItemName = v.AdmissionItem.ID, v.AdmissionItem.Name
 	}
 	if v.RegistrationType != nil {
-		a.RegistrationTypeName = v.RegistrationType.Name
+		a.RegistrationTypeID, a.RegistrationTypeName = v.RegistrationType.ID, v.RegistrationType.Name
 	}
 	if v.Event != nil {
 		a.EventID = v.Event.ID

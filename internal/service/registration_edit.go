@@ -123,6 +123,8 @@ func (s *Service) editError(ctx context.Context, uid string, err error) error {
 	case errors.Is(err, registration.ErrFormChanged):
 		return &svc.ConflictError{Code: "form_changed",
 			Message: "The registration form changed. Reload it and try again."}
+	case errors.Is(err, attempts.ErrEditInProgress):
+		return errEditInProgress()
 	case errors.Is(err, registration.ErrRegistrationUnconfirmed):
 		return &svc.UpstreamUnavailableError{Code: "registration_unconfirmed",
 			Message: "Cvent could not confirm the registration. Try again later."}
@@ -137,6 +139,13 @@ func (s *Service) editError(ctx context.Context, uid string, err error) error {
 		slog.WarnContext(ctx, "registration edit failed", "registration_uid", uid, log.ErrKey, err)
 		return errUpstreamUnavailable()
 	}
+}
+
+// errEditInProgress answers a cancellation or edit while an edit of the
+// registration's answers is in flight; it ends within a minute.
+func errEditInProgress() error {
+	return &svc.ConflictError{Code: "edit_in_progress",
+		Message: "A change to this registration is in progress. Try again in a minute."}
 }
 
 func (s *Service) errNotEditable(refused *registration.EditError) error {

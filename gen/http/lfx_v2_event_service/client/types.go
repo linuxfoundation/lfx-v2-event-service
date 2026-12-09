@@ -2323,8 +2323,8 @@ func ValidateCreateRegistrationConflictResponseBody(body *CreateRegistrationConf
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress"}))
 		}
 	}
 	if body.Reason != nil {
@@ -2541,8 +2541,8 @@ func ValidateCancelRegistrationConflictResponseBody(body *CancelRegistrationConf
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress"}))
 		}
 	}
 	if body.Reason != nil {
@@ -2650,8 +2650,8 @@ func ValidateGetRegistrationEditFormConflictResponseBody(body *GetRegistrationEd
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress"}))
 		}
 	}
 	if body.Reason != nil {
@@ -2759,8 +2759,8 @@ func ValidateEditRegistrationConflictResponseBody(body *EditRegistrationConflict
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress"}))
 		}
 	}
 	if body.Reason != nil {

@@ -116,6 +116,15 @@ type Progress struct {
 	// CancelSentAt is when the registrant's cancellation was last sent to
 	// Cvent, until reconciliation reads it back (#14).
 	CancelSentAt time.Time `json:"cancel_sent_at,omitzero"`
+	// EditToken and EditExpires are the claim of the answer edit in flight
+	// (ClaimEdit). While it is live, no cancellation is claimed.
+	EditToken   string    `json:"edit_token,omitempty"`
+	EditExpires time.Time `json:"edit_expires,omitzero"`
+}
+
+// editing reports whether an answer edit holds the attempt at now.
+func (p Progress) editing(now time.Time) bool {
+	return p.EditToken != "" && now.Before(p.EditExpires)
 }
 
 // CancelPending reports whether a cancellation sent to Cvent is still read
@@ -170,6 +179,12 @@ var (
 	ErrInvalidTransition = errors.New("invalid registration attempt transition")
 	// ErrContention means concurrent updates kept conflicting; retry later.
 	ErrContention = errors.New("registration attempt state is contended")
+	// ErrEditInProgress means an answer edit holds the attempt: neither a
+	// cancellation nor another edit is claimed until it ends.
+	ErrEditInProgress = errors.New("registration answer edit in progress")
+	// ErrCancelSent means a cancellation was sent and is not resolved, so
+	// no edit is claimed.
+	ErrCancelSent = errors.New("registration cancellation sent")
 	// ErrPassLost means a reconciliation pass's lease expired or was taken
 	// over: what it read may be stale, so it must not record anything.
 	ErrPassLost = errors.New("reconciliation pass lease lost")

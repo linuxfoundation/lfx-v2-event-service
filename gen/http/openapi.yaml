@@ -349,7 +349,7 @@ paths:
                             - code
                             - message
                 "409":
-                    description: 'Conflict: The form changed (form_changed), the registration is not confirmed or no longer the person''s in Cvent (not_editable), or it is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)'
+                    description: 'Conflict: The form changed (form_changed), the registration is not confirmed, is being cancelled or is no longer the person''s in Cvent (not_editable), it is edited in Cvent (edit_in_cvent, with fallback_url when one is configured), or another edit of it is in flight (edit_in_progress; retry once it ends)'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:
@@ -446,7 +446,7 @@ paths:
                             - code
                             - message
                 "409":
-                    description: 'Conflict: The registration is not confirmed (not_cancellable), or is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)'
+                    description: 'Conflict: The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight (edit_in_progress; retry once it ends)'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:
@@ -537,7 +537,7 @@ paths:
                             - code
                             - message
                 "409":
-                    description: 'Conflict: The registration is not confirmed or no longer the person''s in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)'
+                    description: 'Conflict: The registration is not confirmed, is being cancelled or is no longer the person''s in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:
@@ -843,6 +843,7 @@ definitions:
                     - cancel_in_cvent
                     - not_editable
                     - edit_in_cvent
+                    - edit_in_progress
             fallback_url:
                 type: string
                 description: Operator-configured Cvent registration page, for registration_unavailable, cancel_in_cvent and edit_in_cvent when one is configured

@@ -100,12 +100,12 @@ var editReadBack = struct {
 // EditForm returns the person's confirmed registration's edit form, read
 // from Cvent. It fails like Edit, before anything is sent.
 func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditForm, error) {
+	ctx, done := r.metrics.measure(ctx, opEditForm)
+	defer done()
 	a, form, err := r.editable(ctx, principal, uid)
 	if err != nil {
 		return nil, err
 	}
-	ctx, done := r.metrics.measure(ctx, opEditForm)
-	defer done()
 	_, current, err := r.editableAttendee(ctx, a, form)
 	if err != nil {
 		return nil, err
@@ -133,8 +133,12 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 // within the request: nothing is stored, so there is nothing to retry later.
 // Cvent sends whatever email the event is set up to send for a change.
 //
+// The edit is claimed in the attempt's state before it is sent, so it is
+// never sent with a cancellation.
+//
 // It returns the attempt, unchanged, once Cvent shows the edit. It fails with
 // attempts.ErrNotFound, ErrNotOwner, *EditError, ErrFormChanged,
+// attempts.ErrEditInProgress,
 // *InvalidRequestError, ErrRegistrationUnconfirmed, ErrEditUnconfirmed, or a
 // Cvent error when nothing was sent.
 func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) (*attempts.Attempt, error) {
@@ -144,6 +148,8 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 	if err := checkEditShape(edit.Answers); err != nil {
 		return nil, err
 	}
+	ctx, done := r.metrics.measure(ctx, opEdit)
+	defer done()
 	a, form, err := r.editable(ctx, principal, uid)
 	if err != nil {
 		return nil, err
@@ -155,17 +161,31 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 	if err != nil {
 		return nil, err
 	}
-	ctx, done := r.metrics.measure(ctx, opEdit)
-	defer done()
 	logger := slog.With("registration_uid", a.UID, "event_uid", a.EventUID)
 	at, _, err := r.editableAttendee(ctx, a, form)
 	if err != nil {
 		return nil, err
 	}
+	// The claim keeps a cancellation from being sent until the edit ends: an
+	// edit sends the attendee as Accepted.
+	token, err := r.store.ClaimEdit(ctx, a.UID)
+	switch {
+	case errors.Is(err, attempts.ErrEditInProgress):
+		return nil, err
+	case errors.Is(err, attempts.ErrCancelSent), errors.Is(err, attempts.ErrInvalidTransition):
+		return nil, &EditError{Code: CodeNotEditable, EventUID: a.EventUID}
+	case err != nil:
+		return nil, &StateError{Err: err}
+	}
+	defer func() {
+		if err := r.store.ReleaseEdit(context.WithoutCancel(ctx), a.UID, token); err != nil {
+			logger.WarnContext(ctx, "edit claim not released; it expires", log.ErrKey, err)
+		}
+	}()
 	err = r.cvent.UpdateAttendeeAnswers(ctx, cvent.AnswerUpdate{
 		AttendeeID: a.AttendeeID, EventID: form.cventEventID, ContactID: at.ContactID,
 		AdmissionItemID:    either(at.AdmissionItemID, a.AdmissionItemID),
-		RegistrationTypeID: a.RegistrationTypeID,
+		RegistrationTypeID: at.RegistrationTypeID,
 		Answers:            answers,
 	})
 	var e *cvent.Error
@@ -196,7 +216,8 @@ func (r *Registrar) editable(ctx context.Context, principal, uid string) (*attem
 	switch {
 	case a.Origin == attempts.OriginCvent:
 		return nil, nil, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
-	case a.State != attempts.StateConfirmed || a.AttendeeID == "" || a.RegistrationTypeID == "":
+	case a.State != attempts.StateConfirmed || a.AttendeeID == "" || a.Progress.CancelSent():
+		// A cancellation sent and not resolved is never overtaken by an edit.
 		return nil, nil, &EditError{Code: CodeNotEditable, EventUID: a.EventUID}
 	}
 	form, err := r.tickets.editForm(ctx, a.EventUID)
@@ -236,6 +257,11 @@ func (r *Registrar) editableAttendee(ctx context.Context, a *attempts.Attempt, f
 	case at.ContactID == "":
 		logger.WarnContext(ctx, "edit not sent: Cvent did not show the attendee's contact")
 		return nil, nil, ErrRegistrationUnconfirmed
+	case at.RegistrationTypeID == "":
+		// Sending the type recorded at signup could undo a change made in
+		// Cvent.
+		logger.WarnContext(ctx, "edit not sent: Cvent did not show the attendee's registration type")
+		return nil, nil, ErrRegistrationUnconfirmed
 	case !strings.EqualFold(at.Status, acceptedStatus):
 		logger.WarnContext(ctx, "edit not sent: attendee is not accepted in Cvent", "cvent_status", at.Status)
 		return nil, nil, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
@@ -243,8 +269,8 @@ func (r *Registrar) editableAttendee(ctx context.Context, a *attempts.Attempt, f
 	return at, answers, nil
 }
 
-// editShown reads the attendee's answers back until they show the edit, for
-// at most editReadBack.
+// editShown reads the attendee's answers back until they show the edit on
+// an accepted attendee, for at most editReadBack.
 func (r *Registrar) editShown(ctx context.Context, attendeeID string, sent []cvent.Answer) bool {
 	ctx, cancel := context.WithTimeout(ctx, editReadBack.budget)
 	defer cancel()
@@ -256,8 +282,8 @@ func (r *Registrar) editShown(ctx context.Context, attendeeID string, sent []cve
 			case <-time.After(editReadBack.every):
 			}
 		}
-		_, current, err := r.cvent.GetAttendeeAnswers(ctx, attendeeID)
-		if err == nil && applied(current, sent) {
+		at, current, err := r.cvent.GetAttendeeAnswers(ctx, attendeeID)
+		if err == nil && strings.EqualFold(at.Status, acceptedStatus) && applied(current, sent) {
 			return true
 		}
 	}

@@ -38,6 +38,8 @@ type fakeCvent struct {
 	// questionsErr fails the question read, as a failed page or choices
 	// list does in the Cvent client.
 	questionsErr error
+	// questionsOp is the operation the last question read was counted in.
+	questionsOp atomic.Value
 	// block, when set, holds the question read until it is closed or the
 	// read's context ends, which cancelled counts.
 	block     chan struct{}
@@ -71,6 +73,7 @@ func (f *fakeCvent) ListFeeItems(context.Context, string) ([]cvent.FeeItem, erro
 
 func (f *fakeCvent) ListQuestions(ctx context.Context, _ string) ([]cvent.Question, error) {
 	f.reads.Add(1)
+	f.questionsOp.Store(cvent.OperationOf(ctx))
 	if f.block != nil {
 		select {
 		case <-f.block:

@@ -56,7 +56,8 @@ var ErrCancelUnconfirmed = errors.New("cancellation not confirmed by Cvent")
 //
 // It returns the attempt: cancelled, or confirmed with its cancellation
 // pending. It fails with attempts.ErrNotFound, ErrNotOwner, *CancelError,
-// ErrCancelUnconfirmed, a *StateError, or a Cvent error when Cvent could not
+// ErrCancelUnconfirmed, attempts.ErrEditInProgress while an answer edit is
+// in flight, a *StateError, or a Cvent error when Cvent could not
 // be read, nothing having been sent.
 func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempts.Attempt, error) {
 	a, err := r.Status(ctx, principal, uid)
@@ -124,6 +125,10 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 			return got, nil
 		}
 		return nil, &CancelError{Code: CodeNotCancellable, EventUID: a.EventUID}
+	case errors.Is(err, attempts.ErrEditInProgress):
+		// An edit in flight sends the attendee as Accepted: the
+		// cancellation waits for it to end.
+		return nil, err
 	case err != nil:
 		return nil, &StateError{Err: err}
 	case !ok:

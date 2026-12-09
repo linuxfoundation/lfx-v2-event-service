@@ -60,6 +60,8 @@ func (s *Service) CancelRegistration(ctx context.Context, p *svc.CancelRegistrat
 		return nil, &svc.ForbiddenError{Code: "forbidden", Message: "This registration is not yours."}
 	case errors.As(err, &refused):
 		return nil, s.errNotCancellable(refused)
+	case errors.Is(err, attempts.ErrEditInProgress):
+		return nil, errEditInProgress()
 	case errors.Is(err, registration.ErrCancelUnconfirmed):
 		return nil, &svc.UpstreamUnavailableError{Code: "cancellation_unconfirmed",
 			Message: "The cancellation could not be confirmed yet. Check the registration's status, then try again."}

@@ -257,8 +257,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
 			"impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "No such registration, or cancellation is off")
-		dsl.Error("Conflict", ConflictError, "The registration is not confirmed (not_cancellable), or is "+
-			"cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)")
+		dsl.Error("Conflict", ConflictError, "The registration is not confirmed (not_cancellable), is "+
+			"cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its "+
+			"answers is in flight (edit_in_progress; retry once it ends)")
 		dsl.Error("RateLimited", RateLimitedError, "Too many cancellations by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
 			"or Cvent did not confirm the cancellation; read the status, then retry")
@@ -323,8 +324,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
 			"impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "No such registration, or editing is off")
-		dsl.Error("Conflict", ConflictError, "The registration is not confirmed or no longer the person's in "+
-			"Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)")
+		dsl.Error("Conflict", ConflictError, "The registration is not confirmed, is being cancelled or is no "+
+			"longer the person's in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with "+
+			"fallback_url when one is configured)")
 		dsl.Error("RateLimited", RateLimitedError, "Too many form reads by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
 			"or Cvent could not show the registration as the person's; retry later")
@@ -381,8 +383,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "No such registration, or editing is off")
 		dsl.Error("Conflict", ConflictError, "The form changed (form_changed), the registration is not "+
-			"confirmed or no longer the person's in Cvent (not_editable), or it is edited in Cvent "+
-			"(edit_in_cvent, with fallback_url when one is configured)")
+			"confirmed, is being cancelled or is no longer the person's in Cvent (not_editable), it is edited "+
+			"in Cvent (edit_in_cvent, with fallback_url when one is configured), or another edit of it is in "+
+			"flight (edit_in_progress; retry once it ends)")
 		dsl.Error("RateLimited", RateLimitedError, "Too many submissions by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
 			"Cvent could not show the registration as the person's, or Cvent did not show the edit in time "+
@@ -826,7 +829,7 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
 		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
-			"not_editable", "edit_in_cvent")
+			"not_editable", "edit_in_cvent", "edit_in_progress")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {

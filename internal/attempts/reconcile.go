@@ -300,6 +300,8 @@ func (s *Store) ClaimCancel(ctx context.Context, uid string) (*Attempt, bool, er
 			return fmt.Errorf("%w: cancel of %s", ErrInvalidTransition, a.State)
 		case a.Progress.CancelPending(now):
 			return errNotDue
+		case a.Progress.editing(now):
+			return ErrEditInProgress
 		}
 		a.Progress.CancelSentAt = now
 		claimed = true
@@ -327,6 +329,54 @@ func (s *Store) ReleaseCancel(ctx context.Context, uid string) error {
 		a.Progress.CancelSentAt = time.Time{}
 		return nil
 	})
+	return err
+}
+
+// EditLease is how long an answer edit holds its attempt: the update and
+// its read-back, with room for a slow Cvent. A holder that stops leaves it
+// to expire.
+const EditLease = 45 * time.Second
+
+// ClaimEdit claims a confirmed attempt for an answer edit before it is sent
+// to Cvent, so an edit and a cancellation are never sent together: an edit
+// sends the attendee as Accepted, which must not overtake a cancellation.
+// It returns the claim's token for ReleaseEdit. It fails with
+// ErrCancelSent while a cancellation is unresolved, ErrEditInProgress while
+// another edit holds it, and ErrInvalidTransition unless the attempt is
+// confirmed.
+func (s *Store) ClaimEdit(ctx context.Context, uid string) (string, error) {
+	token := uuid.NewString()
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
+		switch {
+		case a.State != StateConfirmed:
+			return fmt.Errorf("%w: edit of %s", ErrInvalidTransition, a.State)
+		case a.Progress.CancelSent():
+			return ErrCancelSent
+		case a.Progress.editing(now):
+			return ErrEditInProgress
+		}
+		a.Progress.EditToken, a.Progress.EditExpires = token, now.Add(EditLease)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// ReleaseEdit ends the edit claim token holds; a claim taken over since is
+// left alone.
+func (s *Store) ReleaseEdit(ctx context.Context, uid, token string) error {
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, _ time.Time) error {
+		if a.Progress.EditToken != token {
+			return errNotDue
+		}
+		a.Progress.EditToken, a.Progress.EditExpires = "", time.Time{}
+		return nil
+	})
+	if errors.Is(err, errNotDue) {
+		return nil
+	}
 	return err
 }
 
