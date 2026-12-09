@@ -477,7 +477,7 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 
 - the event status is `Active`;
 - the registration type is open and has a registration path;
-- every active fee on the admission item is exactly zero in one currency.
+- every active fee on the admission item that applies to the registration type is exactly zero in one currency. A fee that lists registration types (Cvent's `registrationTypes`) applies only to those; one that lists none applies to every type. A fee whose list cannot be read fails the read.
 
 A missing or ambiguous fee is never taken for zero. The supported question types are one-line text, comment box (multi-line text), single choice and multi choice; an event with any other type, such as a file upload or matrix, offers no native path. A `fallback_url` is offered only when configured.
 

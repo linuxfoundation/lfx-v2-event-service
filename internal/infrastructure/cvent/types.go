@@ -63,6 +63,9 @@ type FeeItem struct {
 	// Active is nil when Cvent did not say whether the fee applies.
 	Active    *bool
 	IsDefault bool
+	// RegistrationTypeIDs are the registration types the fee applies to.
+	// Empty means every type: Cvent leaves the list out for such a fee.
+	RegistrationTypeIDs []string
 }
 
 // Question is a registration question with its choices.
