@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
@@ -155,9 +156,12 @@ func (g *QuotaGate) share(ctx context.Context, until time.Time) error {
 	return err
 }
 
-// Stop stops following the shared pause and waits for the watcher to end.
+// Stop stops following the shared pause and waits for the watcher to end. A
+// watcher already stopped by the end of the context it was made with, as at
+// shutdown, is not reported.
 func (g *QuotaGate) Stop() {
-	if err := g.watcher.Stop(); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
+	if err := g.watcher.Stop(); err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) &&
+		!errors.Is(err, nats.ErrBadSubscription) {
 		slog.Warn("cvent quota watcher did not stop cleanly", log.ErrKey, err)
 	}
 	<-g.done
