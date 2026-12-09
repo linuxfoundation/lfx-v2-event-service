@@ -141,7 +141,7 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 // as a hyphen, between them (\s?).
 const sensitiveTopics = `accessib|disab|wheelchair|mobility|assistive|sign\s?language|deaf|blind|hearing|` +
 	`impair|neuro\s?diver|allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|` +
-	`pregnan|gender|non\s?binary|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|` +
+	`pregnan|gender|non\s?binary|pronoun|sexual|lgbt|transgender|ethnic|race[sd]?\b|racial|racis|diversity|` +
 	`under\s?represented|minorit|marginali|religio|veteran`
 
 var (
