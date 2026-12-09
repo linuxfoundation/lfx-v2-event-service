@@ -238,8 +238,10 @@ type Attendee struct {
 	ContactID          string
 	ReferenceID        string
 	Status             string
-	// AdmissionItemID is the ticket's admission item, when Cvent returns it.
-	AdmissionItemID string
+	// AdmissionItemID and RegistrationTypeID are the ticket's admission item
+	// and registration type, when Cvent returns them.
+	AdmissionItemID    string
+	RegistrationTypeID string
 	// AdmissionItemName and RegistrationTypeName name the ticket, when Cvent
 	// returns them.
 	AdmissionItemName    string
@@ -257,6 +259,19 @@ type Cancellation struct {
 	EventID         string
 	ContactID       string
 	AdmissionItemID string
+}
+
+// AnswerUpdate changes an accepted attendee's answers. Cvent requires the
+// attendee's event, contact, admission item and registration type with them,
+// and refuses its registration path. Answers merge into the attendee's: a
+// question left out keeps its answer, and one with no values is cleared.
+type AnswerUpdate struct {
+	AttendeeID         string
+	EventID            string
+	ContactID          string
+	AdmissionItemID    string
+	RegistrationTypeID string
+	Answers            []Answer
 }
 
 // NewAttendee is an attendee to create, with status Accepted.

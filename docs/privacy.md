@@ -6,7 +6,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 | Data | Comes from | Goes to | Kept by this service |
 | --- | --- | --- | --- |
-| Question answers, including accessibility, diversity and allergy answers | The person's submission | Cvent's attendee create, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. Not prefilled or reused. |
+| Question answers, including accessibility, diversity and allergy answers | The person's submission or edit | Cvent's attendee create or update, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. A sensitive answer is never read back from Cvent or prefilled; only the answers of questions configured as reusable are read back, to their owner's edit form ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)). |
 | Email | The verified JWT (Heimdall's OIDC contextualizer) | Cvent's contact lookup and create | Never. |
 | Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update | Never. |
 | LFID (principal) | The verified JWT | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. |
@@ -50,7 +50,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 These run in CI with synthetic data:
 
-- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
+- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, edit, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
 - Unit checks for each control: log records without baggage or span copies (`pkg/log`), client address blanked in exported spans (`pkg/telemetry`), configuration redaction (`internal/infrastructure/config`), answer-free queue items and receiver logs (`internal/webhook`), answer-free index documents (`internal/indexing`) and profile details never logged (`internal/registration`).
 
 ## To confirm outside this repository before production
@@ -66,14 +66,6 @@ These run in CI with synthetic data:
 | Retention of logs, traces and metrics, and of operational identifiers (LFID, Cvent IDs) | Platform, LF privacy |
 | The Cvent webhook uses token authentication and an https URL | Cvent account administrators |
 
-## Outstanding approvals
+## Approvals
 
-LF privacy/legal still has to confirm ([requirement-specs.md §13](requirement-specs.md#13-release-gates-and-open-decisions)):
-
-- the handling of sensitive and other personal answers, and their transient processing;
-- identity references kept in the state (encrypted LFID, plain Cvent IDs) and in FGA;
-- the retention periods above;
-- observability: what logs, traces and metrics hold, and their retention;
-- consent.
-
-Until then no sensitive answer is stored, and other answers are treated the same way.
+No privacy/legal review is needed for native registration (decided Dec 7, see [registration-contract-decisions.md](registration-contract-decisions.md)): LFX and Cvent are already reviewed systems for this information, and nothing new is collected. Retention was decided Dec 8 ([#27](https://github.com/linuxfoundation/lfx-v2-event-service/issues/27)). No answer is stored, sensitive or not; what remains is the deployment confirmations above.

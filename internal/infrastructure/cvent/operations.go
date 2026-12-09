@@ -262,6 +262,88 @@ func (c *Client) CancelAttendee(ctx context.Context, x Cancellation) error {
 	return c.write(ctx, http.MethodPut, "/attendees/"+url.PathEscape(x.AttendeeID), body, nil)
 }
 
+// UpdateAttendeeAnswers changes an accepted attendee's answers: a PUT of the
+// attendee, still Accepted, with its event, contact, admission item and
+// registration type, and the answers. Verified in the sandbox (Dec 9): it
+// answers 200; answers merge, so a question left out keeps its answer and one
+// sent with no values is cleared; the confirmation number and status are
+// kept; sending the same update again changes nothing; the registration path
+// is refused (400); and the change shows in GetAttendeeAnswers seconds later.
+// Cvent has no PATCH of an attendee.
+//
+// On ReasonOutcomeUnknown Cvent may have applied it: read the answers back.
+// Sending the same update again is safe, since it sets the same values.
+func (c *Client) UpdateAttendeeAnswers(ctx context.Context, u AnswerUpdate) error {
+	for _, id := range []string{u.AttendeeID, u.EventID, u.ContactID, u.AdmissionItemID, u.RegistrationTypeID} {
+		if !IsID(id) {
+			return fail(ReasonInvalidInput, 0)
+		}
+	}
+	if len(u.Answers) == 0 {
+		return fail(ReasonInvalidInput, 0)
+	}
+	type ref struct {
+		ID string `json:"id"`
+	}
+	type answer struct {
+		Question ref      `json:"question"`
+		Value    []string `json:"value"`
+	}
+	answers := make([]answer, 0, len(u.Answers))
+	for _, a := range u.Answers {
+		if !IsID(a.QuestionID) {
+			return fail(ReasonInvalidInput, 0)
+		}
+		// An empty list, never null: it clears the answer.
+		answers = append(answers, answer{Question: ref{a.QuestionID}, Value: append([]string{}, a.Values...)})
+	}
+	body := struct {
+		Event            ref      `json:"event"`
+		Contact          ref      `json:"contact"`
+		Status           string   `json:"status"`
+		AdmissionItem    ref      `json:"admissionItem"`
+		RegistrationType ref      `json:"registrationType"`
+		Answers          []answer `json:"answers"`
+	}{ref{u.EventID}, ref{u.ContactID}, "Accepted", ref{u.AdmissionItemID}, ref{u.RegistrationTypeID}, answers}
+	return c.write(ctx, http.MethodPut, "/attendees/"+url.PathEscape(u.AttendeeID), body, nil)
+}
+
+// GetAttendeeAnswers reads an attendee with its answers, which a plain read
+// leaves out. Answers are personal data: the caller never logs or stores
+// them.
+func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error) {
+	if !IsID(attendeeID) {
+		return nil, nil, fail(ReasonInvalidInput, 0)
+	}
+	var raw json.RawMessage
+	if err := c.get(ctx, "/attendees/"+url.PathEscape(attendeeID)+"?expand=answers.question", &raw); err != nil {
+		return nil, nil, err
+	}
+	a, ok := mapAttendee(raw)
+	if !ok || !SameID(a.ID, attendeeID) {
+		return nil, nil, fail(ReasonBadResponse, 0)
+	}
+	var v struct {
+		Answers []struct {
+			Question *struct {
+				ID string `json:"id"`
+			} `json:"question"`
+			Value []string `json:"value"`
+		} `json:"answers"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, nil, fail(ReasonBadResponse, 0)
+	}
+	answers := make([]Answer, 0, len(v.Answers))
+	for _, x := range v.Answers {
+		if x.Question == nil || !IsID(x.Question.ID) {
+			return nil, nil, fail(ReasonBadResponse, 0)
+		}
+		answers = append(answers, Answer{QuestionID: x.Question.ID, Values: x.Value})
+	}
+	return &a, answers, nil
+}
+
 // GetContact reads a contact by id. Only its identity and whether it is named
 // are kept; names and other details are not.
 func (c *Client) GetContact(ctx context.Context, contactID string) (*Contact, error) {
@@ -560,6 +642,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 			Name string `json:"name"`
 		} `json:"admissionItem"`
 		RegistrationType *struct {
+			ID   string `json:"id"`
 			Name string `json:"name"`
 		} `json:"registrationType"`
 	}
@@ -571,7 +654,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		a.AdmissionItemID, a.AdmissionItemName = v.AdmissionItem.ID, v.AdmissionItem.Name
 	}
 	if v.RegistrationType != nil {
-		a.RegistrationTypeName = v.RegistrationType.Name
+		a.RegistrationTypeID, a.RegistrationTypeName = v.RegistrationType.ID, v.RegistrationType.Name
 	}
 	if v.Event != nil {
 		a.EventID = v.Event.ID

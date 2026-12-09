@@ -49,6 +49,26 @@ type Service interface {
 	// made here are cancelled here; one made in Cvent may have been paid for and
 	// is cancelled there (cancel_in_cvent).
 	CancelRegistration(context.Context, *CancelRegistrationPayload) (res *RegistrationStatus, err error)
+	// Read the edit form of the signed-in user's confirmed registration (#14): the
+	// event's questions, read live from Cvent, and the current answers of the
+	// questions LFX lets the form show back. Every other question is treated as
+	// sensitive, such as an accessibility, diversity or allergy question: its
+	// answer is never read back, and it is listed in hidden_answers. Only its
+	// owner may read it, and not while impersonated. Only a registration made
+	// here, for an event open for native registration, is edited here.
+	GetRegistrationEditForm(context.Context, *GetRegistrationEditFormPayload) (res *RegistrationEditForm, err error)
+	// Change the answers of the signed-in user's confirmed registration (#14).
+	// Only the answers sent change: a question left out keeps its answer,
+	// including a hidden one, and one sent with no values is cleared, unless it is
+	// required. The answers are checked against the current form, as on submit.
+	// Cvent is read first, so the registration is still the person's. The answers
+	// are sent to Cvent once and never stored or logged; Cvent sends whatever
+	// email the event is set up to send for a change. 200 means Cvent shows the
+	// new answers. Cvent shows a change seconds after accepting it: one it does
+	// not show within about 12 seconds gets 503 edit_unconfirmed, and sending the
+	// same edit again is safe. Only its owner may edit it, and not while
+	// impersonated.
+	EditRegistration(context.Context, *EditRegistrationPayload) (res *RegistrationStatus, err error)
 	// Read the signed-in user's accepted Cvent registration for an event, for My
 	// Events and the wallet pass: confirmation number, ticket and status, with the
 	// event's details. It is read from Cvent, so it also finds a registration made
@@ -94,7 +114,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [9]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
+var MethodNames = [11]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -147,8 +167,8 @@ type ConflictError struct {
 	Message string
 	// Why native registration is unavailable, for registration_unavailable
 	Reason *string
-	// Operator-configured Cvent registration page, for registration_unavailable
-	// when one is configured
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string
 }
 
@@ -217,6 +237,28 @@ type CreateRegistrationPayload struct {
 	Contact *ContactDetails
 }
 
+type EditAnswer struct {
+	// Question ID from the edit form
+	QuestionID string
+	// One value, or several for a MultiChoice question; none clears an optional
+	// question. A choice is answered with its text.
+	Values []string
+}
+
+// EditRegistrationPayload is the payload type of the lfx_v2_event_service
+// service edit-registration method.
+type EditRegistrationPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Registration attempt UID
+	RegistrationUID string
+	// form_revision of the edit form the answers were given on
+	FormRevision string
+	// The answers to change, at least one. They are sent to Cvent and never stored
+	// or logged.
+	Answers []*EditAnswer
+}
+
 type ForbiddenError struct {
 	// Machine-readable error code
 	Code string
@@ -275,6 +317,15 @@ type GetMyRegistrationPayload struct {
 	BearerToken *string
 	// LFX event UID
 	EventUID string
+}
+
+// GetRegistrationEditFormPayload is the payload type of the
+// lfx_v2_event_service service get-registration-edit-form method.
+type GetRegistrationEditFormPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Registration attempt UID
+	RegistrationUID string
 }
 
 // GetRegistrationFormPayload is the payload type of the lfx_v2_event_service
@@ -361,6 +412,27 @@ type RegistrationAttempt struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string
+}
+
+// RegistrationEditForm is the result type of the lfx_v2_event_service service
+// get-registration-edit-form method.
+type RegistrationEditForm struct {
+	// Registration attempt UID
+	RegistrationUID string
+	// LFX event UID
+	EventUID string
+	// Opaque revision of the questions, as on the registration form. Send it back
+	// on edit; a different current revision means the form changed and must be
+	// reloaded.
+	FormRevision string
+	// The event's questions, in the order Cvent returned them
+	Questions []*FormQuestion
+	// The current answers of the questions whose answer may be shown back; an
+	// unanswered one is left out. Personal data: not part of form_revision.
+	Answers []*RegistrationAnswer
+	// IDs of the questions whose current answer is never shown. Leave one out of
+	// an edit to keep its answer; send it to replace or clear it.
+	HiddenAnswers []string
 }
 
 // RegistrationForm is the result type of the lfx_v2_event_service service

@@ -88,6 +88,10 @@ func (o *operation) label() string {
 	return o.name
 }
 
+// OperationOf returns the operation ctx labels Cvent requests with, or
+// "other".
+func OperationOf(ctx context.Context) string { return operationOf(ctx).label() }
+
 // withoutOperation returns ctx with no operation.
 func withoutOperation(ctx context.Context) context.Context {
 	return context.WithValue(ctx, operationKey{}, (*operation)(nil))

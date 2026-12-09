@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,12 +84,29 @@ type fakeWriter struct {
 	cancelErr     error
 	cancelApplied bool
 	cancelLag     bool
-	calls         atomic.Int32
+	// answers are each attendee's answers, as an expanded read shows them.
+	// answerUpdates records updates; updateErr fails one, and
+	// updateApplied, with it, says whether Cvent applied it anyway. An
+	// update shows in a read only after answerLag more reads.
+	answers       map[string][]cvent.Answer
+	answerUpdates []cvent.AnswerUpdate
+	updateErr     error
+	updateApplied bool
+	answerLag     int
+	answersErr    error
+	answerReads   int
+	// updateDeadline is the last update's deadline, zero for none.
+	updateDeadline time.Time
+	// onAnswerRead runs, holding the lock, before each answers read.
+	onAnswerRead func(*fakeWriter)
+	pending      map[string][]cvent.Answer
+	pendingReads int
+	calls        atomic.Int32
 }
 
 func newWriter() *fakeWriter {
 	return &fakeWriter{attendees: map[string][]cvent.Attendee{}, byID: map[string]cvent.Attendee{},
-		orders: map[string][]cvent.Order{}}
+		orders: map[string][]cvent.Order{}, answers: map[string][]cvent.Answer{}}
 }
 
 func (f *fakeWriter) CancelAttendee(_ context.Context, x cvent.Cancellation) error {
@@ -115,6 +133,70 @@ func (f *fakeWriter) showCancellation(attendeeID string) {
 		a.Status = "Cancelled"
 		f.byID[attendeeID] = a
 	}
+}
+
+func (f *fakeWriter) UpdateAttendeeAnswers(ctx context.Context, x cvent.AnswerUpdate) error {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateDeadline, _ = ctx.Deadline()
+	x.Answers = slices.Clone(x.Answers)
+	f.answerUpdates = append(f.answerUpdates, x)
+	if f.updateErr != nil && !f.updateApplied {
+		return f.updateErr
+	}
+	current := f.answers[x.AttendeeID]
+	for _, a := range x.Answers {
+		i := slices.IndexFunc(current, func(c cvent.Answer) bool { return cvent.SameID(c.QuestionID, a.QuestionID) })
+		switch {
+		case i >= 0 && len(a.Values) == 0:
+			current = slices.Delete(slices.Clone(current), i, i+1)
+		case i >= 0:
+			current = slices.Clone(current)
+			current[i] = a
+		case len(a.Values) > 0:
+			current = append(slices.Clone(current), a)
+		}
+	}
+	if f.pending == nil {
+		f.pending = map[string][]cvent.Answer{}
+	}
+	f.pending[x.AttendeeID] = current
+	f.pendingReads = f.answerLag
+	if f.pendingReads == 0 {
+		f.answers[x.AttendeeID] = current
+		delete(f.pending, x.AttendeeID)
+	}
+	return f.updateErr
+}
+
+func (f *fakeWriter) GetAttendeeAnswers(ctx context.Context, id string) (*cvent.Attendee, []cvent.Answer, error) {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answerReads++
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if f.onAnswerRead != nil {
+		f.onAnswerRead(f)
+	}
+	if f.answersErr != nil {
+		return nil, nil, f.answersErr
+	}
+	if p, ok := f.pending[id]; ok {
+		if f.pendingReads == 0 {
+			f.answers[id] = p
+			delete(f.pending, id)
+		} else {
+			f.pendingReads--
+		}
+	}
+	a, ok := f.byID[id]
+	if !ok {
+		return nil, nil, &cvent.Error{Reason: cvent.ReasonNotFound, Status: 404}
+	}
+	return &a, slices.Clone(f.answers[id]), nil
 }
 
 func (f *fakeWriter) GetAttendee(_ context.Context, id string) (*cvent.Attendee, error) {

@@ -84,6 +84,8 @@ spec:
             value: {{ .Values.indexPublishing.enabled | toString | quote }}
           - name: REGISTRATION_CANCEL_ENABLED
             value: {{ .Values.registrationCancel.enabled | toString | quote }}
+          - name: REGISTRATION_EDIT_ENABLED
+            value: {{ .Values.registrationEdit.enabled | toString | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

@@ -62,6 +62,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"webhook", cfg.Webhook,
 		"index_publishing", cfg.IndexPublishing,
 		"registration_cancel", cfg.RegistrationCancel,
+		"registration_edit", cfg.RegistrationEdit,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -164,6 +165,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		svcImpl.WithCancellation(apiRegistrar)
 	case cfg.RegistrationCancel:
 		slog.WarnContext(ctx, "registration cancellation is on but native registration is off; it stays off")
+	}
+	switch {
+	case cfg.RegistrationEdit && apiRegistrar != nil:
+		svcImpl.WithEditing(apiRegistrar)
+	case cfg.RegistrationEdit:
+		slog.WarnContext(ctx, "registration editing is on but native registration is off; it stays off")
 	}
 	var worker *webhook.Worker
 	if cfg.Webhook.Enabled() {

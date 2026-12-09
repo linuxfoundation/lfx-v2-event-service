@@ -16,30 +16,34 @@ import (
 
 // Client is the "lfx_v2_event_service" service client.
 type Client struct {
-	LivezEndpoint                 goa.Endpoint
-	ReadyzEndpoint                goa.Endpoint
-	GetRegistrationFormEndpoint   goa.Endpoint
-	CreateRegistrationEndpoint    goa.Endpoint
-	GetRegistrationStatusEndpoint goa.Endpoint
-	CancelRegistrationEndpoint    goa.Endpoint
-	GetMyRegistrationEndpoint     goa.Endpoint
-	ValidateCventWebhookEndpoint  goa.Endpoint
-	ReceiveCventWebhookEndpoint   goa.Endpoint
+	LivezEndpoint                   goa.Endpoint
+	ReadyzEndpoint                  goa.Endpoint
+	GetRegistrationFormEndpoint     goa.Endpoint
+	CreateRegistrationEndpoint      goa.Endpoint
+	GetRegistrationStatusEndpoint   goa.Endpoint
+	CancelRegistrationEndpoint      goa.Endpoint
+	GetRegistrationEditFormEndpoint goa.Endpoint
+	EditRegistrationEndpoint        goa.Endpoint
+	GetMyRegistrationEndpoint       goa.Endpoint
+	ValidateCventWebhookEndpoint    goa.Endpoint
+	ReceiveCventWebhookEndpoint     goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getMyRegistration, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
 	return &Client{
-		LivezEndpoint:                 livez,
-		ReadyzEndpoint:                readyz,
-		GetRegistrationFormEndpoint:   getRegistrationForm,
-		CreateRegistrationEndpoint:    createRegistration,
-		GetRegistrationStatusEndpoint: getRegistrationStatus,
-		CancelRegistrationEndpoint:    cancelRegistration,
-		GetMyRegistrationEndpoint:     getMyRegistration,
-		ValidateCventWebhookEndpoint:  validateCventWebhook,
-		ReceiveCventWebhookEndpoint:   receiveCventWebhook,
+		LivezEndpoint:                   livez,
+		ReadyzEndpoint:                  readyz,
+		GetRegistrationFormEndpoint:     getRegistrationForm,
+		CreateRegistrationEndpoint:      createRegistration,
+		GetRegistrationStatusEndpoint:   getRegistrationStatus,
+		CancelRegistrationEndpoint:      cancelRegistration,
+		GetRegistrationEditFormEndpoint: getRegistrationEditForm,
+		EditRegistrationEndpoint:        editRegistration,
+		GetMyRegistrationEndpoint:       getMyRegistration,
+		ValidateCventWebhookEndpoint:    validateCventWebhook,
+		ReceiveCventWebhookEndpoint:     receiveCventWebhook,
 	}
 }
 
@@ -133,7 +137,7 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or cancellation is off
-//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), or is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured)
+//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight or may still reach Cvent (edit_in_progress; retry later)
 //   - "RateLimited" (type *RateLimitedError): Too many cancellations by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, or Cvent did not confirm the cancellation; read the status, then retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
@@ -141,6 +145,48 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 func (c *Client) CancelRegistration(ctx context.Context, p *CancelRegistrationPayload) (res *RegistrationStatus, err error) {
 	var ires any
 	ires, err = c.CancelRegistrationEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationStatus), nil
+}
+
+// GetRegistrationEditForm calls the "get-registration-edit-form" endpoint of
+// the "lfx_v2_event_service" service.
+// GetRegistrationEditForm may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The registration UID is malformed
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): No such registration, or editing is off
+//   - "Conflict" (type *ConflictError): The registration is not confirmed, is being cancelled or is no longer the person's in Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)
+//   - "RateLimited" (type *RateLimitedError): Too many form reads by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, or Cvent could not show the registration as the person's; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetRegistrationEditForm(ctx context.Context, p *GetRegistrationEditFormPayload) (res *RegistrationEditForm, err error) {
+	var ires any
+	ires, err = c.GetRegistrationEditFormEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationEditForm), nil
+}
+
+// EditRegistration calls the "edit-registration" endpoint of the
+// "lfx_v2_event_service" service.
+// EditRegistration may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The request is malformed or does not match the current form
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): No such registration, or editing is off
+//   - "Conflict" (type *ConflictError): The form changed (form_changed), the registration is not confirmed, is being cancelled or is no longer the person's in Cvent (not_editable), it is edited in Cvent (edit_in_cvent, with fallback_url when one is configured), or another edit of it is in flight (edit_in_progress; retry once it ends)
+//   - "RateLimited" (type *RateLimitedError): Too many submissions by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, Cvent could not show the registration as the person's, or Cvent did not show the edit in time (edit_unconfirmed); retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) EditRegistration(ctx context.Context, p *EditRegistrationPayload) (res *RegistrationStatus, err error) {
+	var ires any
+	ires, err = c.EditRegistrationEndpoint(ctx, p)
 	if err != nil {
 		return
 	}

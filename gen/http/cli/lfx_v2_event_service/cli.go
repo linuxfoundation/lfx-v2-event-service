@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|cancel-registration|get-my-registration|validate-cvent-webhook|receive-cvent-webhook)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|validate-cvent-webhook|receive-cvent-webhook)",
 	}
 }
 
@@ -86,6 +86,15 @@ func ParseEndpoint(
 		lfxV2EventServiceCancelRegistrationRegistrationUIDFlag = new(cliStringFlag)
 		lfxV2EventServiceCancelRegistrationBearerTokenFlag     = new(cliStringFlag)
 
+		lfxV2EventServiceGetRegistrationEditFormFlags               = flag.NewFlagSet("get-registration-edit-form", flag.ExitOnError)
+		lfxV2EventServiceGetRegistrationEditFormRegistrationUIDFlag = new(cliStringFlag)
+		lfxV2EventServiceGetRegistrationEditFormBearerTokenFlag     = new(cliStringFlag)
+
+		lfxV2EventServiceEditRegistrationFlags               = flag.NewFlagSet("edit-registration", flag.ExitOnError)
+		lfxV2EventServiceEditRegistrationBodyFlag            = new(cliStringFlag)
+		lfxV2EventServiceEditRegistrationRegistrationUIDFlag = new(cliStringFlag)
+		lfxV2EventServiceEditRegistrationBearerTokenFlag     = new(cliStringFlag)
+
 		lfxV2EventServiceGetMyRegistrationFlags           = flag.NewFlagSet("get-my-registration", flag.ExitOnError)
 		lfxV2EventServiceGetMyRegistrationEventUIDFlag    = new(cliStringFlag)
 		lfxV2EventServiceGetMyRegistrationBearerTokenFlag = new(cliStringFlag)
@@ -108,6 +117,11 @@ func ParseEndpoint(
 	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceCancelRegistrationFlags.Var(lfxV2EventServiceCancelRegistrationRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
 	lfxV2EventServiceCancelRegistrationFlags.Var(lfxV2EventServiceCancelRegistrationBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceGetRegistrationEditFormFlags.Var(lfxV2EventServiceGetRegistrationEditFormRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
+	lfxV2EventServiceGetRegistrationEditFormFlags.Var(lfxV2EventServiceGetRegistrationEditFormBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceEditRegistrationFlags.Var(lfxV2EventServiceEditRegistrationBodyFlag, "body", "")
+	lfxV2EventServiceEditRegistrationFlags.Var(lfxV2EventServiceEditRegistrationRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
+	lfxV2EventServiceEditRegistrationFlags.Var(lfxV2EventServiceEditRegistrationBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceValidateCventWebhookFlags.Var(lfxV2EventServiceValidateCventWebhookTokenFlag, "token", "")
@@ -122,6 +136,8 @@ func ParseEndpoint(
 	lfxV2EventServiceCreateRegistrationFlags.Usage = lfxV2EventServiceCreateRegistrationUsage
 	lfxV2EventServiceGetRegistrationStatusFlags.Usage = lfxV2EventServiceGetRegistrationStatusUsage
 	lfxV2EventServiceCancelRegistrationFlags.Usage = lfxV2EventServiceCancelRegistrationUsage
+	lfxV2EventServiceGetRegistrationEditFormFlags.Usage = lfxV2EventServiceGetRegistrationEditFormUsage
+	lfxV2EventServiceEditRegistrationFlags.Usage = lfxV2EventServiceEditRegistrationUsage
 	lfxV2EventServiceGetMyRegistrationFlags.Usage = lfxV2EventServiceGetMyRegistrationUsage
 	lfxV2EventServiceValidateCventWebhookFlags.Usage = lfxV2EventServiceValidateCventWebhookUsage
 	lfxV2EventServiceReceiveCventWebhookFlags.Usage = lfxV2EventServiceReceiveCventWebhookUsage
@@ -178,6 +194,12 @@ func ParseEndpoint(
 			case "cancel-registration":
 				epf = lfxV2EventServiceCancelRegistrationFlags
 
+			case "get-registration-edit-form":
+				epf = lfxV2EventServiceGetRegistrationEditFormFlags
+
+			case "edit-registration":
+				epf = lfxV2EventServiceEditRegistrationFlags
+
 			case "get-my-registration":
 				epf = lfxV2EventServiceGetMyRegistrationFlags
 
@@ -228,6 +250,12 @@ func ParseEndpoint(
 			case "cancel-registration":
 				endpoint = c.CancelRegistration()
 				data, err = lfxv2eventservicec.BuildCancelRegistrationPayload(lfxV2EventServiceCancelRegistrationRegistrationUIDFlag.value, lfxV2EventServiceCancelRegistrationBearerTokenFlag.value)
+			case "get-registration-edit-form":
+				endpoint = c.GetRegistrationEditForm()
+				data, err = lfxv2eventservicec.BuildGetRegistrationEditFormPayload(lfxV2EventServiceGetRegistrationEditFormRegistrationUIDFlag.value, lfxV2EventServiceGetRegistrationEditFormBearerTokenFlag.value)
+			case "edit-registration":
+				endpoint = c.EditRegistration()
+				data, err = lfxv2eventservicec.BuildEditRegistrationPayload(lfxV2EventServiceEditRegistrationBodyFlag.value, lfxV2EventServiceEditRegistrationRegistrationUIDFlag.value, lfxV2EventServiceEditRegistrationBearerTokenFlag.value)
 			case "get-my-registration":
 				endpoint = c.GetMyRegistration()
 				data, err = lfxv2eventservicec.BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUIDFlag.value, lfxV2EventServiceGetMyRegistrationBearerTokenFlag.value)
@@ -266,6 +294,8 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-status: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
 	fmt.Fprintln(os.Stderr, `    cancel-registration: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).`)
+	fmt.Fprintln(os.Stderr, `    get-registration-edit-form: Read the edit form of the signed-in user's confirmed registration (#14): the event's questions, read live from Cvent, and the current answers of the questions LFX lets the form show back. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back, and it is listed in hidden_answers. Only its owner may read it, and not while impersonated. Only a registration made here, for an event open for native registration, is edited here.`)
+	fmt.Fprintln(os.Stderr, `    edit-registration: Change the answers of the signed-in user's confirmed registration (#14). Only the answers sent change: a question left out keeps its answer, including a hidden one, and one sent with no values is cleared, unless it is required. The answers are checked against the current form, as on submit. Cvent is read first, so the registration is still the person's. The answers are sent to Cvent once and never stored or logged; Cvent sends whatever email the event is set up to send for a change. 200 means Cvent shows the new answers. Cvent shows a change seconds after accepting it: one it does not show within about 12 seconds gets 503 edit_unconfirmed, and sending the same edit again is safe. Only its owner may edit it, and not while impersonated.`)
 	fmt.Fprintln(os.Stderr, `    get-my-registration: Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.`)
 	fmt.Fprintln(os.Stderr, `    validate-cvent-webhook: Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
 	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook: A Cvent webhook message. Cvent appends the event type and message ID to the configured path. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
@@ -387,6 +417,48 @@ func lfxV2EventServiceCancelRegistrationUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service cancel-registration --registration-uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceGetRegistrationEditFormUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service get-registration-edit-form", os.Args[0])
+	fmt.Fprint(os.Stderr, " -registration-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Read the edit form of the signed-in user's confirmed registration (#14): the event's questions, read live from Cvent, and the current answers of the questions LFX lets the form show back. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back, and it is listed in hidden_answers. Only its owner may read it, and not while impersonated. Only a registration made here, for an event open for native registration, is edited here.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -registration-uid STRING: Registration attempt UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-registration-edit-form --registration-uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceEditRegistrationUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service edit-registration", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -registration-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Change the answers of the signed-in user's confirmed registration (#14). Only the answers sent change: a question left out keeps its answer, including a hidden one, and one sent with no values is cleared, unless it is required. The answers are checked against the current form, as on submit. Cvent is read first, so the registration is still the person's. The answers are sent to Cvent once and never stored or logged; Cvent sends whatever email the event is set up to send for a change. 200 means Cvent shows the new answers. Cvent shows a change seconds after accepting it: one it does not show within about 12 seconds gets 503 edit_unconfirmed, and sending the same edit again is safe. Only its owner may edit it, and not while impersonated.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -registration-uid STRING: Registration attempt UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service edit-registration --body '{\n      \"answers\": [\n         {\n            \"question_id\": \"vu\",\n            \"values\": [\n               \"Dolores qui quos quisquam veniam dolores.\",\n               \"In molestiae aliquid voluptatibus.\",\n               \"Pariatur quia.\"\n            ]\n         },\n         {\n            \"question_id\": \"vu\",\n            \"values\": [\n               \"Dolores qui quos quisquam veniam dolores.\",\n               \"In molestiae aliquid voluptatibus.\",\n               \"Pariatur quia.\"\n            ]\n         }\n      ],\n      \"form_revision\": \"zo\"\n   }' --registration-uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\"")
 }
 
 func lfxV2EventServiceGetMyRegistrationUsage() {

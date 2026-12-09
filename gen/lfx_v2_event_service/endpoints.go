@@ -17,15 +17,17 @@ import (
 
 // Endpoints wraps the "lfx_v2_event_service" service endpoints.
 type Endpoints struct {
-	Livez                 goa.Endpoint
-	Readyz                goa.Endpoint
-	GetRegistrationForm   goa.Endpoint
-	CreateRegistration    goa.Endpoint
-	GetRegistrationStatus goa.Endpoint
-	CancelRegistration    goa.Endpoint
-	GetMyRegistration     goa.Endpoint
-	ValidateCventWebhook  goa.Endpoint
-	ReceiveCventWebhook   goa.Endpoint
+	Livez                   goa.Endpoint
+	Readyz                  goa.Endpoint
+	GetRegistrationForm     goa.Endpoint
+	CreateRegistration      goa.Endpoint
+	GetRegistrationStatus   goa.Endpoint
+	CancelRegistration      goa.Endpoint
+	GetRegistrationEditForm goa.Endpoint
+	EditRegistration        goa.Endpoint
+	GetMyRegistration       goa.Endpoint
+	ValidateCventWebhook    goa.Endpoint
+	ReceiveCventWebhook     goa.Endpoint
 }
 
 // ReceiveCventWebhookRequestData holds both the payload and the HTTP request
@@ -43,15 +45,17 @@ func NewEndpoints(s Service) *Endpoints {
 	// Casting service to Auther interface
 	a := s.(Auther)
 	return &Endpoints{
-		Livez:                 NewLivezEndpoint(s),
-		Readyz:                NewReadyzEndpoint(s),
-		GetRegistrationForm:   NewGetRegistrationFormEndpoint(s, a.JWTAuth),
-		CreateRegistration:    NewCreateRegistrationEndpoint(s, a.JWTAuth),
-		GetRegistrationStatus: NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
-		CancelRegistration:    NewCancelRegistrationEndpoint(s, a.JWTAuth),
-		GetMyRegistration:     NewGetMyRegistrationEndpoint(s, a.JWTAuth),
-		ValidateCventWebhook:  NewValidateCventWebhookEndpoint(s),
-		ReceiveCventWebhook:   NewReceiveCventWebhookEndpoint(s),
+		Livez:                   NewLivezEndpoint(s),
+		Readyz:                  NewReadyzEndpoint(s),
+		GetRegistrationForm:     NewGetRegistrationFormEndpoint(s, a.JWTAuth),
+		CreateRegistration:      NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationStatus:   NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
+		CancelRegistration:      NewCancelRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationEditForm: NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
+		EditRegistration:        NewEditRegistrationEndpoint(s, a.JWTAuth),
+		GetMyRegistration:       NewGetMyRegistrationEndpoint(s, a.JWTAuth),
+		ValidateCventWebhook:    NewValidateCventWebhookEndpoint(s),
+		ReceiveCventWebhook:     NewReceiveCventWebhookEndpoint(s),
 	}
 }
 
@@ -64,6 +68,8 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.CreateRegistration = m(e.CreateRegistration)
 	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
 	e.CancelRegistration = m(e.CancelRegistration)
+	e.GetRegistrationEditForm = m(e.GetRegistrationEditForm)
+	e.EditRegistration = m(e.EditRegistration)
 	e.GetMyRegistration = m(e.GetMyRegistration)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
@@ -174,6 +180,52 @@ func NewCancelRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) go
 			return nil, err
 		}
 		return s.CancelRegistration(ctx, p)
+	}
+}
+
+// NewGetRegistrationEditFormEndpoint returns an endpoint function that calls
+// the method "get-registration-edit-form" of service "lfx_v2_event_service".
+func NewGetRegistrationEditFormEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetRegistrationEditFormPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetRegistrationEditForm(ctx, p)
+	}
+}
+
+// NewEditRegistrationEndpoint returns an endpoint function that calls the
+// method "edit-registration" of service "lfx_v2_event_service".
+func NewEditRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*EditRegistrationPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.EditRegistration(ctx, p)
 	}
 }
 

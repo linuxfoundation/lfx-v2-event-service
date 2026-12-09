@@ -365,3 +365,35 @@ func TestEventForCventFindsTheOneEventConfiguredWithIt(t *testing.T) {
 	_, ok = shared.EventForCvent("cvent-9")
 	assert.False(t, ok, "two LFX events with one Cvent event: unknown, not a guess")
 }
+
+func TestReusableQuestionsAreTheSlotsAndTheListedOnes(t *testing.T) {
+	regs, err := ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c",
+		"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}],
+		"questions": {"template": "lf-standard",
+			"slots": {"industry": "`+q1+`", "job_function": "`+q2+`", "areas_of_interest": "`+q3+`"},
+			"not_required": ["shirt_size"], "reusable": ["`+q4+`"]}}}`)
+	require.NoError(t, err)
+	event, err := regs.Native("e")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{q1, q2, q3, q4}, event.ReusableQuestions(), "an unmapped slot is not")
+
+	regs, err = ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c",
+		"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}],
+		"questions": {"required": ["`+q1+`"]}}}`)
+	require.NoError(t, err)
+	event, err = regs.Native("e")
+	require.NoError(t, err)
+	assert.Empty(t, event.ReusableQuestions(), "without a template or list, every question is sensitive")
+
+	for name, tc := range map[string]struct{ reusable, wantErr string }{
+		"not an ID":    {`["diet"]`, "not a Cvent question ID"},
+		"listed twice": {`["` + q1 + `", "` + strings.ToUpper(q1) + `"]`, "listed twice"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseRegistrations(true, `{"e": {"enabled": false, "questions": {"reusable": `+tc.reusable+`}}}`)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}

@@ -222,6 +222,108 @@ func BuildCancelRegistrationPayload(lfxV2EventServiceCancelRegistrationRegistrat
 	return v, nil
 }
 
+// BuildGetRegistrationEditFormPayload builds the payload for the
+// lfx_v2_event_service get-registration-edit-form endpoint from CLI flags.
+func BuildGetRegistrationEditFormPayload(lfxV2EventServiceGetRegistrationEditFormRegistrationUID *string, lfxV2EventServiceGetRegistrationEditFormBearerToken *string) (*lfxv2eventservice.GetRegistrationEditFormPayload, error) {
+	var err error
+	var registrationUID string
+	{
+		if lfxV2EventServiceGetRegistrationEditFormRegistrationUID == nil {
+			return nil, fmt.Errorf("missing required flag --registration-uid")
+		}
+		registrationUID = *lfxV2EventServiceGetRegistrationEditFormRegistrationUID
+		err = goa.MergeErrors(err, goa.ValidateFormat("registration_uid", registrationUID, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceGetRegistrationEditFormBearerToken != nil {
+			bearerToken = lfxV2EventServiceGetRegistrationEditFormBearerToken
+		}
+	}
+	v := &lfxv2eventservice.GetRegistrationEditFormPayload{}
+	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
+// BuildEditRegistrationPayload builds the payload for the lfx_v2_event_service
+// edit-registration endpoint from CLI flags.
+func BuildEditRegistrationPayload(lfxV2EventServiceEditRegistrationBody *string, lfxV2EventServiceEditRegistrationRegistrationUID *string, lfxV2EventServiceEditRegistrationBearerToken *string) (*lfxv2eventservice.EditRegistrationPayload, error) {
+	var err error
+	var body EditRegistrationRequestBody
+	{
+		if lfxV2EventServiceEditRegistrationBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*lfxV2EventServiceEditRegistrationBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"answers\": [\n         {\n            \"question_id\": \"vu\",\n            \"values\": [\n               \"Dolores qui quos quisquam veniam dolores.\",\n               \"In molestiae aliquid voluptatibus.\",\n               \"Pariatur quia.\"\n            ]\n         },\n         {\n            \"question_id\": \"vu\",\n            \"values\": [\n               \"Dolores qui quos quisquam veniam dolores.\",\n               \"In molestiae aliquid voluptatibus.\",\n               \"Pariatur quia.\"\n            ]\n         }\n      ],\n      \"form_revision\": \"zo\"\n   }'")
+		}
+		if body.Answers == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+		}
+		if utf8.RuneCountInString(body.FormRevision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.form_revision", body.FormRevision, utf8.RuneCountInString(body.FormRevision), 1, true))
+		}
+		if len(body.Answers) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 1, true))
+		}
+		if len(body.Answers) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 200, false))
+		}
+		for _, e := range body.Answers {
+			if e != nil {
+				if err2 := validateEditAnswerRequestBody(e, "body.answers[*]"); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var registrationUID string
+	{
+		if lfxV2EventServiceEditRegistrationRegistrationUID == nil {
+			return nil, fmt.Errorf("missing required flag --registration-uid")
+		}
+		registrationUID = *lfxV2EventServiceEditRegistrationRegistrationUID
+		err = goa.MergeErrors(err, goa.ValidateFormat("registration_uid", registrationUID, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceEditRegistrationBearerToken != nil {
+			bearerToken = lfxV2EventServiceEditRegistrationBearerToken
+		}
+	}
+	v := &lfxv2eventservice.EditRegistrationPayload{
+		FormRevision: body.FormRevision,
+	}
+	if body.Answers != nil {
+		v.Answers = make([]*lfxv2eventservice.EditAnswer, len(body.Answers))
+		for i, val := range body.Answers {
+			if val == nil {
+				v.Answers[i] = nil
+				continue
+			}
+			v.Answers[i] = marshalEditAnswerRequestBodyToLfxv2eventserviceEditAnswer(val)
+		}
+	} else {
+		v.Answers = []*lfxv2eventservice.EditAnswer{}
+	}
+	v.RegistrationUID = registrationUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildGetMyRegistrationPayload builds the payload for the
 // lfx_v2_event_service get-my-registration endpoint from CLI flags.
 func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *string, lfxV2EventServiceGetMyRegistrationBearerToken *string) (*lfxv2eventservice.GetMyRegistrationPayload, error) {

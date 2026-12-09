@@ -29,6 +29,8 @@ type Writer interface {
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
 	CancelAttendee(ctx context.Context, cancellation cvent.Cancellation) error
+	UpdateAttendeeAnswers(ctx context.Context, update cvent.AnswerUpdate) error
+	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*cvent.Attendee, []cvent.Answer, error)
 	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
 }
@@ -46,6 +48,8 @@ type Attempts interface {
 	ClaimCancel(ctx context.Context, uid string) (*attempts.Attempt, bool, error)
 	ReleaseCancel(ctx context.Context, uid string) error
 	CancelPending(a *attempts.Attempt) bool
+	ClaimEdit(ctx context.Context, uid string) (attempts.EditClaim, error)
+	SettleEdit(ctx context.Context, uid string, claim attempts.EditClaim, safe bool) error
 	MarkOutcomeUnknown(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)
