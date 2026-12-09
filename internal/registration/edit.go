@@ -133,30 +133,38 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 	return out, nil
 }
 
-// sensitiveTopic matches question text naming a topic whose answer is never
-// read back, whatever the configuration lists as reusable: accessibility,
-// health and diet, and diversity. Cvent gives questions no category, so the
-// text is all there is; a false match only hides an answer.
-var sensitiveTopic = regexp.MustCompile(`(?i)\b(accessib|disab|wheelchair|mobility|assistive|sign language|` +
+// sensitiveTopics are the topics whose answer is never read back, whatever
+// the configuration lists as reusable: accessibility, health and diet, and
+// diversity. Cvent gives questions no category, so a question's text and
+// code are all there is; a false match only hides an answer.
+const sensitiveTopics = `accessib|disab|wheelchair|mobility|assistive|sign language|` +
 	`allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|pregnan|` +
-	`gender|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|underrepresented|religio|veteran)`)
+	`gender|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|underrepresented|religio|veteran`
+
+var (
+	// sensitiveText matches the topics as words of a question's text.
+	sensitiveText = regexp.MustCompile(`(?i)\b(` + sensitiveTopics + `)`)
+	// sensitiveCode matches the topics anywhere in a question's code, its
+	// letters run together: a code has no reliable word boundaries
+	// (QGender, LFPronouns, Q_DIETARY).
+	sensitiveCode = regexp.MustCompile(`(?i)(` +
+		strings.NewReplacer(" ", "", `\b`, "").Replace(sensitiveTopics) + `)`)
+)
 
 // looksSensitive reports whether a question's text or code names a
 // sensitive topic.
 func looksSensitive(q cvent.Question) bool {
-	return sensitiveTopic.MatchString(words(q.Text)) || sensitiveTopic.MatchString(words(q.Code))
+	return sensitiveText.MatchString(words(q.Text)) ||
+		sensitiveCode.MatchString(strings.Join(strings.FieldsFunc(q.Code, notLetter), ""))
 }
 
-// camelHump is a lower-case letter followed by an upper-case one.
-var camelHump = regexp.MustCompile(`(\p{Ll})(\p{Lu})`)
+func notLetter(r rune) bool { return !unicode.IsLetter(r) }
 
-// words splits s into words for sensitiveTopic: at anything but a letter,
-// such as the underscores, hyphens and digits of a code (Q_ACCESSIBILITY,
-// attendee-diet2), and between camel-case words (attendeeDiet), since a word
-// boundary does not fall within any of them.
+// words splits text into words for sensitiveText at anything but a letter,
+// such as an underscore or digit, since a word boundary does not fall
+// between them and a letter.
 func words(s string) string {
-	s = camelHump.ReplaceAllString(s, "$1 $2")
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }), " ")
+	return strings.Join(strings.FieldsFunc(s, notLetter), " ")
 }
 
 // Edit changes the answers of the person's confirmed registration made here
