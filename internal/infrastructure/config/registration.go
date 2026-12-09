@@ -77,6 +77,12 @@ type Questions struct {
 	// as the event's code of conduct. Cvent's API drops links from question
 	// text, so the form returns this one with the question.
 	Links map[string]string `json:"links,omitempty"`
+	// Reusable lists the event's other question IDs whose current answer the
+	// edit form may show back to the person. The template slots are
+	// reusable. Every other question is treated as sensitive, such as an
+	// accessibility, diversity or allergy question: its answer is never read
+	// back or prefilled (#14).
+	Reusable []string `json:"reusable,omitempty"`
 }
 
 // maxLinkLength bounds a question link, in bytes.
@@ -162,6 +168,16 @@ func validateQuestions(q *Questions) error {
 			return err
 		}
 	}
+	reusable := map[string]bool{}
+	for _, id := range q.Reusable {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: reusable: %q is not a Cvent question ID", id)
+		}
+		if reusable[strings.ToLower(id)] {
+			return fmt.Errorf("questions: reusable: question %s is listed twice", id)
+		}
+		reusable[strings.ToLower(id)] = true
+	}
 	// Two keys naming one question in different case are refused before
 	// decoding, by checkDuplicateKeys.
 	for id, link := range q.Links {
@@ -176,6 +192,23 @@ func validateQuestions(q *Questions) error {
 		}
 	}
 	return nil
+}
+
+// ReusableQuestions returns the IDs of the questions whose current answer
+// the edit form may show: the template's mapped slots and the listed
+// reusable questions. Every other question is sensitive.
+func (e EventRegistration) ReusableQuestions() []string {
+	q := e.Questions
+	if q == nil {
+		return nil
+	}
+	var out []string
+	for _, slot := range QuestionTemplates[q.Template] {
+		if id, ok := q.Slots[slot]; ok {
+			out = append(out, id)
+		}
+	}
+	return append(out, q.Reusable...)
 }
 
 // QuestionLinks returns the event's question links, by question ID as

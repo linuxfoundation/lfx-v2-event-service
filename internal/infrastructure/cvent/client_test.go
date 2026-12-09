@@ -1434,3 +1434,92 @@ func TestACancelWithoutAnAnswerIsUnknown(t *testing.T) {
 
 	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err), "it may have been applied: read it back")
 }
+
+func TestUpdateAttendeeAnswersSendsTheVerifiedShape(t *testing.T) {
+	var got map[string]any
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusOK, map[string]any{"id": attendeeID})
+	})
+	other := "22222222-2222-2222-2222-222222222222"
+
+	require.NoError(t, c.UpdateAttendeeAnswers(context.Background(), AnswerUpdate{
+		AttendeeID: attendeeID, EventID: eventID, ContactID: contactID, AdmissionItemID: itemID, RegistrationTypeID: typeID,
+		Answers: []Answer{{QuestionID: questionID, Values: []string{"Vegan"}}, {QuestionID: other}},
+	}))
+
+	assert.Equal(t, []string{"PUT /ea/attendees/" + attendeeID}, fake.calls)
+	assert.Equal(t, map[string]any{
+		"event":            map[string]any{"id": eventID},
+		"contact":          map[string]any{"id": contactID},
+		"admissionItem":    map[string]any{"id": itemID},
+		"registrationType": map[string]any{"id": typeID},
+		"status":           "Accepted",
+		"answers": []any{
+			map[string]any{"question": map[string]any{"id": questionID}, "value": []any{"Vegan"}},
+			map[string]any{"question": map[string]any{"id": other}, "value": []any{}},
+		},
+	}, got, "no registration path, which Cvent refuses; an empty list clears an answer")
+}
+
+func TestUpdateAttendeeAnswersRefusesAnIncompleteUpdate(t *testing.T) {
+	full := AnswerUpdate{AttendeeID: attendeeID, EventID: eventID, ContactID: contactID, AdmissionItemID: itemID,
+		RegistrationTypeID: typeID, Answers: []Answer{{QuestionID: questionID, Values: []string{"x"}}}}
+	for name, change := range map[string]func(*AnswerUpdate){
+		"attendee":          func(u *AnswerUpdate) { u.AttendeeID = "a/../b" },
+		"event":             func(u *AnswerUpdate) { u.EventID = "" },
+		"contact":           func(u *AnswerUpdate) { u.ContactID = "" },
+		"admission item":    func(u *AnswerUpdate) { u.AdmissionItemID = "" },
+		"registration type": func(u *AnswerUpdate) { u.RegistrationTypeID = "" },
+		"no answers":        func(u *AnswerUpdate) { u.Answers = nil },
+		"question":          func(u *AnswerUpdate) { u.Answers = []Answer{{QuestionID: "q?x", Values: []string{"x"}}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{})
+			})
+			u := full
+			change(&u)
+
+			err := c.UpdateAttendeeAnswers(context.Background(), u)
+
+			assert.Equal(t, ReasonInvalidInput, reason(t, err))
+			assert.Empty(t, fake.calls, "nothing is sent")
+		})
+	}
+}
+
+func TestGetAttendeeAnswersReadsThemExpanded(t *testing.T) {
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		assert.Equal(t, "answers.question", r.URL.Query().Get("expand"))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": attendeeID, "status": "Accepted", "event": map[string]any{"id": eventID},
+			"contact": map[string]any{"id": contactID},
+			"answers": []any{map[string]any{"question": map[string]any{"id": questionID, "text": "Diet"}, "value": []any{"Vegan"}}},
+		})
+	})
+
+	a, answers, err := c.GetAttendeeAnswers(context.Background(), attendeeID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GET /ea/attendees/" + attendeeID + "?expand=answers.question"}, fake.calls)
+	assert.Equal(t, "Accepted", a.Status)
+	assert.Equal(t, []Answer{{QuestionID: questionID, Values: []string{"Vegan"}}}, answers)
+}
+
+func TestGetAttendeeAnswersRefusesAnUnreadableAnswer(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"another attendee":     {"id": contactID, "answers": []any{}},
+		"answer without id":    {"id": attendeeID, "answers": []any{map[string]any{"value": []any{"x"}}}},
+		"answers not an array": {"id": attendeeID, "answers": "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) { writeJSON(w, http.StatusOK, body) })
+
+			_, _, err := c.GetAttendeeAnswers(context.Background(), attendeeID)
+
+			assert.Equal(t, ReasonBadResponse, reason(t, err))
+		})
+	}
+}

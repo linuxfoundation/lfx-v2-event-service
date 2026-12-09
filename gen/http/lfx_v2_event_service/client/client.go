@@ -39,6 +39,14 @@ type Client struct {
 	// cancel-registration endpoint.
 	CancelRegistrationDoer goahttp.Doer
 
+	// GetRegistrationEditForm Doer is the HTTP client used to make requests to the
+	// get-registration-edit-form endpoint.
+	GetRegistrationEditFormDoer goahttp.Doer
+
+	// EditRegistration Doer is the HTTP client used to make requests to the
+	// edit-registration endpoint.
+	EditRegistrationDoer goahttp.Doer
+
 	// GetMyRegistration Doer is the HTTP client used to make requests to the
 	// get-my-registration endpoint.
 	GetMyRegistrationDoer goahttp.Doer
@@ -79,20 +87,22 @@ func NewClient(
 	restoreBody bool,
 ) *Client {
 	return &Client{
-		LivezDoer:                 doer,
-		ReadyzDoer:                doer,
-		GetRegistrationFormDoer:   doer,
-		CreateRegistrationDoer:    doer,
-		GetRegistrationStatusDoer: doer,
-		CancelRegistrationDoer:    doer,
-		GetMyRegistrationDoer:     doer,
-		ValidateCventWebhookDoer:  doer,
-		ReceiveCventWebhookDoer:   doer,
-		RestoreResponseBody:       restoreBody,
-		scheme:                    scheme,
-		host:                      host,
-		decoder:                   dec,
-		encoder:                   enc,
+		LivezDoer:                   doer,
+		ReadyzDoer:                  doer,
+		GetRegistrationFormDoer:     doer,
+		CreateRegistrationDoer:      doer,
+		GetRegistrationStatusDoer:   doer,
+		CancelRegistrationDoer:      doer,
+		GetRegistrationEditFormDoer: doer,
+		EditRegistrationDoer:        doer,
+		GetMyRegistrationDoer:       doer,
+		ValidateCventWebhookDoer:    doer,
+		ReceiveCventWebhookDoer:     doer,
+		RestoreResponseBody:         restoreBody,
+		scheme:                      scheme,
+		host:                        host,
+		decoder:                     dec,
+		encoder:                     enc,
 	}
 }
 
@@ -225,6 +235,54 @@ func (c *Client) CancelRegistration() goa.Endpoint {
 		resp, err := c.CancelRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "cancel-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetRegistrationEditForm returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-registration-edit-form server.
+func (c *Client) GetRegistrationEditForm() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetRegistrationEditFormRequest(c.encoder)
+		decodeResponse = DecodeGetRegistrationEditFormResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetRegistrationEditFormRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetRegistrationEditFormDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-registration-edit-form", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// EditRegistration returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service edit-registration server.
+func (c *Client) EditRegistration() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeEditRegistrationRequest(c.encoder)
+		decodeResponse = DecodeEditRegistrationResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildEditRegistrationRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.EditRegistrationDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "edit-registration", err)
 		}
 		return decodeResponse(resp)
 	}

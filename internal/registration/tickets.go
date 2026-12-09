@@ -374,20 +374,28 @@ func (t *Tickets) read(ctx context.Context, cventEventID string) (*cventData, er
 	if err := g.Wait(); err != nil {
 		return nil, &UpstreamError{Err: err}
 	}
-	if d.event == nil {
-		return nil, &UpstreamError{Err: errors.New("cvent returned no event")}
+	if err := d.checkRead(); err != nil {
+		return nil, err
 	}
-	// A question listed twice means the pages were inconsistent, so the list
-	// may also be incomplete.
+	return &d, nil
+}
+
+// checkRead refuses a read that cannot be trusted: no event, or a question
+// listed twice, which means the pages were inconsistent, so the list may also
+// be incomplete.
+func (d *cventData) checkRead() error {
+	if d.event == nil {
+		return &UpstreamError{Err: errors.New("cvent returned no event")}
+	}
 	seen := map[string]bool{}
 	for _, q := range d.questions {
 		id := strings.ToLower(q.ID)
 		if seen[id] {
-			return nil, &UpstreamError{Err: errors.New("cvent returned a question twice")}
+			return &UpstreamError{Err: errors.New("cvent returned a question twice")}
 		}
 		seen[id] = true
 	}
-	return &d, nil
+	return nil
 }
 
 // check applies the event-wide conditions: the event is open and every

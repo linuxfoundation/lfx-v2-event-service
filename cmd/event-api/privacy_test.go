@@ -103,6 +103,7 @@ const (
 	canaryLongValue      = "zq7canary long value"
 	canaryWebhookPerson  = "zq7canary-webhook@example.test"
 	canaryWebhookBadBody = "zq7canary malformed webhook"
+	canaryEditAnswer     = "zq7canary edited accessibility answer"
 
 	cventClientID = "privacy-test-client"
 	cventTimeout  = time.Second
@@ -112,6 +113,7 @@ const (
 func TestPrivacyRegression(t *testing.T) {
 	h := newHarness(t)
 	t.Run("success", h.success)
+	t.Run("edit", h.edit)
 	t.Run("failure", h.failure)
 	t.Run("timeout", h.timeout)
 	t.Run("retry", h.retry)
@@ -249,7 +251,7 @@ func newHarness(t *testing.T) *harness {
 			"registration_type_id": ids.regType, "admission_item_id": ids.item, "eligibility": "public",
 		}},
 		"fallback_url": "https://cvent.example.test/register",
-		"questions":    map[string]any{"required": []string{ids.qText}},
+		"questions":    map[string]any{"required": []string{ids.qText}, "reusable": []string{ids.qChoice}},
 	}})
 	require.NoError(t, err)
 	stateKey := base64.StdEncoding.EncodeToString([]byte(canaryStateKey))
@@ -268,6 +270,7 @@ func newHarness(t *testing.T) *harness {
 		constants.EnvCventWebhookToken:                canaryWebhookToken,
 		constants.EnvIndexPublishingEnabled:           "true",
 		constants.EnvRegistrationCancelEnabled:        "true",
+		constants.EnvRegistrationEditEnabled:          "true",
 		constants.EnvDebug:                            "",
 	} {
 		t.Setenv(k, v)
@@ -313,7 +316,7 @@ func newHarness(t *testing.T) *harness {
 		"webhook invitee first name": canaryInviteeFirst, "webhook invitee last name": canaryInviteeLast,
 		"webhook invitee answer": canaryInviteeAnswer, "raw Cvent body": canaryCventBody,
 		"profile service error": canaryProfileError, "wrong webhook token": canaryWrongToken,
-		"webhook contact email": canaryWebhookPerson,
+		"webhook contact email": canaryWebhookPerson, "edited answer": canaryEditAnswer,
 	} {
 		h.addCanary(name, v)
 	}
@@ -612,6 +615,74 @@ func (h *harness) success(t *testing.T) {
 	published := h.indexedFor(uid)
 	require.Len(t, published, 2)
 	assert.Contains(t, published[1], `"cancelled"`)
+}
+
+// edit: a confirmed registration's edit form shows only the reusable
+// answer; a malformed edit, and one Cvent refuses repeating what was sent,
+// are refused without echoing it; then the sensitive answer is replaced and
+// read back.
+func (h *harness) edit(t *testing.T) {
+	require.NotEmpty(t, h.revision, "needs the success scenario's form")
+	ids := h.cvent.ids
+	p := h.person(t, "editor")
+	code, res := h.register(t, p, "edit-key-1", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	uid, _ := res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+	h.backdate(t, uid)
+	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
+	require.Equal(t, "confirmed", h.status(t, p, uid)["status"])
+
+	code, form := h.call(t, http.MethodGet, "/registrations/"+uid+"/form", p.token, nil, nil)
+	require.Equal(t, http.StatusOK, code, "%v", form)
+	assert.Equal(t, []any{map[string]any{"question_id": ids.qChoice, "values": []any{"M"}}}, form["answers"])
+	assert.ElementsMatch(t, []any{ids.qText, ids.qAccess}, form["hidden_answers"],
+		"the free-text and accessibility answers are never read back")
+	revision, _ := form["form_revision"].(string)
+	require.NotEmpty(t, revision)
+
+	tooMany := make([]string, 101)
+	for i := range tooMany {
+		tooMany[i] = canaryNotAChoice
+	}
+	code, res = h.call(t, http.MethodPut, "/registrations/"+uid, p.token, map[string]any{
+		"form_revision": revision,
+		"answers":       []map[string]any{{"question_id": ids.qChoice, "values": tooMany}},
+	}, nil)
+	require.Equal(t, http.StatusBadRequest, code, "refused before the method, outside the rate limit: %v", res)
+	assert.Equal(t, "invalid_request", res["code"])
+
+	edit := map[string]any{"form_revision": revision, "answers": []map[string]any{
+		{"question_id": ids.qAccess, "values": []string{canaryEditAnswer}},
+		{"question_id": ids.qChoice, "values": []string{"L"}},
+	}}
+	hook := h.cvent.hook(true, route(http.MethodPut, "/attendees/"+h.attendeeOf(t, uid)),
+		func(w http.ResponseWriter, _ *http.Request, body []byte) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"message": canaryCventBody + ": invalid answers " + string(body) + " for " + p.email})
+		})
+	code, res = h.call(t, http.MethodPut, "/registrations/"+uid, p.token, edit, nil)
+	require.Equal(t, http.StatusConflict, code, "%v", res)
+	assert.Equal(t, "edit_in_cvent", res["code"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+
+	code, res = h.call(t, http.MethodPut, "/registrations/"+uid, p.token, edit, nil)
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, "confirmed", res["status"])
+	assert.Equal(t, 2, h.cvent.count("PUT /attendees/", canaryEditAnswer), "refused once, then sent")
+	assert.Zero(t, h.cvent.count("PUT /attendees/", canaryNotAChoice), "the malformed edit was not sent")
+	a := h.cvent.attendee(h.attendeeOf(t, uid))
+	assert.Equal(t, []string{canaryEditAnswer}, a.Answers[ids.qAccess])
+	assert.Equal(t, []string{canaryFreeText}, a.Answers[ids.qText], "the answer left out is kept")
+}
+
+// attendeeOf returns the Cvent attendee of a registration.
+func (h *harness) attendeeOf(t *testing.T, uid string) string {
+	t.Helper()
+	a, err := h.cont.Attempts.Get(h.ctx, uid)
+	require.NoError(t, err)
+	require.NotEmpty(t, a.AttendeeID)
+	return a.AttendeeID
 }
 
 // failure: Cvent refuses the contact and the attendee, repeating what was
@@ -1177,6 +1248,8 @@ type fakeContact struct {
 
 type fakeAttendee struct {
 	ID, EventID, ContactID, Status, Confirmation, ReferenceID, ItemID string
+	// Answers are keyed by question ID; an expanded read shows them.
+	Answers map[string][]string
 }
 
 type cventHook struct {
@@ -1361,17 +1434,43 @@ func (f *fakeCvent) serve(w http.ResponseWriter, r *http.Request, body []byte) {
 			"data": map[string]string{"id": f.createAttendee(body)}}})
 	case get && len(seg) == 2 && seg[0] == "attendees":
 		if a := f.attendee(seg[1]); a != nil {
-			writeJSON(w, http.StatusOK, f.attendeeJSON(a))
+			out := f.attendeeJSON(a)
+			if r.URL.Query().Get("expand") == "answers.question" {
+				answers := []any{}
+				for q, v := range a.Answers {
+					answers = append(answers, map[string]any{"question": map[string]string{"id": q}, "value": v})
+				}
+				out["answers"] = answers
+			}
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "not found"})
 	case get && r.URL.Path == "/attendees":
 		page(w, f.findAttendees(filterValue(filter, "event.id"), filterValue(filter, "contact.id")))
 	case r.Method == http.MethodPut && len(seg) == 2 && seg[0] == "attendees":
+		var update struct {
+			Status  string       `json:"status"`
+			Answers []fakeAnswer `json:"answers"`
+		}
+		_ = json.Unmarshal(body, &update)
 		f.mu.Lock()
 		for _, a := range f.attendees {
-			if strings.EqualFold(a.ID, seg[1]) {
+			if !strings.EqualFold(a.ID, seg[1]) {
+				continue
+			}
+			if update.Status == "Cancelled" {
 				a.Status = "Cancelled"
+				continue
+			}
+			// Answers merge, as in Cvent: one left out is kept, one with no
+			// value is cleared.
+			for _, x := range update.Answers {
+				if len(x.Value) == 0 {
+					delete(a.Answers, x.Question.ID)
+				} else {
+					a.Answers[x.Question.ID] = x.Value
+				}
 			}
 		}
 		f.mu.Unlock()
@@ -1483,6 +1582,11 @@ func (f *fakeCvent) createContact(body []byte) string {
 	return c.ID
 }
 
+type fakeAnswer struct {
+	Question struct{ ID string } `json:"question"`
+	Value    []string            `json:"value"`
+}
+
 // createAttendee records the attendee a create asks for, accepted.
 func (f *fakeCvent) createAttendee(body []byte) string {
 	var items []struct {
@@ -1490,13 +1594,18 @@ func (f *fakeCvent) createAttendee(body []byte) string {
 		Contact       struct{ ID string } `json:"contact"`
 		AdmissionItem struct{ ID string } `json:"admissionItem"`
 		ReferenceID   string              `json:"referenceId"`
+		Answers       []fakeAnswer        `json:"answers"`
 	}
 	_ = json.Unmarshal(body, &items)
 	a := &fakeAttendee{ID: uuid.NewString(), Status: "Accepted",
-		Confirmation: strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:10])}
+		Confirmation: strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:10]),
+		Answers:      map[string][]string{}}
 	if len(items) == 1 {
 		a.EventID, a.ContactID, a.ItemID, a.ReferenceID = items[0].Event.ID, items[0].Contact.ID,
 			items[0].AdmissionItem.ID, items[0].ReferenceID
+		for _, x := range items[0].Answers {
+			a.Answers[x.Question.ID] = x.Value
+		}
 	}
 	f.addAttendee(a)
 	return a.ID

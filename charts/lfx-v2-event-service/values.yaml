@@ -327,6 +327,14 @@ indexPublishing:
 registrationCancel:
   enabled: false
 
+# registrationEdit lets a person change the answers of their confirmed registration made
+# here, through GET /registrations/{registration_uid}/form and PUT
+# /registrations/{registration_uid} (REGISTRATION_EDIT_ENABLED; see the README). Cvent
+# sends whatever email the event is set up to send for a change. It needs native
+# registration.
+registrationEdit:
+  enabled: false
+
 # eventRegistration configures native LFX registration on Cvent events.
 eventRegistration:
   # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is

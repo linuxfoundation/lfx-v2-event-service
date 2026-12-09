@@ -37,6 +37,9 @@ type Config struct {
 	// RegistrationCancel turns on DELETE /registrations/{registration_uid}
 	// (#14). It needs native registration.
 	RegistrationCancel bool
+	// RegistrationEdit turns on PUT /registrations/{registration_uid} and
+	// its form (#14). It needs native registration.
+	RegistrationEdit bool
 
 	Registrations *Registrations
 }
@@ -248,6 +251,7 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
+	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),

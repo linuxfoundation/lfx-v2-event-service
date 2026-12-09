@@ -27,6 +27,8 @@ type API interface {
 	CreateAttendee(ctx context.Context, attendee NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*Attendee, error)
 	CancelAttendee(ctx context.Context, cancellation Cancellation) error
+	UpdateAttendeeAnswers(ctx context.Context, update AnswerUpdate) error
+	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error)
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]Order, error)
 }

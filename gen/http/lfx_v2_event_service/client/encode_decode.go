@@ -1104,6 +1104,491 @@ func DecodeCancelRegistrationResponse(decoder func(*http.Response) goahttp.Decod
 	}
 }
 
+// BuildGetRegistrationEditFormRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "get-registration-edit-form" endpoint
+func (c *Client) BuildGetRegistrationEditFormRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		registrationUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.GetRegistrationEditFormPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "get-registration-edit-form", "*lfxv2eventservice.GetRegistrationEditFormPayload", v)
+		}
+		registrationUID = p.RegistrationUID
+	}
+
+	rawPath := fmt.Sprintf("/registrations/%v/form", url.PathEscape(fmt.Sprint(registrationUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: GetRegistrationEditFormLfxV2EventServicePath(registrationUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "get-registration-edit-form", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeGetRegistrationEditFormRequest returns an encoder for requests sent to
+// the lfx_v2_event_service get-registration-edit-form server.
+func EncodeGetRegistrationEditFormRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.GetRegistrationEditFormPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "get-registration-edit-form", "*lfxv2eventservice.GetRegistrationEditFormPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeGetRegistrationEditFormResponse returns a decoder for responses
+// returned by the lfx_v2_event_service get-registration-edit-form endpoint.
+// restoreBody controls whether the response body should be restored after
+// having been read.
+// DecodeGetRegistrationEditFormResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeGetRegistrationEditFormResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body GetRegistrationEditFormResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			res := NewGetRegistrationEditFormRegistrationEditFormOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body GetRegistrationEditFormBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body GetRegistrationEditFormConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body GetRegistrationEditFormForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body GetRegistrationEditFormInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body GetRegistrationEditFormNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body GetRegistrationEditFormRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body GetRegistrationEditFormUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body GetRegistrationEditFormUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			err = ValidateGetRegistrationEditFormUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, NewGetRegistrationEditFormUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-registration-edit-form", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "get-registration-edit-form", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildEditRegistrationRequest instantiates a HTTP request object with method
+// and path set to call the "lfx_v2_event_service" service "edit-registration"
+// endpoint
+func (c *Client) BuildEditRegistrationRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		registrationUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.EditRegistrationPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "edit-registration", "*lfxv2eventservice.EditRegistrationPayload", v)
+		}
+		registrationUID = p.RegistrationUID
+	}
+
+	rawPath := fmt.Sprintf("/registrations/%v", url.PathEscape(fmt.Sprint(registrationUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: EditRegistrationLfxV2EventServicePath(registrationUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("PUT", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "edit-registration", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeEditRegistrationRequest returns an encoder for requests sent to the
+// lfx_v2_event_service edit-registration server.
+func EncodeEditRegistrationRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.EditRegistrationPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "edit-registration", "*lfxv2eventservice.EditRegistrationPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		body := NewEditRegistrationRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("lfx_v2_event_service", "edit-registration", err)
+		}
+		return nil
+	}
+}
+
+// DecodeEditRegistrationResponse returns a decoder for responses returned by
+// the lfx_v2_event_service edit-registration endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeEditRegistrationResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeEditRegistrationResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body EditRegistrationResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			res := NewEditRegistrationRegistrationStatusOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body EditRegistrationBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body EditRegistrationConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body EditRegistrationForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body EditRegistrationInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body EditRegistrationNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body EditRegistrationRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body EditRegistrationUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body EditRegistrationUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			err = ValidateEditRegistrationUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, NewEditRegistrationUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "edit-registration", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "edit-registration", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildGetMyRegistrationRequest instantiates a HTTP request object with method
 // and path set to call the "lfx_v2_event_service" service
 // "get-my-registration" endpoint
@@ -1768,6 +2253,59 @@ func marshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(v *Contac
 		RegionCode:  v.RegionCode,
 		PostalCode:  v.PostalCode,
 		CountryCode: v.CountryCode,
+	}
+
+	return res
+}
+
+// unmarshalRegistrationAnswerResponseBodyToLfxv2eventserviceRegistrationAnswer
+// builds a value of type *lfxv2eventservice.RegistrationAnswer from a value of
+// type *RegistrationAnswerResponseBody.
+func unmarshalRegistrationAnswerResponseBodyToLfxv2eventserviceRegistrationAnswer(v *RegistrationAnswerResponseBody) *lfxv2eventservice.RegistrationAnswer {
+	res := &lfxv2eventservice.RegistrationAnswer{
+		QuestionID: *v.QuestionID,
+	}
+	res.Values = make([]string, len(v.Values))
+	for i, val := range v.Values {
+		res.Values[i] = val
+	}
+
+	return res
+}
+
+// marshalLfxv2eventserviceEditAnswerToEditAnswerRequestBody builds a value of
+// type *EditAnswerRequestBody from a value of type
+// *lfxv2eventservice.EditAnswer.
+func marshalLfxv2eventserviceEditAnswerToEditAnswerRequestBody(v *lfxv2eventservice.EditAnswer) *EditAnswerRequestBody {
+	res := &EditAnswerRequestBody{
+		QuestionID: v.QuestionID,
+	}
+	if v.Values != nil {
+		res.Values = make([]string, len(v.Values))
+		for i, val := range v.Values {
+			res.Values[i] = val
+		}
+	} else {
+		res.Values = []string{}
+	}
+
+	return res
+}
+
+// marshalEditAnswerRequestBodyToLfxv2eventserviceEditAnswer builds a value of
+// type *lfxv2eventservice.EditAnswer from a value of type
+// *EditAnswerRequestBody.
+func marshalEditAnswerRequestBodyToLfxv2eventserviceEditAnswer(v *EditAnswerRequestBody) *lfxv2eventservice.EditAnswer {
+	res := &lfxv2eventservice.EditAnswer{
+		QuestionID: v.QuestionID,
+	}
+	if v.Values != nil {
+		res.Values = make([]string, len(v.Values))
+		for i, val := range v.Values {
+			res.Values[i] = val
+		}
+	} else {
+		res.Values = []string{}
 	}
 
 	return res

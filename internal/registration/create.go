@@ -29,6 +29,8 @@ type Writer interface {
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
 	CancelAttendee(ctx context.Context, cancellation cvent.Cancellation) error
+	UpdateAttendeeAnswers(ctx context.Context, update cvent.AnswerUpdate) error
+	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*cvent.Attendee, []cvent.Answer, error)
 	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
 }

@@ -299,6 +299,132 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("get-registration-edit-form", func() {
+		dsl.Description("Read the edit form of the signed-in user's confirmed registration (#14): the event's " +
+			"questions, read live from Cvent, and the current answers of the questions LFX lets the form " +
+			"show back. Every other question is treated as sensitive, such as an accessibility, diversity or " +
+			"allergy question: its answer is never read back, and it is listed in hidden_answers. Only its " +
+			"owner may read it, and not while impersonated. Only a registration made here, for an event open " +
+			"for native registration, is edited here.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+			})
+			dsl.Required("registration_uid")
+		})
+		dsl.Result(RegistrationEditForm)
+		dsl.Error("BadRequest", BadRequestError, "The registration UID is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
+			"impersonates the user (impersonation_not_allowed)")
+		dsl.Error("NotFound", NotFoundError, "No such registration, or editing is off")
+		dsl.Error("Conflict", ConflictError, "The registration is not confirmed or no longer the person's in "+
+			"Cvent (not_editable), or is edited in Cvent (edit_in_cvent, with fallback_url when one is configured)")
+		dsl.Error("RateLimited", RateLimitedError, "Too many form reads by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
+			"or Cvent could not show the registration as the person's; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/registrations/{registration_uid}/form")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
+	dsl.Method("edit-registration", func() {
+		dsl.Description("Change the answers of the signed-in user's confirmed registration (#14). Only the " +
+			"answers sent change: a question left out keeps its answer, including a hidden one, and one sent " +
+			"with no values is cleared, unless it is required. The answers are checked against the current " +
+			"form, as on submit. Cvent is read first, so the registration is still the person's. The answers " +
+			"are sent to Cvent once and never stored or logged; Cvent sends whatever email the event is set " +
+			"up to send for a change. 200 means Cvent shows the new answers. Cvent shows a change seconds " +
+			"after accepting it: one it does not show within about 12 seconds gets 503 edit_unconfirmed, and " +
+			"sending the same edit again is safe. Only its owner may edit it, and not while impersonated.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+			})
+			dsl.Attribute("form_revision", dsl.String, "form_revision of the edit form the answers were given on", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("answers", dsl.ArrayOf(EditAnswer), "The answers to change, at least one. They are "+
+				"sent to Cvent and never stored or logged.", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(200)
+			})
+			dsl.Required("registration_uid", "form_revision", "answers")
+		})
+		dsl.Result(RegistrationStatus)
+		dsl.Error("BadRequest", BadRequestError, "The request is malformed or does not match the current form")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The registration belongs to someone else, or the session "+
+			"impersonates the user (impersonation_not_allowed)")
+		dsl.Error("NotFound", NotFoundError, "No such registration, or editing is off")
+		dsl.Error("Conflict", ConflictError, "The form changed (form_changed), the registration is not "+
+			"confirmed or no longer the person's in Cvent (not_editable), or it is edited in Cvent "+
+			"(edit_in_cvent, with fallback_url when one is configured)")
+		dsl.Error("RateLimited", RateLimitedError, "Too many submissions by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
+			"Cvent could not show the registration as the person's, or Cvent did not show the edit in time "+
+			"(edit_unconfirmed); retry")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.PUT("/registrations/{registration_uid}")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Body(func() {
+				dsl.Attribute("form_revision")
+				dsl.Attribute("answers")
+				dsl.Required("form_revision", "answers")
+			})
+			dsl.Response(dsl.StatusOK, func() {
+				dsl.Description("Cvent shows the new answers")
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("event_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("next_action")
+					dsl.Required("registration_uid", "event_uid", "status", "next_action")
+					dsl.Example("Edited", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"event_uid":        "7cad5a8d-19d0-41a4-81a6-043453daf9ee",
+						"status":           "confirmed",
+						"next_action":      "none",
+					})
+				})
+			})
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("get-my-registration", func() {
 		dsl.Description("Read the signed-in user's accepted Cvent registration for an event, for My Events " +
 			"and the wallet pass: confirmation number, ticket and status, with the event's details. It is " +
@@ -419,6 +545,31 @@ var RegistrationAnswer = dsl.Type("RegistrationAnswer", func() {
 		dsl.MaxLength(100)
 	})
 	dsl.Required("question_id", "values")
+})
+
+// EditAnswer is the new answer to one question; no values clears it.
+var EditAnswer = dsl.Type("EditAnswer", func() {
+	dsl.Attribute("question_id", dsl.String, "Question ID from the edit form", func() { dsl.MinLength(1) })
+	dsl.Attribute("values", dsl.ArrayOf(dsl.String), "One value, or several for a MultiChoice question; "+
+		"none clears an optional question. A choice is answered with its text.", func() {
+		dsl.MaxLength(100)
+	})
+	dsl.Required("question_id", "values")
+})
+
+// RegistrationEditForm is a confirmed registration's edit form.
+var RegistrationEditForm = dsl.Type("RegistrationEditForm", func() {
+	dsl.Description("A registration's edit form, read from Cvent when requested.")
+	dsl.Attribute("registration_uid", dsl.String, "Registration attempt UID")
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
+	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, as on the registration "+
+		"form. Send it back on edit; a different current revision means the form changed and must be reloaded.")
+	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them")
+	dsl.Attribute("answers", dsl.ArrayOf(RegistrationAnswer), "The current answers of the questions whose "+
+		"answer may be shown back; an unanswered one is left out. Personal data: not part of form_revision.")
+	dsl.Attribute("hidden_answers", dsl.ArrayOf(dsl.String), "IDs of the questions whose current answer is "+
+		"never shown. Leave one out of an edit to keep its answer; send it to replace or clear it.")
+	dsl.Required("registration_uid", "event_uid", "form_revision", "questions", "answers", "hidden_answers")
 })
 
 // RegistrationAttempt is the answer-free state of a registration attempt.
@@ -674,7 +825,8 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 // use a new Idempotency-Key.
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
-		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent")
+		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
+			"not_editable", "edit_in_cvent")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {
@@ -684,7 +836,7 @@ var ConflictError = dsl.Type("ConflictError", func() {
 		dsl.Enum("event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable")
 	})
 	dsl.Attribute("fallback_url", dsl.String, "Operator-configured Cvent registration page, for "+
-		"registration_unavailable when one is configured", func() {
+		"registration_unavailable, cancel_in_cvent and edit_in_cvent when one is configured", func() {
 		dsl.Format(dsl.FormatURI)
 		dsl.Example("https://cvent.me/example")
 	})

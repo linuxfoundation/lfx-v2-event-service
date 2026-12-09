@@ -32,6 +32,8 @@ const (
 	opWebhookLink   = "webhook_link"
 	opContactCheck  = "contact_check"
 	opCancel        = "cancel"
+	opEditForm      = "edit_form"
+	opEdit          = "edit"
 )
 
 type metrics struct {

@@ -226,6 +226,19 @@ func TestIndexPublishingIsOffUnlessSwitchedOn(t *testing.T) {
 	require.ErrorContains(t, err, "INDEX_PUBLISHING_ENABLED")
 }
 
+func TestRegistrationEditIsOffUnlessSwitchedOn(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.RegistrationEdit)
+
+	cfg, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_EDIT_ENABLED": "true"}))
+	require.NoError(t, err)
+	assert.True(t, cfg.RegistrationEdit)
+
+	_, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_EDIT_ENABLED": "maybe"}))
+	require.ErrorContains(t, err, "REGISTRATION_EDIT_ENABLED")
+}
+
 func TestRegistrationCancelIsOffUnlessSwitchedOn(t *testing.T) {
 	cfg, err := loadFromEnv(getenv(nil))
 	require.NoError(t, err)

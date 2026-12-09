@@ -259,6 +259,19 @@ type Cancellation struct {
 	AdmissionItemID string
 }
 
+// AnswerUpdate changes an accepted attendee's answers. Cvent requires the
+// attendee's event, contact, admission item and registration type with them,
+// and refuses its registration path. Answers merge into the attendee's: a
+// question left out keeps its answer, and one with no values is cleared.
+type AnswerUpdate struct {
+	AttendeeID         string
+	EventID            string
+	ContactID          string
+	AdmissionItemID    string
+	RegistrationTypeID string
+	Answers            []Answer
+}
+
 // NewAttendee is an attendee to create, with status Accepted.
 type NewAttendee struct {
 	EventID            string

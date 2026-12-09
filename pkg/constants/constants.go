@@ -59,6 +59,9 @@ const (
 	// EnvRegistrationCancelEnabled turns on cancelling registrations through
 	// the API (#14). Off by default.
 	EnvRegistrationCancelEnabled = "REGISTRATION_CANCEL_ENABLED"
+	// EnvRegistrationEditEnabled turns on editing registrations' answers
+	// through the API (#14). Off by default.
+	EnvRegistrationEditEnabled = "REGISTRATION_EDIT_ENABLED"
 )
 
 // Default values
