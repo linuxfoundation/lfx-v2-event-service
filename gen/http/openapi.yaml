@@ -34,6 +34,7 @@ paths:
                         required:
                             - status
                             - confirmation_number
+                            - attendee_id
                             - event_name
                             - start_date
                             - end_date
@@ -745,6 +746,10 @@ definitions:
         title: AcceptedRegistration
         type: object
         properties:
+            attendee_id:
+                type: string
+                description: Cvent attendee ID of the registration, for the wallet pass. It names no one without Cvent credentials.
+                example: Est doloremque consequatur quod labore consequuntur.
             attendee_name:
                 type: string
                 description: Name on the registration, when Cvent has one
@@ -792,6 +797,7 @@ definitions:
                 description: Venue city, when Cvent has one
                 example: Reiciendis repellat qui velit voluptatum.
         example:
+            attendee_id: Est doloremque consequatur quod labore consequuntur.
             attendee_name: Accusamus ut ea.
             confirmation_number: Perferendis ratione.
             end_date: "2027-02-03T03:00:00.000Z"
@@ -806,6 +812,7 @@ definitions:
         required:
             - status
             - confirmation_number
+            - attendee_id
             - event_name
             - start_date
             - end_date

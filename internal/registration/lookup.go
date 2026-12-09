@@ -38,6 +38,7 @@ type LookupReader interface {
 // confirmation number admits them at check-in and the name is personal data:
 // neither is logged or stored.
 type Accepted struct {
+	AttendeeID         string
 	ConfirmationNumber string
 	AttendeeName       string
 	TicketName         string
@@ -166,6 +167,7 @@ func accepted(a cvent.Attendee, event *cvent.Event) *Accepted {
 		ticket = a.RegistrationTypeName
 	}
 	return &Accepted{
+		AttendeeID:         a.ID,
 		ConfirmationNumber: a.ConfirmationNumber,
 		AttendeeName:       strings.TrimSpace(strings.TrimSpace(a.FirstName) + " " + strings.TrimSpace(a.LastName)),
 		TicketName:         ticket,

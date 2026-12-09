@@ -124,6 +124,9 @@ type AcceptedRegistration struct {
 	// Cvent confirmation number. It admits the person at check-in: clients must
 	// not log or share it.
 	ConfirmationNumber string
+	// Cvent attendee ID of the registration, for the wallet pass. It names no one
+	// without Cvent credentials.
+	AttendeeID string
 	// Name on the registration, when Cvent has one
 	AttendeeName *string
 	// Ticket (admission item or registration type) name, when Cvent has one
