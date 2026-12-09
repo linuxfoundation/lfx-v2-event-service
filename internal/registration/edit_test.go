@@ -691,10 +691,10 @@ func TestLooksSensitive(t *testing.T) {
 		assert.Equal(t, want, looksSensitive(cvent.Question{Text: text}), text)
 	}
 	for _, code := range []string{"MEAL_PREF", "Q_ACCESSIBILITY", "attendee_dietary", "evt-allergy-2", "attendeeDiet",
-		"Q7Gender", "DIVERSITY2027"} {
+		"Q7Gender", "DIVERSITY2027", "attendeeDietary", "Q_DIETARY", "Q_PRONOUNS", "RACE_ETHNICITY"} {
 		assert.True(t, looksSensitive(cvent.Question{Text: "Question 7", Code: code}), code)
 	}
-	for _, code := range []string{"Q_COMPANY", "job_function", "areasOfInterest", "RACECAR"} {
+	for _, code := range []string{"Q_COMPANY", "job_function", "areasOfInterest", "RACECAR", "T_SHIRT_SIZE"} {
 		assert.False(t, looksSensitive(cvent.Question{Text: "Question 7", Code: code}), code)
 	}
 }
