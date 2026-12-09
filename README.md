@@ -688,7 +688,7 @@ Each email is sent at most once:
 `scripts/smoke` calls every endpoint once and prints what each answered.
 
 - **Against a deployment:** `SMOKE_TOKEN=<bearer token> SMOKE_WEBHOOK_TOKEN=<webhook token> go run ./scripts/smoke -base <base URL> -event <LFX event UID>`.
-  - By default it only reads: the health checks, the form, the person's registration and the webhook checks.
+  - By default it only reads: the form, the person's registration and the webhook checks. The health checks (`/livez`, `/readyz`) run only with `-local`: a deployment serves them inside the cluster, not on its public route.
   - `-write` also registers the token's person, then edits and cancels the registration. Use it with a test account and a test event only.
   - Without `SMOKE_WEBHOOK_TOKEN`, it only checks that the webhook endpoints refuse requests.
 - **Locally:** `make build && go run ./scripts/smoke -local`.
