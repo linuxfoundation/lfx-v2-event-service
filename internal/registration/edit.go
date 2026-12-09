@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
@@ -117,12 +119,56 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 			out.Sensitive = append(out.Sensitive, q.ID)
 			continue
 		}
+		if looksSensitive(q) {
+			slog.WarnContext(ctx, "reusable question treated as sensitive: its text or code names a sensitive topic; "+
+				"remove it from questions.reusable", "event_uid", a.EventUID, "question_id", q.ID)
+			out.Sensitive = append(out.Sensitive, q.ID)
+			continue
+		}
 		if i := slices.IndexFunc(current, func(x cvent.Answer) bool { return cvent.SameID(x.QuestionID, q.ID) }); i >= 0 &&
 			len(current[i].Values) > 0 {
 			out.Answers = append(out.Answers, cvent.Answer{QuestionID: q.ID, Values: slices.Clone(current[i].Values)})
 		}
 	}
 	return out, nil
+}
+
+// sensitiveTopics are the topics whose answer is never read back, whatever
+// the configuration lists as reusable: accessibility, health and diet, and
+// diversity. Cvent gives questions no category, so a question's text and
+// code are all there is; a false match only hides an answer.
+// A topic of several words allows a space, or what words splits on, such
+// as a hyphen, between them (\s?).
+const sensitiveTopics = `accessib|disab|wheelchair|mobility|assistive|sign\s?language|deaf|blind|hearing|` +
+	`impair|neuro\s?diver|allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|` +
+	`pregnan|gender|non\s?binary|pronoun|lgbt|transgender|ethnic|race[sd]?\b|racial|racis|diversity|` +
+	`under\s?represented|minorit|marginali|religio|veteran|sex|orientation|queer|faith|caste|` +
+	`marital|immigra|citizen|nationalit|passport|visa`
+
+var (
+	// sensitiveText matches the topics as words of a question's text.
+	sensitiveText = regexp.MustCompile(`(?i)\b(` + sensitiveTopics + `)`)
+	// sensitiveCode matches the topics anywhere in a question's code, its
+	// letters run together: a code has no reliable word boundaries
+	// (QGender, LFPronouns, Q_DIETARY).
+	sensitiveCode = regexp.MustCompile(`(?i)(` +
+		strings.ReplaceAll(sensitiveTopics, `\b`, "") + `)`)
+)
+
+// looksSensitive reports whether a question's text or code names a
+// sensitive topic.
+func looksSensitive(q cvent.Question) bool {
+	return sensitiveText.MatchString(words(q.Text)) ||
+		sensitiveCode.MatchString(strings.Join(strings.FieldsFunc(q.Code, notLetter), ""))
+}
+
+func notLetter(r rune) bool { return !unicode.IsLetter(r) }
+
+// words splits text into words for sensitiveText at anything but a letter,
+// such as an underscore or digit, since a word boundary does not fall
+// between them and a letter.
+func words(s string) string {
+	return strings.Join(strings.FieldsFunc(s, notLetter), " ")
 }
 
 // Edit changes the answers of the person's confirmed registration made here

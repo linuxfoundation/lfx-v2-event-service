@@ -1,26 +1,448 @@
 # LFX V2 Event Service
 
-LFX V2 Event Service
+The LFX V2 Event Service lets a signed-in LFX user register for a free event, see their registration, change their answers and cancel, all inside LFX, while [Cvent](https://www.cvent.com/) stays the system of record for every attendee. It is the backend for native event registration in LFX Self Serve (Phase 1, [#1](https://github.com/linuxfoundation/lfx-v2-event-service/issues/1)).
 
-## Service Setup
+**Contents**
 
-**Delete this section after working through the template PRs:**
+- [Overview](#overview)
+- [Architecture and technical guide](#architecture-and-technical-guide)
+- [Frontend integration guide](#frontend-integration-guide)
+- [Development](#development)
+- Reference: [Configuration](#configuration), [API](#api), [Reconciliation](#reconciliation), [Cvent webhooks](#cvent-webhooks), [Registrations made on Cvent](#registrations-made-on-cvent), [Index and FGA publication](#index-and-fga-publication), [Confirmation email](#confirmation-email), [Smoke test](#smoke-test), [Observability](#observability), [Privacy](#privacy), [Registration attempt state](#registration-attempt-state)
+- Decisions: [docs/registration-contract-decisions.md](docs/registration-contract-decisions.md). Privacy controls: [docs/privacy.md](docs/privacy.md).
 
-- [ ] [Merge the OpenTofu PR](https://github.com/linuxfoundation/lfx-v2-opentofu/pull/297) to create service accounts used in the ArgoCD PR
-- [ ] [Merge the ArgoCD PR](https://github.com/linuxfoundation/lfx-v2-argocd/pull/2233) to deploy the new service
-- [ ] [Merge the Backstage Config PR](https://github.com/linuxfoundation/lfx-backstage/pull/100) to sync the service into Backstage
+## Overview
 
+### What it does
 
-## Getting Started
+LF events are run in Cvent. Before this service, registering meant leaving LFX for a Cvent page. The service puts that flow behind an LFX API:
 
-1. Regenerate the Goa API code after changing anything in `design/`:
+| A person can                                        | Through                                          | What the service does                                                                                                             |
+|-----------------------------------------------------|--------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| See an event's registration form                    | `GET /events/{event_uid}/registration-form`      | Reads the event's live form from Cvent: open, free tickets, questions and consents, plus contact details prefilled from their LFX profile. |
+| Register                                            | `POST /events/{event_uid}/registrations`         | Checks the answers against the live form, finds or creates their Cvent contact, creates the attendee once, and confirms it with Cvent. |
+| Follow the registration                             | `GET /registrations/{registration_uid}/status`   | Answers from its own records: pending, confirmed, rejected or cancelled, and what the client should do next.                     |
+| See their registration (My Events, wallet pass)     | `GET /events/{event_uid}/registration`           | Finds their accepted registration in Cvent, wherever it was made, with its confirmation number and attendee ID.                |
+| Change their answers                                | `GET` and `PUT /registrations/{registration_uid}`… | Shows the current answers that may be shown, and updates Cvent.                                                                 |
+| Cancel                                              | `DELETE /registrations/{registration_uid}`       | Cancels the attendee in Cvent and records it once Cvent shows it.                                                                |
 
-   ```bash
-   make apigen
-   ```
+In the background it confirms registrations whose outcome is uncertain, follows Cvent's webhooks, links registrations made on Cvent's own site to LFX users, publishes registrations to the LFX index, sends the LFX confirmation email and purges old state.
 
-   Commit the resulting `gen/` directory along with your other changes; the container build compiles it as committed.
-2. Implement your service logic in `internal/service/service.go` and wire any dependencies in `internal/container/container.go`.
+### Principles
+
+- **Cvent is the system of record.** The service never shows a registration as confirmed until Cvent shows it, and never invents data Cvent does not provide, such as which questions are required.
+- **Free registration only.** Phase 1 offers only tickets whose fee is exactly zero in Cvent. Anything paid, or a form the service cannot reproduce, goes to the event's Cvent page (`fallback_url`).
+- **No answers are kept.** Answers go to Cvent in the request that sends them and are never stored or logged. Accessibility, diversity and allergy answers are never read back or prefilled.
+- **At most one registration per person and event.** A per-person reservation, idempotency keys and compare-and-set state make double-clicks, retries, crashes and several replicas safe.
+- **Uncertainty is explicit.** A Cvent write whose outcome is unknown is never repeated blindly; it is reconciled, and the client is told to check back.
+
+### Scope
+
+In Phase 1: free tickets that LF approves per event, the questions Cvent's API exposes (one-line and multi-line text, single and multiple choice, consent), edit of answers, and cancellation. Out of scope: payments and discount codes, member pricing, registering someone else, Cvent's conditional question logic, and sessions. Open decisions, owners and release gates are tracked in [#2](https://github.com/linuxfoundation/lfx-v2-event-service/issues/2) and the [decisions log](docs/registration-contract-decisions.md); the pilot is [#18](https://github.com/linuxfoundation/lfx-v2-event-service/issues/18).
+
+## Architecture and technical guide
+
+### Components
+
+```mermaid
+flowchart LR
+    UI["LFX Self Serve"] -->|HTTPS + LFX token| GW["API gateway (Traefik)"]
+    GW --> HD["Heimdall: authenticates, issues a JWT"]
+    HD --> API["Event service API"]
+    Cvent -->|webhooks, token auth| GW2["API gateway (no Heimdall)"] --> API
+    API <-->|REST, OAuth2 client credentials| Cvent[("Cvent")]
+    API <-->|KV state, work queue| NATS[("NATS JetStream")]
+    API -->|user_metadata.read| AUTH["Auth service (LFX profile)"]
+    API -->|index request/reply| IDX["Indexer + OpenFGA"]
+    API -->|send_email| MAIL["Email service"]
+```
+
+- **API** (`cmd/event-api`, `internal/service`, `gen/`): the HTTP endpoints, generated from the Goa design in `design/`. Every response carries `Cache-Control: no-store`.
+- **Authentication** (`internal/infrastructure/auth`): Heimdall authenticates the person (OIDC) and forwards a signed JWT; the service validates it against Heimdall's JWKS. The principal is the LFID; the email is present only when the identity provider verified it. Ownership of a registration is checked by the service, against the principal.
+- **Registration logic** (`internal/registration`): forms, submission, contacts, edit, cancel, the registration lookup, reconciliation and webhook processing.
+- **Cvent client** (`internal/infrastructure/cvent`): typed REST calls, OAuth2 token caching, pacing per replica, retries of safe reads, and a daily-quota pause shared by all replicas.
+- **State** (`internal/attempts`): the answer-free record of each registration attempt in a NATS KV bucket, with compare-and-set updates, plus the marks that drive background work.
+- **Background workers**: reconciliation, the webhook consumer, index publishing, the confirmation email sender and retention, on every replica; each item is claimed by one replica at a time.
+- **Configuration** (`internal/infrastructure/config`): environment variables, including the per-event settings (`EVENT_REGISTRATION_CONFIG`).
+
+### A registration, end to end
+
+```mermaid
+sequenceDiagram
+    participant UI as Self Serve
+    participant S as Event service
+    participant KV as NATS KV
+    participant C as Cvent
+    UI->>S: GET /events/{uid}/registration-form
+    S->>C: event, registration types, admission items, questions
+    S-->>UI: tickets, questions, form_revision, contact prefill
+    UI->>S: POST /events/{uid}/registrations (Idempotency-Key)
+    S->>C: re-read form, check answers
+    S->>KV: record attempt, claim the person's reservation
+    S->>C: find or create the contact
+    S->>KV: creating_in_cvent
+    S->>C: create attendee (sendEmail false)
+    S->>KV: awaiting_confirmation (or outcome_unknown)
+    S-->>UI: 202, next_action check_status
+    loop reconciliation
+        S->>C: attendee, orders
+        S->>KV: confirmed (or needs attention)
+    end
+    UI->>S: GET /registrations/{uid}/status
+    S-->>UI: confirmed, confirmation_number
+```
+
+### Registration states
+
+```mermaid
+stateDiagram-v2
+    [*] --> started: submission accepted
+    started --> rejected: nothing created in Cvent
+    started --> creating_in_cvent: create about to be sent
+    creating_in_cvent --> awaiting_confirmation: Cvent returned the attendee
+    creating_in_cvent --> outcome_unknown: no answer, or stopped mid-create
+    outcome_unknown --> awaiting_confirmation: reconciliation finds the attendee
+    awaiting_confirmation --> confirmed: accepted, confirmation number, zero balance
+    awaiting_confirmation --> failed_needs_attention: mismatch, charge, cancelled
+    outcome_unknown --> failed_needs_attention: ambiguous or unmatched
+    confirmed --> cancelled: cancelled here or in Cvent
+    rejected --> [*]
+    cancelled --> [*]
+```
+
+`rejected` and `cancelled` release the person's reservation, so they may register again; every other state holds it. `failed_needs_attention` is left for an operator. See [Reconciliation](#reconciliation) for every transition and its error code.
+
+### Background work
+
+| Worker                  | Runs                                             | Does                                                                                                                       | Section |
+|-------------------------|--------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------|---------|
+| Reconciliation          | Every 15 s, following each attempt's backoff; full scan at start and daily | Confirms or escalates uncertain attempts; compares confirmed ones with Cvent; reads back cancellations. Never writes to Cvent. | [Reconciliation](#reconciliation) |
+| Webhook consumer        | Continuously, while webhooks are on              | Re-reads each attendee Cvent reported as changed; links registrations made on Cvent.                                     | [Cvent webhooks](#cvent-webhooks) |
+| Index publisher         | Every 30 s, while publishing is on               | Publishes confirmed and cancelled registrations to the LFX index and FGA, readable by their registrant only.               | [Index and FGA publication](#index-and-fga-publication) |
+| Confirmation email      | Every 30 s, while the email is on                | Sends one LFX confirmation email per registration made here, at most once.                                                 | [Confirmation email](#confirmation-email) |
+| Contact check           | Every 5 min                                      | Resolves Cvent contact creates whose outcome was unknown.                                                                  | [API](#api) |
+| Retention               | After the daily scan, and once after each start  | Purges registration state past its retention period.                                                                      | [Registration attempt state](#registration-attempt-state) |
+
+### What is stored
+
+The state bucket (`event-registrations`) holds, per person and event, one record of their attempts: states, timestamps, the Cvent contact and attendee IDs, the confirmation number and the attribution sent to Cvent. The principal (LFID), the confirmation number and the attribution are encrypted with a key derived from `REGISTRATION_STATE_KEY`, and keys are keyed hashes, so a key names no one. It never holds answers, contact details, raw Cvent responses or tokens. The webhook stream holds only message, attendee and event IDs. See [docs/privacy.md](docs/privacy.md) for every data item, where it goes and how long it is kept.
+
+### Cvent usage
+
+Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND_REQUESTS_PER_SECOND` for background reads), since LF's limit is shared by every replica and integration on the account. A form open reads the event, registration types, admission items, fee items and questions (5 requests), plus one request per question for its choices. A registration reads the form again the same way, then looks up the person's contacts and registrations and creates the contact if needed and the attendee: roughly 9 calls plus one per question. A registration lookup costs 4 to 8. When Cvent reports the daily quota spent, every replica pauses until the reset. Calls per operation are counted (`registration.cvent_calls`); see [Observability](#observability).
+
+### Feature switches
+
+| Setting                        | Turns on                                                                                  | Needs                                                      |
+|--------------------------------|-------------------------------------------------------------------------------------------|------------------------------------------------------------|
+| `REGISTRATION_ENABLED`         | The form, registration and status. Not a global off switch: the registration lookup runs whenever Cvent credentials are set (never with mock authentication), and reconciliation of recorded attempts continues while the credentials and state key are set | Cvent credentials, the state bucket and key                |
+| per-event `enabled`            | Native registration for that event                                                        | Its Cvent event ID, an approved ticket and `questions`     |
+| `REGISTRATION_EDIT_ENABLED`    | `GET`/`PUT /registrations/{registration_uid}…` (edit)                                      | Native registration                                        |
+| `REGISTRATION_CANCEL_ENABLED`  | `DELETE /registrations/{registration_uid}`                                                 | Native registration                                        |
+| `CVENT_WEBHOOK_TOKEN`          | `/webhooks/cvent` and its consumer                                                        | The webhook stream; the webhook configured in Cvent        |
+| `INDEX_PUBLISHING_ENABLED`     | Publishing to the LFX index and FGA                                                       | The `event_registration` FGA type (lfx-v2-helm#197)        |
+| `CONFIRMATION_EMAIL_ENABLED`   | The LFX confirmation email                                                                | The email service and `CONFIRMATION_EMAIL_MY_EVENTS_URL`   |
+
+### Code layout
+
+| Path                              | Holds                                                                                          |
+|-----------------------------------|------------------------------------------------------------------------------------------------|
+| `design/`                         | The Goa API design: every endpoint, type and error. The source of `gen/`.                     |
+| `gen/`                            | Generated server code and the OpenAPI specs (`gen/http/openapi3.yaml`). Do not edit.          |
+| `cmd/event-api/`                  | `main`, the HTTP server and handler stack, and the end-to-end privacy test.                   |
+| `internal/service/`               | Endpoint handlers: authentication, ownership, rate limits and error mapping.                  |
+| `internal/registration/`          | Form, create, contacts, edit, cancel, lookup, reconciliation and webhook handling.            |
+| `internal/attempts/`              | The state store: attempts, reservations, claims, marks, quota pause and retention.            |
+| `internal/webhook/`               | The Cvent webhook receiver, queue and consumer.                                               |
+| `internal/indexing/`              | The index and FGA publisher.                                                                  |
+| `internal/confirmation/`          | The confirmation email: templates, sender and mailer.                                         |
+| `internal/infrastructure/`        | Cvent client, configuration, JWT auth, NATS and the LFX profile reader.                       |
+| `internal/container/`             | Wiring of all of the above from the configuration.                                            |
+| `pkg/`                            | Logging, telemetry and constants.                                                             |
+| `charts/lfx-v2-event-service/`    | The Helm chart: deployment, route, Heimdall rules, KV bucket, stream, network policy.         |
+| `scripts/smoke/`                  | The smoke test of every endpoint.                                                             |
+
+## Frontend integration guide
+
+This section is for the LFX Self Serve developers wiring the registration screens. The machine-readable contract is the OpenAPI spec in [`gen/http/openapi3.yaml`](gen/http/openapi3.yaml) (also `.json`); the [API reference](#api) below gives every rule in full.
+
+### Basics
+
+- **Base URL:** `https://lfx-api.<domain>`, for example `https://lfx-api.dev.v2.cluster.linuxfound.info` in dev.
+- **Authentication:** send the signed-in person's LFX access token as `Authorization: Bearer <token>`. Heimdall validates it and forwards a JWT the service checks. The person always comes from the token: no endpoint takes a user ID. Impersonated sessions (support staff acting as someone) are refused with `403 impersonation_not_allowed` by registration, status, cancel, edit, the edit form and the registration lookup. The registration form (`GET /events/{event_uid}/registration-form`) does not refuse them, and its `contact` prefill carries the person's name, company, job title and work address from their LFX profile: treat that response as personal data too.
+- **Format:** JSON request and response bodies; send `Content-Type: application/json`. Request bodies are limited to 1 MiB.
+- **Caching:** every response is `Cache-Control: no-store`. Do not cache forms, statuses or registrations on the client either: they change, and some carry the confirmation number.
+- **Errors** share one shape: `{"code": "<stable machine code>", "message": "<safe text>"}`, with extra fields for some codes: `reason` and `fallback_url` (`409 registration_unavailable`) and the attempt fields for `422 registration_rejected`. Branch on `code` (and `reason`), never on `message`. A `429` carries the delay only in the `Retry-After` header (seconds), not in the body.
+- **Rate limits** are per person, per replica:
+  - reading Cvent (form, the person's registration, edit form): 5 in a burst, then one every 6 seconds, shared by the three;
+  - writing (register, edit, cancel): 3 in a burst, then one every 30 seconds, shared;
+  - status: not limited.
+
+  On `429`, wait `Retry-After` seconds. Avoid calling the form and the registration lookup on every render.
+- **Sensitive values:** never log, store or send to analytics the answers, the contact details, or the `confirmation_number` (it admits the person at check-in).
+
+### Types
+
+```ts
+type QuestionType = 'OpenEndedTextOneLine' | 'OpenEndedTextCommentBox' | 'SingleChoice' | 'MultiChoice';
+
+interface RegistrationForm {
+  event_uid: string;
+  form_revision: string;          // opaque; send back unchanged
+  tickets: FormTicket[];          // open, free tickets this person may choose
+  questions: FormQuestion[];      // in Cvent's order
+  contact?: ContactDetails;       // prefill from the LFX profile; absent when unavailable
+}
+interface FormTicket {
+  registration_type_id: string;
+  admission_item_id: string;
+  name: string;
+  fee: { amount_minor: number; currency: string };   // amount_minor is 0 in Phase 1
+}
+interface FormQuestion {
+  id: string;
+  text: string;
+  type: QuestionType;
+  choices: { id?: string; text: string }[];   // empty for text questions
+  required: boolean;              // LFX's configuration, the only source of truth
+  link?: string;                  // https page the question refers to (e.g. code of conduct)
+  code?: string;                  // informational only
+  tag?: string;                   // informational only
+}
+interface ContactDetails {
+  first_name?: string; last_name?: string; company?: string; job_title?: string;
+  address1?: string; address2?: string; city?: string;
+  region_code?: string;           // US state code, only with country_code 'US'
+  postal_code?: string;
+  country_code?: string;          // ISO 3166-1 alpha-2
+}
+interface Answer { question_id: string; values: string[] }
+
+type RegistrationState = 'started' | 'creating_in_cvent' | 'awaiting_confirmation' | 'confirmed'
+  | 'rejected' | 'outcome_unknown' | 'failed_needs_attention' | 'cancelled';
+type NextAction = 'none' | 'check_status' | 'submit_again' | 'retry_later' | 'use_fallback';
+
+interface RegistrationStatus {
+  registration_uid: string;
+  event_uid?: string;             // on status, cancel and edit responses
+  status: RegistrationState;
+  error_code?: string;
+  next_action: NextAction;
+  fallback_url?: string;
+  confirmation_number?: string;   // only when confirmed; never log it
+}
+interface AcceptedRegistration {
+  status: 'Accepted';
+  confirmation_number: string;    // never log it
+  attendee_id: string;            // Cvent attendee ID, for the wallet pass
+  attendee_name?: string; ticket_name?: string;
+  event_name: string; start_date: string; end_date: string; timezone?: string;
+  venue?: string; venue_city?: string; venue_address?: string;
+}
+interface RegistrationEditForm {
+  registration_uid: string; event_uid: string; form_revision: string;
+  questions: FormQuestion[];
+  answers: Answer[];              // current answers that may be shown
+  hidden_answers: string[];       // question IDs whose answers are never shown
+}
+interface ApiError {
+  code: string; message: string;
+  reason?: string; fallback_url?: string;
+}
+```
+
+### 1. Event page: choose the call to action
+
+On the event page, ask whether the person is already registered:
+
+```http
+GET /events/{event_uid}/registration
+Authorization: Bearer <token>
+```
+
+| Response                    | Show                                                                                                   |
+|-----------------------------|--------------------------------------------------------------------------------------------------------|
+| `200`                       | "You're registered", with the ticket and event details and the wallet pass. Offer edit and cancel only when those features are on and you know the LFX `registration_uid` (from this person's submission); otherwise, for example for a registration made on Cvent's site, send the person to Cvent to change it. |
+| `404 not_found`             | The "Register" button. A 404 also covers an event not configured here; the form call below tells them apart. |
+| `429` / `503`               | Keep the page usable; retry later. Do not show "not registered".                                        |
+
+This read finds registrations made anywhere, including on Cvent's own site. The lookup does not return a `registration_uid`, and edit, cancel and status need it. Right after a submission, take it from the submission response. After a reload or on another device, read the person's `event_registration` documents through the query service (filter by the tag `event_uid:<event_uid>`, state `confirmed`): each document's `uid` is the `registration_uid`. These documents exist only with `INDEX_PUBLISHING_ENABLED=true` (see [Index and FGA publication](#index-and-fga-publication)). Without a known `registration_uid`, offer no edit or cancel, and send the person to Cvent. A UID does not guarantee the registration can be changed here: a registration made on Cvent's site and linked by Cvent's webhooks also gets one and is published like the others, without saying where it was made. Offer edit and cancel, and on `409 edit_in_cvent` or `409 cancel_in_cvent` send the person to Cvent (`fallback_url` when present).
+
+### 2. Registration form
+
+```http
+GET /events/{event_uid}/registration-form
+Authorization: Bearer <token>
+```
+
+- **`404 not_found`**: the event does not offer native registration. Show the event's regular Cvent registration link, if the page has one.
+- **`409 registration_unavailable`**: not registrable natively right now. `reason` is `event_closed`, `unsupported_question`, `form_config_mismatch` or `no_eligible_ticket`. If `fallback_url` is present, offer "Register on Cvent" with it; otherwise say registration is unavailable.
+- **`200`**: render the form:
+  - **Tickets.** Let the person pick one of `tickets` (often just one; preselect it). Show the name; the fee is 0 in Phase 1 (`amount_minor` is in minor units: divide by 100 for USD).
+  - **Questions.** Render in the order given, by `type`:
+
+    | `type`                    | Control                        | Answer `values`                                  |
+    |---------------------------|--------------------------------|--------------------------------------------------|
+    | `OpenEndedTextOneLine`    | Single-line text input         | `["text"]`                                       |
+    | `OpenEndedTextCommentBox` | Multi-line text area           | `["text"]`                                       |
+    | `SingleChoice`            | Radio buttons or a select      | `["<choice text>"]`: the choice's `text`, not its `id` |
+    | `MultiChoice`             | Checkboxes                     | `["<choice text>", ...]`, distinct               |
+
+  - **Required.** Mark and enforce `required: true` questions client-side. Use only this flag; never infer requiredness from the text, `code` or `tag`.
+  - **Consent.** A consent (code of conduct, photo release, communication opt-in) is a `MultiChoice` question with one choice, usually "I agree". Render it as a checkbox; when required, the person must tick it. Show `link` next to it.
+  - **Links.** When a question has `link`, show it (open in a new tab).
+  - **Contact details.** Render the `contact` fields as an editable "Your details" section, prefilled from the LFX profile, and let the person confirm or change them. `first_name` and `last_name` are required. Limits: first name 30, last name 50, company and job title 100, address lines and city 40, postal code 25 characters; no line breaks. Offer a country list (send ISO codes) and, for the United States, a state list (send the two-letter code as `region_code`). When `contact` is absent, show empty fields.
+  - **Keep `form_revision`** to send back with the submission.
+  - Do not reproduce Cvent conditional logic or reorder questions: the API does not expose them.
+
+### 3. Submit
+
+Generate an **idempotency key** (a UUID) when the person presses "Register", and reuse it for every retry of that same submission, such as after a network error or a `503`. Generate a new one when the person changes the submission or starts a new attempt after a rejection, following `next_action` in step 4: reusing the key would only replay the rejected attempt.
+
+```http
+POST /events/{event_uid}/registrations
+Authorization: Bearer <token>
+Idempotency-Key: <a UUID the client generates per submission>
+Content-Type: application/json
+
+{
+  "registration_type_id": "<tickets[i].registration_type_id>",
+  "admission_item_id": "<tickets[i].admission_item_id>",
+  "form_revision": "<form_revision from the form>",
+  "answers": [
+    { "question_id": "9b1f…", "values": ["Software"] },
+    { "question_id": "c2d4…", "values": ["Cloud", "Security"] },
+    { "question_id": "e7a0…", "values": ["I agree"] }
+  ],
+  "contact": {
+    "first_name": "Jane", "last_name": "Doe", "company": "Example Org", "job_title": "Engineer",
+    "address1": "1 Example Street", "city": "Austin", "region_code": "TX", "postal_code": "73301", "country_code": "US"
+  },
+  "attribution": { "utm_source": "newsletter", "utm_campaign": "summit" }
+}
+```
+
+- `answers` may omit optional questions; send `[]` when there are none.
+- `contact` is what the person confirmed. Leave out fields they cleared. Without `contact`, the LFX profile is used.
+- `attribution` is optional: pass the page's `utm_*` parameters, `ref` and ad click IDs; anything else is dropped.
+- Disable the button while the request is in flight.
+
+Responses:
+
+| Response                          | Meaning                                                    | Do                                                                                           |
+|-----------------------------------|------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+| `200`, `status: confirmed`        | Registered.                                                | Show the confirmation (step 5). Store `registration_uid`.                                     |
+| `202`                             | Recorded; Cvent's outcome is being established.            | Store `registration_uid`; show "Confirming your registration…" and poll (step 4).            |
+| `422 registration_rejected`       | Nothing was created. Body has `registration_uid`, `error_code`, `next_action`. | Act on `next_action` (step 4).                                         |
+| `400 invalid_request`             | The submission does not fit the form; the message names at most a question ID or contact field. | Show the error on that field; let them fix and submit with a **new** key. |
+| `403 forbidden`                   | The ticket is not offered to this person, or their token has no email. | Show that they cannot register for this ticket here.                         |
+| `404 not_found`                   | The event does not offer native registration (anymore).    | As in step 2.                                                                                |
+| `409 form_changed`                | The event's form changed since it was loaded.              | Reload the form, keep what the person typed where the question still exists, submit with a new key. |
+| `409 registration_unavailable`    | `reason` adds `ticket_unavailable` to step 2's reasons.    | As in step 2; offer `fallback_url`.                                                          |
+| `409 idempotency_conflict`        | The key was used for a different submission.               | Submit with a new key.                                                                       |
+| `429 rate_limited`                | Too many submissions.                                      | Wait `Retry-After` seconds.                                                                  |
+| `503 upstream_unavailable`        | Cvent or the state store is unavailable.                   | Retry with the **same** key; it returns the attempt if one was recorded.                     |
+
+A person has one live registration attempt per event: submitting again while one is pending or confirmed returns that same attempt.
+
+### 4. Follow the outcome
+
+```http
+GET /registrations/{registration_uid}/status
+Authorization: Bearer <token>
+```
+
+Status is cheap (it reads only the service's own records, never Cvent) and is not rate-limited. A suggested schedule: every 2 seconds for the first 30 seconds, every 10 seconds up to 5 minutes, then stop and tell the person their registration is being confirmed and will appear in My Events. In the sandbox a registration was confirmed within 30 seconds.
+
+Drive the UI from `next_action`, and use `status` and `error_code` only for wording:
+
+| `next_action`  | When                                                         | Show                                                                                              |
+|----------------|--------------------------------------------------------------|---------------------------------------------------------------------------------------------------|
+| `none`         | `confirmed` (no cancellation pending) or `cancelled`         | Confirmed: "You're registered", with the `confirmation_number`. Cancelled: "Registration cancelled", and allow registering again. |
+| `check_status` | `started`, `creating_in_cvent`, `awaiting_confirmation`, `outcome_unknown`, `failed_needs_attention` | "Confirming your registration…" Keep polling as above. Never tell the person they are not registered, and never submit again. |
+| `check_status` | `confirmed` while a cancellation sent to Cvent is not yet shown there | "Cancelling…" Keep polling until `status` is `cancelled`; do not show the registration as confirmed or offer to register again. |
+| `submit_again` | `rejected`; nothing was created                              | "Something went wrong, please try again" and let them submit with a new key.                        |
+| `retry_later`  | `rejected` with `contact_outcome_unknown`                    | "We're still setting up your registration details. Please try again later." Do not resubmit right away. |
+| `use_fallback` | `rejected` with `already_registered`, `profile_incomplete` or `contact_incomplete` | Show the reason and a "Register on Cvent" link to `fallback_url` when present. `already_registered`: Cvent already has a registration for their email. `profile_incomplete`: their name is missing; ask them to complete their LFX profile, or use Cvent. |
+
+`403 forbidden` on status means the registration is someone else's; `404 not_found` that it is unknown or registration is off.
+
+### 5. Confirmation, My Events and the wallet pass
+
+- Show the `confirmation_number` from the status (only present when `confirmed`) or from `GET /events/{event_uid}/registration`. Display it; do not log it, put it in URLs or send it to analytics.
+- My Events lists the person's registrations made in LFX from the index (`event_registration` documents, see step 1). For one event's details and the wallet pass, use `GET /events/{event_uid}/registration` (step 1): it returns the ticket, event dates (ISO 8601, with `timezone` when Cvent has one), venue and `attendee_id`, and also finds registrations made on Cvent's own site.
+- The LFX confirmation email is sent by this service once it is switched on; the UI sends none. Cvent sends no confirmation email for registrations made here.
+
+### 6. Edit answers
+
+Available when editing is switched on, for registrations made in LFX that are confirmed.
+
+```http
+GET /registrations/{registration_uid}/form
+Authorization: Bearer <token>
+```
+
+Render as in step 2, with the current `answers` filled in, except that `required` is checked only for questions the person changes: a required question cannot be cleared, but one left untouched (including a hidden one shown blank) keeps its saved answer and must not block saving. Questions listed in `hidden_answers` (sensitive ones, such as accessibility, diversity or allergy) have an answer that is never shown: render them blank, with a hint such as "Your previous answer is kept unless you enter a new one". The ticket and contact details cannot be changed here.
+
+```http
+PUT /registrations/{registration_uid}
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "form_revision": "<from the edit form>", "answers": [ { "question_id": "c2d4…", "values": ["Cloud"] } ] }
+```
+
+- Send only the questions the person changed. A question left out keeps its answer; `"values": []` clears it (a required question cannot be cleared).
+- `200` (`status: confirmed`): saved and shown by Cvent.
+- `503 edit_unconfirmed`: Cvent did not show the change in time; it may still apply. Sending the same edit again is safe.
+- `409 form_changed`: reload the edit form. `409 edit_in_progress`: another edit or a cancellation is in flight; try again shortly. `409 not_editable`: no longer editable (cancelled, or being cancelled). `409 edit_in_cvent`: change it on Cvent (`fallback_url` when present), for example a registration made on Cvent's site.
+- Errors otherwise as in [Editing a registration's answers](#editing-a-registrations-answers).
+
+### 7. Cancel
+
+Available when cancellation is switched on. Ask the person to confirm first.
+
+```http
+DELETE /registrations/{registration_uid}
+Authorization: Bearer <token>
+```
+
+| Response                                   | Show                                                                                         |
+|--------------------------------------------|----------------------------------------------------------------------------------------------|
+| `200`, `status: cancelled`                 | "Registration cancelled". They may register again.                                           |
+| `202`, `status: confirmed`, `check_status` | "Cancelling…" Cvent accepted it but does not show it yet. Poll status until `cancelled`.    |
+| `409 cancel_in_cvent`                      | Cancel on Cvent (`fallback_url` when present): made on Cvent, charged, or refused by Cvent. |
+| `409 not_cancellable`                      | Only confirmed registrations can be cancelled.                                               |
+| `409 edit_in_progress`                     | An edit is in flight; try again shortly.                                                     |
+| `503 cancellation_unconfirmed` / `upstream_unavailable` | Nothing was sent; try again later.                                              |
+
+Cvent sends whatever cancellation email the event is set up to send.
+
+### Checklist
+
+- [ ] Every call sends the person's token; no user IDs in requests.
+- [ ] One idempotency key per submission, reused on retries, new after a change or a rejection.
+- [ ] Branch on `code`, `reason` and `next_action`; never on `message`.
+- [ ] `required` comes only from the form; consents rendered as checkboxes with their `link`.
+- [ ] Choice answers sent as the choice `text`.
+- [ ] `202` and `check_status` show "confirming" and poll status; never "failed".
+- [ ] `fallback_url` offered whenever present.
+- [ ] `Retry-After` honored on `429`.
+- [ ] No answers, contact details or confirmation numbers in logs, analytics, URLs or local storage.
+- [ ] Hidden answers shown blank on the edit form.
+
+## Development
+
+```bash
+make setup       # Go dependencies
+make setup-dev   # development tools (golangci-lint)
+make apigen      # regenerate gen/ after changing design/ (commit gen/)
+make lint        # golangci-lint
+make test        # go test ./...
+make build       # bin/lfx-v2-event-service
+```
+
+Run the tests with `go test -race ./...` before a PR. To run the service locally, start NATS with JetStream (`nats-server -js`), create the state bucket, and set the variables in [Configuration](#configuration); see [Registration attempt state](#registration-attempt-state). For a full local run against a Cvent sandbox with fake JWKS, profile, email and indexer services, use `go run ./scripts/smoke -local` (see [Smoke test](#smoke-test)). Never use real attendee data locally.
 
 ## Configuration
 
@@ -121,7 +543,7 @@ A recorded attempt is returned as `{"registration_uid", "status", "error_code", 
 
 Status errors: `400 invalid_request` for a malformed UID, `401 unauthorized`, `403 forbidden` for someone else's attempt, `403 impersonation_not_allowed` while acting as another user, `404 not_found` for an unknown attempt or while native registration is off, and `503 upstream_unavailable` when the state store cannot be read.
 
-`GET /events/{event_uid}/registration` returns the signed-in person's accepted Cvent registration for the event, for My Events and the wallet pass: `{"status": "Accepted", "confirmation_number", "attendee_name", "ticket_name", "event_name", "start_date", "end_date", "timezone", "venue", "venue_city", "venue_address"}`. Optional values are included only when Cvent has them. The venue is the event's first venue in Cvent, and virtual events have none. It reads Cvent, so it also finds a registration made on Cvent's own site, for any event configured with a Cvent event ID, whether or not native registration is on for it. It is never served with mock authentication (`JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL`), which would let anyone read the configured person's registration. The person comes from the token only. Their contacts are found by the LFID as `sourceId` first. Only if none of those has an accepted registration, they are found by the token's email. Heimdall's JWT carries an email only when the identity provider verified it: its `create_jwt` finalizer denies the request on an unverified one rather than forward an `email_verified` claim. A token without an email matches by LFID only. Contacts are checked newest first, at most 5 in all. The first Accepted attendee on the event with a confirmation number is returned (Dec 8 decision; the email match applies to this read only). It costs about 4–8 Cvent calls (`operation="registration_read"`) and shares the per-principal limit of form reads. Errors: `401 unauthorized`; `403 impersonation_not_allowed` while acting as another user, so support staff impersonating someone never see their confirmation number; `404 not_found` when there is no accepted registration, the event is not configured, or Cvent is not configured, always the same so nothing says whose registration exists; `429 rate_limited`; `503 upstream_unavailable` when Cvent cannot be read. The confirmation number admits the person at check-in: clients must not log or share it.
+`GET /events/{event_uid}/registration` returns the signed-in person's accepted Cvent registration for the event, for My Events and the wallet pass: `{"status": "Accepted", "confirmation_number", "attendee_id", "attendee_name", "ticket_name", "event_name", "start_date", "end_date", "timezone", "venue", "venue_city", "venue_address"}`. Optional values are included only when Cvent has them. The venue is the event's first venue in Cvent, and virtual events have none. It reads Cvent, so it also finds a registration made on Cvent's own site, for any event configured with a Cvent event ID, whether or not native registration is on for it. It is never served with mock authentication (`JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL`), which would let anyone read the configured person's registration. The person comes from the token only. Their contacts are found by the LFID as `sourceId` first. Only if none of those has an accepted registration, they are found by the token's email. Heimdall's JWT carries an email only when the identity provider verified it: its `create_jwt` finalizer denies the request on an unverified one rather than forward an `email_verified` claim. A token without an email matches by LFID only. Contacts are checked newest first, at most 5 in all. The first Accepted attendee on the event with a confirmation number is returned (Dec 8 decision; the email match applies to this read only). It costs about 4–8 Cvent calls (`operation="registration_read"`) and shares the per-principal limit of form reads. Errors: `401 unauthorized`; `403 impersonation_not_allowed` while acting as another user, so support staff impersonating someone never see their confirmation number; `404 not_found` when there is no accepted registration, the event is not configured, or Cvent is not configured, always the same so nothing says whose registration exists; `429 rate_limited`; `503 upstream_unavailable` when Cvent cannot be read. The confirmation number admits the person at check-in: clients must not log or share it.
 
 ### Cancelling a registration
 
@@ -163,7 +585,7 @@ Errors:
 
 With `REGISTRATION_EDIT_ENABLED=true`, the signed-in person can change the answers of their confirmed registration made here ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)). Only the answers change: the ticket and contact details do not. Only its owner may edit it, and not while impersonated. Only a registration of an event still configured and open for native registration is edited here; any other is changed in Cvent (`409 edit_in_cvent`).
 
-`GET /registrations/{registration_uid}/form` returns `{"registration_uid", "event_uid", "form_revision", "questions", "answers", "hidden_answers"}`. The questions and revision are read from Cvent as on the registration form. `answers` holds the current answers, read from Cvent, of the reusable questions only: the `lf-standard` template's slots and the event's `questions.reusable` list. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back or shown, and its ID is listed in `hidden_answers`. The form shows it blank.
+`GET /registrations/{registration_uid}/form` returns `{"registration_uid", "event_uid", "form_revision", "questions", "answers", "hidden_answers"}`. The questions and revision are read from Cvent as on the registration form. `answers` holds the current answers, read from Cvent, of the reusable questions only: the `lf-standard` template's slots and the event's `questions.reusable` list. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back or shown, and its ID is listed in `hidden_answers`. The form shows it blank. As a backstop to the configuration, a listed question whose text or code names a sensitive topic (accessibility or disability, diet, allergy, food or health, gender, pronouns, ethnicity or other diversity topics such as under-represented groups, sex and sexual orientation, religion or faith, caste, marital status, veteran status, nationality, citizenship, immigration, passport or visa) is treated as sensitive too, with a warning naming its ID: remove it from `questions.reusable`.
 
 `PUT /registrations/{registration_uid}` takes `{"form_revision", "answers": [{"question_id", "values"}]}`. Only the questions sent change: one left out keeps its answer in Cvent, a hidden one included, and one sent with `"values": []` is cleared. A required question cannot be cleared. Answers are checked against a fresh read of the form, as at submission: a different revision is `409 form_changed`. Cvent is then read, as before a cancellation: an attendee cancelled or moved there is recorded `cancelled` (`409 not_editable`); one shown for another event, or without its contact, registration type or admission item, is not edited (`503 registration_unconfirmed`); one that is not `Accepted` is changed in Cvent (`409 edit_in_cvent`). A registration whose cancellation was sent and is not resolved is not edited (`409 not_editable`).
 
@@ -260,6 +682,20 @@ Each email is sent at most once:
 - An email is given up after 12 tries, about 7 hours after its first, and logs `confirmation email given up; needs attention` with the registration UID. Only tries count, so an email whose mark was lost and written back by the retention scan is still sent, late.
 - Only registrations confirmed while the email is on owe one: turning it on does not email registrations confirmed before.
 - A recipient outside the email service's allowlist (in test environments) is accepted by the email service but not sent; the result is `suppressed`, and the email is not sent again.
+
+## Smoke test
+
+`scripts/smoke` calls every endpoint once and prints what each answered.
+
+- **Against a deployment:** `SMOKE_TOKEN=<bearer token> SMOKE_WEBHOOK_TOKEN=<webhook token> go run ./scripts/smoke -base <base URL> -event <LFX event UID>`.
+  - By default it only reads: the health checks, the form, the person's registration and the webhook checks.
+  - `-write` also registers the token's person, then edits and cancels the registration. Use it with a test account and a test event only.
+  - Without `SMOKE_WEBHOOK_TOKEN`, it only checks that the webhook endpoints refuse requests.
+- **Locally:** `make build && go run ./scripts/smoke -local`.
+  - It starts the built service against sandbox Cvent, with credentials read from `bin/.vars`, which it never prints.
+  - It runs an embedded NATS and fake JWKS, profile, email and indexer services, and signs its own tokens for a fake `@example.com` person.
+  - It runs the full write flow on the sandbox test event, then checks that one confirmation email went to that person and that the registration was published.
+  - The event must be Active in Cvent.
 
 ## Observability
 
