@@ -4,12 +4,16 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,4 +177,40 @@ func TestMockLocalPrincipal(t *testing.T) {
 	p, err := a.ParsePrincipal(context.Background(), "")
 	require.NoError(t, err)
 	assert.Equal(t, Principal{Principal: "local-dev", Email: "dev@example.com"}, p)
+}
+
+// A rejected token is logged by kind of failure only: the validator's errors
+// can quote parts of the token, such as a header crafted to hold an email.
+func TestRejectedTokensAreLoggedWithoutTheirContent(t *testing.T) {
+	const canary = "zq7canary@example.test"
+	key := newKey(t)
+	a := newTestAuth(t, newJWKSServer(t, key).URL)
+	valid := tokenOptions{key: key, audience: testAudience, issuer: testIssuer, expiry: time.Now().Add(time.Hour),
+		claims: map[string]any{"principal": "jdoe", "email": canary}}
+	crafted := func(header map[string]any) string {
+		h, err := json.Marshal(header)
+		require.NoError(t, err)
+		body := base64.RawURLEncoding.EncodeToString([]byte(`{"principal":"` + canary + `"}`))
+		return base64.RawURLEncoding.EncodeToString(h) + "." + body + "." + base64.RawURLEncoding.EncodeToString([]byte(canary))
+	}
+	expired, other := valid, valid
+	expired.expiry = time.Now().Add(-time.Hour)
+	other.key = newKey(t)
+	for want, token := range map[string]string{
+		"malformed": crafted(map[string]any{"alg": []string{canary}, "typ": "JWT", "kid": testKeyID}),
+		"algorithm": crafted(map[string]any{"alg": canary, "typ": "JWT", "kid": testKeyID}),
+		"expired":   signToken(t, expired),
+		"signature": signToken(t, other),
+	} {
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+
+		_, err := a.ParsePrincipal(context.Background(), token)
+
+		slog.SetDefault(previous)
+		require.ErrorIs(t, err, ErrUnauthenticated, want)
+		assert.Contains(t, logs.String(), `"failure":"`+want+`"`)
+		assert.NotContains(t, strings.ToLower(logs.String()), canary, want)
+	}
 }

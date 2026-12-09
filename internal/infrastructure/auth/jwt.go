@@ -17,6 +17,7 @@ import (
 	"github.com/auth0/go-jwt-middleware/v2/jwks"
 	"github.com/auth0/go-jwt-middleware/v2/validator"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"gopkg.in/go-jose/go-jose.v2/jwt"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 )
@@ -143,7 +144,9 @@ func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, 
 
 	parsed, err := j.validator.ValidateToken(ctx, token)
 	if err != nil {
-		slog.WarnContext(ctx, "JWT validation failed", "error", err)
+		// Only the kind of failure: the validator's errors can quote parts
+		// of the token, which the caller wrote.
+		slog.WarnContext(ctx, "JWT validation failed", "failure", authFailure(err))
 		return Principal{}, ErrUnauthenticated
 	}
 	claims, ok := parsed.(*validator.ValidatedClaims)
@@ -156,4 +159,35 @@ func (j *JWTAuth) ParsePrincipal(ctx context.Context, token string) (Principal, 
 	}
 	return Principal{Principal: custom.Principal, Email: custom.Email, EmailVerified: custom.Email != "",
 		Impersonated: custom.Act != nil}, nil
+}
+
+// authFailure classifies a validation error without its text. The validator
+// wraps every error under a fixed prefix; claim failures are go-jose
+// sentinels.
+func authFailure(err error) string {
+	switch {
+	case errors.Is(err, jwt.ErrExpired):
+		return "expired"
+	case errors.Is(err, jwt.ErrNotValidYet), errors.Is(err, jwt.ErrIssuedInTheFuture):
+		return "not_yet_valid"
+	case errors.Is(err, jwt.ErrInvalidIssuer):
+		return "issuer"
+	case errors.Is(err, jwt.ErrInvalidAudience):
+		return "audience"
+	}
+	msg := err.Error()
+	for _, f := range []struct{ prefix, kind string }{
+		{"invalid token format", "malformed"},
+		{"could not parse the token", "malformed"},
+		{"signing method is invalid", "algorithm"},
+		{"failed to deserialize token claims: error getting the keys", "keys_unavailable"},
+		{"failed to deserialize token claims", "signature"},
+		{"expected claims not validated", "claims"},
+		{"custom claims not validated", "custom_claims"},
+	} {
+		if strings.HasPrefix(msg, f.prefix) {
+			return f.kind
+		}
+	}
+	return "other"
 }
