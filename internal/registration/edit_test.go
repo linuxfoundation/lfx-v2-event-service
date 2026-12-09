@@ -4,8 +4,10 @@
 package registration
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -650,4 +652,75 @@ func TestAnEditCountsItsFormReads(t *testing.T) {
 	_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
 	require.NoError(t, err)
 	assert.Equal(t, opEdit, h.reader.questionsOp.Load())
+}
+
+func TestAQuestionNamingASensitiveTopicIsNeverReadBackEvenIfListedAsReusable(t *testing.T) {
+	h, a := newEditHarness(t)
+	h.r.tickets = newTicketsRequiring(t, true, h.reader,
+		`{"required": ["`+companyQ+`"], "reusable": ["`+companyQ+`", "`+dietQ+`"]}`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	form, err := h.r.EditForm(context.Background(), lfid, a.UID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []cvent.Answer{{QuestionID: companyQ, Values: []string{"Acme"}}}, form.Answers)
+	assert.Equal(t, []string{dietQ, topicsQ}, form.Sensitive)
+	assert.Contains(t, logs.String(), "question_id="+dietQ)
+	assert.NotContains(t, logs.String(), "Vegetarian")
+}
+
+func TestLooksSensitive(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Do you need any accessibility accommodations?":         true,
+		"Dietary restrictions":                                  true,
+		"Food allergies":                                        true,
+		"What are your pronouns?":                               true,
+		"Gender identity":                                       true,
+		"Race or ethnicity":                                     true,
+		"Do you identify as part of an underrepresented group?": true,
+		"Company":                           false,
+		"Job function":                      false,
+		"Areas of interest":                 false,
+		"T-shirt size":                      false,
+		"Racecar team":                      false,
+		"Which races do you identify with?": true,
+		"Racist incidents you have faced":   true,
+		"Experiences of racism":             true,
+		"Sex":                               true,
+		"What is your sex?":                 true,
+		"Sexes recorded":                    true,
+		"Sexual orientation":                true,
+		"Faith or belief":                   true,
+		"Marital status":                    true,
+		"Nationality":                       true,
+		"Citizenship":                       true,
+		"Do you need a visa letter?":        true,
+		"Passport number":                   true,
+		"Orientation":                       true,
+		"Do you identify as queer?":         true,
+		"Caste":                             true,
+		"Immigration status":                true,
+		"Office in Sussex?":                 false,
+		"Special_dietary_needs":             true,
+		"Are you from an under-represented group?": true,
+		"Under represented in tech?":               true,
+		"Do you identify as non-binary?":           true,
+		"Do you use sign-language interpretation?": true,
+		"Are you neuro-divergent?":                 true,
+		"Do you consider yourself a minority?":     true,
+	} {
+		assert.Equal(t, want, looksSensitive(cvent.Question{Text: text}), text)
+	}
+	for _, code := range []string{"MEAL_PREF", "Q_ACCESSIBILITY", "attendee_dietary", "evt-allergy-2", "attendeeDiet",
+		"Q7Gender", "DIVERSITY2027", "attendeeDietary", "Q_DIETARY", "Q_PRONOUNS", "RACE_ETHNICITY", "QGender", "LFPronouns", "QDIETARY", "SIGN_LANGUAGE", "UNDER_REPRESENTED", "nonBinary", "Q_SEX", "attendeeSex", "MARITAL_STATUS", "VISA_LETTER"} {
+		assert.True(t, looksSensitive(cvent.Question{Text: "Question 7", Code: code}), code)
+	}
+	for _, code := range []string{"Q_COMPANY", "job_function", "areasOfInterest", "T_SHIRT_SIZE", "INDUSTRY"} {
+		assert.False(t, looksSensitive(cvent.Question{Text: "Question 7", Code: code}), code)
+	}
+	assert.True(t, looksSensitive(cvent.Question{Text: "Question 7", Code: "RACECAR"}),
+		"a code is matched anywhere in it: a false match only hides an answer")
 }
