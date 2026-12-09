@@ -30,11 +30,9 @@ import (
 const (
 	// Interval is how often the emails owed are looked at.
 	Interval = 30 * time.Second
-	// MaxAge is how long after its confirmation a registration's email is
-	// still sent. One older, such as one confirmed before emails were turned
-	// on, is not: a late confirmation would mislead more than it helps.
-	MaxAge = 24 * time.Hour
-	// maxTries bounds the claims of one email; then it is given up.
+	// maxTries bounds the claims of one email; then it is given up, about 7
+	// hours after its first try. Only tries count, not the time since the
+	// confirmation, so an email whose mark was found late is still sent.
 	maxTries = 12
 	// firstRetry is the wait after the first failed try; it doubles with
 	// each try, up to maxRetryWait. It outlasts a send's timeout, so the
@@ -49,7 +47,7 @@ const (
 )
 
 // MetricEmails counts confirmation emails by outcome: sent, suppressed,
-// retried, stale, failed, unknown.
+// retried, failed, unknown.
 const MetricEmails = "registration.confirmation_emails"
 
 // Store is the attempt store's email bookkeeping.
@@ -166,7 +164,7 @@ func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
 	tries := a.Progress.EmailTries
 	logger := slog.With("registration_uid", a.UID, "event_uid", a.EventUID, "try", tries)
 	bctx := context.WithoutCancel(ctx)
-	late := s.now().Sub(a.Progress.EmailDueSince) > MaxAge || tries > maxTries
+	late := tries > maxTries
 
 	if c.Unsure {
 		sent, err := s.mailer.Sent(ctx, a.UID)
@@ -184,11 +182,7 @@ func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
 		}
 	}
 	if late {
-		result := attempts.EmailFailed
-		if tries == 1 {
-			result = attempts.EmailStale
-		}
-		s.finish(bctx, logger, c, result)
+		s.finish(bctx, logger, c, attempts.EmailFailed)
 		return
 	}
 
@@ -220,8 +214,13 @@ func (s *Sender) message(ctx context.Context, a *attempts.Attempt) (Message, err
 	}
 	switch {
 	case !cvent.SameID(attendee.ID, a.AttendeeID):
-		// An attendee without its contact or event fails the reads below.
+		// An attendee without its event fails the read below.
 		return Message{}, errors.New("cvent attendee does not match the registration")
+	case !cvent.SameID(attendee.ContactID, a.ContactID):
+		// Cvent moved the attendee to another person: reconciliation records
+		// the registration cancelled, which ends the email. The new person
+		// is never sent this registration's email.
+		return Message{}, errors.New("cvent attendee belongs to another contact")
 	case attendee.Status != acceptedStatus:
 		// Reconciliation records a cancellation, which ends the email.
 		return Message{}, errors.New("cvent attendee is not accepted")
@@ -252,8 +251,6 @@ func (s *Sender) finish(ctx context.Context, logger *slog.Logger, c *attempts.Em
 	switch result {
 	case attempts.EmailSent:
 		logger.InfoContext(ctx, "confirmation email sent", args...)
-	case attempts.EmailStale:
-		logger.InfoContext(ctx, "confirmation email not sent: confirmed too long ago", args...)
 	case attempts.EmailSuppressed:
 		logger.WarnContext(ctx, "confirmation email suppressed by the email service", args...)
 	default:

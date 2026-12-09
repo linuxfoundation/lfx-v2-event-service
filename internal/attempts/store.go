@@ -435,8 +435,12 @@ func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*A
 		}
 		a.State, a.ErrorCode, a.ConfirmationNumber = StateConfirmed, "", sealed
 		// Only a registration made here is confirmed here: one made in
-		// Cvent is recorded confirmed, and owes no email.
-		a.Progress.EmailDueSince = now
+		// Cvent is recorded confirmed, and owes no email. One confirmed
+		// while emails are off owes none either, so turning them on does
+		// not email registrations made before.
+		if s.emails {
+			a.Progress.EmailDueSince = now
+		}
 		return nil
 	})
 }

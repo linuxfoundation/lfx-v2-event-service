@@ -79,7 +79,12 @@ func TestNoEmailIsMarkedWhileEmailsAreOff(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Empty(t, s.marked(t, emailPrefix))
-	assert.False(t, a.Progress.EmailDueSince.IsZero(), "the confirmation time is kept, so turning emails on later skips it once stale")
+	assert.True(t, a.Progress.EmailDueSince.IsZero(), "a registration confirmed while emails are off owes none")
+
+	WithConfirmationEmails()(s)
+	_, err = s.PurgeExpired(ctx, (&ends{open: map[string]bool{"lfx-event": true}}).read, DefaultRetention)
+	require.NoError(t, err)
+	assert.Empty(t, s.marked(t, emailPrefix), "turning emails on does not email it")
 }
 
 func TestARegistrationMadeInCventOwesNoEmail(t *testing.T) {

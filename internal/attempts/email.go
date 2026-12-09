@@ -35,9 +35,6 @@ const (
 	// EmailSuppressed means the email service accepted the request but sent
 	// nothing, as it does for a recipient outside its allowlist.
 	EmailSuppressed = "suppressed"
-	// EmailStale means the email was not sent because the registration was
-	// confirmed too long before it could be.
-	EmailStale = "stale"
 	// EmailFailed means sending was given up. It needs attention.
 	EmailFailed = "failed"
 	// EmailUnknown means sending was given up after a send whose outcome

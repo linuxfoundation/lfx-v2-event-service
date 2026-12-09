@@ -413,11 +413,13 @@ func TestAnEmailOfUnknownOutcomeIsGivenUpUnsentWhenItCannotBeLookedUp(t *testing
 	logs := captureLogs(t)
 	a := h.confirmed(t)
 	h.mailer.errs = []error{context.DeadlineExceeded}
-	h.mailer.statuses = []status{{err: errors.New("no responders")}}
-	h.run(t)
-
-	h.advance(MaxAge + time.Second)
-	h.run(t)
+	for range maxTries {
+		h.mailer.statuses = append(h.mailer.statuses, status{err: errors.New("no responders")})
+	}
+	for range maxTries + 1 {
+		h.run(t)
+		h.advance(maxRetryWait)
+	}
 
 	assert.Len(t, h.mailer.sent(), 1, "never sent again while it may have been")
 	assert.Equal(t, attempts.EmailUnknown, h.progress(t, a.UID).EmailResult)
@@ -428,10 +430,15 @@ func TestAnEmailOfUnknownOutcomeIsGivenUpUnsentWhenItCannotBeLookedUp(t *testing
 
 func TestAnEmailIsNotSentWhileCventCannotConfirmTheRegistration(t *testing.T) {
 	tests := map[string]func(c *fakeCvent){
-		"Cvent unavailable":    func(c *fakeCvent) { c.err = errors.New("cvent down") },
-		"not accepted":         func(c *fakeCvent) { c.attendee.Status = "Cancelled" },
-		"another attendee":     func(c *fakeCvent) { c.answerID = "a1b2c3d4-0000-4000-8000-000000000002" },
-		"no contact":           func(c *fakeCvent) { c.attendee.ContactID = "" },
+		"Cvent unavailable": func(c *fakeCvent) { c.err = errors.New("cvent down") },
+		"not accepted":      func(c *fakeCvent) { c.attendee.Status = "Cancelled" },
+		"another attendee":  func(c *fakeCvent) { c.answerID = "a1b2c3d4-0000-4000-8000-000000000002" },
+		"no contact":        func(c *fakeCvent) { c.attendee.ContactID = "" },
+		"another person": func(c *fakeCvent) {
+			// Cvent moved the attendee to someone it can read.
+			c.attendee.ContactID = "c1c2c3c4-0000-4000-8000-000000000002"
+			c.contact.ID = c.attendee.ContactID
+		},
 		"no event":             func(c *fakeCvent) { c.attendee.EventID = "" },
 		"no address":           func(c *fakeCvent) { c.contact.Email = "" },
 		"the contact is gone":  func(c *fakeCvent) { c.contact.ID = "other" },
@@ -455,17 +462,15 @@ func TestAnEmailIsNotSentWhileCventCannotConfirmTheRegistration(t *testing.T) {
 	}
 }
 
-func TestAnEmailConfirmedTooLongAgoIsNotSent(t *testing.T) {
+func TestAnEmailFoundLateIsStillSent(t *testing.T) {
 	h := newHarness(t)
 	a := h.confirmed(t)
 
-	h.advance(MaxAge + time.Second)
+	h.advance(72 * time.Hour)
 	h.run(t)
 
-	assert.Empty(t, h.mailer.sent())
-	assert.Zero(t, h.cvent.reads, "nothing is read for it")
-	assert.Equal(t, attempts.EmailStale, h.progress(t, a.UID).EmailResult)
-	assert.Equal(t, map[string]int64{"stale": 1}, h.counts(t))
+	assert.Len(t, h.mailer.sent(), 1, "a mark restored late by the retention scan still sends")
+	assert.Equal(t, attempts.EmailSent, h.progress(t, a.UID).EmailResult)
 }
 
 func TestAnEmailIsGivenUpAfterItsTries(t *testing.T) {
@@ -485,18 +490,6 @@ func TestAnEmailIsGivenUpAfterItsTries(t *testing.T) {
 	assert.Empty(t, h.owed(t))
 	assert.Equal(t, map[string]int64{"retried": maxTries, "failed": 1}, h.counts(t))
 	assert.Contains(t, logs.String(), "needs attention")
-}
-
-func TestAnEmailFailingUntilItIsStaleIsGivenUp(t *testing.T) {
-	h := newHarness(t)
-	a := h.confirmed(t)
-	h.cvent.err = errors.New("cvent down")
-	h.run(t)
-
-	h.advance(MaxAge)
-	h.run(t)
-
-	assert.Equal(t, attempts.EmailFailed, h.progress(t, a.UID).EmailResult, "tried, so not merely stale")
 }
 
 func TestTheRetryWaitGrowsUpToItsBound(t *testing.T) {
