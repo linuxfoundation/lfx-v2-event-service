@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -117,12 +118,32 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 			out.Sensitive = append(out.Sensitive, q.ID)
 			continue
 		}
+		if looksSensitive(q) {
+			slog.WarnContext(ctx, "reusable question treated as sensitive: its text names a sensitive topic; "+
+				"remove it from questions.reusable", "event_uid", a.EventUID, "question_id", q.ID)
+			out.Sensitive = append(out.Sensitive, q.ID)
+			continue
+		}
 		if i := slices.IndexFunc(current, func(x cvent.Answer) bool { return cvent.SameID(x.QuestionID, q.ID) }); i >= 0 &&
 			len(current[i].Values) > 0 {
 			out.Answers = append(out.Answers, cvent.Answer{QuestionID: q.ID, Values: slices.Clone(current[i].Values)})
 		}
 	}
 	return out, nil
+}
+
+// sensitiveTopic matches question text naming a topic whose answer is never
+// read back, whatever the configuration lists as reusable: accessibility,
+// health and diet, and diversity. Cvent gives questions no category, so the
+// text is all there is; a false match only hides an answer.
+var sensitiveTopic = regexp.MustCompile(`(?i)\b(accessib|disab|wheelchair|mobility|assistive|sign language|` +
+	`allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|pregnan|` +
+	`gender|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|underrepresented|religio|veteran)`)
+
+// looksSensitive reports whether a question's text or code names a
+// sensitive topic.
+func looksSensitive(q cvent.Question) bool {
+	return sensitiveTopic.MatchString(q.Text) || sensitiveTopic.MatchString(q.Code)
 }
 
 // Edit changes the answers of the person's confirmed registration made here

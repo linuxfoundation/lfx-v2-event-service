@@ -87,6 +87,7 @@ func TestTheMailerSendOutcomes(t *testing.T) {
 		{name: "a delivery error may have sent it", reply: `{"error":"email delivery failed"}`, unknown: true},
 		{name: "an error not known to come before sending", reply: `{"error":"internal error"}`, unknown: true},
 		{name: "unreadable", reply: `not json`, unknown: true},
+		{name: "an unrecognized error", reply: `{"error":"bounced for jane@example.com"}`, unknown: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,4 +125,20 @@ func TestASendWithoutAReplyIsOfUnknownOutcome(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrRefused)
 	assert.NotErrorIs(t, err, ErrNotDelivered)
+}
+
+func TestAnUnrecognizedErrorReplyIsNotRepeated(t *testing.T) {
+	nc := connect(t)
+	answer(t, nc, SendSubject, `{"error":"bounced for jane@example.com"}`)
+
+	_, err := NewNATSMailer(nc).Send(context.Background(), Message{})
+
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "jane@example.com")
+	_, err = func() (string, error) {
+		nc := connect(t)
+		answer(t, nc, SendSubject, `{"error":"email delivery failed"}`)
+		return NewNATSMailer(nc).Send(context.Background(), Message{})
+	}()
+	assert.ErrorContains(t, err, "email delivery failed", "a known reply is kept")
 }

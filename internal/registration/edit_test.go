@@ -4,8 +4,10 @@
 package registration
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -650,4 +652,42 @@ func TestAnEditCountsItsFormReads(t *testing.T) {
 	_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
 	require.NoError(t, err)
 	assert.Equal(t, opEdit, h.reader.questionsOp.Load())
+}
+
+func TestAQuestionNamingASensitiveTopicIsNeverReadBackEvenIfListedAsReusable(t *testing.T) {
+	h, a := newEditHarness(t)
+	h.r.tickets = newTicketsRequiring(t, true, h.reader,
+		`{"required": ["`+companyQ+`"], "reusable": ["`+companyQ+`", "`+dietQ+`"]}`)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	form, err := h.r.EditForm(context.Background(), lfid, a.UID)
+
+	require.NoError(t, err)
+	assert.Equal(t, []cvent.Answer{{QuestionID: companyQ, Values: []string{"Acme"}}}, form.Answers)
+	assert.Equal(t, []string{dietQ, topicsQ}, form.Sensitive)
+	assert.Contains(t, logs.String(), "question_id="+dietQ)
+	assert.NotContains(t, logs.String(), "Vegetarian")
+}
+
+func TestLooksSensitive(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Do you need any accessibility accommodations?":         true,
+		"Dietary restrictions":                                  true,
+		"Food allergies":                                        true,
+		"What are your pronouns?":                               true,
+		"Gender identity":                                       true,
+		"Race or ethnicity":                                     true,
+		"Do you identify as part of an underrepresented group?": true,
+		"Company":           false,
+		"Job function":      false,
+		"Areas of interest": false,
+		"T-shirt size":      false,
+		"Racecar team":      false,
+	} {
+		assert.Equal(t, want, looksSensitive(cvent.Question{Text: text}), text)
+	}
+	assert.True(t, looksSensitive(cvent.Question{Text: "Question 7", Code: "MEAL_PREF"}), "the code counts too")
 }
