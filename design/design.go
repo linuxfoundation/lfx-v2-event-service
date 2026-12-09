@@ -259,7 +259,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("NotFound", NotFoundError, "No such registration, or cancellation is off")
 		dsl.Error("Conflict", ConflictError, "The registration is not confirmed (not_cancellable), is "+
 			"cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its "+
-			"answers is in flight (edit_in_progress; retry once it ends)")
+			"answers is in flight or may still reach Cvent (edit_in_progress; retry later)")
 		dsl.Error("RateLimited", RateLimitedError, "Too many cancellations by this caller; retry after the given delay")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the attempt store is unavailable, "+
 			"or Cvent did not confirm the cancellation; read the status, then retry")

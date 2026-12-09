@@ -95,6 +95,8 @@ type fakeWriter struct {
 	answerLag     int
 	answersErr    error
 	answerReads   int
+	// updateDeadline is the last update's deadline, zero for none.
+	updateDeadline time.Time
 	// onAnswerRead runs, holding the lock, before each answers read.
 	onAnswerRead func(*fakeWriter)
 	pending      map[string][]cvent.Answer
@@ -133,10 +135,11 @@ func (f *fakeWriter) showCancellation(attendeeID string) {
 	}
 }
 
-func (f *fakeWriter) UpdateAttendeeAnswers(_ context.Context, x cvent.AnswerUpdate) error {
+func (f *fakeWriter) UpdateAttendeeAnswers(ctx context.Context, x cvent.AnswerUpdate) error {
 	f.calls.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.updateDeadline, _ = ctx.Deadline()
 	x.Answers = slices.Clone(x.Answers)
 	f.answerUpdates = append(f.answerUpdates, x)
 	if f.updateErr != nil && !f.updateApplied {

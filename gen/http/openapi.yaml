@@ -446,7 +446,7 @@ paths:
                             - code
                             - message
                 "409":
-                    description: 'Conflict: The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight (edit_in_progress; retry once it ends)'
+                    description: 'Conflict: The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight or may still reach Cvent (edit_in_progress; retry later)'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:

@@ -459,11 +459,11 @@ func TestAnEditAndACancellationAreNeverClaimedTogether(t *testing.T) {
 	_, _, err = s.ClaimCancel(ctx, a.UID)
 	require.ErrorIs(t, err, ErrEditInProgress, "no cancellation while an edit is in flight")
 
-	require.NoError(t, s.ReleaseEdit(ctx, a.UID, "another-token"))
+	require.NoError(t, s.SettleEdit(ctx, a.UID, "another-token", false))
 	_, _, err = s.ClaimCancel(ctx, a.UID)
 	require.ErrorIs(t, err, ErrEditInProgress, "only its own claim is released")
 
-	require.NoError(t, s.ReleaseEdit(ctx, a.UID, token))
+	require.NoError(t, s.SettleEdit(ctx, a.UID, token, false))
 	got, err := s.Get(ctx, a.UID)
 	require.NoError(t, err)
 	assert.Empty(t, got.Progress.EditToken)
@@ -509,4 +509,51 @@ func TestAnEditIsClaimedOnlyForAConfirmedAttempt(t *testing.T) {
 	_, err := s.ClaimEdit(context.Background(), a.UID)
 
 	require.ErrorIs(t, err, ErrInvalidTransition)
+}
+
+func TestAnUnresolvedEditHoldsOffCancellationsButNotEdits(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	token, err := s.ClaimEdit(ctx, a.UID)
+	require.NoError(t, err)
+
+	require.NoError(t, s.SettleEdit(ctx, a.UID, token, true))
+
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Progress.EditToken, "the claim itself ends")
+	second, err := s.ClaimEdit(ctx, a.UID)
+	require.NoError(t, err, "the same edit may be sent again")
+	require.NoError(t, s.SettleEdit(ctx, a.UID, second, false))
+	_, _, err = s.ClaimCancel(ctx, a.UID)
+	require.ErrorIs(t, err, ErrEditInProgress, "the update may still reach Cvent")
+
+	c.Advance(EditUnresolvedHold - time.Second)
+	_, _, err = s.ClaimCancel(ctx, a.UID)
+	require.ErrorIs(t, err, ErrEditInProgress, "a resolved edit after it does not lift the guard")
+	c.Advance(time.Second)
+	_, claimed, err := s.ClaimCancel(ctx, a.UID)
+	require.NoError(t, err)
+	assert.True(t, claimed)
+}
+
+func TestAnUnresolvedEditIsGuardedEvenAfterItsClaimWasTakenOver(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := newStore(t, newBucket(t)(), c)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	stale, err := s.ClaimEdit(ctx, a.UID)
+	require.NoError(t, err)
+	c.Advance(EditLease)
+	current, err := s.ClaimEdit(ctx, a.UID)
+	require.NoError(t, err)
+
+	require.NoError(t, s.SettleEdit(ctx, a.UID, stale, true))
+
+	got, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, current, got.Progress.EditToken, "the newer claim is kept")
+	assert.Equal(t, c.Now().Add(EditUnresolvedHold), got.Progress.EditUnresolvedUntil)
 }

@@ -49,7 +49,7 @@ type Attempts interface {
 	ReleaseCancel(ctx context.Context, uid string) error
 	CancelPending(a *attempts.Attempt) bool
 	ClaimEdit(ctx context.Context, uid string) (string, error)
-	ReleaseEdit(ctx context.Context, uid, token string) error
+	SettleEdit(ctx context.Context, uid, token string, unresolved bool) error
 	MarkOutcomeUnknown(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	MarkNeedsAttention(ctx context.Context, uid, code string) (*attempts.Attempt, error)
 	Reject(ctx context.Context, uid, code string) (*attempts.Attempt, error)

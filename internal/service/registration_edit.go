@@ -142,10 +142,10 @@ func (s *Service) editError(ctx context.Context, uid string, err error) error {
 }
 
 // errEditInProgress answers a cancellation or edit while an edit of the
-// registration's answers is in flight; it ends within a minute.
+// registration's answers is in flight or may still reach Cvent.
 func errEditInProgress() error {
 	return &svc.ConflictError{Code: "edit_in_progress",
-		Message: "A change to this registration is in progress. Try again in a minute."}
+		Message: "A change to this registration is in progress. Try again in a few minutes."}
 }
 
 func (s *Service) errNotEditable(refused *registration.EditError) error {

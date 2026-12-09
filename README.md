@@ -144,7 +144,7 @@ Errors:
 - `403 forbidden` for someone else's registration, and `403 impersonation_not_allowed` while acting as another user.
 - `404 not_found` for an unknown registration, or while cancellation is off.
 - `409 not_cancellable` for a registration that is not confirmed.
-- `409 edit_in_progress` while an edit of the registration's answers is in flight; retry once it ends.
+- `409 edit_in_progress` while an edit of the registration's answers is in flight, or for 10 minutes after one Cvent did not confirm; retry later.
 - `409 cancel_in_cvent`, with `fallback_url` when one is configured, for:
   - a registration made in Cvent (#13);
   - one that is not `Accepted` or that is charged there;
@@ -162,7 +162,7 @@ With `REGISTRATION_EDIT_ENABLED=true`, the signed-in person can change the answe
 
 `PUT /registrations/{registration_uid}` takes `{"form_revision", "answers": [{"question_id", "values"}]}`. Only the questions sent change: one left out keeps its answer in Cvent, a hidden one included, and one sent with `"values": []` is cleared. A required question cannot be cleared. Answers are checked against a fresh read of the form, as at submission: a different revision is `409 form_changed`. Cvent is then read, as before a cancellation: an attendee cancelled or moved there is recorded `cancelled` (`409 not_editable`); one shown for another event, or without its contact or registration type, is not edited (`503 registration_unconfirmed`); one that is not `Accepted` is changed in Cvent (`409 edit_in_cvent`). A registration whose cancellation was sent and is not resolved is not edited (`409 not_editable`).
 
-Before the update is sent, the edit is claimed in the state bucket by compare-and-set, for at most 45 seconds, and released when it ends. An edit sends the attendee as `Accepted`, so it must never cross a cancellation: while the claim is held, a cancellation or another edit is answered `409 edit_in_progress`, and once a cancellation is claimed no edit is claimed.
+Before the update is sent, the edit is claimed in the state bucket by compare-and-set, for 45 seconds; the update and its read-back stop 10 seconds before the claim expires. An edit sends the attendee as `Accepted`, so it must never cross a cancellation: while the claim is held, a cancellation or another edit is answered `409 edit_in_progress`, and once a cancellation is claimed no edit is claimed. An update Cvent refused, one not sent, and one Cvent shows release the claim. One whose outcome is unknown, or that Cvent did not show in time, may still reach Cvent: cancellations are then refused (`409 edit_in_progress`) for 10 minutes, far beyond the life of any request Cvent could still be processing. The answers are not kept, so the edit cannot be read back to lift this sooner. Sending the edit again stays allowed.
 
 The answers are sent with `PUT /attendees/{id}`, with the attendee's event, contact, status, admission item and registration type as Cvent currently holds them, which Cvent requires, and read back within the request with `GET /attendees/{id}?expand=answers.question`, up to 8 times 1.5 seconds apart. Nothing is stored: there is no record of the edit to retry. `200` means Cvent shows the new answers on the same attendee, still `Accepted` on its event for the same contact. One Cvent does not show in time is `503 edit_unconfirmed`; sending the same edit again is safe, since it sets the same answers. Cvent then sends whatever email the event is set up to send for a change; this service sends none.
 
@@ -182,6 +182,7 @@ Errors:
 - `409 form_changed`; reload the edit form.
 - `409 not_editable` for a registration that is not confirmed, is being cancelled, or that Cvent shows cancelled or moved.
 - `409 edit_in_progress` while another edit of the registration is in flight; retry once it ends.
+- `503 registration_unconfirmed` also when Cvent does not show the attendee's admission item.
 - `409 edit_in_cvent`, with `fallback_url` when one is configured, for a registration made in Cvent (#13), one that is not `Accepted` there, one Cvent refused to update, or one of an event no longer configured or open here.
 - `429 rate_limited`.
 - `503 registration_unconfirmed` when Cvent could not show the registration as the person's, or its registration type. Nothing was sent.

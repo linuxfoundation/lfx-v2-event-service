@@ -300,7 +300,7 @@ func (s *Store) ClaimCancel(ctx context.Context, uid string) (*Attempt, bool, er
 			return fmt.Errorf("%w: cancel of %s", ErrInvalidTransition, a.State)
 		case a.Progress.CancelPending(now):
 			return errNotDue
-		case a.Progress.editing(now):
+		case a.Progress.editing(now), now.Before(a.Progress.EditUnresolvedUntil):
 			return ErrEditInProgress
 		}
 		a.Progress.CancelSentAt = now
@@ -332,10 +332,16 @@ func (s *Store) ReleaseCancel(ctx context.Context, uid string) error {
 	return err
 }
 
-// EditLease is how long an answer edit holds its attempt: the update and
-// its read-back, with room for a slow Cvent. A holder that stops leaves it
-// to expire.
+// EditLease is how long an answer edit holds its attempt. The holder
+// bounds its update and read-back to end well before it; one that stops
+// leaves it to expire.
 const EditLease = 45 * time.Second
+
+// EditUnresolvedHold is how long a cancellation waits after an edit whose
+// update may still reach Cvent. It is far beyond the life of any request
+// Cvent could still be processing; the answers are not kept, so the edit
+// cannot be read back to resolve it sooner.
+const EditUnresolvedHold = 10 * time.Minute
 
 // ClaimEdit claims a confirmed attempt for an answer edit before it is sent
 // to Cvent, so an edit and a cancellation are never sent together: an edit
@@ -364,14 +370,24 @@ func (s *Store) ClaimEdit(ctx context.Context, uid string) (string, error) {
 	return token, nil
 }
 
-// ReleaseEdit ends the edit claim token holds; a claim taken over since is
-// left alone.
-func (s *Store) ReleaseEdit(ctx context.Context, uid, token string) error {
-	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, _ time.Time) error {
-		if a.Progress.EditToken != token {
+// SettleEdit ends the edit claim token holds; a claim taken over since is
+// left alone. unresolved means its update may still reach Cvent: no
+// cancellation is then claimed for EditUnresolvedHold, whoever holds the
+// claim. Other edits may proceed: they send the attendee as Accepted too.
+func (s *Store) SettleEdit(ctx context.Context, uid, token string, unresolved bool) error {
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
+		changed := false
+		if a.Progress.EditToken == token {
+			a.Progress.EditToken, a.Progress.EditExpires = "", time.Time{}
+			changed = true
+		}
+		if unresolved {
+			a.Progress.EditUnresolvedUntil = now.Add(EditUnresolvedHold)
+			changed = true
+		}
+		if !changed {
 			return errNotDue
 		}
-		a.Progress.EditToken, a.Progress.EditExpires = "", time.Time{}
 		return nil
 	})
 	if errors.Is(err, errNotDue) {

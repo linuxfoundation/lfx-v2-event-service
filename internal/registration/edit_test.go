@@ -324,6 +324,9 @@ func TestNothingIsEditedWhenCventCannotShowTheRegistrationAsTheirs(t *testing.T)
 		"no registration type shown": {change: func(h *harness) {
 			h.inCvent(func(at *cvent.Attendee) { at.RegistrationTypeID = "" })
 		}, wantErr: ErrRegistrationUnconfirmed},
+		"no admission item shown": {change: func(h *harness) {
+			h.inCvent(func(at *cvent.Attendee) { at.AdmissionItemID = "" })
+		}, wantErr: ErrRegistrationUnconfirmed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, a := newEditHarness(t)
@@ -517,31 +520,78 @@ func TestNoCancellationIsSentWhileAnEditIsInFlight(t *testing.T) {
 	assert.Empty(t, h.writer.cancels)
 	assert.Empty(t, h.writer.answerUpdates)
 
-	require.NoError(t, h.store.ReleaseEdit(context.Background(), a.UID, token))
+	require.NoError(t, h.store.SettleEdit(context.Background(), a.UID, token, false))
 	h.writer.cancelLag = true
 	_, err = h.cancel(t, a.UID)
 	require.NoError(t, err)
 	assert.Len(t, h.writer.cancels, 1)
 }
 
-func TestAnEditReleasesItsClaimHoweverItEnds(t *testing.T) {
-	for name, change := range map[string]func(*fakeWriter){
-		"shown":       func(*fakeWriter) {},
-		"refused":     func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400} },
-		"outage":      func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonServerError, Status: 503} },
-		"unconfirmed": func(f *fakeWriter) { f.answerLag = 100 },
+func TestAnEditSettlesItsClaimByWhatCventMayStillDo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change     func(*fakeWriter)
+		unresolved bool
+	}{
+		"shown":   {change: func(*fakeWriter) {}},
+		"refused": {change: func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400} }},
+		"not sent": {change: func(f *fakeWriter) {
+			f.updateErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+		}},
+		"not shown in time": {change: func(f *fakeWriter) { f.answerLag = 100 }, unresolved: true},
+		"outcome unknown": {change: func(f *fakeWriter) {
+			f.updateErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+		}, unresolved: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, a := newEditHarness(t)
-			change(h.writer)
+			tc.change(h.writer)
 
 			_, _ = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
 
 			require.Len(t, h.writer.answerUpdates, 1)
 			got := h.attempt(t, a.UID)
-			assert.Empty(t, got.Progress.EditToken, "a cancellation can follow at once")
+			assert.Empty(t, got.Progress.EditToken, "the claim ends")
+			h.writer.cancelLag = true
+			_, err := h.cancel(t, a.UID)
+			if tc.unresolved {
+				require.ErrorIs(t, err, attempts.ErrEditInProgress, "the update may still reach Cvent")
+				assert.Empty(t, h.writer.cancels)
+				_, err = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+				assert.NotErrorIs(t, err, attempts.ErrEditInProgress, "the same edit may be sent again")
+			} else {
+				require.NoError(t, err, "a cancellation can follow at once")
+				assert.Len(t, h.writer.cancels, 1)
+			}
 		})
 	}
+}
+
+func TestAnEditSendsAndReadsBackOnlyWithinItsClaim(t *testing.T) {
+	h, a := newEditHarness(t)
+	fastReadBack(t, 1<<20)
+	editReadBack.budget = time.Hour
+	saved := editClaimWindow
+	editClaimWindow = 50 * time.Millisecond
+	t.Cleanup(func() { editClaimWindow = saved })
+	h.writer.answerLag = 1 << 20
+
+	start := time.Now()
+	_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+
+	require.ErrorIs(t, err, ErrEditUnconfirmed)
+	assert.Less(t, time.Since(start), 2*time.Second, "stopped at the end of the window")
+	require.False(t, h.writer.updateDeadline.IsZero(), "the update has a deadline")
+	assert.False(t, h.writer.updateDeadline.After(start.Add(50*time.Millisecond+time.Second)))
+
+	editClaimWindow = saved
+	editReadBack.tries, editReadBack.budget = 3, time.Second
+	h.writer.mu.Lock()
+	h.writer.answerLag, h.writer.pendingReads, h.writer.updateDeadline = 0, 0, time.Time{}
+	h.writer.mu.Unlock()
+	start = time.Now()
+	_, _ = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+	assert.WithinDuration(t, start.Add(attempts.EditLease-10*time.Second), h.writer.updateDeadline, 2*time.Second,
+		"well before the claim expires")
 }
 
 func TestAnEditSendsTheRegistrationTypeCventHolds(t *testing.T) {

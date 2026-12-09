@@ -196,7 +196,7 @@ func TestEditErrors(t *testing.T) {
 			"", http.StatusConflict,
 			map[string]any{"code": "edit_in_cvent", "message": "This registration is changed through Cvent."}},
 		"edit in flight": {attempts.ErrEditInProgress, "", http.StatusConflict,
-			map[string]any{"code": "edit_in_progress", "message": "A change to this registration is in progress. Try again in a minute."}},
+			map[string]any{"code": "edit_in_progress", "message": "A change to this registration is in progress. Try again in a few minutes."}},
 		"form changed": {registration.ErrFormChanged, "", http.StatusConflict,
 			map[string]any{"code": "form_changed", "message": "The registration form changed. Reload it and try again."}},
 		"invalid": {&registration.InvalidRequestError{Message: "question " + editQ1 + " is required and cannot be cleared"},

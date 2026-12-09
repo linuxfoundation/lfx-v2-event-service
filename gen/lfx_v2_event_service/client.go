@@ -137,7 +137,7 @@ func (c *Client) GetRegistrationStatus(ctx context.Context, p *GetRegistrationSt
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
 //   - "Forbidden" (type *ForbiddenError): The registration belongs to someone else, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No such registration, or cancellation is off
-//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight (edit_in_progress; retry once it ends)
+//   - "Conflict" (type *ConflictError): The registration is not confirmed (not_cancellable), is cancelled in Cvent (cancel_in_cvent, with fallback_url when one is configured), or an edit of its answers is in flight or may still reach Cvent (edit_in_progress; retry later)
 //   - "RateLimited" (type *RateLimitedError): Too many cancellations by this caller; retry after the given delay
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the attempt store is unavailable, or Cvent did not confirm the cancellation; read the status, then retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error

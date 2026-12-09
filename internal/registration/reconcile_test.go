@@ -24,7 +24,7 @@ const confirmation = "EXAMPLE1234"
 // Accepted, with a confirmation number and an order that charges nothing.
 func (h *harness) inCvent(change func(*cvent.Attendee)) cvent.Attendee {
 	a := cvent.Attendee{ID: attendee, EventID: cventEventID, ContactID: contactID, Status: "Accepted",
-		RegistrationTypeID: attendeeType,
+		RegistrationTypeID: attendeeType, AdmissionItemID: itemID,
 		ConfirmationNumber: confirmation, ReferenceID: ReferenceID(h.request("").Attribution)}
 	if change != nil {
 		change(&a)

@@ -177,33 +177,56 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 	case err != nil:
 		return nil, &StateError{Err: err}
 	}
-	defer func() {
-		if err := r.store.ReleaseEdit(context.WithoutCancel(ctx), a.UID, token); err != nil {
-			logger.WarnContext(ctx, "edit claim not released; it expires", log.ErrKey, err)
-		}
-	}()
+	shown, unresolved, err := r.sendEdit(ctx, logger, a, form, at, answers)
+	if serr := r.store.SettleEdit(context.WithoutCancel(ctx), a.UID, token, unresolved); serr != nil {
+		logger.WarnContext(ctx, "edit claim not settled; it expires", log.ErrKey, serr)
+	}
+	switch {
+	case err != nil:
+		return nil, err
+	case shown:
+		logger.InfoContext(ctx, "registration answers edited", "answers", len(answers))
+		return a, nil
+	}
+	logger.WarnContext(ctx, "edit not shown by Cvent within the read-back")
+	return nil, ErrEditUnconfirmed
+}
+
+// editClaimWindow bounds an edit's update and read-back: it ends 10 seconds
+// before the claim expires, leaving time to settle the claim.
+var editClaimWindow = attempts.EditLease - 10*time.Second
+
+// sendEdit sends the update and reads it back, within the edit's claim. It
+// reports whether Cvent shows the edit and, when it does not, whether the
+// update may still reach Cvent. It fails with an *EditError when Cvent
+// refused it, or with the error that kept it from being sent.
+func (r *Registrar) sendEdit(ctx context.Context, logger *slog.Logger, a *attempts.Attempt, form *editForm,
+	at *cvent.Attendee, answers []cvent.Answer) (shown, unresolved bool, err error) {
+	// Nothing is sent or read once the claim could have expired: a
+	// cancellation may follow it.
+	ctx, cancel := context.WithTimeout(ctx, editClaimWindow)
+	defer cancel()
 	err = r.cvent.UpdateAttendeeAnswers(ctx, cvent.AnswerUpdate{
 		AttendeeID: a.AttendeeID, EventID: form.cventEventID, ContactID: at.ContactID,
-		AdmissionItemID:    either(at.AdmissionItemID, a.AdmissionItemID),
-		RegistrationTypeID: at.RegistrationTypeID,
-		Answers:            answers,
+		AdmissionItemID: at.AdmissionItemID, RegistrationTypeID: at.RegistrationTypeID,
+		Answers: answers,
 	})
 	var e *cvent.Error
 	switch {
 	case err == nil, errors.As(err, &e) && e.Reason == cvent.ReasonOutcomeUnknown:
 	case refused(err):
 		logger.ErrorContext(ctx, "edit refused by Cvent; the person is sent to Cvent", log.ErrKey, err)
-		return nil, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
+		return false, false, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
 	default:
 		logger.WarnContext(ctx, "edit not sent", log.ErrKey, err)
-		return nil, err
+		return false, false, err
 	}
 	if r.editShown(ctx, at, answers) {
-		logger.InfoContext(ctx, "registration answers edited", "answers", len(answers))
-		return a, nil
+		return true, false, nil
 	}
-	logger.WarnContext(ctx, "edit not shown by Cvent within the read-back", "outcome_unknown", err != nil)
-	return nil, ErrEditUnconfirmed
+	// Accepted, or with no readable answer, and not shown: it may still
+	// land, so cancellations wait.
+	return false, true, nil
 }
 
 // editable checks that the registration is the person's, confirmed, made
@@ -257,10 +280,10 @@ func (r *Registrar) editableAttendee(ctx context.Context, a *attempts.Attempt, f
 	case at.ContactID == "":
 		logger.WarnContext(ctx, "edit not sent: Cvent did not show the attendee's contact")
 		return nil, nil, ErrRegistrationUnconfirmed
-	case at.RegistrationTypeID == "":
-		// Sending the type recorded at signup could undo a change made in
+	case at.RegistrationTypeID == "", at.AdmissionItemID == "":
+		// Sending the ticket recorded at signup could undo a change made in
 		// Cvent.
-		logger.WarnContext(ctx, "edit not sent: Cvent did not show the attendee's registration type")
+		logger.WarnContext(ctx, "edit not sent: Cvent did not show the attendee's ticket")
 		return nil, nil, ErrRegistrationUnconfirmed
 	case !strings.EqualFold(at.Status, acceptedStatus):
 		logger.WarnContext(ctx, "edit not sent: attendee is not accepted in Cvent", "cvent_status", at.Status)
