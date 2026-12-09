@@ -251,3 +251,50 @@ func TestRegistrationCancelIsOffUnlessSwitchedOn(t *testing.T) {
 	_, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_CANCEL_ENABLED": "maybe"}))
 	require.ErrorContains(t, err, "REGISTRATION_CANCEL_ENABLED")
 }
+
+func TestConfirmationEmailIsOffUnlessSwitchedOn(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(map[string]string{"CONFIRMATION_EMAIL_MY_EVENTS_URL": "not checked while off"}))
+	require.NoError(t, err)
+	assert.False(t, cfg.ConfirmationEmail.Enabled)
+
+	cfg, err = loadFromEnv(getenv(map[string]string{
+		"CONFIRMATION_EMAIL_ENABLED":       "true",
+		"CONFIRMATION_EMAIL_FROM":          " events@lfx.linuxfoundation.org ",
+		"CONFIRMATION_EMAIL_FROM_NAME":     "LFX Events",
+		"CONFIRMATION_EMAIL_REPLY_TO":      "help@example.org",
+		"CONFIRMATION_EMAIL_MY_EVENTS_URL": "https://app.example.org/my-events",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, ConfirmationEmailConfig{Enabled: true, From: "events@lfx.linuxfoundation.org", FromName: "LFX Events",
+		ReplyTo: "help@example.org", MyEventsURL: "https://app.example.org/my-events"}, cfg.ConfirmationEmail)
+
+	cfg, err = loadFromEnv(getenv(map[string]string{"CONFIRMATION_EMAIL_ENABLED": "true",
+		"CONFIRMATION_EMAIL_MY_EVENTS_URL": "https://app.example.org/my-events"}))
+	require.NoError(t, err, "the sender defaults to the email service's")
+	assert.Empty(t, cfg.ConfirmationEmail.From)
+}
+
+func TestConfirmationEmailSettingsAreValidated(t *testing.T) {
+	tests := map[string]struct {
+		key, value, want string
+	}{
+		"invalid switch":       {"CONFIRMATION_EMAIL_ENABLED", "maybe", "CONFIRMATION_EMAIL_ENABLED must be a boolean"},
+		"no link":              {"CONFIRMATION_EMAIL_MY_EVENTS_URL", "", "CONFIRMATION_EMAIL_MY_EVENTS_URL must be an https URL"},
+		"plain-HTTP link":      {"CONFIRMATION_EMAIL_MY_EVENTS_URL", "http://app.example.org", "CONFIRMATION_EMAIL_MY_EVENTS_URL"},
+		"link without a host":  {"CONFIRMATION_EMAIL_MY_EVENTS_URL", "https:///my-events", "CONFIRMATION_EMAIL_MY_EVENTS_URL"},
+		"unparsable link":      {"CONFIRMATION_EMAIL_MY_EVENTS_URL", "https://[::1", "CONFIRMATION_EMAIL_MY_EVENTS_URL"},
+		"invalid from":         {"CONFIRMATION_EMAIL_FROM", "not an address", "CONFIRMATION_EMAIL_FROM must be a bare email address"},
+		"named from":           {"CONFIRMATION_EMAIL_FROM", "LFX <events@example.org>", "CONFIRMATION_EMAIL_FROM must be"},
+		"invalid reply-to":     {"CONFIRMATION_EMAIL_REPLY_TO", "help@", "CONFIRMATION_EMAIL_REPLY_TO must be a bare email address"},
+		"multi-line from name": {"CONFIRMATION_EMAIL_FROM_NAME", "LFX\nBcc: x@example.com", "CONFIRMATION_EMAIL_FROM_NAME must be one line"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{"CONFIRMATION_EMAIL_ENABLED": "true",
+				"CONFIRMATION_EMAIL_MY_EVENTS_URL": "https://app.example.org/my-events"}
+			env[tt.key] = tt.value
+			_, err := loadFromEnv(getenv(env))
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}

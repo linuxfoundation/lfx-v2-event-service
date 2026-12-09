@@ -135,6 +135,9 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if err := s.ensurePublishMarks(ctx, key, rec); err != nil {
 			errs = append(errs, fmt.Errorf("mark publications of %s: %w", key, err))
 		}
+		if err := s.ensureEmailMarks(ctx, key, rec); err != nil {
+			errs = append(errs, fmt.Errorf("mark confirmation emails of %s: %w", key, err))
+		}
 		e, ok := ends[rec.EventUID]
 		if !ok {
 			e.at, e.phase, e.err = eventEnd(ctx, rec.EventUID)

@@ -41,6 +41,7 @@ import (
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/container"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
@@ -153,6 +154,9 @@ type harness struct {
 	// it, not the service, publishes the profile.
 	excluded map[string]bool
 	indexed  []string
+	// emails are the requests the email service received: the one place the
+	// registrant's address and first name may go.
+	emails []map[string]string
 
 	canaries  []canary
 	responses []sentRequest
@@ -271,6 +275,8 @@ func newHarness(t *testing.T) *harness {
 		constants.EnvIndexPublishingEnabled:           "true",
 		constants.EnvRegistrationCancelEnabled:        "true",
 		constants.EnvRegistrationEditEnabled:          "true",
+		constants.EnvConfirmationEmailEnabled:         "true",
+		constants.EnvConfirmationEmailMyEventsURL:     "https://app.example.test/my-events",
 		constants.EnvDebug:                            "",
 	} {
 		t.Setenv(k, v)
@@ -284,6 +290,7 @@ func newHarness(t *testing.T) *harness {
 	require.NotNil(t, h.cont.Registrar)
 	require.NotNil(t, h.cont.WebhookWorker)
 	require.NotNil(t, h.cont.IndexPublisher)
+	require.NotNil(t, h.cont.EmailSender)
 
 	apiSrv := httptest.NewServer(newHandler(cfg, svc.NewEndpoints(h.cont.Service)))
 	t.Cleanup(apiSrv.Close)
@@ -345,6 +352,15 @@ func (h *harness) startResponders(t *testing.T, natsURL string) {
 		h.excluded[m.Reply] = true
 		h.captureMu.Unlock()
 		_ = m.Respond(data)
+	})
+	require.NoError(t, err)
+	_, err = nc.Subscribe(confirmation.SendSubject, func(m *nats.Msg) {
+		var req map[string]string
+		_ = json.Unmarshal(m.Data, &req)
+		h.captureMu.Lock()
+		h.emails = append(h.emails, req)
+		h.captureMu.Unlock()
+		_ = m.Respond([]byte(`{"email_id":"email-` + uuid.NewString() + `","group_id":"` + req["group_id"] + `"}`))
 	})
 	require.NoError(t, err)
 	_, err = nc.Subscribe("lfx.indexer.index.>", func(m *nats.Msg) {
@@ -597,6 +613,14 @@ func (h *harness) success(t *testing.T) {
 
 	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
 	require.Len(t, h.indexedFor(uid), 1, "the confirmed registration is published")
+
+	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
+	emails := h.emailsFor(uid)
+	require.Len(t, emails, 1, "the confirmation email is sent")
+	assert.Equal(t, p.email, emails[0]["to"], "to the address on the Cvent contact")
+	assert.Contains(t, emails[0]["text"], st["confirmation_number"])
+	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
+	assert.Len(t, h.emailsFor(uid), 1, "once")
 
 	code, mine := h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration", p.token, nil, nil,
 		"attendee_name")
@@ -970,6 +994,7 @@ func (h *harness) checkSinks(t *testing.T) {
 	require.NoError(t, h.cont.Registrar.ReconcileAll(h.ctx))
 	require.NoError(t, h.cont.Registrar.CheckContactCreates(h.ctx))
 	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
+	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
 	// Every publication reaches the server, then the capture: draining
 	// hands each message already delivered to the callback before it ends.
 	require.NoError(t, h.cont.NATS.Conn().Flush())
@@ -995,19 +1020,22 @@ func (h *harness) checkSinks(t *testing.T) {
 	}
 	h.captureMu.Lock()
 	for _, m := range h.captured {
-		if h.excluded[m.Subject] {
+		if h.excluded[m.Subject] || m.Subject == confirmation.SendSubject {
+			// Checked below, as the email service received them.
 			continue
 		}
 		sinks["NATS messages"] = append(sinks["NATS messages"], entry{m.Subject, messageText(m.Subject, m.Header, m.Data)})
 	}
 	indexed := len(h.indexed)
+	sinks["emails"] = h.emailEntries(t)
 	h.captureMu.Unlock()
 	sinks["KV bucket"] = h.kvEntries(t)
 	sinks["streams"] = h.streamEntries(t)
 
 	// The sinks hold what the scenarios did, so finding no canary means
 	// something.
-	for _, name := range []string{"logs", "spans", "metrics", "HTTP responses", "NATS messages", "KV bucket", "streams"} {
+	for _, name := range []string{"logs", "spans", "metrics", "HTTP responses", "NATS messages", "KV bucket", "streams",
+		"emails"} {
 		require.NotEmpty(t, sinks[name], "sink %s is empty", name)
 	}
 	assert.GreaterOrEqual(t, indexed, 3, "index messages were published")
@@ -1015,6 +1043,7 @@ func (h *harness) checkSinks(t *testing.T) {
 	assert.True(t, containsAny(sinks["NATS messages"], "$KV."+constants.DefaultRegistrationStateBucket+".reservations."),
 		"attempts were recorded")
 	assert.True(t, containsAny(sinks["logs"], "registration confirmed"))
+	assert.True(t, containsAny(sinks["logs"], "confirmation email sent"))
 
 	names := make([]string, 0, len(sinks))
 	for name := range sinks {
@@ -1024,6 +1053,39 @@ func (h *harness) checkSinks(t *testing.T) {
 	for _, name := range names {
 		h.checkSink(t, name, sinks[name])
 	}
+}
+
+// emailsFor returns the email requests of the registration.
+func (h *harness) emailsFor(uid string) []map[string]string {
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
+	var out []map[string]string
+	for _, e := range h.emails {
+		if e["group_id"] == uid {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// emailEntries returns the email requests without what they are meant to
+// carry: the registrant's address, as the recipient, and first name. Any
+// other canary, such as an answer or the profile's address, must not be in
+// an email. Called with captureMu held.
+func (h *harness) emailEntries(t *testing.T) []entry {
+	t.Helper()
+	var out []entry
+	for i, e := range h.emails {
+		to := e["to"]
+		require.True(t, strings.HasPrefix(to, canaryMark+"-") && strings.HasSuffix(to, "@example.test"),
+			"an email goes to a registrant: %q", to)
+		delete(e, "to")
+		data, err := json.Marshal(e)
+		require.NoError(t, err)
+		content := strings.ReplaceAll(string(data), canaryGiven, "")
+		out = append(out, entry{fmt.Sprintf("email %d", i+1), content})
+	}
+	return out
 }
 
 type leak struct {

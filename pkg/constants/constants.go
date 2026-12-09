@@ -62,6 +62,20 @@ const (
 	// EnvRegistrationEditEnabled turns on editing registrations' answers
 	// through the API (#14). Off by default.
 	EnvRegistrationEditEnabled = "REGISTRATION_EDIT_ENABLED"
+	// EnvConfirmationEmailEnabled turns on the LFX confirmation email of
+	// registrations made here (#17). Off by default.
+	EnvConfirmationEmailEnabled = "CONFIRMATION_EMAIL_ENABLED"
+	// EnvConfirmationEmailFrom and EnvConfirmationEmailFromName are the
+	// email's sender address and display name; unset for the email
+	// service's default.
+	EnvConfirmationEmailFrom     = "CONFIRMATION_EMAIL_FROM"
+	EnvConfirmationEmailFromName = "CONFIRMATION_EMAIL_FROM_NAME"
+	// EnvConfirmationEmailReplyTo is the email's Reply-To address; unset for
+	// none.
+	EnvConfirmationEmailReplyTo = "CONFIRMATION_EMAIL_REPLY_TO"
+	// EnvConfirmationEmailMyEventsURL is the https link to the person's
+	// registrations in the email. Required when the email is on.
+	EnvConfirmationEmailMyEventsURL = "CONFIRMATION_EMAIL_MY_EVENTS_URL"
 )
 
 // Default values

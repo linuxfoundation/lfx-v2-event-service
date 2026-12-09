@@ -335,6 +335,25 @@ registrationCancel:
 registrationEdit:
   enabled: false
 
+# confirmationEmail sends the LFX confirmation email of each registration made here once
+# Cvent confirms it, through lfx-v2-email-service (CONFIRMATION_EMAIL_ENABLED; see the
+# README). Cvent sends none. It needs the registration state bucket and Cvent, and an
+# email service answering lfx.email-service.send_email, with its email-recipients KV
+# configured so a send whose reply was lost can be looked up. Turn it on before
+# native registration is opened to the public: production needs it.
+confirmationEmail:
+  enabled: false
+  # from and fromName are the sender (CONFIRMATION_EMAIL_FROM, CONFIRMATION_EMAIL_FROM_NAME).
+  # Empty uses the email service's default, "LFX Self Serve" <noreply@lfx.linuxfoundation.org>.
+  # The from domain must be one the email service allows.
+  from: ""
+  fromName: ""
+  # replyTo is the Reply-To address (CONFIRMATION_EMAIL_REPLY_TO); empty for none.
+  replyTo: ""
+  # myEventsURL is the https link to the person's registrations in the email
+  # (CONFIRMATION_EMAIL_MY_EVENTS_URL). Required when enabled.
+  myEventsURL: ""
+
 # eventRegistration configures native LFX registration on Cvent events.
 eventRegistration:
   # enabled is the global switch (REGISTRATION_ENABLED). While false, no event is

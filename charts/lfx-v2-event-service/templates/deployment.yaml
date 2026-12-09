@@ -86,6 +86,16 @@ spec:
             value: {{ .Values.registrationCancel.enabled | toString | quote }}
           - name: REGISTRATION_EDIT_ENABLED
             value: {{ .Values.registrationEdit.enabled | toString | quote }}
+          - name: CONFIRMATION_EMAIL_ENABLED
+            value: {{ .Values.confirmationEmail.enabled | toString | quote }}
+          - name: CONFIRMATION_EMAIL_FROM
+            value: {{ .Values.confirmationEmail.from | quote }}
+          - name: CONFIRMATION_EMAIL_FROM_NAME
+            value: {{ .Values.confirmationEmail.fromName | quote }}
+          - name: CONFIRMATION_EMAIL_REPLY_TO
+            value: {{ .Values.confirmationEmail.replyTo | quote }}
+          - name: CONFIRMATION_EMAIL_MY_EVENTS_URL
+            value: {{ .Values.confirmationEmail.myEventsURL | quote }}
           {{- with .Values.app.extraEnv }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

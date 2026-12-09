@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
@@ -40,8 +43,24 @@ type Config struct {
 	// RegistrationEdit turns on PUT /registrations/{registration_uid} and
 	// its form (#14). It needs native registration.
 	RegistrationEdit bool
+	// ConfirmationEmail configures the LFX confirmation email (#17).
+	ConfirmationEmail ConfirmationEmailConfig
 
 	Registrations *Registrations
+}
+
+// ConfirmationEmailConfig configures the LFX confirmation email of
+// registrations made here. None of it is secret.
+type ConfirmationEmailConfig struct {
+	Enabled bool
+	// From and FromName are the sender; empty for the email service's
+	// default.
+	From     string
+	FromName string
+	// ReplyTo is the Reply-To address; empty for none.
+	ReplyTo string
+	// MyEventsURL is the https link to the person's registrations.
+	MyEventsURL string
 }
 
 // JWTConfig configures validation of the Heimdall-issued JWT.
@@ -252,6 +271,14 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
+	cfg.ConfirmationEmail = ConfirmationEmailConfig{
+		Enabled:     boolean(constants.EnvConfirmationEmailEnabled),
+		From:        strings.TrimSpace(getenv(constants.EnvConfirmationEmailFrom)),
+		FromName:    strings.TrimSpace(getenv(constants.EnvConfirmationEmailFromName)),
+		ReplyTo:     strings.TrimSpace(getenv(constants.EnvConfirmationEmailReplyTo)),
+		MyEventsURL: strings.TrimSpace(getenv(constants.EnvConfirmationEmailMyEventsURL)),
+	}
+	errs = append(errs, cfg.ConfirmationEmail.validate()...)
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),
@@ -334,4 +361,29 @@ func (c *Config) ServerAddress() string {
 		return ":" + c.Port
 	}
 	return c.Host + ":" + c.Port
+}
+
+// validate checks the settings used while the email is on.
+func (c ConfirmationEmailConfig) validate() []error {
+	if !c.Enabled {
+		return nil
+	}
+	var errs []error
+	for _, f := range [][2]string{
+		{constants.EnvConfirmationEmailFrom, c.From},
+		{constants.EnvConfirmationEmailReplyTo, c.ReplyTo},
+	} {
+		key, v := f[0], f[1]
+		if a, err := mail.ParseAddress(v); v != "" && (err != nil || a.Address != v) {
+			errs = append(errs, fmt.Errorf("%s must be a bare email address", key))
+		}
+	}
+	if strings.ContainsFunc(c.FromName, unicode.IsControl) {
+		errs = append(errs, fmt.Errorf("%s must be one line", constants.EnvConfirmationEmailFromName))
+	}
+	if u, err := url.Parse(c.MyEventsURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		errs = append(errs, fmt.Errorf("%s must be an https URL when %s is on",
+			constants.EnvConfirmationEmailMyEventsURL, constants.EnvConfirmationEmailEnabled))
+	}
+	return errs
 }
