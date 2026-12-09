@@ -69,6 +69,7 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 	return &svc.AcceptedRegistration{
 		Status:             "Accepted",
 		ConfirmationNumber: a.ConfirmationNumber,
+		AttendeeID:         a.AttendeeID,
 		AttendeeName:       optional(a.AttendeeName),
 		TicketName:         optional(a.TicketName),
 		EventName:          e.Name,

@@ -60,14 +60,15 @@ func getRegistration(t *testing.T, h http.Handler, token string) (*httptest.Resp
 }
 
 func TestAcceptedRegistrationIsReturned(t *testing.T) {
-	r := &fakeRegistrations{accepted: &registration.Accepted{ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe",
-		TicketName: "General Admission", Event: cvent.Event{Name: "Test Summit", StartDate: "2027-02-02T23:00:00.000Z",
+	r := &fakeRegistrations{accepted: &registration.Accepted{AttendeeID: "a7d3e0c2-1f4b-4c8e-9a6d-2b5f8e1c3d90",
+		ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe", TicketName: "General Admission", Event: cvent.Event{Name: "Test Summit", StartDate: "2027-02-02T23:00:00.000Z",
 			EndDate: "2027-02-03T03:00:00.000Z", Timezone: "America/New_York"}}}
 
 	rec, body := getRegistration(t, readHandler(r), "good")
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, map[string]any{"status": "Accepted", "confirmation_number": "CONF-1", "attendee_name": "Jane Doe",
+	assert.Equal(t, map[string]any{"status": "Accepted", "confirmation_number": "CONF-1",
+		"attendee_id": "a7d3e0c2-1f4b-4c8e-9a6d-2b5f8e1c3d90", "attendee_name": "Jane Doe",
 		"ticket_name": "General Admission", "event_name": "Test Summit", "start_date": "2027-02-02T23:00:00.000Z",
 		"end_date": "2027-02-03T03:00:00.000Z", "timezone": "America/New_York"}, body,
 		"absent venue details are left out")
