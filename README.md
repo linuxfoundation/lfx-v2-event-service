@@ -266,7 +266,7 @@ Authorization: Bearer <token>
 | `404 not_found`             | The "Register" button. A 404 also covers an event not configured here; the form call below tells them apart. |
 | `429` / `503`               | Keep the page usable; retry later. Do not show "not registered".                                        |
 
-This read finds registrations made anywhere, including on Cvent's own site. The lookup does not return a `registration_uid`. Remember the `registration_uid` of registrations the person makes in LFX (from the submission response), since edit, cancel and status need it; registrations made on Cvent's site cannot be edited or cancelled here.
+This read finds registrations made anywhere, including on Cvent's own site. The lookup does not return a `registration_uid`, and edit, cancel and status need it. Right after a submission, take it from the submission response. After a reload or on another device, read the person's `event_registration` documents through the query service (filter by the tag `event_uid:<event_uid>`, state `confirmed`): each document's `uid` is the `registration_uid`. These documents exist only with `INDEX_PUBLISHING_ENABLED=true` (see [Index and FGA publication](#index-and-fga-publication)). Without a known `registration_uid`, offer no edit or cancel. Registrations made on Cvent's site have none, so they are changed in Cvent.
 
 ### 2. Registration form
 
@@ -369,7 +369,7 @@ Drive the UI from `next_action`, and use `status` and `error_code` only for word
 ### 5. Confirmation, My Events and the wallet pass
 
 - Show the `confirmation_number` from the status (only present when `confirmed`) or from `GET /events/{event_uid}/registration`. Display it; do not log it, put it in URLs or send it to analytics.
-- For My Events and the wallet pass, use `GET /events/{event_uid}/registration` (step 1): it returns the ticket, event dates (ISO 8601, with `timezone` when Cvent has one), venue and `attendee_id`, and also finds registrations made on Cvent's own site.
+- My Events lists the person's registrations made in LFX from the index (`event_registration` documents, see step 1). For one event's details and the wallet pass, use `GET /events/{event_uid}/registration` (step 1): it returns the ticket, event dates (ISO 8601, with `timezone` when Cvent has one), venue and `attendee_id`, and also finds registrations made on Cvent's own site.
 - The LFX confirmation email is sent by this service once it is switched on; the UI sends none. Cvent sends no confirmation email for registrations made here.
 
 ### 6. Edit answers
