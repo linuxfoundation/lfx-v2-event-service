@@ -201,11 +201,15 @@ func TestWorkThatKeepsFailingIsGivenUpWithAnAlert(t *testing.T) {
 
 func TestAnUnreadableItemIsDroppedWithAnAlert(t *testing.T) {
 	h := runWorker(t, &fakeHandler{outcome: "reconciled"}, time.Millisecond)
+	// Published through JetStream, so each item is stored before the stream
+	// is checked: a core publish could find the stream still empty.
+	js, err := jetstream.New(h.nc)
+	require.NoError(t, err)
 	for _, data := range []string{`{"type":`, `{"type":"EventModified","attendee_id":"` + strings.ToLower(inviteeA) + `"}`,
 		`{"type":"InviteeOrGuestAccepted","attendee_id":"jdoe@example.com"}`} {
-		require.NoError(t, h.nc.Publish(SubjectPrefix+".InviteeOrGuestAccepted", []byte(data)))
+		_, err := js.Publish(context.Background(), SubjectPrefix+".InviteeOrGuestAccepted", []byte(data))
+		require.NoError(t, err)
 	}
-	require.NoError(t, h.nc.Flush())
 	h.drained(t)
 
 	assert.Empty(t, h.handler.handled())
