@@ -555,21 +555,29 @@ func TestAnEditSendsTheRegistrationTypeCventHolds(t *testing.T) {
 	assert.Equal(t, speakerType, h.writer.answerUpdates[0].RegistrationTypeID, "a change made in Cvent is kept")
 }
 
-func TestAnEditIsNotShownOnAnAttendeeCancelledMeanwhile(t *testing.T) {
-	h, a := newEditHarness(t)
-	reads := 0
-	h.writer.onAnswerRead = func(f *fakeWriter) {
-		reads++
-		if reads == 2 {
-			at := f.byID[attendee]
-			at.Status = "Cancelled"
-			f.byID[attendee] = at
-		}
+func TestAnEditIsNotShownOnAnAttendeeChangedMeanwhile(t *testing.T) {
+	for name, change := range map[string]func(*cvent.Attendee){
+		"cancelled":   func(at *cvent.Attendee) { at.Status = "Cancelled" },
+		"substituted": func(at *cvent.Attendee) { at.ContactID = "c7c7c7c7-0000-4000-8000-000000000007" },
+		"moved":       func(at *cvent.Attendee) { at.EventID = "0e0e0e0e-0000-4000-8000-000000000000" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, a := newEditHarness(t)
+			reads := 0
+			h.writer.onAnswerRead = func(f *fakeWriter) {
+				reads++
+				if reads == 2 {
+					at := f.byID[attendee]
+					change(&at)
+					f.byID[attendee] = at
+				}
+			}
+
+			_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ})
+
+			require.ErrorIs(t, err, ErrEditUnconfirmed, "its answers no longer show the person's edit")
+		})
 	}
-
-	_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ})
-
-	require.ErrorIs(t, err, ErrEditUnconfirmed, "a cancelled attendee shows no answers, which is not a clear")
 }
 
 func TestAnEditCountsItsFormReads(t *testing.T) {

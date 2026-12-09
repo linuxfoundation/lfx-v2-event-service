@@ -198,7 +198,7 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 		logger.WarnContext(ctx, "edit not sent", log.ErrKey, err)
 		return nil, err
 	}
-	if r.editShown(ctx, a.AttendeeID, answers) {
+	if r.editShown(ctx, at, answers) {
 		logger.InfoContext(ctx, "registration answers edited", "answers", len(answers))
 		return a, nil
 	}
@@ -270,8 +270,9 @@ func (r *Registrar) editableAttendee(ctx context.Context, a *attempts.Attempt, f
 }
 
 // editShown reads the attendee's answers back until they show the edit on
-// an accepted attendee, for at most editReadBack.
-func (r *Registrar) editShown(ctx context.Context, attendeeID string, sent []cvent.Answer) bool {
+// the same attendee, still accepted on its event for its contact, for at most
+// editReadBack.
+func (r *Registrar) editShown(ctx context.Context, before *cvent.Attendee, sent []cvent.Answer) bool {
 	ctx, cancel := context.WithTimeout(ctx, editReadBack.budget)
 	defer cancel()
 	for i := range editReadBack.tries {
@@ -282,8 +283,9 @@ func (r *Registrar) editShown(ctx context.Context, attendeeID string, sent []cve
 			case <-time.After(editReadBack.every):
 			}
 		}
-		at, current, err := r.cvent.GetAttendeeAnswers(ctx, attendeeID)
-		if err == nil && strings.EqualFold(at.Status, acceptedStatus) && applied(current, sent) {
+		at, current, err := r.cvent.GetAttendeeAnswers(ctx, before.ID)
+		if err == nil && strings.EqualFold(at.Status, acceptedStatus) && cvent.SameID(at.EventID, before.EventID) &&
+			cvent.SameID(at.ContactID, before.ContactID) && applied(current, sent) {
 			return true
 		}
 	}
