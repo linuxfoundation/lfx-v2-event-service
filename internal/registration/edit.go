@@ -137,9 +137,12 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 // the configuration lists as reusable: accessibility, health and diet, and
 // diversity. Cvent gives questions no category, so a question's text and
 // code are all there is; a false match only hides an answer.
-const sensitiveTopics = `accessib|disab|wheelchair|mobility|assistive|sign language|` +
-	`allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|pregnan|` +
-	`gender|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|underrepresented|religio|veteran`
+// A topic of several words allows a space, or what words splits on, such
+// as a hyphen, between them (\s?).
+const sensitiveTopics = `accessib|disab|wheelchair|mobility|assistive|sign\s?language|deaf|blind|hearing|` +
+	`impair|neuro\s?diver|allerg|diet|food|meal|vegetarian|vegan|kosher|halal|medical|medication|health|` +
+	`pregnan|gender|non\s?binary|pronoun|sexual|lgbt|transgender|ethnic|race\b|racial|diversity|` +
+	`under\s?represented|minorit|marginali|religio|veteran`
 
 var (
 	// sensitiveText matches the topics as words of a question's text.
@@ -148,7 +151,7 @@ var (
 	// letters run together: a code has no reliable word boundaries
 	// (QGender, LFPronouns, Q_DIETARY).
 	sensitiveCode = regexp.MustCompile(`(?i)(` +
-		strings.NewReplacer(" ", "", `\b`, "").Replace(sensitiveTopics) + `)`)
+		strings.ReplaceAll(sensitiveTopics, `\b`, "") + `)`)
 )
 
 // looksSensitive reports whether a question's text or code names a

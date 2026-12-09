@@ -687,11 +687,17 @@ func TestLooksSensitive(t *testing.T) {
 		"T-shirt size":          false,
 		"Racecar team":          false,
 		"Special_dietary_needs": true,
+		"Are you from an under-represented group?": true,
+		"Under represented in tech?":               true,
+		"Do you identify as non-binary?":           true,
+		"Do you use sign-language interpretation?": true,
+		"Are you neuro-divergent?":                 true,
+		"Do you consider yourself a minority?":     true,
 	} {
 		assert.Equal(t, want, looksSensitive(cvent.Question{Text: text}), text)
 	}
 	for _, code := range []string{"MEAL_PREF", "Q_ACCESSIBILITY", "attendee_dietary", "evt-allergy-2", "attendeeDiet",
-		"Q7Gender", "DIVERSITY2027", "attendeeDietary", "Q_DIETARY", "Q_PRONOUNS", "RACE_ETHNICITY", "QGender", "LFPronouns", "QDIETARY", "SIGN_LANGUAGE"} {
+		"Q7Gender", "DIVERSITY2027", "attendeeDietary", "Q_DIETARY", "Q_PRONOUNS", "RACE_ETHNICITY", "QGender", "LFPronouns", "QDIETARY", "SIGN_LANGUAGE", "UNDER_REPRESENTED", "nonBinary"} {
 		assert.True(t, looksSensitive(cvent.Question{Text: "Question 7", Code: code}), code)
 	}
 	for _, code := range []string{"Q_COMPANY", "job_function", "areasOfInterest", "T_SHIRT_SIZE", "INDUSTRY"} {
