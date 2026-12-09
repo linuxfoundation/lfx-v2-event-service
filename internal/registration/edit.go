@@ -120,7 +120,7 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 			continue
 		}
 		if looksSensitive(q) {
-			slog.WarnContext(ctx, "reusable question treated as sensitive: its text names a sensitive topic; "+
+			slog.WarnContext(ctx, "reusable question treated as sensitive: its text or code names a sensitive topic; "+
 				"remove it from questions.reusable", "event_uid", a.EventUID, "question_id", q.ID)
 			out.Sensitive = append(out.Sensitive, q.ID)
 			continue

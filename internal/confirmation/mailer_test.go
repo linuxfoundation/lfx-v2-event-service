@@ -135,10 +135,13 @@ func TestAnUnrecognizedErrorReplyIsNotRepeated(t *testing.T) {
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "jane@example.com")
-	_, err = func() (string, error) {
-		nc := connect(t)
-		answer(t, nc, SendSubject, `{"error":"email delivery failed"}`)
-		return NewNATSMailer(nc).Send(context.Background(), Message{})
-	}()
-	assert.ErrorContains(t, err, "email delivery failed", "a known reply is kept")
+}
+
+func TestAKnownErrorReplyIsKept(t *testing.T) {
+	nc := connect(t)
+	answer(t, nc, SendSubject, `{"error":"email delivery failed"}`)
+
+	_, err := NewNATSMailer(nc).Send(context.Background(), Message{})
+
+	assert.ErrorContains(t, err, "email delivery failed")
 }
