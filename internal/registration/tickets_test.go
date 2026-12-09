@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -167,6 +168,14 @@ func TestTicketDenials(t *testing.T) {
 			tier.ID, tier.Amount, tier.IsDefault = "f2", 250, false
 			f.fees = append(f.fees, tier)
 		}, ReasonNotFree},
+		{"paid fee for this registration type", func(f *fakeCvent) {
+			paid := freeFeeItem()
+			paid.ID, paid.Amount, paid.RegistrationTypeIDs = "f2", 10, []string{speakerType, strings.ToUpper(attendeeType)}
+			f.fees = append(f.fees, paid)
+		}, ReasonNotFree},
+		{"only fee is for another registration type", func(f *fakeCvent) {
+			f.fees[0].RegistrationTypeIDs = []string{speakerType}
+		}, ReasonFeeUnknown},
 		{"no fee item", func(f *fakeCvent) { f.fees = nil }, ReasonFeeUnknown},
 		{"fee only for another product", func(f *fakeCvent) { f.fees[0].ProductID = "other-item" }, ReasonFeeUnknown},
 		{"only inactive fees", func(f *fakeCvent) { f.fees[0].Active = ptr(false) }, ReasonFeeUnknown},
@@ -315,4 +324,23 @@ func TestCventFailureOffersNothing(t *testing.T) {
 			assert.True(t, cvent.IsReason(err, cvent.ReasonRateLimited), "the Cvent reason is kept for the caller")
 		})
 	}
+}
+
+// The LF test event: a $0 fee for everyone and a $10 fee for Sponsors only,
+// both on the one admission item. The Attendee ticket is free.
+func TestAPaidFeeForAnotherRegistrationTypeDoesNotApply(t *testing.T) {
+	fake := newFake()
+	sponsor := freeFeeItem()
+	sponsor.ID, sponsor.Amount, sponsor.IsDefault = "f2", 10, false
+	sponsor.RegistrationTypeIDs = []string{"d72be681-6c46-43f9-92c2-523a71656f46"}
+	fake.fees = append(fake.fees, sponsor)
+	tickets := newTickets(t, true, fake)
+
+	offer, err := tickets.Offer(context.Background(), eventUID)
+	require.NoError(t, err)
+	require.Len(t, offer.Tickets, 1)
+	assert.Equal(t, Fee{AmountMinor: 0, Currency: "USD"}, offer.Tickets[0].Fee)
+
+	_, err = tickets.CheckSelection(context.Background(), eventUID, attendeeType, itemID)
+	assert.NoError(t, err, "the submission check agrees with the form")
 }

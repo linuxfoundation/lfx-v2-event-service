@@ -483,7 +483,7 @@ func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
 	case !regType.OpenForRegistration:
 		return Ticket{}, ReasonTicketClosed
 	}
-	fee, reason := freeFee(d.fees, item.ID)
+	fee, reason := freeFee(d.fees, item.ID, regType.ID)
 	if reason != "" {
 		return Ticket{}, reason
 	}
@@ -496,14 +496,20 @@ func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
 	}, ""
 }
 
-// freeFee returns the zero fee of an admission item. Fee items do not say
-// which registration type or date tier they apply to, so every active fee on
-// the item must be exactly zero in one real currency. A fee whose active flag
-// is unknown, or no active fee at all, leaves the fee unknown.
-func freeFee(fees []cvent.FeeItem, admissionItemID string) (Fee, Reason) {
+// freeFee returns the zero fee of an admission item for a registration type.
+// A fee that names registration types applies only to them; one that names
+// none applies to every type. Fee items do not say which date tier they apply
+// to, so every active fee that applies must be exactly zero in one real
+// currency. A fee whose active flag is unknown, or no active fee that applies,
+// leaves the fee unknown.
+func freeFee(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (Fee, Reason) {
 	seenCurrency := ""
 	for _, fee := range fees {
 		if !strings.EqualFold(fee.ProductID, admissionItemID) {
+			continue
+		}
+		if len(fee.RegistrationTypeIDs) > 0 && !slices.ContainsFunc(fee.RegistrationTypeIDs,
+			func(id string) bool { return cvent.SameID(id, registrationTypeID) }) {
 			continue
 		}
 		if fee.Active == nil {

@@ -545,6 +545,49 @@ func TestFeeItemsAreNeverGuessed(t *testing.T) {
 	assert.Nil(t, fees[0].Active, "a missing active flag is not assumed")
 }
 
+func TestFeeRegistrationTypesAreReadOrTheReadFails(t *testing.T) {
+	const sponsor = "d72be681-6c46-43f9-92c2-523a71656f46"
+	tests := []struct {
+		name  string
+		types any // nil leaves the field out
+		want  []string
+		fails bool
+	}{
+		{"absent: every type", nil, nil, false},
+		{"null: every type", "null", nil, false},
+		{"empty: every type", []any{}, []string{}, false},
+		{"listed", []any{sponsor}, []string{sponsor}, false},
+		{"not a list", map[string]any{"id": sponsor}, nil, true},
+		{"objects, not IDs", []any{map[string]any{"id": sponsor}}, nil, true},
+		{"not an ID", []any{"Sponsor"}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				fee := map[string]any{"id": "fee-1", "name": "Sponsor", "amount": 10, "currency": "USD",
+					"active": true, "product": map[string]any{"id": itemID}}
+				switch tt.types {
+				case nil:
+				case "null":
+					fee["registrationTypes"] = nil
+				default:
+					fee["registrationTypes"] = tt.types
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"data": []any{fee}})
+			})
+
+			fees, err := c.ListFeeItems(context.Background(), eventID)
+			if tt.fails {
+				assert.Equal(t, ReasonBadResponse, reason(t, err), "a fee is never taken to apply to fewer types")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, fees, 1)
+			assert.Equal(t, tt.want, fees[0].RegistrationTypeIDs)
+		})
+	}
+}
+
 func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
 	const choiceQ = "22222222-2222-2222-2222-222222222222"
 	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {

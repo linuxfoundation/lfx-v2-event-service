@@ -100,8 +100,10 @@ func (c *Client) ListAdmissionItems(ctx context.Context, eventID string) ([]Admi
 }
 
 // ListFeeItems reads the prices of an event's products. There is no cache:
-// every call reads Cvent. A fee without a readable amount fails the read, so
-// a missing price is never taken for zero.
+// every call reads Cvent. A fee without a readable amount, or whose
+// registration types cannot be read, fails the read, so a missing price is
+// never taken for zero and a fee is never taken to apply to fewer types than
+// it does.
 func (c *Client) ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -120,9 +122,14 @@ func (c *Client) ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, e
 		Product  *struct {
 			ID string `json:"id"`
 		} `json:"product"`
+		RegistrationTypes json.RawMessage `json:"registrationTypes"`
 	}) (FeeItem, bool) {
 		if raw.ID == "" || raw.Name == "" || raw.Product == nil || raw.Product.ID == "" ||
 			raw.Amount == nil || *raw.Amount < 0 || math.IsInf(*raw.Amount, 0) || math.IsNaN(*raw.Amount) {
+			return FeeItem{}, false
+		}
+		types, ok := feeRegistrationTypes(raw.RegistrationTypes)
+		if !ok {
 			return FeeItem{}, false
 		}
 		return FeeItem{
@@ -133,8 +140,28 @@ func (c *Client) ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, e
 			ProductID: raw.Product.ID,
 			Active:    raw.Active,
 			IsDefault: raw.Default,
+
+			RegistrationTypeIDs: types,
 		}, true
 	})
+}
+
+// feeRegistrationTypes reads the registration types a fee applies to: a list
+// of IDs, absent or empty for every type. Anything else cannot be read.
+func feeRegistrationTypes(raw json.RawMessage) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	var ids []string
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		return nil, false
+	}
+	for _, id := range ids {
+		if !IsID(id) {
+			return nil, false
+		}
+	}
+	return ids, true
 }
 
 // ListQuestions reads an event's registration questions and each question's
