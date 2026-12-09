@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
@@ -143,7 +144,19 @@ var sensitiveTopic = regexp.MustCompile(`(?i)\b(accessib|disab|wheelchair|mobili
 // looksSensitive reports whether a question's text or code names a
 // sensitive topic.
 func looksSensitive(q cvent.Question) bool {
-	return sensitiveTopic.MatchString(q.Text) || sensitiveTopic.MatchString(q.Code)
+	return sensitiveTopic.MatchString(words(q.Text)) || sensitiveTopic.MatchString(words(q.Code))
+}
+
+// camelHump is a lower-case letter followed by an upper-case one.
+var camelHump = regexp.MustCompile(`(\p{Ll})(\p{Lu})`)
+
+// words splits s into words for sensitiveTopic: at anything but a letter,
+// such as the underscores, hyphens and digits of a code (Q_ACCESSIBILITY,
+// attendee-diet2), and between camel-case words (attendeeDiet), since a word
+// boundary does not fall within any of them.
+func words(s string) string {
+	s = camelHump.ReplaceAllString(s, "$1 $2")
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) }), " ")
 }
 
 // Edit changes the answers of the person's confirmed registration made here
