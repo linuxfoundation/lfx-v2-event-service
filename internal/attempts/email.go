@@ -23,8 +23,8 @@ import (
 const (
 	emailPrefix = "email."
 	// EmailLease is how long a claimed send holds the attempt. It must
-	// outlast the Cvent reads, the send's own timeout and a status query, so
-	// two replicas never send the same email at once.
+	// outlast the Cvent reads and the send's own timeout, so two replicas
+	// never send the same email at once.
 	EmailLease = 3 * time.Minute
 )
 
@@ -43,9 +43,16 @@ const (
 	EmailUnknown = "unknown"
 )
 
-// ErrEmailClaimLost means the claim expired and was taken again, or the
-// email was finished, before its outcome was recorded.
-var ErrEmailClaimLost = errors.New("confirmation email claim lost")
+var (
+	// ErrEmailClaimLost means the claim expired and was taken again, or the
+	// email was finished, before its outcome was recorded.
+	ErrEmailClaimLost = errors.New("confirmation email claim lost")
+	// ErrEmailNotOwed means the email is no longer owed, as for a
+	// registration cancelled since its email was claimed.
+	ErrEmailNotOwed = errors.New("confirmation email no longer owed")
+	// ErrEmailLeaseOver means the claim's lease ran out before the send.
+	ErrEmailLeaseOver = errors.New("confirmation email claim lease over")
+)
 
 // toEmail reports whether the attempt's confirmation email is owed and not
 // finished. A registration cancelled before it was sent is not emailed.
@@ -136,6 +143,32 @@ func (s *Store) ClaimEmail(ctx context.Context, uid string) (*EmailClaim, bool, 
 		return nil, false, err
 	}
 	return &EmailClaim{s: s, token: token, Attempt: a, Unsure: unsure}, true, nil
+}
+
+// Check reads the attempt again just before the send: ErrEmailNotOwed when
+// its email is no longer owed, as after a cancellation recorded while the
+// email was prepared; ErrEmailClaimLost when the claim was taken again;
+// ErrEmailLeaseOver when it is still held but its lease ran out, so another
+// replica may take it at any moment: the email is not sent, and Retry
+// releases it as not sent.
+func (c *EmailClaim) Check(ctx context.Context) error {
+	a, err := c.s.Get(ctx, c.Attempt.UID)
+	if errors.Is(err, ErrNotFound) {
+		return ErrEmailNotOwed
+	}
+	if err != nil {
+		return err
+	}
+	p := a.Progress
+	switch {
+	case p.EmailToken != c.token:
+		return ErrEmailClaimLost
+	case !c.s.now().Before(p.EmailExpires):
+		return ErrEmailLeaseOver
+	case p.EmailDueSince.IsZero() || p.EmailResult != "" || a.State != StateConfirmed:
+		return ErrEmailNotOwed
+	}
+	return nil
 }
 
 // Finish records how the email ended, releases the claim and removes the

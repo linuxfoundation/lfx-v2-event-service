@@ -46,8 +46,10 @@ type fakeCvent struct {
 	attendee cvent.Attendee
 	// answerID, when set, is the ID the attendee is returned with.
 	answerID string
-	err      error
-	reads    int
+	// during, when set, runs as the contact is read.
+	during func()
+	err    error
+	reads  int
 }
 
 func newCvent() *fakeCvent {
@@ -83,6 +85,9 @@ func (c *fakeCvent) GetEvent(_ context.Context, id string) (*cvent.Event, error)
 func (c *fakeCvent) GetContact(_ context.Context, id string) (*cvent.Contact, error) {
 	if err := c.read(); err != nil {
 		return nil, err
+	}
+	if c.during != nil {
+		c.during()
 	}
 	if id != c.contact.ID {
 		return nil, errors.New("unknown contact")
@@ -559,4 +564,76 @@ func TestAnAttendeeIDCventReturnsInAnotherCaseIsTheSame(t *testing.T) {
 	h.run(t)
 
 	assert.Len(t, h.mailer.sent(), 1)
+}
+
+func TestACancellationRecordedWhileTheEmailIsPreparedStopsIt(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmed(t)
+	h.cvent.during = func() {
+		_, err := h.store.MarkCancelled(context.Background(), a.UID)
+		require.NoError(t, err)
+	}
+
+	h.run(t)
+	assert.Empty(t, h.mailer.sent())
+	assert.False(t, h.progress(t, a.UID).EmailUnsure, "known not sent")
+	h.run(t)
+
+	assert.Empty(t, h.mailer.sent())
+	assert.Empty(t, h.owed(t), "the next pass removes its mark")
+	assert.Empty(t, h.progress(t, a.UID).EmailResult)
+}
+
+func TestAnEmailWhoseLeaseRanOutWhileItWasPreparedIsNotSent(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmed(t)
+	h.cvent.during = func() { h.advance(attempts.EmailLease) }
+
+	h.run(t)
+	assert.Empty(t, h.mailer.sent())
+	assert.False(t, h.progress(t, a.UID).EmailUnsure, "released as not sent")
+
+	h.cvent.during = nil
+	h.advance(maxRetryWait)
+	h.run(t)
+	assert.Len(t, h.mailer.sent(), 1)
+	assert.Equal(t, attempts.EmailSent, h.progress(t, a.UID).EmailResult)
+}
+
+func TestAnEmailWhoseClaimWasTakenWhileItWasPreparedIsLeftToItsTaker(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmed(t)
+	var taken *attempts.EmailClaim
+	h.cvent.during = func() {
+		h.advance(attempts.EmailLease)
+		var ok bool
+		var err error
+		taken, ok, err = h.store.ClaimEmail(context.Background(), a.UID)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+
+	h.run(t)
+
+	assert.Empty(t, h.mailer.sent())
+	p := h.progress(t, a.UID)
+	assert.True(t, p.EmailUnsure, "the taker's claim is left as it is")
+	assert.Equal(t, 2, p.EmailTries)
+	require.NotNil(t, taken)
+}
+
+func TestARegistrationErasedWhileItsEmailIsPreparedIsNotEmailed(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmed(t)
+	h.cvent.during = func() {
+		ctx := context.Background()
+		_, err := h.store.MarkCancelled(ctx, a.UID)
+		require.NoError(t, err)
+		require.NoError(t, h.store.Erase(ctx, a.Principal, eventUID))
+	}
+
+	h.run(t)
+
+	assert.Empty(t, h.mailer.sent())
+	assert.Empty(t, h.owed(t))
 }

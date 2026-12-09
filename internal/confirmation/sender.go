@@ -183,6 +183,22 @@ func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
 		s.retry(bctx, logger, c, err)
 		return
 	}
+	// A cancellation recorded while the email was prepared stops it.
+	switch err := c.Check(ctx); {
+	case errors.Is(err, attempts.ErrEmailNotOwed):
+		// Released, so the next pass removes its mark.
+		logger.InfoContext(ctx, "confirmation email not sent: no longer owed")
+		if err := c.Retry(bctx, s.now()); err != nil {
+			logger.WarnContext(ctx, "confirmation email release not recorded", log.ErrKey, err)
+		}
+		return
+	case errors.Is(err, attempts.ErrEmailClaimLost):
+		logger.WarnContext(ctx, "confirmation email not sent: its claim was lost", log.ErrKey, err)
+		return
+	case err != nil:
+		s.retry(bctx, logger, c, err)
+		return
+	}
 	id, err := s.mailer.Send(ctx, msg)
 	switch {
 	case err == nil && id != "":
