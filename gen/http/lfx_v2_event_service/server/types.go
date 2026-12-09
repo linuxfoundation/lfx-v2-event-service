@@ -237,6 +237,9 @@ type GetMyRegistrationResponseBody struct {
 	// Cvent confirmation number. It admits the person at check-in: clients must
 	// not log or share it.
 	ConfirmationNumber string `form:"confirmation_number" json:"confirmation_number" xml:"confirmation_number"`
+	// Cvent attendee ID of the registration, for the wallet pass. It names no one
+	// without Cvent credentials.
+	AttendeeID string `form:"attendee_id" json:"attendee_id" xml:"attendee_id"`
 	// Name on the registration, when Cvent has one
 	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
 	// Ticket (admission item or registration type) name, when Cvent has one
@@ -1203,6 +1206,7 @@ func NewGetMyRegistrationResponseBody(res *lfxv2eventservice.AcceptedRegistratio
 	body := &GetMyRegistrationResponseBody{
 		Status:             res.Status,
 		ConfirmationNumber: res.ConfirmationNumber,
+		AttendeeID:         res.AttendeeID,
 		AttendeeName:       res.AttendeeName,
 		TicketName:         res.TicketName,
 		EventName:          res.EventName,

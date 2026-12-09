@@ -237,6 +237,9 @@ type GetMyRegistrationResponseBody struct {
 	// Cvent confirmation number. It admits the person at check-in: clients must
 	// not log or share it.
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+	// Cvent attendee ID of the registration, for the wallet pass. It names no one
+	// without Cvent credentials.
+	AttendeeID *string `form:"attendee_id,omitempty" json:"attendee_id,omitempty" xml:"attendee_id,omitempty"`
 	// Name on the registration, when Cvent has one
 	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
 	// Ticket (admission item or registration type) name, when Cvent has one
@@ -1767,6 +1770,7 @@ func NewGetMyRegistrationAcceptedRegistrationOK(body *GetMyRegistrationResponseB
 	v := &lfxv2eventservice.AcceptedRegistration{
 		Status:             *body.Status,
 		ConfirmationNumber: *body.ConfirmationNumber,
+		AttendeeID:         *body.AttendeeID,
 		AttendeeName:       body.AttendeeName,
 		TicketName:         body.TicketName,
 		EventName:          *body.EventName,
@@ -2188,6 +2192,9 @@ func ValidateGetMyRegistrationResponseBody(body *GetMyRegistrationResponseBody) 
 	}
 	if body.ConfirmationNumber == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("confirmation_number", "body"))
+	}
+	if body.AttendeeID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("attendee_id", "body"))
 	}
 	if body.EventName == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("event_name", "body"))

@@ -4,7 +4,9 @@
 package attempts
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -58,4 +60,23 @@ func TestQuotaPauseIsSharedBetweenReplicas(t *testing.T) {
 	require.NoError(t, one.kv.Delete(ctx, quotaKey))
 	assert.Eventually(t, func() bool { return two.PausedUntil().IsZero() && one.PausedUntil().IsZero() },
 		2*time.Second, 10*time.Millisecond, "an operator lifts the pause by deleting the key")
+}
+
+func TestStoppingTheQuotaWatcherAfterShutdownIsQuiet(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	ctx, cancel := context.WithCancel(context.Background())
+	c := &clock{now: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)}
+	g, err := newStore(t, newBucket(t)(), c).QuotaGate(ctx)
+	require.NoError(t, err)
+
+	// Shutdown cancels the context the watcher was made with, which already
+	// unsubscribes it, before the container stops it.
+	cancel()
+	<-g.done
+	g.Stop()
+
+	assert.NotContains(t, logs.String(), "did not stop cleanly")
 }

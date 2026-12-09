@@ -52,6 +52,14 @@ var refusals = map[string]bool{
 	"sending throttled":                        true,
 }
 
+// unsureErrors are the email service's other known error replies, after
+// which the email may have been sent. A reply outside both lists is not
+// repeated in logs, in case it is not a fixed string.
+var unsureErrors = map[string]bool{
+	"email delivery failed": true,
+	"internal error":        true,
+}
+
 // Message is one email to send.
 type Message struct {
 	To, Subject, HTML, Text string
@@ -112,13 +120,15 @@ func (m *NATSMailer) Send(ctx context.Context, msg Message) (string, error) {
 	if err := json.Unmarshal(res.Data, &r); err != nil {
 		return "", fmt.Errorf("send email: unreadable reply: %w", err)
 	}
-	// The service's error replies are fixed strings that name no one.
+	// The service's known error replies are fixed strings that name no one.
 	switch {
 	case r.Error == "":
 		return r.EmailID, nil
 	case refusals[r.Error]:
 		return "", fmt.Errorf("%w: %s", ErrRefused, r.Error)
-	default:
+	case unsureErrors[r.Error]:
 		return "", fmt.Errorf("send email: %s", r.Error)
+	default:
+		return "", errors.New("send email: unrecognized error reply")
 	}
 }
