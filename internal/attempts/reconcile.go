@@ -343,15 +343,25 @@ const EditLease = 45 * time.Second
 // cannot be read back to resolve it sooner.
 const EditUnresolvedHold = 10 * time.Minute
 
+// EditClaim is an answer edit's claim on its attempt (ClaimEdit).
+type EditClaim struct {
+	Token string
+	// guard is the cancellation guard the claim set; prior is the one it
+	// found, which a safe settlement restores.
+	guard, prior time.Time
+}
+
 // ClaimEdit claims a confirmed attempt for an answer edit before it is sent
 // to Cvent, so an edit and a cancellation are never sent together: an edit
 // sends the attendee as Accepted, which must not overtake a cancellation.
-// It returns the claim's token for ReleaseEdit. It fails with
+// The claim holds the attempt for EditLease and, before anything is sent,
+// refuses cancellations for EditUnresolvedHold: if the holder stops, or
+// cannot settle, the update may still reach Cvent. It fails with
 // ErrCancelSent while a cancellation is unresolved, ErrEditInProgress while
 // another edit holds it, and ErrInvalidTransition unless the attempt is
 // confirmed.
-func (s *Store) ClaimEdit(ctx context.Context, uid string) (string, error) {
-	token := uuid.NewString()
+func (s *Store) ClaimEdit(ctx context.Context, uid string) (EditClaim, error) {
+	claim := EditClaim{Token: uuid.NewString()}
 	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
 		switch {
 		case a.State != StateConfirmed:
@@ -361,28 +371,31 @@ func (s *Store) ClaimEdit(ctx context.Context, uid string) (string, error) {
 		case a.Progress.editing(now):
 			return ErrEditInProgress
 		}
-		a.Progress.EditToken, a.Progress.EditExpires = token, now.Add(EditLease)
+		claim.prior, claim.guard = a.Progress.EditUnresolvedUntil, now.Add(EditUnresolvedHold)
+		a.Progress.EditToken, a.Progress.EditExpires = claim.Token, now.Add(EditLease)
+		a.Progress.EditUnresolvedUntil = claim.guard
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return EditClaim{}, err
 	}
-	return token, nil
+	return claim, nil
 }
 
-// SettleEdit ends the edit claim token holds; a claim taken over since is
-// left alone. unresolved means its update may still reach Cvent: no
-// cancellation is then claimed for EditUnresolvedHold, whoever holds the
-// claim. Other edits may proceed: they send the attendee as Accepted too.
-func (s *Store) SettleEdit(ctx context.Context, uid, token string, unresolved bool) error {
-	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
+// SettleEdit ends an edit's claim; a claim taken over since is left alone.
+// safe means its update cannot reach Cvent later: Cvent refused it, it was
+// not sent, or Cvent answered and shows it. Only then is its cancellation
+// guard lifted, back to the one it found, unless a later edit extended it.
+// Otherwise the guard stays until it expires.
+func (s *Store) SettleEdit(ctx context.Context, uid string, claim EditClaim, safe bool) error {
+	_, err := s.update(keepSchedule(ctx), uid, func(a *stored, _ time.Time) error {
 		changed := false
-		if a.Progress.EditToken == token {
+		if a.Progress.EditToken == claim.Token {
 			a.Progress.EditToken, a.Progress.EditExpires = "", time.Time{}
 			changed = true
 		}
-		if unresolved {
-			a.Progress.EditUnresolvedUntil = now.Add(EditUnresolvedHold)
+		if safe && a.Progress.EditUnresolvedUntil.Equal(claim.guard) {
+			a.Progress.EditUnresolvedUntil = claim.prior
 			changed = true
 		}
 		if !changed {

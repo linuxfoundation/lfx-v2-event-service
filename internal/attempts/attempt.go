@@ -120,9 +120,9 @@ type Progress struct {
 	// (ClaimEdit). While it is live, no cancellation is claimed.
 	EditToken   string    `json:"edit_token,omitempty"`
 	EditExpires time.Time `json:"edit_expires,omitzero"`
-	// EditUnresolvedUntil guards against a cancellation after an edit whose
-	// update may still reach Cvent: its outcome was unknown, or Cvent did
-	// not show it in time (SettleEdit).
+	// EditUnresolvedUntil refuses cancellations while an edit's update may
+	// still reach Cvent: set when the edit is claimed, before it is sent,
+	// and lifted only once it is known to be safe (SettleEdit).
 	EditUnresolvedUntil time.Time `json:"edit_unresolved_until,omitzero"`
 }
 

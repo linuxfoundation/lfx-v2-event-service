@@ -168,7 +168,7 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 	}
 	// The claim keeps a cancellation from being sent until the edit ends: an
 	// edit sends the attendee as Accepted.
-	token, err := r.store.ClaimEdit(ctx, a.UID)
+	claim, err := r.store.ClaimEdit(ctx, a.UID)
 	switch {
 	case errors.Is(err, attempts.ErrEditInProgress):
 		return nil, err
@@ -177,9 +177,9 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 	case err != nil:
 		return nil, &StateError{Err: err}
 	}
-	shown, unresolved, err := r.sendEdit(ctx, logger, a, form, at, answers)
-	if serr := r.store.SettleEdit(context.WithoutCancel(ctx), a.UID, token, unresolved); serr != nil {
-		logger.WarnContext(ctx, "edit claim not settled; it expires", log.ErrKey, serr)
+	shown, safe, err := r.sendEdit(ctx, logger, a, form, at, answers)
+	if serr := r.store.SettleEdit(context.WithoutCancel(ctx), a.UID, claim, safe); serr != nil {
+		logger.WarnContext(ctx, "edit claim not settled; cancellations wait for its guard to expire", log.ErrKey, serr)
 	}
 	switch {
 	case err != nil:
@@ -197,11 +197,11 @@ func (r *Registrar) Edit(ctx context.Context, principal, uid string, edit Edit) 
 var editClaimWindow = attempts.EditLease - 10*time.Second
 
 // sendEdit sends the update and reads it back, within the edit's claim. It
-// reports whether Cvent shows the edit and, when it does not, whether the
-// update may still reach Cvent. It fails with an *EditError when Cvent
-// refused it, or with the error that kept it from being sent.
+// reports whether Cvent shows the edit, and whether the update is safe: it
+// cannot reach Cvent later. It fails with an *EditError when Cvent refused
+// it, or with the error that kept it from being sent.
 func (r *Registrar) sendEdit(ctx context.Context, logger *slog.Logger, a *attempts.Attempt, form *editForm,
-	at *cvent.Attendee, answers []cvent.Answer) (shown, unresolved bool, err error) {
+	at *cvent.Attendee, answers []cvent.Answer) (shown, safe bool, err error) {
 	// Nothing is sent or read once the claim could have expired: a
 	// cancellation may follow it.
 	ctx, cancel := context.WithTimeout(ctx, editClaimWindow)
@@ -212,21 +212,21 @@ func (r *Registrar) sendEdit(ctx context.Context, logger *slog.Logger, a *attemp
 		Answers: answers,
 	})
 	var e *cvent.Error
+	unknown := errors.As(err, &e) && e.Reason == cvent.ReasonOutcomeUnknown
 	switch {
-	case err == nil, errors.As(err, &e) && e.Reason == cvent.ReasonOutcomeUnknown:
+	case err == nil, unknown:
 	case refused(err):
 		logger.ErrorContext(ctx, "edit refused by Cvent; the person is sent to Cvent", log.ErrKey, err)
-		return false, false, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
+		return false, true, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
 	default:
 		logger.WarnContext(ctx, "edit not sent", log.ErrKey, err)
-		return false, false, err
+		return false, true, err
 	}
-	if r.editShown(ctx, at, answers) {
-		return true, false, nil
-	}
-	// Accepted, or with no readable answer, and not shown: it may still
-	// land, so cancellations wait.
-	return false, true, nil
+	shown = r.editShown(ctx, at, answers)
+	// Only an update Cvent answered, and that it shows, is finished. One
+	// with no answer may still be in flight even when the answers match:
+	// they may have been there already.
+	return shown, shown && !unknown, nil
 }
 
 // editable checks that the registration is the person's, confirmed, made

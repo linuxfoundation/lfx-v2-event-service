@@ -508,7 +508,7 @@ func TestACancellationClaimedDuringTheChecksStopsTheEdit(t *testing.T) {
 
 func TestNoCancellationIsSentWhileAnEditIsInFlight(t *testing.T) {
 	h, a := newEditHarness(t)
-	token, err := h.store.ClaimEdit(context.Background(), a.UID)
+	claim, err := h.store.ClaimEdit(context.Background(), a.UID)
 	require.NoError(t, err)
 
 	_, err = h.cancel(t, a.UID)
@@ -520,7 +520,7 @@ func TestNoCancellationIsSentWhileAnEditIsInFlight(t *testing.T) {
 	assert.Empty(t, h.writer.cancels)
 	assert.Empty(t, h.writer.answerUpdates)
 
-	require.NoError(t, h.store.SettleEdit(context.Background(), a.UID, token, false))
+	require.NoError(t, h.store.SettleEdit(context.Background(), a.UID, claim, true))
 	h.writer.cancelLag = true
 	_, err = h.cancel(t, a.UID)
 	require.NoError(t, err)
@@ -531,8 +531,9 @@ func TestAnEditSettlesItsClaimByWhatCventMayStillDo(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change     func(*fakeWriter)
 		unresolved bool
+		shown      bool
 	}{
-		"shown":   {change: func(*fakeWriter) {}},
+		"shown":   {change: func(*fakeWriter) {}, shown: true},
 		"refused": {change: func(f *fakeWriter) { f.updateErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400} }},
 		"not sent": {change: func(f *fakeWriter) {
 			f.updateErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
@@ -541,18 +542,27 @@ func TestAnEditSettlesItsClaimByWhatCventMayStillDo(t *testing.T) {
 		"outcome unknown": {change: func(f *fakeWriter) {
 			f.updateErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
 		}, unresolved: true},
+		"outcome unknown, answers already shown": {change: func(f *fakeWriter) {
+			f.updateErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+			f.answers[attendee] = []cvent.Answer{{QuestionID: dietQ, Values: []string{"None"}}}
+		}, unresolved: true, shown: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, a := newEditHarness(t)
 			tc.change(h.writer)
 
-			_, _ = h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
+			_, err := h.edit(t, a.UID, cvent.Answer{QuestionID: dietQ, Values: []string{"None"}})
 
+			if tc.shown {
+				require.NoError(t, err, "Cvent shows the answers")
+			} else {
+				require.Error(t, err)
+			}
 			require.Len(t, h.writer.answerUpdates, 1)
 			got := h.attempt(t, a.UID)
 			assert.Empty(t, got.Progress.EditToken, "the claim ends")
 			h.writer.cancelLag = true
-			_, err := h.cancel(t, a.UID)
+			_, err = h.cancel(t, a.UID)
 			if tc.unresolved {
 				require.ErrorIs(t, err, attempts.ErrEditInProgress, "the update may still reach Cvent")
 				assert.Empty(t, h.writer.cancels)
