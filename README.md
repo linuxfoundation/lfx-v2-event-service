@@ -261,6 +261,20 @@ Each email is sent at most once:
 - Only registrations confirmed while the email is on owe one: turning it on does not email registrations confirmed before.
 - A recipient outside the email service's allowlist (in test environments) is accepted by the email service but not sent; the result is `suppressed`, and the email is not sent again.
 
+## Smoke test
+
+`scripts/smoke` calls every endpoint once and prints what each answered.
+
+- **Against a deployment:** `SMOKE_TOKEN=<bearer token> SMOKE_WEBHOOK_TOKEN=<webhook token> go run ./scripts/smoke -base <base URL> -event <LFX event UID>`.
+  - By default it only reads: the health checks, the form, the person's registration and the webhook checks.
+  - `-write` also registers the token's person, then edits and cancels the registration. Use it with a test account and a test event only.
+  - Without `SMOKE_WEBHOOK_TOKEN`, it only checks that the webhook endpoints refuse requests.
+- **Locally:** `make build && go run ./scripts/smoke -local`.
+  - It starts the built service against sandbox Cvent, with credentials read from `bin/.vars`, which it never prints.
+  - It runs an embedded NATS and fake JWKS, profile, email and indexer services, and signs its own tokens for a fake `@example.com` person.
+  - It runs the full write flow on the sandbox test event, then checks that one confirmation email went to that person and that the registration was published.
+  - The event must be Active in Cvent.
+
 ## Observability
 
 The service exports OpenTelemetry metrics when `OTEL_METRICS_EXPORTER=otlp` (see `pkg/telemetry`). Their attributes are fixed sets (endpoint templates with IDs replaced, methods, status codes, operations, states and safe error codes); no principal, email, event, answer or token reaches them.
