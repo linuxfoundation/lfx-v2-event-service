@@ -13,6 +13,7 @@ import (
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/indexing"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
@@ -46,6 +47,9 @@ type Container struct {
 	// IndexPublisher publishes registrations to the LFX index and FGA. It is
 	// set while index publishing is on and the registration state is open.
 	IndexPublisher *indexing.Publisher
+	// EmailSender sends the LFX confirmation emails of registrations made
+	// here (#17). It is nil while they are off.
+	EmailSender *confirmation.Sender
 
 	Service svc.Service
 
@@ -63,6 +67,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"index_publishing", cfg.IndexPublishing,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
+		"confirmation_email", cfg.ConfirmationEmail.Enabled,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -82,7 +87,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	var attemptStore *attempts.Store
 	if recovery {
-		attemptStore, err = openAttempts(ctx, natsClient, cfg.State)
+		attemptStore, err = openAttempts(ctx, natsClient, cfg.State, cfg.ConfirmationEmail.Enabled)
 		if recovery, err = stateOpened(err, enabled); err != nil {
 			_ = natsClient.Close()
 			return nil, err
@@ -201,6 +206,17 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 	}
 
+	var emails *confirmation.Sender
+	if cfg.ConfirmationEmail.Enabled {
+		if attemptStore != nil && backgroundClient != nil {
+			c := cfg.ConfirmationEmail
+			emails = confirmation.New(attemptStore, backgroundClient, confirmation.NewNATSMailer(natsClient.Conn()),
+				confirmation.Config{From: c.From, FromName: c.FromName, ReplyTo: c.ReplyTo, MyEventsURL: c.MyEventsURL})
+		} else {
+			slog.WarnContext(ctx, "confirmation emails are on but Cvent or the registration state is not configured: none is sent")
+		}
+	}
+
 	slog.InfoContext(ctx, "dependency container initialized")
 	return &Container{
 		Config:         cfg,
@@ -212,6 +228,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Registrar:      background,
 		WebhookWorker:  worker,
 		IndexPublisher: publisher,
+		EmailSender:    emails,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil
@@ -266,10 +283,14 @@ func openWebhookQueue(ctx context.Context, natsClient *nats.Client, stream strin
 	return webhook.OpenQueue(ctx, natsClient.Conn(), stream)
 }
 
-func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig) (*attempts.Store, error) {
+func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig, emails bool) (*attempts.Store, error) {
 	js, err := jetstream.New(natsClient.Conn())
 	if err != nil {
 		return nil, err
 	}
-	return attempts.Open(ctx, js, state.Bucket, state.Key)
+	var opts []attempts.Option
+	if emails {
+		opts = append(opts, attempts.WithConfirmationEmails())
+	}
+	return attempts.Open(ctx, js, state.Bucket, state.Key, opts...)
 }

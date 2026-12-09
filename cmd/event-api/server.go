@@ -68,6 +68,10 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.IndexPublisher.Run(ctx) }()
 	}
+	if cont.EmailSender != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.EmailSender.Run(ctx) }()
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {

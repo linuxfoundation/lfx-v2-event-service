@@ -7,10 +7,10 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | Data | Comes from | Goes to | Kept by this service |
 | --- | --- | --- | --- |
 | Question answers, including accessibility, diversity and allergy answers | The person's submission or edit | Cvent's attendee create or update, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. A sensitive answer is never read back from Cvent or prefilled; only the answers of questions configured as reusable are read back, to their owner's edit form ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)). |
-| Email | The verified JWT (Heimdall's OIDC contextualizer) | Cvent's contact lookup and create | Never. |
-| Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update | Never. |
+| Email | The verified JWT (Heimdall's OIDC contextualizer); the Cvent contact, read when the confirmation email is sent | Cvent's contact lookup and create; the email service, as the confirmation email's recipient | Never. |
+| Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update; the first name, read from Cvent, in the confirmation email's greeting | Never. |
 | LFID (principal) | The verified JWT | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. |
-| Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints | Encrypted in the state. |
+| Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints and, the confirmation number, the confirmation email | Encrypted in the state. |
 | Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. They name no one without Cvent credentials. |
 | Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
 
@@ -27,6 +27,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 - **State (NATS KV).** A record holds IDs, states, timestamps, counters and leases; see the table above for what is encrypted or hashed. The idempotency fingerprint leaves answers out, since a hash of answers could confirm a guess about them. A retried or replayed submission is answered from the state and never resends answers, which the service no longer holds.
 - **Webhook queue (JetStream).** The receiver decodes only the message type, its ID and time, and the attendee and event IDs; everything else in Cvent's payload, names and emails included, is dropped before it is queued. A failed item is retried with growing delays for about 30 hours, then removed; there is no dead-letter queue, and nothing is kept of it but a log line naming its subject.
 - **Index and FGA.** The registration document holds its UID, event UID, state, ticket IDs and timestamps: no answers, contact details, Cvent IDs or confirmation number. FGA messages carry the LFID as the owner.
+- **Confirmation email.** The request to the email service carries the recipient's address, their first name and the registration's confirmation number, event, dates, venue and ticket: never an answer, the profile's other details or an LFID. The email service keeps its own record of each email sent (recipient and subject) under its own retention. The state holds only the email's progress: its claim, tries, whether it may have been sent and how it ended. Logs name the registration and event UIDs only.
 - **Request middleware.** Bodies are capped at 1 MiB and never buffered or logged. The request ID put on every log line is always generated here; an incoming `X-Request-ID` is never used, since nothing tells a gateway's ID from a token a caller sent. A response that cannot be written is logged by kind of failure only, since a write error names the client's address and port. Debug payload logging, only with `DEBUG=true`, removes the bearer token and contact details and redacts everything else.
 
 ## Retention
@@ -50,7 +51,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 
 These run in CI with synthetic data:
 
-- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success, edit, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold.
+- `cmd/event-api` privacy test: the production handler stack and container against a fake Cvent, NATS, JWKS and profile service. It drives success (including the confirmation email, through a fake email service), edit, failure, timeout, retry and webhook give-up paths with canary values, also sent as the Host, user agent, HTTP method, query string, client address, baggage, tracestate, request ID and a made-up path, and checks that none appears in logs, spans, metrics, responses, any NATS message (KV writes, queue items, index and FGA messages) or what the state and queue hold. The email service's requests may carry only the recipient's address and first name of all the canaries.
 - Unit checks for each control: log records without baggage or span copies (`pkg/log`), client address blanked in exported spans (`pkg/telemetry`), configuration redaction (`internal/infrastructure/config`), answer-free queue items and receiver logs (`internal/webhook`), answer-free index documents (`internal/indexing`) and profile details never logged (`internal/registration`).
 
 ## To confirm outside this repository before production
@@ -65,6 +66,7 @@ These run in CI with synthetic data:
 | NATS authentication and TLS, JetStream encryption at rest, Kubernetes Secret encryption at rest, Pod Security Admission level | Platform |
 | Retention of logs, traces and metrics, and of operational identifiers (LFID, Cvent IDs) | Platform, LF privacy |
 | The Cvent webhook uses token authentication and an https URL | Cvent account administrators |
+| The email service's retention of its records of sent emails (recipient address and subject), and its allowed from-domains for the configured sender | lfx-v2-email-service owners |
 
 ## Approvals
 

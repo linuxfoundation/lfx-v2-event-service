@@ -42,6 +42,9 @@ type Store struct {
 	p        *protector
 	now      func() time.Time
 	lease    time.Duration
+	// emails marks confirmed registrations made here for their
+	// confirmation email (#17).
+	emails bool
 }
 
 const (
@@ -431,6 +434,13 @@ func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*A
 			return err
 		}
 		a.State, a.ErrorCode, a.ConfirmationNumber = StateConfirmed, "", sealed
+		// Only a registration made here is confirmed here: one made in
+		// Cvent is recorded confirmed, and owes no email. One confirmed
+		// while emails are off owes none either, so turning them on does
+		// not email registrations made before.
+		if s.emails {
+			a.Progress.EmailDueSince = now
+		}
 		return nil
 	})
 }
@@ -581,6 +591,10 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 		return err
 	}
 	if err := s.purgeMarks(ctx, publishPrefix, key); err != nil {
+		return err
+	}
+	// Whether or not emails are on, as for a purge.
+	if err := s.purgeMarks(ctx, emailPrefix, key); err != nil {
 		return err
 	}
 	return s.purgeMarks(ctx, reconcilePrefix, key)
@@ -807,6 +821,7 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 		}
 		s.markReconcile(ctx, k, uid, from, a.State)
 		s.markPublish(ctx, k, uid, a, from)
+		s.markEmail(ctx, k, uid, a, from)
 		if a.AttendeeID != "" && !strings.EqualFold(a.AttendeeID, before.AttendeeID) {
 			s.indexAttendee(ctx, k, a.AttendeeID)
 		}

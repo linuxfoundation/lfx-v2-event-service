@@ -124,6 +124,22 @@ type Progress struct {
 	// still reach Cvent: set when the edit is claimed, before it is sent,
 	// and lifted only once it is known to be safe (SettleEdit).
 	EditUnresolvedUntil time.Time `json:"edit_unresolved_until,omitzero"`
+	// EmailDueSince is when a registration made here was confirmed while
+	// emails were on, owing its registrant the LFX confirmation email (#17);
+	// zero when none is owed, as for one made in Cvent.
+	EmailDueSince time.Time `json:"email_due_since,omitzero"`
+	// EmailToken and EmailExpires are the claim of the email send in flight
+	// (ClaimEmail). Once a claim is released, EmailExpires is when the next
+	// may be taken.
+	EmailToken   string    `json:"email_token,omitempty"`
+	EmailExpires time.Time `json:"email_expires,omitzero"`
+	// EmailTries counts the claims taken to send the email.
+	EmailTries int `json:"email_tries,omitempty"`
+	// EmailUnsure records that the email may have been sent: a send was
+	// claimed and its outcome is not known.
+	EmailUnsure bool `json:"email_unsure,omitempty"`
+	// EmailResult is how the email ended: EmailSent, or why none will be.
+	EmailResult string `json:"email_result,omitempty"`
 }
 
 // editing reports whether an answer edit holds the attempt at now.
