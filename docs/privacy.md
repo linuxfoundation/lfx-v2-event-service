@@ -11,7 +11,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update; the first name, read from Cvent, in the confirmation email's greeting | Never. |
 | LFID (principal) | The verified JWT | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. |
 | Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints and, the confirmation number, the confirmation email | Encrypted in the state. |
-| Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. They name no one without Cvent credentials. |
+| Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. The attendee ID is also returned to its owner by `GET /events/{event_uid}/registration`, for the wallet pass. They name no one without Cvent credentials. |
 | Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
 
 ## Controls by sink

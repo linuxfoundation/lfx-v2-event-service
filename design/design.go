@@ -525,6 +525,8 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("status", dsl.String, "Registration status", func() { dsl.Enum("Accepted") })
 	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number. It admits the person at "+
 		"check-in: clients must not log or share it.")
+	dsl.Attribute("attendee_id", dsl.String, "Cvent attendee ID of the registration, for the wallet pass. "+
+		"It names no one without Cvent credentials.")
 	dsl.Attribute("attendee_name", dsl.String, "Name on the registration, when Cvent has one")
 	dsl.Attribute("ticket_name", dsl.String, "Ticket (admission item or registration type) name, when Cvent has one")
 	dsl.Attribute("event_name", dsl.String, "Event name")
@@ -536,7 +538,7 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("venue", dsl.String, "Venue name, when Cvent has one")
 	dsl.Attribute("venue_city", dsl.String, "Venue city, when Cvent has one")
 	dsl.Attribute("venue_address", dsl.String, "Venue street address, when Cvent has one")
-	dsl.Required("status", "confirmation_number", "event_name", "start_date", "end_date")
+	dsl.Required("status", "confirmation_number", "attendee_id", "event_name", "start_date", "end_date")
 })
 
 // RegistrationAnswer is the answer to one question.

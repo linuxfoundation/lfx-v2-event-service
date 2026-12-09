@@ -106,8 +106,8 @@ func TestAcceptedRegistrationIsFoundByLFIDFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{contactID}, f.checked, "the LFID's contact first")
 	assert.False(t, f.emailLookup, "the email is not looked up once the LFID's contact has the registration, so its failure cannot hide it")
-	assert.Equal(t, &Accepted{ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe", TicketName: "General Admission",
-		Event: f.event}, got)
+	assert.Equal(t, &Accepted{AttendeeID: attendee, ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe",
+		TicketName: "General Admission", Event: f.event}, got)
 }
 
 func TestAcceptedRegistrationFallsBackToTheEmailNewestFirst(t *testing.T) {
