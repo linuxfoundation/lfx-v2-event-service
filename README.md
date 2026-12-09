@@ -129,13 +129,13 @@ The state bucket (`event-registrations`) holds, per person and event, one record
 
 ### Cvent usage
 
-Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND_REQUESTS_PER_SECOND` for background reads), since LF's limit is shared by every replica and integration on the account. A form open costs a few reads, a registration about 6 calls, and a registration lookup 4 to 8. When Cvent reports the daily quota spent, every replica pauses until the reset. Calls per operation are counted (`registration.cvent_calls`); see [Observability](#observability).
+Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND_REQUESTS_PER_SECOND` for background reads), since LF's limit is shared by every replica and integration on the account. A form open reads the event, registration types, admission items, fee items and questions (5 requests), plus one request per question for its choices. A registration reads the form again the same way, then looks up the person's contacts and registrations and creates the contact if needed and the attendee: roughly 9 calls plus one per question. A registration lookup costs 4 to 8. When Cvent reports the daily quota spent, every replica pauses until the reset. Calls per operation are counted (`registration.cvent_calls`); see [Observability](#observability).
 
 ### Feature switches
 
 | Setting                        | Turns on                                                                                  | Needs                                                      |
 |--------------------------------|-------------------------------------------------------------------------------------------|------------------------------------------------------------|
-| `REGISTRATION_ENABLED`         | The form, registration, status and the registration lookup; reconciliation               | Cvent credentials, the state bucket and key                |
+| `REGISTRATION_ENABLED`         | The form, registration and status. Not a global off switch: the registration lookup runs whenever Cvent credentials are set (never with mock authentication), and reconciliation of recorded attempts continues while the credentials and state key are set | Cvent credentials, the state bucket and key                |
 | per-event `enabled`            | Native registration for that event                                                        | Its Cvent event ID, an approved ticket and `questions`     |
 | `REGISTRATION_EDIT_ENABLED`    | `GET`/`PUT /registrations/{registration_uid}…` (edit)                                      | Native registration                                        |
 | `REGISTRATION_CANCEL_ENABLED`  | `DELETE /registrations/{registration_uid}`                                                 | Native registration                                        |
@@ -169,10 +169,10 @@ This section is for the LFX Self Serve developers wiring the registration screen
 ### Basics
 
 - **Base URL:** `https://lfx-api.<domain>`, for example `https://lfx-api.dev.v2.cluster.linuxfound.info` in dev.
-- **Authentication:** send the signed-in person's LFX access token as `Authorization: Bearer <token>`. Heimdall validates it and forwards a JWT the service checks. The person always comes from the token: no endpoint takes a user ID. Impersonated sessions (support staff acting as someone) are refused with `403 impersonation_not_allowed`.
+- **Authentication:** send the signed-in person's LFX access token as `Authorization: Bearer <token>`. Heimdall validates it and forwards a JWT the service checks. The person always comes from the token: no endpoint takes a user ID. Impersonated sessions (support staff acting as someone) are refused with `403 impersonation_not_allowed` by registration, status, cancel, edit, the edit form and the registration lookup. The registration form (`GET /events/{event_uid}/registration-form`) is served to them, since it holds nothing personal.
 - **Format:** JSON request and response bodies; send `Content-Type: application/json`. Request bodies are limited to 1 MiB.
 - **Caching:** every response is `Cache-Control: no-store`. Do not cache forms, statuses or registrations on the client either: they change, and some carry the confirmation number.
-- **Errors** share one shape: `{"code": "<stable machine code>", "message": "<safe text>"}`, with extra fields for some codes: `reason` and `fallback_url` (`409 registration_unavailable`), `retry_after` (`429`, also sent as the `Retry-After` header), and the attempt fields for `422 registration_rejected`. Branch on `code` (and `reason`), never on `message`.
+- **Errors** share one shape: `{"code": "<stable machine code>", "message": "<safe text>"}`, with extra fields for some codes: `reason` and `fallback_url` (`409 registration_unavailable`) and the attempt fields for `422 registration_rejected`. Branch on `code` (and `reason`), never on `message`. A `429` carries the delay only in the `Retry-After` header (seconds), not in the body.
 - **Rate limits** are per person, per replica:
   - reading Cvent (form, the person's registration, edit form): 5 in a burst, then one every 6 seconds, shared by the three;
   - writing (register, edit, cancel): 3 in a burst, then one every 30 seconds, shared;
@@ -247,7 +247,7 @@ interface RegistrationEditForm {
 }
 interface ApiError {
   code: string; message: string;
-  reason?: string; fallback_url?: string; retry_after?: number;
+  reason?: string; fallback_url?: string;
 }
 ```
 
@@ -262,11 +262,11 @@ Authorization: Bearer <token>
 
 | Response                    | Show                                                                                                   |
 |-----------------------------|--------------------------------------------------------------------------------------------------------|
-| `200`                       | "You're registered", with the ticket and event details, and links to edit, cancel and the wallet pass. |
+| `200`                       | "You're registered", with the ticket and event details and the wallet pass. Offer edit and cancel only when those features are on and you know the LFX `registration_uid` (from this person's submission); otherwise, for example for a registration made on Cvent's site, send the person to Cvent to change it. |
 | `404 not_found`             | The "Register" button. A 404 also covers an event not configured here; the form call below tells them apart. |
 | `429` / `503`               | Keep the page usable; retry later. Do not show "not registered".                                        |
 
-This read finds registrations made anywhere, including on Cvent's own site. Remember the `registration_uid` of registrations the person makes in LFX (from the submission response), since edit, cancel and status need it.
+This read finds registrations made anywhere, including on Cvent's own site. The lookup does not return a `registration_uid`. Remember the `registration_uid` of registrations the person makes in LFX (from the submission response), since edit, cancel and status need it; registrations made on Cvent's site cannot be edited or cancelled here.
 
 ### 2. Registration form
 
@@ -297,7 +297,7 @@ Authorization: Bearer <token>
 
 ### 3. Submit
 
-Generate an **idempotency key** (a UUID) when the person presses "Register", and reuse it for every retry of that same submission, such as after a network error or a `503`. Generate a new one only when the person submits again after changing something.
+Generate an **idempotency key** (a UUID) when the person presses "Register", and reuse it for every retry of that same submission, such as after a network error or a `503`. Generate a new one when the person changes the submission or starts a new attempt after a rejection, following `next_action` in step 4: reusing the key would only replay the rejected attempt.
 
 ```http
 POST /events/{event_uid}/registrations
@@ -381,7 +381,7 @@ GET /registrations/{registration_uid}/form
 Authorization: Bearer <token>
 ```
 
-Render as in step 2, with the current `answers` filled in. Questions listed in `hidden_answers` (sensitive ones, such as accessibility, diversity or allergy) have an answer that is never shown: render them blank, with a hint such as "Your previous answer is kept unless you enter a new one". The ticket and contact details cannot be changed here.
+Render as in step 2, with the current `answers` filled in, except that `required` is checked only for questions the person changes: a required question cannot be cleared, but one left untouched (including a hidden one shown blank) keeps its saved answer and must not block saving. Questions listed in `hidden_answers` (sensitive ones, such as accessibility, diversity or allergy) have an answer that is never shown: render them blank, with a hint such as "Your previous answer is kept unless you enter a new one". The ticket and contact details cannot be changed here.
 
 ```http
 PUT /registrations/{registration_uid}
@@ -420,7 +420,7 @@ Cvent sends whatever cancellation email the event is set up to send.
 ### Checklist
 
 - [ ] Every call sends the person's token; no user IDs in requests.
-- [ ] One idempotency key per submission, reused on retries, new after a change.
+- [ ] One idempotency key per submission, reused on retries, new after a change or a rejection.
 - [ ] Branch on `code`, `reason` and `next_action`; never on `message`.
 - [ ] `required` comes only from the form; consents rendered as checkboxes with their `link`.
 - [ ] Choice answers sent as the choice `text`.
@@ -433,7 +433,8 @@ Cvent sends whatever cancellation email the event is set up to send.
 ## Development
 
 ```bash
-make setup       # tools and dependencies
+make setup       # Go dependencies
+make setup-dev   # development tools (golangci-lint)
 make apigen      # regenerate gen/ after changing design/ (commit gen/)
 make lint        # golangci-lint
 make test        # go test ./...
