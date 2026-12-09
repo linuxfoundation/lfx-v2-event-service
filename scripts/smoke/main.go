@@ -9,8 +9,9 @@
 //
 //	SMOKE_TOKEN=... go run ./scripts/smoke -base https://lfx-api.dev.example.org -event <uid>
 //
-// Without -write it only reads: the health checks, the form, the person's
-// registration and the webhook checks. With -write it registers the token's
+// Without -write it only reads: the form, the person's registration and the
+// webhook checks. The health checks run only with -local, since a deployment
+// serves them inside the cluster, not on its public route. With -write it registers the token's
 // person, edits and cancels the registration, so use a test account and a
 // test event only. Give the webhook token with SMOKE_WEBHOOK_TOKEN to check
 // the webhook endpoints.
@@ -129,12 +130,18 @@ func (r *runner) call(method, path, token string, body any, headers map[string]s
 
 func (r *runner) run() {
 	ev := "/events/" + r.event
-	code, _, _ := r.call(http.MethodGet, "/livez", "", nil, nil)
-	r.add("GET /livez", "200", code == 200, fmt.Sprint(code))
-	code, _, raw := r.call(http.MethodGet, "/readyz", "", nil, nil)
-	r.add("GET /readyz", "200 (NATS up)", code == 200, fmt.Sprint(code, " ", short(raw)))
+	if r.local != nil {
+		code, _, _ := r.call(http.MethodGet, "/livez", "", nil, nil)
+		r.add("GET /livez", "200", code == 200, fmt.Sprint(code))
+		code, _, raw := r.call(http.MethodGet, "/readyz", "", nil, nil)
+		r.add("GET /readyz", "200 (NATS up)", code == 200, fmt.Sprint(code, " ", short(raw)))
+	} else {
+		// A deployment's route serves only the API: Kubernetes probes the
+		// health endpoints inside the cluster.
+		r.skip("GET /livez, GET /readyz", "not on a deployment's public route")
+	}
 
-	code, _, _ = r.call(http.MethodGet, ev+"/registration-form", "", nil, nil)
+	code, _, _ := r.call(http.MethodGet, ev+"/registration-form", "", nil, nil)
 	r.add("GET /events/{event_uid}/registration-form", "401 without a token", code == 401, fmt.Sprint(code))
 	if r.token == "" {
 		r.skip("(authenticated endpoints)", "no SMOKE_TOKEN given")
