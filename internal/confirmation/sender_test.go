@@ -105,12 +105,6 @@ func (c *fakeCvent) GetAttendee(_ context.Context, id string) (*cvent.Attendee, 
 	return &a, nil
 }
 
-// status is one scripted answer to a status query.
-type status struct {
-	sent bool
-	err  error
-}
-
 // fakeMailer records sends and answers them with scripted IDs and errors,
 // then success.
 type fakeMailer struct {
@@ -118,8 +112,6 @@ type fakeMailer struct {
 	messages []Message
 	errs     []error
 	ids      []string
-	statuses []status
-	queries  int
 }
 
 func (m *fakeMailer) Send(_ context.Context, msg Message) (string, error) {
@@ -137,18 +129,6 @@ func (m *fakeMailer) Send(_ context.Context, msg Message) (string, error) {
 		return "", err
 	}
 	return id, nil
-}
-
-func (m *fakeMailer) Sent(_ context.Context, groupID string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.queries++
-	if len(m.statuses) == 0 {
-		return false, fmt.Errorf("no status scripted for %s", groupID)
-	}
-	s := m.statuses[0]
-	m.statuses = m.statuses[1:]
-	return s.sent, s.err
 }
 
 func (m *fakeMailer) sent() []Message {
@@ -279,7 +259,6 @@ func TestAConfirmedRegistrationIsEmailedOnce(t *testing.T) {
 	require.Len(t, sent, 1)
 	m := sent[0]
 	assert.Equal(t, address, m.To, "the address is read from the Cvent contact")
-	assert.Equal(t, a.UID, m.GroupID, "the email is recorded under the registration")
 	assert.Equal(t, "events@lfx.example.org", m.From)
 	assert.Equal(t, "LFX Events", m.FromName)
 	assert.Equal(t, "help@example.org", m.ReplyTo)
@@ -347,9 +326,9 @@ func TestASuppressedEmailIsNotSentAgain(t *testing.T) {
 	assert.Equal(t, map[string]int64{"suppressed": 1}, h.counts(t))
 }
 
-func TestARefusedEmailIsSentAgainWithoutALookup(t *testing.T) {
+func TestAnEmailKnownNotSentIsSentAgain(t *testing.T) {
 	for name, err := range map[string]error{
-		"refused":       fmt.Errorf("%w: email delivery failed", ErrRefused),
+		"refused":       fmt.Errorf("%w: sending throttled", ErrRefused),
 		"not delivered": ErrNotDelivered,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -368,64 +347,51 @@ func TestARefusedEmailIsSentAgainWithoutALookup(t *testing.T) {
 			h.run(t)
 
 			assert.Len(t, h.mailer.sent(), 2)
-			assert.Zero(t, h.mailer.queries)
 			assert.Equal(t, attempts.EmailSent, h.progress(t, a.UID).EmailResult)
 			assert.Equal(t, map[string]int64{"retried": 1, "sent": 1}, h.counts(t))
 		})
 	}
 }
 
-func TestAnEmailOfUnknownOutcomeIsLookedUpBeforeItIsSentAgain(t *testing.T) {
-	tests := []struct {
-		name     string
-		statuses []status
-		sends    int
-		result   string
-	}{
-		{name: "it was sent", statuses: []status{{sent: true}}, sends: 1, result: attempts.EmailSent},
-		{name: "it was not", statuses: []status{{sent: false}}, sends: 2, result: attempts.EmailSent},
-		{name: "the lookup fails, then finds it", statuses: []status{{err: errors.New("timeout")}, {sent: true}},
-			sends: 1, result: attempts.EmailSent},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+func TestAnEmailThatMayHaveBeenSentIsNeverSentAgain(t *testing.T) {
+	for name, err := range map[string]error{
+		"no reply":           context.DeadlineExceeded,
+		"a delivery error":   errors.New("send email: email delivery failed"),
+		"an unknown refusal": errors.New("send email: internal error"),
+	} {
+		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
+			logs := captureLogs(t)
 			a := h.confirmed(t)
-			h.mailer.errs = []error{context.DeadlineExceeded}
-			h.mailer.statuses = tt.statuses
+			h.mailer.errs = []error{err}
 
 			h.run(t)
-			assert.True(t, h.progress(t, a.UID).EmailUnsure)
-			for range tt.statuses {
-				h.advance(maxRetryWait)
-				h.run(t)
-			}
+			h.advance(maxRetryWait)
+			h.run(t)
 
-			assert.Len(t, h.mailer.sent(), tt.sends)
-			assert.Equal(t, len(tt.statuses), h.mailer.queries)
-			assert.Equal(t, tt.result, h.progress(t, a.UID).EmailResult)
+			assert.Len(t, h.mailer.sent(), 1)
+			assert.Equal(t, attempts.EmailUnknown, h.progress(t, a.UID).EmailResult)
+			assert.Empty(t, h.owed(t))
+			assert.Equal(t, map[string]int64{"unknown": 1}, h.counts(t))
+			assert.Contains(t, logs.String(), "needs attention")
 		})
 	}
 }
 
-func TestAnEmailOfUnknownOutcomeIsGivenUpUnsentWhenItCannotBeLookedUp(t *testing.T) {
+func TestAnEmailWhoseSendWasCutShortIsNeverSentAgain(t *testing.T) {
 	h := newHarness(t)
-	logs := captureLogs(t)
 	a := h.confirmed(t)
-	h.mailer.errs = []error{context.DeadlineExceeded}
-	for range maxTries {
-		h.mailer.statuses = append(h.mailer.statuses, status{err: errors.New("no responders")})
-	}
-	for range maxTries + 1 {
-		h.run(t)
-		h.advance(maxRetryWait)
-	}
+	// A replica claimed it and stopped before recording anything.
+	_, ok, err := h.store.ClaimEmail(context.Background(), a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
 
-	assert.Len(t, h.mailer.sent(), 1, "never sent again while it may have been")
+	h.advance(attempts.EmailLease)
+	h.run(t)
+
+	assert.Empty(t, h.mailer.sent())
+	assert.Zero(t, h.cvent.reads)
 	assert.Equal(t, attempts.EmailUnknown, h.progress(t, a.UID).EmailResult)
-	assert.Empty(t, h.owed(t))
-	assert.Equal(t, int64(1), h.counts(t)["unknown"])
-	assert.Contains(t, logs.String(), "needs attention")
 }
 
 func TestAnEmailIsNotSentWhileCventCannotConfirmTheRegistration(t *testing.T) {
@@ -524,15 +490,14 @@ func TestTheEmailNamesNoOneInTheLogs(t *testing.T) {
 	h := newHarness(t)
 	logs := captureLogs(t)
 	h.confirmed(t)
-	h.mailer.errs = []error{fmt.Errorf("%w: email delivery failed", ErrRefused), context.DeadlineExceeded}
-	h.mailer.statuses = []status{{sent: false}}
+	h.mailer.errs = []error{fmt.Errorf("%w: from address domain not allowed", ErrRefused)}
 
 	for range 3 {
 		h.run(t)
 		h.advance(maxRetryWait)
 	}
 
-	require.Len(t, h.mailer.sent(), 3)
+	require.Len(t, h.mailer.sent(), 2)
 	out := logs.String()
 	assert.Contains(t, out, "confirmation email sent")
 	for _, secret := range []string{address, firstName, confirmation, "Open Source Summit"} {

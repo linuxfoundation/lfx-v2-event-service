@@ -6,7 +6,7 @@ package confirmation
 import (
 	"context"
 	"encoding/json"
-	"strings"
+	"errors"
 	"testing"
 	"time"
 
@@ -45,17 +45,18 @@ func answer(t *testing.T, nc *nats.Conn, subject, reply string) chan []byte {
 
 func TestTheMailerSendsTheEmailServiceRequest(t *testing.T) {
 	nc := connect(t)
-	got := answer(t, nc, SendSubject, `{"email_id":"email-1","group_id":"reg-1"}`)
+	got := answer(t, nc, SendSubject, `{"email_id":"email-1","group_id":"grp_0123"}`)
 
 	id, err := NewNATSMailer(nc).Send(context.Background(), Message{To: "a@example.com", Subject: "S",
-		HTML: "<p>H</p>", Text: "T", From: "f@example.org", FromName: "F", ReplyTo: "r@example.org", GroupID: "reg-1"})
+		HTML: "<p>H</p>", Text: "T", From: "f@example.org", FromName: "F", ReplyTo: "r@example.org"})
 
 	require.NoError(t, err)
 	assert.Equal(t, "email-1", id)
 	var req map[string]string
 	require.NoError(t, json.Unmarshal(<-got, &req))
 	assert.Equal(t, map[string]string{"to": "a@example.com", "subject": "S", "html": "<p>H</p>", "text": "T",
-		"from": "f@example.org", "from_display_name": "F", "reply_to": "r@example.org", "group_id": "reg-1"}, req)
+		"from": "f@example.org", "from_display_name": "F", "reply_to": "r@example.org"}, req,
+		"no group_id: the email service accepts only groups it issued")
 }
 
 func TestTheMailerLeavesTheDefaultSenderToTheEmailService(t *testing.T) {
@@ -77,26 +78,26 @@ func TestTheMailerSendOutcomes(t *testing.T) {
 		reply   string
 		id      string
 		refused bool
-		known   bool
+		unknown bool
 	}{
-		{name: "suppressed", reply: `{"email_id":"","group_id":"reg-1"}`, known: true},
-		{name: "refused", reply: `{"error":"from address domain not allowed"}`, refused: true},
-		{name: "unreadable", reply: `not json`},
+		{name: "sent", reply: `{"email_id":"email-1","group_id":"grp_1"}`, id: "email-1"},
+		{name: "suppressed", reply: `{"email_id":"","group_id":""}`},
+		{name: "refused before sending", reply: `{"error":"from address domain not allowed"}`, refused: true},
+		{name: "throttled by the mail server", reply: `{"error":"sending throttled"}`, refused: true},
+		{name: "a delivery error may have sent it", reply: `{"error":"email delivery failed"}`, unknown: true},
+		{name: "an error not known to come before sending", reply: `{"error":"internal error"}`, unknown: true},
+		{name: "unreadable", reply: `not json`, unknown: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nc := connect(t)
 			answer(t, nc, SendSubject, tt.reply)
 
-			id, err := NewNATSMailer(nc).Send(context.Background(), Message{GroupID: "reg-1"})
+			id, err := NewNATSMailer(nc).Send(context.Background(), Message{})
 
 			assert.Equal(t, tt.id, id)
-			assert.Equal(t, tt.refused, err != nil && strings.Contains(err.Error(), ErrRefused.Error()))
-			assert.Equal(t, tt.known, err == nil)
-			if tt.refused {
-				assert.ErrorIs(t, err, ErrRefused)
-				assert.ErrorContains(t, err, "from address domain not allowed")
-			}
+			assert.Equal(t, tt.refused, errors.Is(err, ErrRefused))
+			assert.Equal(t, tt.unknown, err != nil && !errors.Is(err, ErrRefused))
 		})
 	}
 }
@@ -123,40 +124,4 @@ func TestASendWithoutAReplyIsOfUnknownOutcome(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrRefused)
 	assert.NotErrorIs(t, err, ErrNotDelivered)
-}
-
-func TestTheMailerLooksUpAGroup(t *testing.T) {
-	tests := []struct {
-		name  string
-		reply string
-		sent  bool
-		err   bool
-	}{
-		{name: "sent", reply: `[{"email_id":"email-1","group_id":"reg-1"}]`, sent: true},
-		{name: "none listed", reply: `[]`},
-		{name: "not found", reply: `{"error":"not found"}`},
-		{name: "failed", reply: `{"error":"internal error"}`, err: true},
-		{name: "no error named", reply: `{}`, err: true},
-		{name: "unreadable", reply: `nope`, err: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			nc := connect(t)
-			got := answer(t, nc, StatusSubject, tt.reply)
-
-			sent, err := NewNATSMailer(nc).Sent(context.Background(), "reg-1")
-
-			assert.Equal(t, tt.sent, sent)
-			assert.Equal(t, tt.err, err != nil, err)
-			assert.JSONEq(t, `{"group_id":"reg-1"}`, string(<-got))
-		})
-	}
-}
-
-func TestALookupNoServiceAnsweredFails(t *testing.T) {
-	nc := connect(t)
-
-	_, err := NewNATSMailer(nc).Sent(context.Background(), "reg-1")
-
-	require.Error(t, err, "without the email service's records, a send cannot be ruled out")
 }

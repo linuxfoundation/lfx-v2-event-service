@@ -360,7 +360,12 @@ func (h *harness) startResponders(t *testing.T, natsURL string) {
 		h.captureMu.Lock()
 		h.emails = append(h.emails, req)
 		h.captureMu.Unlock()
-		_ = m.Respond([]byte(`{"email_id":"email-` + uuid.NewString() + `","group_id":"` + req["group_id"] + `"}`))
+		if req["group_id"] != "" {
+			// As the email service: it accepts only groups it issued.
+			_ = m.Respond([]byte(`{"error":"invalid group_id"}`))
+			return
+		}
+		_ = m.Respond([]byte(`{"email_id":"email-` + uuid.NewString() + `","group_id":"grp_` + strings.ReplaceAll(uuid.NewString(), "-", "") + `"}`))
 	})
 	require.NoError(t, err)
 	_, err = nc.Subscribe("lfx.indexer.index.>", func(m *nats.Msg) {
@@ -615,12 +620,12 @@ func (h *harness) success(t *testing.T) {
 	require.Len(t, h.indexedFor(uid), 1, "the confirmed registration is published")
 
 	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
-	emails := h.emailsFor(uid)
+	emails := h.emailsTo(p.email)
 	require.Len(t, emails, 1, "the confirmation email is sent")
 	assert.Equal(t, p.email, emails[0]["to"], "to the address on the Cvent contact")
 	assert.Contains(t, emails[0]["text"], st["confirmation_number"])
 	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
-	assert.Len(t, h.emailsFor(uid), 1, "once")
+	assert.Len(t, h.emailsTo(p.email), 1, "once")
 
 	code, mine := h.call(t, http.MethodGet, "/events/"+h.eventUID+"/registration", p.token, nil, nil,
 		"attendee_name")
@@ -1055,13 +1060,13 @@ func (h *harness) checkSinks(t *testing.T) {
 	}
 }
 
-// emailsFor returns the email requests of the registration.
-func (h *harness) emailsFor(uid string) []map[string]string {
+// emailsTo returns the email requests to the address.
+func (h *harness) emailsTo(address string) []map[string]string {
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
 	var out []map[string]string
 	for _, e := range h.emails {
-		if e["group_id"] == uid {
+		if e["to"] == address {
 			out = append(out, e)
 		}
 	}

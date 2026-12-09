@@ -271,6 +271,11 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 		if err := s.forgetPointer(ctx, publishPrefix+uid); err != nil {
 			return err
 		}
+		// Whether or not emails are on: a mark left while they are off is
+		// never claimed, and would outlive its record.
+		if err := s.forgetPointer(ctx, emailPrefix+uid); err != nil {
+			return err
+		}
 	}
 	return s.forgetAttendees(ctx, key, rec)
 }

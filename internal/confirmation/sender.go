@@ -5,9 +5,11 @@
 // made here once Cvent confirms it (#17), through lfx-v2-email-service.
 // Cvent sends none: attendees are created with sendEmail false.
 //
-// Each email is sent once: a send is claimed in the registration state
-// first, and the email service records it under the registration's UID, so
-// a send whose reply was lost is looked up before it is repeated. The
+// Each email is sent at most once: a send is claimed in the registration
+// state first, and recorded as one that may have gone before it is sent. An
+// email known not to have been sent is tried again; one that may have been
+// (a lost reply, a delivery error, a send cut short) is given up as unknown
+// and alerted on, since the email service cannot tell whether it went. The
 // recipient's address is read from the Cvent contact when sending and never
 // stored or logged.
 package confirmation
@@ -35,8 +37,7 @@ const (
 	// confirmation, so an email whose mark was found late is still sent.
 	maxTries = 12
 	// firstRetry is the wait after the first failed try; it doubles with
-	// each try, up to maxRetryWait. It outlasts a send's timeout, so the
-	// email service has finished a send before it is looked up.
+	// each try, up to maxRetryWait.
 	firstRetry   = time.Minute
 	maxRetryWait = time.Hour
 	// readBudget bounds the Cvent reads of one email, so the send starts
@@ -167,19 +168,10 @@ func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
 	late := tries > maxTries
 
 	if c.Unsure {
-		sent, err := s.mailer.Sent(ctx, a.UID)
-		switch {
-		case err == nil && sent:
-			s.finish(bctx, logger, c, attempts.EmailSent)
-			return
-		case err != nil && late:
-			s.finish(bctx, logger, c, attempts.EmailUnknown, log.ErrKey, err)
-			return
-		case err != nil:
-			// Sending again could send it twice.
-			s.retry(bctx, logger, c, true, err)
-			return
-		}
+		// An earlier send may have reached the person, and the email
+		// service cannot tell: it is never sent twice.
+		s.finish(bctx, logger, c, attempts.EmailUnknown)
+		return
 	}
 	if late {
 		s.finish(bctx, logger, c, attempts.EmailFailed)
@@ -188,19 +180,20 @@ func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
 
 	msg, err := s.message(ctx, a)
 	if err != nil {
-		s.retry(bctx, logger, c, false, err)
+		s.retry(bctx, logger, c, err)
 		return
 	}
 	id, err := s.mailer.Send(ctx, msg)
 	switch {
 	case err == nil && id != "":
-		s.finish(bctx, logger, c, attempts.EmailSent)
+		s.finish(bctx, logger, c, attempts.EmailSent, "email_id", id)
 	case err == nil:
 		s.finish(bctx, logger, c, attempts.EmailSuppressed)
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrNotDelivered):
-		s.retry(bctx, logger, c, false, err)
+		s.retry(bctx, logger, c, err)
 	default:
-		s.retry(bctx, logger, c, true, err)
+		// It may have been sent: given up now, never sent twice.
+		s.finish(bctx, logger, c, attempts.EmailUnknown, log.ErrKey, err)
 	}
 }
 
@@ -242,7 +235,7 @@ func (s *Sender) message(ctx context.Context, a *attempts.Attempt) (Message, err
 		return Message{}, err
 	}
 	return Message{To: contact.Email, Subject: d.subject(), HTML: html, Text: text,
-		From: s.cfg.From, FromName: s.cfg.FromName, ReplyTo: s.cfg.ReplyTo, GroupID: a.UID}, nil
+		From: s.cfg.From, FromName: s.cfg.FromName, ReplyTo: s.cfg.ReplyTo}, nil
 }
 
 func (s *Sender) finish(ctx context.Context, logger *slog.Logger, c *attempts.EmailClaim, result string, args ...any) {
@@ -257,18 +250,20 @@ func (s *Sender) finish(ctx context.Context, logger *slog.Logger, c *attempts.Em
 		logger.ErrorContext(ctx, "confirmation email given up; needs attention", args...)
 	}
 	if err := c.Finish(ctx, result); err != nil {
-		// The claim expires; the next one looks the email up first.
+		// The claim expires, and the next one gives the email up as
+		// unknown rather than send it again.
 		logger.WarnContext(ctx, "confirmation email outcome not recorded", log.ErrKey, err)
 	}
 }
 
-func (s *Sender) retry(ctx context.Context, logger *slog.Logger, c *attempts.EmailClaim, unsure bool, cause error) {
+// retry releases the claim of an email known not to have been sent, for
+// another try after a growing wait.
+func (s *Sender) retry(ctx context.Context, logger *slog.Logger, c *attempts.EmailClaim, cause error) {
 	s.count(ctx, "retried")
 	wait := firstRetry << min(c.Attempt.Progress.EmailTries-1, 6)
 	wait = min(wait, maxRetryWait)
-	logger.WarnContext(ctx, "confirmation email not sent; retrying later", "unsure", unsure,
-		"retry_in", wait.String(), log.ErrKey, cause)
-	if err := c.Retry(ctx, unsure, s.now().Add(wait)); err != nil {
+	logger.WarnContext(ctx, "confirmation email not sent; retrying later", "retry_in", wait.String(), log.ErrKey, cause)
+	if err := c.Retry(ctx, s.now().Add(wait)); err != nil {
 		logger.WarnContext(ctx, "confirmation email retry not recorded", log.ErrKey, err)
 	}
 }

@@ -37,8 +37,9 @@ const (
 	EmailSuppressed = "suppressed"
 	// EmailFailed means sending was given up. It needs attention.
 	EmailFailed = "failed"
-	// EmailUnknown means sending was given up after a send whose outcome
-	// could not be learnt; the email may have been sent. It needs attention.
+	// EmailUnknown means sending was given up after a send whose outcome is
+	// not known, never repeated since the email service cannot tell whether
+	// it went: the email may have been sent. It needs attention.
 	EmailUnknown = "unknown"
 )
 
@@ -104,8 +105,8 @@ type EmailClaim struct {
 // returns false, removing the mark, when no email is owed or the attempt is
 // gone; and false, keeping it, while another claim holds the attempt or a
 // released one waits for its retry. A claim records that the email may be
-// sent (EmailUnsure) before it is, so a send cut short is checked before it
-// is repeated. A claim is bookkeeping: it does not postpone reconciliation.
+// sent (EmailUnsure) before it is, so a send cut short is never repeated.
+// A claim is bookkeeping: it does not postpone reconciliation.
 func (s *Store) ClaimEmail(ctx context.Context, uid string) (*EmailClaim, bool, error) {
 	token := uuid.NewString()
 	var unsure, waiting bool
@@ -155,16 +156,15 @@ func (c *EmailClaim) Finish(ctx context.Context, result string) error {
 	return c.s.forgetRevision(ctx, emailPrefix+c.Attempt.UID, rev)
 }
 
-// Retry releases the claim, keeping the mark, so the email is claimed again
-// from at. unsure says whether the email may have been sent; false only when
-// it is known that no send of it reached the registrant.
-func (c *EmailClaim) Retry(ctx context.Context, unsure bool, at time.Time) error {
+// Retry releases the claim of an email known not to have been sent, keeping
+// the mark, so it is claimed again from at.
+func (c *EmailClaim) Retry(ctx context.Context, at time.Time) error {
 	_, err := c.s.update(keepSchedule(ctx), c.Attempt.UID, func(a *stored, _ time.Time) error {
 		if a.Progress.EmailToken != c.token {
 			return ErrEmailClaimLost
 		}
 		a.Progress.EmailToken, a.Progress.EmailExpires = "", at.UTC()
-		a.Progress.EmailUnsure = unsure
+		a.Progress.EmailUnsure = false
 		return nil
 	})
 	return err

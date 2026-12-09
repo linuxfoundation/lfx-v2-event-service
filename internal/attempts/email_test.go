@@ -100,14 +100,14 @@ func TestARegistrationMadeInCventOwesNoEmail(t *testing.T) {
 	assert.Empty(t, s.marked(t, emailPrefix))
 }
 
-func TestARetriedEmailWaitsAndRemembersWhetherItMayHaveBeenSent(t *testing.T) {
+func TestARetriedEmailWaitsAndIsKnownNotSent(t *testing.T) {
 	ctx := context.Background()
 	c := &clock{now: retentionStart}
 	s := emailStore(t, c)
 	a := confirmed(t, s, "key-1", "lfx-event")
 
 	claim := claimEmail(t, s, a.UID)
-	require.NoError(t, claim.Retry(ctx, true, c.Now().Add(time.Minute)))
+	require.NoError(t, claim.Retry(ctx, c.Now().Add(time.Minute)))
 
 	_, ok, err := s.ClaimEmail(ctx, a.UID)
 	require.NoError(t, err)
@@ -116,13 +116,8 @@ func TestARetriedEmailWaitsAndRemembersWhetherItMayHaveBeenSent(t *testing.T) {
 
 	c.Advance(time.Minute)
 	claim = claimEmail(t, s, a.UID)
-	assert.True(t, claim.Unsure)
+	assert.False(t, claim.Unsure, "a retried email was known not sent")
 	assert.Equal(t, 2, claim.Attempt.Progress.EmailTries)
-
-	require.NoError(t, claim.Retry(ctx, false, c.Now()))
-	claim = claimEmail(t, s, a.UID)
-	assert.False(t, claim.Unsure, "known not sent")
-	assert.Equal(t, 3, claim.Attempt.Progress.EmailTries)
 }
 
 func TestAnExpiredEmailClaimIsTakenAgainAndUnsure(t *testing.T) {
@@ -142,7 +137,7 @@ func TestAnExpiredEmailClaimIsTakenAgainAndUnsure(t *testing.T) {
 	assert.True(t, second.Unsure, "the first send may have gone")
 
 	require.ErrorIs(t, first.Finish(ctx, EmailSent), ErrEmailClaimLost)
-	require.ErrorIs(t, first.Retry(ctx, false, c.Now()), ErrEmailClaimLost)
+	require.ErrorIs(t, first.Retry(ctx, c.Now()), ErrEmailClaimLost)
 	assert.Equal(t, []string{a.UID}, s.marked(t, emailPrefix), "a lost claim removes no mark")
 	require.NoError(t, second.Finish(ctx, EmailSent))
 	assert.Empty(t, s.marked(t, emailPrefix))
@@ -206,7 +201,39 @@ func TestSavingAnAttemptWhoseEmailIsOwedDoesNotRewriteItsMark(t *testing.T) {
 	_, err := s.RecordReconciliation(ctx, a.UID)
 	require.NoError(t, err)
 	claim := claimEmail(t, s, a.UID)
-	require.NoError(t, claim.Retry(ctx, false, c.Now()))
+	require.NoError(t, claim.Retry(ctx, c.Now()))
 
 	assert.Equal(t, rev, s.markRevision(ctx, emailPrefix+a.UID))
+}
+
+func TestAnErasedRegistrationLeavesNoEmailMarkWhileEmailsAreOff(t *testing.T) {
+	ctx := context.Background()
+	s := emailStore(t, nil)
+	a := confirmed(t, s, "key-1", "lfx-event")
+	// Cancelled before its email was claimed: the mark stays until a claim
+	// or the erasure removes it.
+	_, err := s.MarkCancelled(ctx, a.UID)
+	require.NoError(t, err)
+	require.Len(t, s.marked(t, emailPrefix), 1)
+	s.emails = false
+
+	require.NoError(t, s.Erase(ctx, principal, "lfx-event"))
+
+	assert.Empty(t, s.marked(t, emailPrefix))
+}
+
+func TestAPurgedRegistrationLeavesNoEmailMarkWhileEmailsAreOff(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := emailStore(t, c)
+	confirmed(t, s, "key-1", "lfx-event")
+	require.Len(t, s.marked(t, emailPrefix), 1)
+	s.emails = false
+
+	n, err := s.PurgeExpired(ctx, (&ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}).read,
+		DefaultRetention)
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Empty(t, s.marked(t, emailPrefix))
 }

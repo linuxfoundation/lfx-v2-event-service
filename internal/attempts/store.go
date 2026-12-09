@@ -593,6 +593,10 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	if err := s.purgeMarks(ctx, publishPrefix, key); err != nil {
 		return err
 	}
+	// Whether or not emails are on, as for a purge.
+	if err := s.purgeMarks(ctx, emailPrefix, key); err != nil {
+		return err
+	}
 	return s.purgeMarks(ctx, reconcilePrefix, key)
 }
 

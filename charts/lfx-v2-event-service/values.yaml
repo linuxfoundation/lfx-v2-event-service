@@ -338,8 +338,8 @@ registrationEdit:
 # confirmationEmail sends the LFX confirmation email of each registration made here once
 # Cvent confirms it, through lfx-v2-email-service (CONFIRMATION_EMAIL_ENABLED; see the
 # README). Cvent sends none. It needs the registration state bucket and Cvent, and an
-# email service answering lfx.email-service.send_email, with its email-recipients KV
-# configured so a send whose reply was lost can be looked up. Turn it on before
+# email service answering lfx.email-service.send_email. Each email is sent at most once:
+# one whose send outcome is unknown is given up and alerted on. Turn it on before
 # native registration is opened to the public: production needs it.
 confirmationEmail:
   enabled: false

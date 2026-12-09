@@ -13,50 +13,61 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// The email service's request/reply subjects (lfx-v2-email-service pkg/api).
 const (
-	SendSubject   = "lfx.email-service.send_email"
-	StatusSubject = "lfx.email-service.get_email_status"
+	// SendSubject is the email service's send request/reply subject
+	// (lfx-v2-email-service pkg/api).
+	SendSubject = "lfx.email-service.send_email"
 	// SendTimeout is how long a send waits for the email service's reply. It
-	// must outlast the service's SMTP timeout (30 s), or a send still in
-	// progress is taken as lost; the email service has no way to stop it.
+	// outlasts the service's SMTP timeout (30 s), so a reply that is still
+	// coming is not taken as lost.
 	SendTimeout = 45 * time.Second
-	// StatusTimeout is how long a status query waits.
-	StatusTimeout = 10 * time.Second
 )
 
 var (
-	// ErrRefused means the email service answered that it did not send the
-	// email, such as for a from address it does not allow or a failed SMTP
-	// delivery.
+	// ErrRefused means the email service refused the email before sending
+	// it, so it was certainly not sent.
 	ErrRefused = errors.New("email refused by the email service")
 	// ErrNotDelivered means the request reached no email service, so nothing
 	// was sent.
 	ErrNotDelivered = errors.New("no email service answered")
 )
 
-// Message is one email to send. GroupID identifies the email to the email
-// service, which records it under that ID once sent.
+// refusals are the email service's error replies given before it sends, or
+// when the mail server refused the message (lfx-v2-email-service
+// send_email_handler.go). Any other error, such as "email delivery failed",
+// which an SMTP timeout also gives while the send may still complete, leaves
+// the outcome unknown.
+var refusals = map[string]bool{
+	"invalid request payload":                  true,
+	"to, subject, html, and text are required": true,
+	"to address too long":                      true,
+	"from address too long":                    true,
+	"reply_to address too long":                true,
+	"subject too long":                         true,
+	"from_display_name too long":               true,
+	"invalid from address":                     true,
+	"from address domain not allowed":          true,
+	"invalid reply_to address":                 true,
+	"reply_to address domain not allowed":      true,
+	"sending throttled":                        true,
+}
+
+// Message is one email to send.
 type Message struct {
 	To, Subject, HTML, Text string
 	From, FromName, ReplyTo string
-	GroupID                 string
 }
 
 // Mailer sends emails through the email service.
 type Mailer interface {
 	// Send sends the message and returns the email service's ID for it,
 	// empty when the service accepted it but sent nothing, as for a
-	// recipient outside its allowlist. A refusal is ErrRefused; a request
-	// that reached no service is ErrNotDelivered. Any other error leaves
-	// the outcome unknown.
+	// recipient outside its allowlist. ErrRefused and ErrNotDelivered mean
+	// it was not sent; any other error leaves the outcome unknown.
 	Send(ctx context.Context, m Message) (string, error)
-	// Sent reports whether the email service recorded an email sent under
-	// groupID. An error means it could not be learnt.
-	Sent(ctx context.Context, groupID string) (bool, error)
 }
 
-// NATSMailer is a Mailer on the email service's NATS subjects.
+// NATSMailer is a Mailer on the email service's NATS subject.
 type NATSMailer struct {
 	nc *nats.Conn
 }
@@ -74,7 +85,6 @@ type sendRequest struct {
 	From            string `json:"from,omitempty"`
 	FromDisplayName string `json:"from_display_name,omitempty"`
 	ReplyTo         string `json:"reply_to,omitempty"`
-	GroupID         string `json:"group_id,omitempty"`
 }
 
 type reply struct {
@@ -85,7 +95,7 @@ type reply struct {
 // Send implements Mailer.
 func (m *NATSMailer) Send(ctx context.Context, msg Message) (string, error) {
 	data, err := json.Marshal(sendRequest{To: msg.To, Subject: msg.Subject, HTML: msg.HTML, Text: msg.Text,
-		From: msg.From, FromDisplayName: msg.FromName, ReplyTo: msg.ReplyTo, GroupID: msg.GroupID})
+		From: msg.From, FromDisplayName: msg.FromName, ReplyTo: msg.ReplyTo})
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrRefused, err)
 	}
@@ -102,42 +112,13 @@ func (m *NATSMailer) Send(ctx context.Context, msg Message) (string, error) {
 	if err := json.Unmarshal(res.Data, &r); err != nil {
 		return "", fmt.Errorf("send email: unreadable reply: %w", err)
 	}
-	if r.Error != "" {
-		// The service's error replies are fixed strings that name no one.
+	// The service's error replies are fixed strings that name no one.
+	switch {
+	case r.Error == "":
+		return r.EmailID, nil
+	case refusals[r.Error]:
 		return "", fmt.Errorf("%w: %s", ErrRefused, r.Error)
+	default:
+		return "", fmt.Errorf("send email: %s", r.Error)
 	}
-	return r.EmailID, nil
-}
-
-// Sent implements Mailer. The email service answers a group's records, which
-// it writes once an email was sent, or "not found".
-func (m *NATSMailer) Sent(ctx context.Context, groupID string) (bool, error) {
-	data, err := json.Marshal(map[string]string{"group_id": groupID})
-	if err != nil {
-		return false, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, StatusTimeout)
-	defer cancel()
-	res, err := m.nc.RequestWithContext(ctx, StatusSubject, data)
-	if err != nil {
-		return false, fmt.Errorf("email status: %w", err)
-	}
-	return parseStatus(res.Data)
-}
-
-// parseStatus reads a group status reply: a list of the records sent, or an
-// error, of which only "not found" says that none was.
-func parseStatus(data []byte) (bool, error) {
-	var records []json.RawMessage
-	if err := json.Unmarshal(data, &records); err == nil {
-		return len(records) > 0, nil
-	}
-	var r reply
-	if err := json.Unmarshal(data, &r); err != nil {
-		return false, fmt.Errorf("email status: unreadable reply: %w", err)
-	}
-	if r.Error == "not found" {
-		return false, nil
-	}
-	return false, fmt.Errorf("email status: %s", r.Error)
 }

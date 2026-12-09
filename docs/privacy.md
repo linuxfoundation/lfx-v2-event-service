@@ -27,7 +27,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 - **State (NATS KV).** A record holds IDs, states, timestamps, counters and leases; see the table above for what is encrypted or hashed. The idempotency fingerprint leaves answers out, since a hash of answers could confirm a guess about them. A retried or replayed submission is answered from the state and never resends answers, which the service no longer holds.
 - **Webhook queue (JetStream).** The receiver decodes only the message type, its ID and time, and the attendee and event IDs; everything else in Cvent's payload, names and emails included, is dropped before it is queued. A failed item is retried with growing delays for about 30 hours, then removed; there is no dead-letter queue, and nothing is kept of it but a log line naming its subject.
 - **Index and FGA.** The registration document holds its UID, event UID, state, ticket IDs and timestamps: no answers, contact details, Cvent IDs or confirmation number. FGA messages carry the LFID as the owner.
-- **Confirmation email.** The request to the email service carries the recipient's address, their first name and the registration's confirmation number, event, dates, venue and ticket: never an answer, the profile's other details or an LFID. Its `group_id` is the registration UID. The email service keeps its own record of each email sent (recipient, subject and `group_id`) under its own retention. The state holds only the email's progress: its claim, tries, whether it may have been sent and how it ended. Logs name the registration and event UIDs only.
+- **Confirmation email.** The request to the email service carries the recipient's address, their first name and the registration's confirmation number, event, dates, venue and ticket: never an answer, the profile's other details or an LFID. The email service keeps its own record of each email sent (recipient and subject) under its own retention. The state holds only the email's progress: its claim, tries, whether it may have been sent and how it ended. Logs name the registration and event UIDs only.
 - **Request middleware.** Bodies are capped at 1 MiB and never buffered or logged. The request ID put on every log line is always generated here; an incoming `X-Request-ID` is never used, since nothing tells a gateway's ID from a token a caller sent. A response that cannot be written is logged by kind of failure only, since a write error names the client's address and port. Debug payload logging, only with `DEBUG=true`, removes the bearer token and contact details and redacts everything else.
 
 ## Retention
@@ -66,7 +66,7 @@ These run in CI with synthetic data:
 | NATS authentication and TLS, JetStream encryption at rest, Kubernetes Secret encryption at rest, Pod Security Admission level | Platform |
 | Retention of logs, traces and metrics, and of operational identifiers (LFID, Cvent IDs) | Platform, LF privacy |
 | The Cvent webhook uses token authentication and an https URL | Cvent account administrators |
-| The email service's retention of its records of sent emails (recipient address and subject), its allowed from-domains for the configured sender, and its `email-recipients` KV, without which a send whose reply was lost is given up rather than repeated | lfx-v2-email-service owners |
+| The email service's retention of its records of sent emails (recipient address and subject), and its allowed from-domains for the configured sender | lfx-v2-email-service owners |
 
 ## Approvals
 
