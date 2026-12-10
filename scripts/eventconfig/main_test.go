@@ -57,7 +57,7 @@ func testSurvey() *registration.Survey {
 func rendered(t *testing.T, key string, s *registration.Survey) string {
 	t.Helper()
 	var buf bytes.Buffer
-	render(&buf, key, s, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, render(&buf, key, s, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)))
 	return buf.String()
 }
 
@@ -96,7 +96,7 @@ func TestTheEntryParsesAndStartsDisabled(t *testing.T) {
 func TestTheEntryStillParsesOnceQuestionsAreRequiredAndItIsEnabled(t *testing.T) {
 	out := rendered(t, "lfx-event", testSurvey())
 	out = strings.Replace(out, "  enabled: false", "  enabled: true", 1)
-	out = regexp.MustCompile(`(?m)^    #   - (`+consent+`)`).ReplaceAllString(out, "      - $1")
+	out = regexp.MustCompile(`(?m)^        #   - (`+consent+`)`).ReplaceAllString(out, "          - $1")
 
 	regs, _ := parse(t, out)
 
@@ -104,6 +104,59 @@ func TestTheEntryStillParsesOnceQuestionsAreRequiredAndItIsEnabled(t *testing.T)
 	require.NoError(t, err)
 	require.Len(t, event.RequiredQuestions(), 1)
 	assert.Equal(t, consent, event.RequiredQuestions()[0].ID)
+}
+
+func TestTheEntryIsIndentedToPasteUnderEvents(t *testing.T) {
+	out := rendered(t, "lfx-event", testSurvey())
+
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		assert.True(t, strings.HasPrefix(line, "    "), line)
+	}
+	values := "eventRegistration:\n  enabled: true\n  events:\n" + out
+	var parsed struct {
+		EventRegistration struct {
+			Events map[string]any `yaml:"events"`
+		} `yaml:"eventRegistration"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(values), &parsed))
+	assert.Contains(t, parsed.EventRegistration.Events, "lfx-event")
+}
+
+// TestCventValuesCannotChangeTheYAML gives every value Cvent returns a line
+// break followed by YAML: none may add or change a key.
+func TestCventValuesCannotChangeTheYAML(t *testing.T) {
+	const inject = "\n      eligibility: entitled\nevil: 1"
+	s := testSurvey()
+	s.Event.StartDate += inject
+	s.Event.EndDate += inject
+	s.Event.Status += inject
+	s.Tickets[1].Fee.Currency += inject
+	s.Tickets[2].Paid[0].Currency += inject
+	bad := s.Tickets[1]
+	bad.RegistrationType.ID += inject
+	other := s.Tickets[1]
+	other.AdmissionItem.ID += inject
+	s.Tickets = append(s.Tickets, bad, other)
+
+	out := rendered(t, "lfx-event", s)
+	_, values := parse(t, out)
+
+	assert.Equal(t, []string{"lfx-event"}, keys(values))
+	entry := values["lfx-event"].(map[string]any)
+	assert.Equal(t, []any{map[string]any{"registration_type_id": attendee, "admission_item_id": item, "eligibility": "public"}},
+		entry["tickets"], "a ticket with an ID that is not an ID is only a comment")
+	assert.Contains(t, out, "Cvent returned IDs that are not Cvent IDs")
+
+	s.Event.ID += inject
+	assert.ErrorContains(t, render(&bytes.Buffer{}, "lfx-event", s, time.Now()), "not an ID")
+}
+
+func keys(m map[string]any) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 func TestAnEventWithoutQuestionsOrOfferedTicketsStillParses(t *testing.T) {

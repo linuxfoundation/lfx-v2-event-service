@@ -405,12 +405,18 @@ func (d *cventData) check() error {
 		return &UnavailableError{Reason: ReasonEventClosed}
 	}
 	for _, q := range d.questions {
-		needsChoices, ok := supportedQuestionTypes[q.Type]
-		if !ok || (needsChoices && (q.ChoicesNotFound || len(q.Choices) == 0)) {
+		if !questionSupported(q) {
 			return &UnavailableError{Reason: ReasonUnsupportedQuestion}
 		}
 	}
 	return nil
+}
+
+// questionSupported reports whether the form can present and answer the
+// question: its type is supported, with its choices when it needs them.
+func questionSupported(q cvent.Question) bool {
+	needsChoices, ok := supportedQuestionTypes[q.Type]
+	return ok && (!needsChoices || (!q.ChoicesNotFound && len(q.Choices) > 0))
 }
 
 // formConfig is what the event's configuration says about its form, with

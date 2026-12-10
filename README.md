@@ -482,7 +482,7 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 
 A missing or ambiguous fee is never taken for zero. The supported question types are one-line text, comment box (multi-line text), single choice and multi choice; an event with any other type, such as a file upload or matrix, offers no native path. A `fallback_url` is offered only when configured.
 
-To write an event's entry, run `go run ./scripts/eventconfig -cvent-event <Cvent event ID> -event <LFX event ID>`. It reads the event from LF's Cvent account (`-account sandbox` for the sandbox), with credentials from `bin/.vars` (`LF_CVENT_HOST`, `LF_CVENT_CLIENT_ID` and `LF_CVENT_CLIENT_SECRET`, or the same names without `LF_`), which it never prints. It only reads, about 5 Cvent calls plus one per question, and prints a YAML entry for `eventRegistration.events`:
+To write an event's entry, run `go run ./scripts/eventconfig -cvent-event <Cvent event ID> -event <LFX event ID>`. It reads the event from LF's Cvent account (`-account sandbox` for the sandbox), with credentials from `bin/.vars` (`LF_CVENT_HOST`, `LF_CVENT_CLIENT_ID` and `LF_CVENT_CLIENT_SECRET`, or the same names without `LF_`), which it never prints. It only reads: about 6 Cvent calls (a token and 5 reads) plus one per question, and more for a list longer than a page. It prints a YAML entry indented to paste under `eventRegistration.events` in the environment's values:
 
 - the tickets the form would offer now, judged by the rules above; every other ticket is a comment with its IDs and the reason, such as its price;
 - every question as a comment with its ID, text and type, to copy into `required` (consents included) or `reusable`. None is required for you: Cvent's API does not say which are;

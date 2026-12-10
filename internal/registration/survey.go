@@ -67,9 +67,7 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 		}
 	}
 	for _, q := range d.questions {
-		needsChoices, ok := supportedQuestionTypes[q.Type]
-		supported := ok && (!needsChoices || (!q.ChoicesNotFound && len(q.Choices) > 0))
-		s.Questions = append(s.Questions, SurveyQuestion{Question: q, Supported: supported})
+		s.Questions = append(s.Questions, SurveyQuestion{Question: q, Supported: questionSupported(q)})
 	}
 	return s, nil
 }
