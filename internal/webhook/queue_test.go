@@ -75,7 +75,7 @@ func TestTheQueueNeedsAStreamThatKeepsEveryItem(t *testing.T) {
 		"interest":         {func(c *jetstream.StreamConfig) { c.Retention = jetstream.InterestPolicy }, "must be a work queue"},
 		"memory":           {func(c *jetstream.StreamConfig) { c.Storage = jetstream.MemoryStorage }, "must use file storage"},
 		"discard old":      {func(c *jetstream.StreamConfig) { c.Discard = jetstream.DiscardOld }, "must discard new"},
-		"expiring":         {func(c *jetstream.StreamConfig) { c.MaxAge = 720 * time.Hour }, "must not expire"},
+		"expiring":         {func(c *jetstream.StreamConfig) { c.MaxAge = 720 * time.Hour }, "must not expire messages: its max age is 720h0m0s"},
 		"per-subject limit": {func(c *jetstream.StreamConfig) { c.MaxMsgsPerSubject = 1 },
 			"must discard new messages at its per-subject limit"},
 	} {

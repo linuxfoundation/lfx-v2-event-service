@@ -302,8 +302,9 @@ cventWebhook:
     # replicas: Cvent does not resend a delivery the stream loses, so use 3 where the
     # NATS cluster has 3 servers.
     replicas: 1
-    # Work is never expired, since that would drop it without notice: the stream has no
-    # maxAge, and the service refuses one that has. Unprocessed work stays until processed
+    # Work is never expired, since that would drop it without notice: the stream's maxAge
+    # is "0s" (no limit; an empty maxAge would get NACK's 1-year default), and the service
+    # refuses one that has an age limit. Unprocessed work stays until processed
     # (alert on pending work; see the README).
     # maxBytes bounds the stream. When full, new work is refused, so the delivery fails
     # with an alert rather than silently dropping older work.

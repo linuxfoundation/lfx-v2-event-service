@@ -79,7 +79,9 @@ func OpenQueue(ctx context.Context, nc *nats.Conn, stream string, opts ...QueueO
 	case cfg.Discard != jetstream.DiscardNew:
 		return nil, fmt.Errorf("webhook stream %s must discard new messages when full", stream)
 	case cfg.MaxAge != 0:
-		return nil, fmt.Errorf("webhook stream %s must not expire messages", stream)
+		// The NATS controller (NACK) gives a stream without maxAge a 1-year
+		// one: the chart sets "0s".
+		return nil, fmt.Errorf("webhook stream %s must not expire messages: its max age is %s", stream, cfg.MaxAge)
 	case cfg.MaxMsgsPerSubject > 0 && !cfg.DiscardNewPerSubject:
 		// A per-subject limit replaces older items of the same type,
 		// whatever Discard says, unless it too discards new ones.
