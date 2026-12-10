@@ -31,6 +31,10 @@ spec:
   # The service refuses a stream that could lose acknowledged work: file
   # storage, discard new, and no maxAge.
   storage: file
+  # Never expire work. "0s" is no limit; left empty, the NATS controller
+  # (NACK, through jsm.go's default stream) gives the stream a 1-year maxAge,
+  # which the service refuses at startup.
+  maxAge: "0s"
   replicas: {{ .replicas }}
   maxBytes: {{ .maxBytes | int64 }}
   maxMsgSize: {{ .maxMsgSize | int64 }}
