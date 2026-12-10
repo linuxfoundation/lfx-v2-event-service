@@ -253,6 +253,11 @@ type Attendee struct {
 	// them. They are personal data: never logged or stored.
 	FirstName string
 	LastName  string
+	// ContactSourceID is the registered contact's sourceId, when Cvent
+	// returns the contact with the attendee, as in an event's attendee list.
+	// It only says which attendees may be worth reading: a link reads the
+	// contact again.
+	ContactSourceID string
 }
 
 // Cancellation names the attendee to cancel. Cvent requires its event,

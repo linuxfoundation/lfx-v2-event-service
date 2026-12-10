@@ -346,6 +346,25 @@ func (r *Registrations) CventEventID(eventUID string) (string, bool) {
 	return event.CventEventID, true
 }
 
+// CventEvent is an LFX event configured with a Cvent event.
+type CventEvent struct {
+	EventUID     string
+	CventEventID string
+}
+
+// CventEvents returns every configured event that has a Cvent event, whether
+// or not native registration is on for it, in LFX event UID order.
+func (r *Registrations) CventEvents() []CventEvent {
+	var out []CventEvent
+	for uid, event := range r.events {
+		if event.CventEventID != "" {
+			out = append(out, CventEvent{EventUID: uid, CventEventID: event.CventEventID})
+		}
+	}
+	slices.SortFunc(out, func(a, b CventEvent) int { return strings.Compare(a.EventUID, b.EventUID) })
+	return out
+}
+
 // HasCventEvent reports whether an LFX event is configured with the Cvent
 // event. Cvent writes its IDs in either case.
 func (r *Registrations) HasCventEvent(cventEventID string) bool {

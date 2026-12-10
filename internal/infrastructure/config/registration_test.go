@@ -101,6 +101,19 @@ func TestConfiguredIgnoresTheSwitches(t *testing.T) {
 	assert.False(t, off.Configured("unknown-event"))
 }
 
+func TestCventEventsListsEveryEventWithACventEvent(t *testing.T) {
+	regs, err := ParseRegistrations(false, `{
+		"b-lookup-only": {"enabled": false, "cvent_event_id": "cvent-2"},
+		"a-enabled": {"enabled": true, "cvent_event_id": "cvent-1", "questions": {},
+			"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]},
+		"c-no-cvent": {"enabled": false}
+	}`)
+	require.NoError(t, err)
+
+	assert.Equal(t, []CventEvent{{EventUID: "a-enabled", CventEventID: "cvent-1"}, {EventUID: "b-lookup-only", CventEventID: "cvent-2"}},
+		regs.CventEvents(), "whatever the switches, in UID order")
+}
+
 func TestHasCventEventMatchesInEitherCase(t *testing.T) {
 	off, err := ParseRegistrations(false, eventsJSON)
 	require.NoError(t, err)

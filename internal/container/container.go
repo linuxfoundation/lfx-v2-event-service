@@ -154,8 +154,13 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
 	if recovery {
-		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore,
-			registration.WithQuotaGate(gate))
+		opts := []registration.Option{registration.WithQuotaGate(gate)}
+		if cfg.Webhook.Enabled() {
+			// The daily sync is the fallback for webhooks Cvent did not send,
+			// so it runs where webhooks are on.
+			opts = append(opts, registration.WithCventSync(backgroundClient, attemptStore))
+		}
+		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore, opts...)
 	}
 
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)

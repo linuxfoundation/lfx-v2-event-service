@@ -582,6 +582,42 @@ func (c *Client) ListAttendeesForContact(ctx context.Context, eventID, contactID
 	return attendees, nil
 }
 
+// eventAttendeePageSize is the page size of an event's attendee list: the
+// largest Cvent accepts was found to be 200 (1000 is refused), so the page
+// bound allows 20,000 accepted attendees.
+const eventAttendeePageSize = "200"
+
+// ListEventAttendees returns the event's Accepted attendees. Cvent filters
+// by event and status; both are compared again here, so a filter Cvent
+// ignored cannot return another event's attendees, and an attendee without
+// an ID, event or status is a bad response.
+func (c *Client) ListEventAttendees(ctx context.Context, eventID string) ([]Attendee, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	items, err := c.list(ctx, "/attendees", [][2]string{
+		{"filter", "event.id eq " + Quote(eventID) + " and status eq " + Quote(acceptedStatus)},
+		{"limit", eventAttendeePageSize},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var attendees []Attendee
+	for _, item := range items {
+		a, ok := mapAttendee(item)
+		if !ok || a.EventID == "" || a.Status == "" {
+			return nil, fail(ReasonBadResponse, 0)
+		}
+		if SameID(a.EventID, eventID) && a.Status == acceptedStatus {
+			attendees = append(attendees, a)
+		}
+	}
+	return attendees, nil
+}
+
+// acceptedStatus is an attendee's status once registered.
+const acceptedStatus = "Accepted"
+
 // ListOrdersForAttendee returns the attendee's orders on the event. The
 // request is the one lfx-cvent-tools uses in production. The attendee is
 // compared again here, so a filter Cvent ignored cannot return someone else's
@@ -663,6 +699,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 			ID        string `json:"id"`
 			FirstName string `json:"firstName"`
 			LastName  string `json:"lastName"`
+			SourceID  string `json:"sourceId"`
 		} `json:"contact"`
 		AdmissionItem *struct {
 			ID   string `json:"id"`
@@ -688,6 +725,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 	}
 	if v.Contact != nil {
 		a.ContactID, a.FirstName, a.LastName = v.Contact.ID, v.Contact.FirstName, v.Contact.LastName
+		a.ContactSourceID = v.Contact.SourceID
 	}
 	return a, true
 }

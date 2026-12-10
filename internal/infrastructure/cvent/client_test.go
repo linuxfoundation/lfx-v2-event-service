@@ -638,6 +638,45 @@ func TestAttendeesForAnotherContactOrEventAreIgnored(t *testing.T) {
 	assert.Equal(t, "F7NXDLNVHF9", attendees[0].ConfirmationNumber)
 }
 
+func TestEventAttendeesAreTheEventsAcceptedOnes(t *testing.T) {
+	const otherEvent = "99999999-9999-9999-9999-999999999999"
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": "a-1", "confirmationNumber": "F7NXDLNVHF9", "status": "Accepted",
+				"event": map[string]any{"id": strings.ToUpper(eventID)}, "contact": map[string]any{"id": contactID, "sourceId": "jdoe"}},
+			map[string]any{"id": "a-2", "status": "Cancelled",
+				"event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID}},
+			map[string]any{"id": "a-3", "status": "Accepted",
+				"event": map[string]any{"id": otherEvent}, "contact": map[string]any{"id": contactID}},
+		}})
+	})
+
+	attendees, err := c.ListEventAttendees(context.Background(), eventID)
+
+	require.NoError(t, err)
+	require.Len(t, attendees, 1, "a filter Cvent ignored cannot return other statuses or events")
+	assert.Equal(t, "a-1", attendees[0].ID)
+	assert.Equal(t, "jdoe", attendees[0].ContactSourceID, "the embedded contact's sourceId")
+	assert.Contains(t, fake.calls[0], "/ea/attendees?filter=event.id%20eq%20%27"+eventID+"%27%20and%20status%20eq%20%27Accepted%27&limit=200")
+}
+
+func TestAnEventAttendeeWithoutEventOrStatusIsABadResponse(t *testing.T) {
+	for _, attendee := range []map[string]any{
+		{"id": "a-1", "status": "Accepted"},
+		{"id": "a-1", "event": map[string]any{"id": eventID}},
+		{"status": "Accepted", "event": map[string]any{"id": eventID}},
+	} {
+		c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{attendee}})
+		})
+		_, err := c.ListEventAttendees(context.Background(), eventID)
+		assert.Equal(t, ReasonBadResponse, reason(t, err), "%v", attendee)
+	}
+	c, _, _ := newTestClient(t, nil)
+	_, err := c.ListEventAttendees(context.Background(), "not-an-id")
+	assert.Equal(t, ReasonInvalidInput, reason(t, err))
+}
+
 func TestOrdersWithoutReadableAmountsAreNeverAZeroBalance(t *testing.T) {
 	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
 		order := map[string]any{"id": "o-1", "attendee": map[string]any{"id": attendeeID}, "amountOrdered": 0, "amountPaid": 0}

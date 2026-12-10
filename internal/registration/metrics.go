@@ -30,6 +30,7 @@ const (
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
 	opWebhookLink   = "webhook_link"
+	opCventSync     = "cvent_sync"
 	opContactCheck  = "contact_check"
 	opCancel        = "cancel"
 	opEditForm      = "edit_form"
@@ -50,7 +51,7 @@ func newMetrics(mp metric.MeterProvider) *metrics {
 	// Instrument creation only fails on an invalid name or unit, which these
 	// constants are not; a failed instrument is a no-op.
 	calls, _ := m.Int64Histogram(MetricCventCalls,
-		metric.WithDescription("Cvent API requests one operation made, token requests excluded: a form open (0 when it joined a read in flight), a new submission, a registration read, a reconciliation pass, a pass a Cvent webhook prompted or a contact check."),
+		metric.WithDescription("Cvent API requests one operation made, token requests excluded: a form open (0 when it joined a read in flight), a new submission, a registration read, a reconciliation pass, a pass a Cvent webhook prompted, a contact check or the listing of an event's attendees by the daily sync."),
 		metric.WithExplicitBucketBoundaries(0, 1, 2, 3, 5, 8, 13, 21, 34))
 	attemptsCounter, _ := m.Int64Counter(MetricAttempts,
 		metric.WithDescription("Registration attempts reaching a state, by state and safe error code: new submissions as they return, and reconciliation as it confirms or escalates."))
