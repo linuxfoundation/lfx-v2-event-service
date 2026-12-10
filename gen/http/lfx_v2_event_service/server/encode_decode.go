@@ -1583,6 +1583,8 @@ func marshalLfxv2eventserviceFormTicketToFormTicketResponseBody(v *lfxv2eventser
 		RegistrationTypeID: v.RegistrationTypeID,
 		AdmissionItemID:    v.AdmissionItemID,
 		Name:               v.Name,
+		Registration:       v.Registration,
+		RegistrationURL:    v.RegistrationURL,
 	}
 	if v.Fee != nil {
 		res.Fee = marshalLfxv2eventserviceTicketFeeToTicketFeeResponseBody(v.Fee)

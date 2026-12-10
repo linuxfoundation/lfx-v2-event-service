@@ -88,7 +88,7 @@ func TestTheEntryParsesAndStartsDisabled(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"registration_type_id": attendee, "admission_item_id": item, "eligibility": "public"}},
 		entry["tickets"], "only the ticket the form would offer")
 	assert.NotContains(t, out, cvent.DefaultRegistrationTypeID, "the default type is never listed")
-	assert.Contains(t, out, "Sponsor, on \"Event Registration\" ("+sponsor+", "+item+"): paid, 10.00 USD; registered on Cvent.")
+	assert.Contains(t, out, "Sponsor, on \"Event Registration\" ("+sponsor+", "+item+"): paid, 10.00 USD; add it to list it on the form, bought on Cvent at fallback_url or its registration_url.")
 	assert.Contains(t, out, "Project Staff, on \"Event Registration\" ("+staff+", "+item+"): no registration path in Cvent's API.")
 	assert.Contains(t, out, "Unsupported question, which keeps the form unavailable: ed6699f0-eb3e-457d-8985-d4ace8ba6ee3")
 	assert.Contains(t, out, "# Test event: # not YAML, 2027-12-01T17:00:00.000Z", "Cvent's text stays on one comment line")

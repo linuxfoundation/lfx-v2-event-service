@@ -207,7 +207,7 @@ func reason(t registration.SurveyTicket) string {
 	for _, f := range t.Paid {
 		fees = append(fees, strings.TrimSpace(strconv.FormatFloat(f.Amount, 'f', 2, 64)+" "+oneLine(f.Currency)))
 	}
-	return "paid, " + strings.Join(fees, " or ") + "; registered on Cvent"
+	return "paid, " + strings.Join(fees, " or ") + "; add it to list it on the form, bought on Cvent at fallback_url or its registration_url"
 }
 
 // oneLine keeps Cvent's text to one printable line, so a comment cannot

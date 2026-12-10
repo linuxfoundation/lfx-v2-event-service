@@ -94,6 +94,10 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 		Tickets: []registration.Ticket{{
 			RegistrationTypeID: "type-1", RegistrationPathID: "path-1", AdmissionItemID: "item-1",
 			Name: "Attendee", Fee: registration.Fee{AmountMinor: 0, Currency: "USD"},
+		}, {
+			RegistrationTypeID: "type-2", RegistrationPathID: "path-1", AdmissionItemID: "item-1",
+			Name: "Sponsor", Fee: registration.Fee{AmountMinor: 1000, Currency: "USD"},
+			RegistrationURL: "https://cvent.example.com/sponsor",
 		}},
 		Questions: []cvent.Question{
 			{ID: "q-1", Text: "Company", Type: "OpenEndedTextOneLine", ChoicesNotFound: true},
@@ -113,7 +117,10 @@ func TestRegistrationFormIsReturned(t *testing.T) {
 		"event_uid": "lfx-event",
 		"form_revision": "rev-1",
 		"tickets": [{"registration_type_id": "type-1", "admission_item_id": "item-1", "name": "Attendee",
-			"fee": {"amount_minor": 0, "currency": "USD"}}],
+			"fee": {"amount_minor": 0, "currency": "USD"}, "registration": "native"},
+			{"registration_type_id": "type-2", "admission_item_id": "item-1", "name": "Sponsor",
+			"fee": {"amount_minor": 1000, "currency": "USD"}, "registration": "cvent",
+			"registration_url": "https://cvent.example.com/sponsor"}],
 		"questions": [
 			{"id": "q-1", "text": "Company", "type": "OpenEndedTextOneLine", "choices": [], "required": true},
 			{"id": "q-2", "text": "Diet", "type": "SingleChoice", "tag": "required", "code": "DIET",

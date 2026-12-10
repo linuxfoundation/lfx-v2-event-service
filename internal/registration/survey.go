@@ -5,8 +5,6 @@ package registration
 
 import (
 	"context"
-	"slices"
-	"strings"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -77,11 +75,7 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 func paidFees(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) []cvent.FeeItem {
 	var out []cvent.FeeItem
 	for _, fee := range fees {
-		if !strings.EqualFold(fee.ProductID, admissionItemID) || fee.Active == nil || !*fee.Active || fee.Amount == 0 {
-			continue
-		}
-		if len(fee.RegistrationTypeIDs) > 0 && !slices.ContainsFunc(fee.RegistrationTypeIDs,
-			func(id string) bool { return cvent.SameID(id, registrationTypeID) }) {
+		if !feeApplies(fee, admissionItemID, registrationTypeID) || fee.Active == nil || !*fee.Active || fee.Amount == 0 {
 			continue
 		}
 		out = append(out, fee)

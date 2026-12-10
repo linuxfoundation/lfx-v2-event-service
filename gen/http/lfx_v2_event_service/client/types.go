@@ -63,7 +63,8 @@ type GetRegistrationFormResponseBody struct {
 	// links. Send it back on submit; a different current revision means the form
 	// changed and must be reloaded.
 	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
-	// Approved tickets that Cvent currently shows open and free
+	// Approved tickets that Cvent currently shows open: free ones, registered for
+	// here, and paid ones, bought on Cvent. At least one is free.
 	Tickets []*FormTicketResponseBody `form:"tickets,omitempty" json:"tickets,omitempty" xml:"tickets,omitempty"`
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
@@ -949,8 +950,14 @@ type FormTicketResponseBody struct {
 	AdmissionItemID *string `form:"admission_item_id,omitempty" json:"admission_item_id,omitempty" xml:"admission_item_id,omitempty"`
 	// Registration type name
 	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
-	// Current fee
+	// Current fee: zero for a native ticket, the price of a cvent one
 	Fee *TicketFeeResponseBody `form:"fee,omitempty" json:"fee,omitempty" xml:"fee,omitempty"`
+	// Where the ticket is registered for: native, here, with this form; cvent, on
+	// Cvent at registration_url, since paid tickets are bought there. Submitting a
+	// cvent ticket is refused.
+	Registration *string `form:"registration,omitempty" json:"registration,omitempty" xml:"registration,omitempty"`
+	// The Cvent page where a cvent ticket is bought; absent for a native ticket
+	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
 }
 
 // TicketFeeResponseBody is used to define fields on response body types.
@@ -3168,10 +3175,21 @@ func ValidateFormTicketResponseBody(body *FormTicketResponseBody) (err error) {
 	if body.Fee == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("fee", "body"))
 	}
+	if body.Registration == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration", "body"))
+	}
 	if body.Fee != nil {
 		if err2 := validateTicketFeeResponseBody(body.Fee, "body.fee"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	if body.Registration != nil {
+		if !(*body.Registration == "native" || *body.Registration == "cvent") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.registration", *body.Registration, []any{"native", "cvent"}))
+		}
+	}
+	if body.RegistrationURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.registration_url", *body.RegistrationURL, goa.FormatURI))
 	}
 	return
 }
@@ -3191,10 +3209,21 @@ func validateFormTicketResponseBody(body *FormTicketResponseBody, path string) (
 	if body.Fee == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("fee", path))
 	}
+	if body.Registration == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration", path))
+	}
 	if body.Fee != nil {
 		if err2 := validateTicketFeeResponseBody(body.Fee, path+".fee"); err2 != nil {
 			err = goa.MergeErrors(err, err2)
 		}
+	}
+	if body.Registration != nil {
+		if !(*body.Registration == "native" || *body.Registration == "cvent") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".registration", *body.Registration, []any{"native", "cvent"}))
+		}
+	}
+	if body.RegistrationURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat(path+".registration_url", *body.RegistrationURL, goa.FormatURI))
 	}
 	return
 }

@@ -2253,6 +2253,8 @@ func unmarshalFormTicketResponseBodyToLfxv2eventserviceFormTicket(v *FormTicketR
 		RegistrationTypeID: *v.RegistrationTypeID,
 		AdmissionItemID:    *v.AdmissionItemID,
 		Name:               *v.Name,
+		Registration:       *v.Registration,
+		RegistrationURL:    v.RegistrationURL,
 	}
 	res.Fee = unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(v.Fee)
 

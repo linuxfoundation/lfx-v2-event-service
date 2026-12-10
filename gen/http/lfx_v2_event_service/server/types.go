@@ -63,7 +63,8 @@ type GetRegistrationFormResponseBody struct {
 	// links. Send it back on submit; a different current revision means the form
 	// changed and must be reloaded.
 	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
-	// Approved tickets that Cvent currently shows open and free
+	// Approved tickets that Cvent currently shows open: free ones, registered for
+	// here, and paid ones, bought on Cvent. At least one is free.
 	Tickets []*FormTicketResponseBody `form:"tickets" json:"tickets" xml:"tickets"`
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
@@ -949,8 +950,14 @@ type FormTicketResponseBody struct {
 	AdmissionItemID string `form:"admission_item_id" json:"admission_item_id" xml:"admission_item_id"`
 	// Registration type name
 	Name string `form:"name" json:"name" xml:"name"`
-	// Current fee
+	// Current fee: zero for a native ticket, the price of a cvent one
 	Fee *TicketFeeResponseBody `form:"fee" json:"fee" xml:"fee"`
+	// Where the ticket is registered for: native, here, with this form; cvent, on
+	// Cvent at registration_url, since paid tickets are bought there. Submitting a
+	// cvent ticket is refused.
+	Registration string `form:"registration" json:"registration" xml:"registration"`
+	// The Cvent page where a cvent ticket is bought; absent for a native ticket
+	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
 }
 
 // TicketFeeResponseBody is used to define fields on response body types.
