@@ -19,6 +19,7 @@ LF events are run in Cvent. Before this service, registering meant leaving LFX f
 
 | A person can                                        | Through                                          | What the service does                                                                                                             |
 |-----------------------------------------------------|--------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| See what registration the event offers             | `GET /events/{event_uid}/settings`               | Answers from its configuration, without calling Cvent: whether native registration and the registration lookup are on for the event. |
 | See an event's registration form                    | `GET /events/{event_uid}/registration-form`      | Reads the event's live form from Cvent: open, free tickets, questions and consents, plus contact details prefilled from their LFX profile. |
 | Register                                            | `POST /events/{event_uid}/registrations`         | Checks the answers against the live form, finds or creates their Cvent contact, creates the attendee once, and confirms it with Cvent. |
 | Follow the registration                             | `GET /registrations/{registration_uid}/status`   | Answers from its own records: pending, confirmed, rejected or cancelled, and what the client should do next.                     |
@@ -253,7 +254,24 @@ interface ApiError {
 
 ### 1. Event page: choose the call to action
 
-On the event page, ask whether the person is already registered:
+First ask which registration features the event has. This reads only the service's configuration: it never calls Cvent and is not rate-limited, so call it on every event page:
+
+```http
+GET /events/{event_uid}/settings
+Authorization: Bearer <token>
+```
+
+| Response                                   | Do                                                                                                   |
+|--------------------------------------------|------------------------------------------------------------------------------------------------------|
+| `200 {"native_registration": true, ...}`   | Offer registration in LFX (the form in step 2).                                                       |
+| `200 {"native_registration": false, ...}`  | Send the person to Cvent to register.                                                                 |
+| `200 {..., "registration_lookup": true}`   | Ask whether the person is already registered (below).                                                 |
+| `200 {..., "registration_lookup": false}`  | Skip that call: it would only answer `404`.                                                           |
+| `404 not_found`                            | The event is not configured here: send the person to Cvent, and make neither call.                    |
+
+`native_registration: true` means the form may be requested, not that it will open: the form can still answer `409 registration_unavailable` from Cvent's current data (step 2).
+
+When `registration_lookup` is true, ask whether the person is already registered:
 
 ```http
 GET /events/{event_uid}/registration
@@ -263,7 +281,8 @@ Authorization: Bearer <token>
 | Response                    | Show                                                                                                   |
 |-----------------------------|--------------------------------------------------------------------------------------------------------|
 | `200`                       | "You're registered", with the ticket and event details and the wallet pass. Offer edit and cancel only when those features are on and you know the LFX `registration_uid` (from this person's submission); otherwise, for example for a registration made on Cvent's site, send the person to Cvent to change it. |
-| `404 not_found`             | The "Register" button. A 404 also covers an event not configured here; the form call below tells them apart. |
+| `404 not_found`             | The "Register" button: in LFX when `native_registration` is true, otherwise to Cvent. |
+| `403 impersonation_not_allowed` | The session acts as another user: show neither "registered" nor "Register". The settings describe the event, not the caller, so they still say the lookup is on. |
 | `429` / `503`               | Keep the page usable; retry later. Do not show "not registered".                                        |
 
 This read finds registrations made anywhere, including on Cvent's own site. The lookup does not return a `registration_uid`, and edit, cancel and status need it. Right after a submission, take it from the submission response. After a reload or on another device, read the person's `event_registration` documents through the query service (filter by the tag `event_uid:<event_uid>`, state `confirmed`): each document's `uid` is the `registration_uid`. These documents exist only with `INDEX_PUBLISHING_ENABLED=true` (see [Index and FGA publication](#index-and-fga-publication)). Without a known `registration_uid`, offer no edit or cancel, and send the person to Cvent. A UID does not guarantee the registration can be changed here: a registration made on Cvent's site and linked by Cvent's webhooks also gets one and is published like the others, without saying where it was made. Offer edit and cancel, and on `409 edit_in_cvent` or `409 cancel_in_cvent` send the person to Cvent (`fallback_url` when present).
@@ -421,6 +440,7 @@ Cvent sends whatever cancellation email the event is set up to send.
 ### Checklist
 
 - [ ] Every call sends the person's token; no user IDs in requests.
+- [ ] The event page starts from `GET /events/{event_uid}/settings`; the lookup and the form are called only when it says they are on.
 - [ ] One idempotency key per submission, reused on retries, new after a change or a rejection.
 - [ ] Branch on `code`, `reason` and `next_action`; never on `message`.
 - [ ] `required` comes only from the form; consents rendered as checkboxes with their `link`.
@@ -542,6 +562,8 @@ A recorded attempt is returned as `{"registration_uid", "status", "error_code", 
 | `rejected` with any other code                                | `submit_again`: nothing was created; a new submission with a new `Idempotency-Key` may succeed.                                                       |
 
 Status errors: `400 invalid_request` for a malformed UID, `401 unauthorized`, `403 forbidden` for someone else's attempt, `403 impersonation_not_allowed` while acting as another user, `404 not_found` for an unknown attempt or while native registration is off, and `503 upstream_unavailable` when the state store cannot be read.
+
+`GET /events/{event_uid}/settings` returns `{"native_registration": bool, "registration_lookup": bool}` for any signed-in user (Heimdall JWT), so a client knows which calls to make before it makes them. It reads only the configuration and what the service started with: it never calls Cvent, is not rate-limited, and says nothing about the caller, so impersonated sessions may read it. `native_registration` is true when `REGISTRATION_ENABLED` is on and the event is configured with `enabled: true`. `registration_lookup` is true when the event has a `cvent_event_id` (enabled or not) and the service reads registrations from Cvent (Cvent configured and no mock authentication). Errors: `401 unauthorized`; `404 not_found` when the event is not in `EVENT_REGISTRATION_CONFIG`.
 
 `GET /events/{event_uid}/registration` returns the signed-in person's accepted Cvent registration for the event, for My Events and the wallet pass: `{"status": "Accepted", "confirmation_number", "attendee_id", "attendee_name", "ticket_name", "event_name", "start_date", "end_date", "timezone", "venue", "venue_city", "venue_address"}`. Optional values are included only when Cvent has them. The venue is the event's first venue in Cvent, and virtual events have none. It reads Cvent, so it also finds a registration made on Cvent's own site, for any event configured with a Cvent event ID, whether or not native registration is on for it. It is never served with mock authentication (`JWT_AUTH_DISABLED_MOCK_LOCAL_PRINCIPAL`), which would let anyone read the configured person's registration. The person comes from the token only. Their contacts are found by the LFID as `sourceId` first. Only if none of those has an accepted registration, they are found by the token's email. Heimdall's JWT carries an email only when the identity provider verified it: its `create_jwt` finalizer denies the request on an unverified one rather than forward an `email_verified` claim. A token without an email matches by LFID only. Contacts are checked newest first, at most 5 in all. The first Accepted attendee on the event with a confirmation number is returned (Dec 8 decision; the email match applies to this read only). It costs about 4–8 Cvent calls (`operation="registration_read"`) and shares the per-principal limit of form reads. Errors: `401 unauthorized`; `403 impersonation_not_allowed` while acting as another user, so support staff impersonating someone never see their confirmation number; `404 not_found` when there is no accepted registration, the event is not configured, or Cvent is not configured, always the same so nothing says whose registration exists; `429 rate_limited`; `503 upstream_unavailable` when Cvent cannot be read. The confirmation number admits the person at check-in: clients must not log or share it.
 

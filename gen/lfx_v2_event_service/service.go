@@ -79,6 +79,15 @@ type Service interface {
 	// Accepted registration with a confirmation number is returned; anything else
 	// is not found.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
+	// Read which registration features the service offers for an event, so the
+	// client knows what to show before it asks for more. It reads the service's
+	// configuration only: it never calls Cvent, is not rate-limited and says
+	// nothing about the caller, so an impersonated session may read it.
+	// native_registration says the registration form may be requested; the form
+	// can still answer registration_unavailable from current Cvent data.
+	// registration_lookup says get-my-registration can find the person's
+	// registration, wherever it was made.
+	GetEventSettings(context.Context, *GetEventSettingsPayload) (res *EventSettings, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
 	// the configured webhook token. This route is not behind Heimdall: Heimdall
@@ -114,7 +123,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [11]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "validate-cvent-webhook", "receive-cvent-webhook"}
+var MethodNames = [12]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "validate-cvent-webhook", "receive-cvent-webhook"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -262,6 +271,17 @@ type EditRegistrationPayload struct {
 	Answers []*EditAnswer
 }
 
+// EventSettings is the result type of the lfx_v2_event_service service
+// get-event-settings method.
+type EventSettings struct {
+	// Native registration is on for the event: the registration form may be
+	// requested. When false, send the person to Cvent.
+	NativeRegistration bool
+	// The person's registration can be read with get-my-registration, whether it
+	// was made here or on Cvent's own site.
+	RegistrationLookup bool
+}
+
 type ForbiddenError struct {
 	// Machine-readable error code
 	Code string
@@ -311,6 +331,15 @@ type FormTicket struct {
 	Name string
 	// Current fee
 	Fee *TicketFee
+}
+
+// GetEventSettingsPayload is the payload type of the lfx_v2_event_service
+// service get-event-settings method.
+type GetEventSettingsPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
 }
 
 // GetMyRegistrationPayload is the payload type of the lfx_v2_event_service

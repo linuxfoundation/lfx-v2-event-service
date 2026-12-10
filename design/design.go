@@ -470,6 +470,38 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("get-event-settings", func() {
+		dsl.Description("Read which registration features the service offers for an event, so the client " +
+			"knows what to show before it asks for more. It reads the service's configuration only: it " +
+			"never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated " +
+			"session may read it. native_registration says the registration form may be requested; the " +
+			"form can still answer registration_unavailable from current Cvent data. registration_lookup " +
+			"says get-my-registration can find the person's registration, wherever it was made.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Required("event_uid")
+		})
+		dsl.Result(EventSettings)
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("NotFound", NotFoundError, "The event is not configured")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/settings")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("validate-cvent-webhook", func() {
 		dsl.Description("Cvent's check of the webhook endpoint, sent when a webhook configuration is " +
 			"activated or validated. It answers 200 when the Authorization header holds the configured " +
@@ -518,6 +550,15 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
 		})
 	})
+})
+
+// EventSettings says which registration features the service offers for an event.
+var EventSettings = dsl.Type("EventSettings", func() {
+	dsl.Attribute("native_registration", dsl.Boolean, "Native registration is on for the event: the "+
+		"registration form may be requested. When false, send the person to Cvent.")
+	dsl.Attribute("registration_lookup", dsl.Boolean, "The person's registration can be read with "+
+		"get-my-registration, whether it was made here or on Cvent's own site.")
+	dsl.Required("native_registration", "registration_lookup")
 })
 
 // AcceptedRegistration is a person's accepted Cvent registration for an event.

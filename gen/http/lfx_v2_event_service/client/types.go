@@ -260,6 +260,17 @@ type GetMyRegistrationResponseBody struct {
 	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
 }
 
+// GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
+// service "get-event-settings" endpoint HTTP response body.
+type GetEventSettingsResponseBody struct {
+	// Native registration is on for the event: the registration form may be
+	// requested. When false, send the person to Cvent.
+	NativeRegistration *bool `form:"native_registration,omitempty" json:"native_registration,omitempty" xml:"native_registration,omitempty"`
+	// The person's registration can be read with get-my-registration, whether it
+	// was made here or on Cvent's own site.
+	RegistrationLookup *bool `form:"registration_lookup,omitempty" json:"registration_lookup,omitempty" xml:"registration_lookup,omitempty"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -814,6 +825,36 @@ type GetMyRegistrationUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "get-my-registration" endpoint HTTP response
 // body for the "UpstreamUnavailable" error.
 type GetMyRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetEventSettingsInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetEventSettingsInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetEventSettingsNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "NotFound" error.
+type GetEventSettingsNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetEventSettingsUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "Unauthorized" error.
+type GetEventSettingsUnauthorizedResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -1852,6 +1893,50 @@ func NewGetMyRegistrationUpstreamUnavailable(body *GetMyRegistrationUpstreamUnav
 	return v
 }
 
+// NewGetEventSettingsEventSettingsOK builds a "lfx_v2_event_service" service
+// "get-event-settings" endpoint result from a HTTP "OK" response.
+func NewGetEventSettingsEventSettingsOK(body *GetEventSettingsResponseBody) *lfxv2eventservice.EventSettings {
+	v := &lfxv2eventservice.EventSettings{
+		NativeRegistration: *body.NativeRegistration,
+		RegistrationLookup: *body.RegistrationLookup,
+	}
+
+	return v
+}
+
+// NewGetEventSettingsInternalServerError builds a lfx_v2_event_service service
+// get-event-settings endpoint InternalServerError error.
+func NewGetEventSettingsInternalServerError(body *GetEventSettingsInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetEventSettingsNotFound builds a lfx_v2_event_service service
+// get-event-settings endpoint NotFound error.
+func NewGetEventSettingsNotFound(body *GetEventSettingsNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetEventSettingsUnauthorized builds a lfx_v2_event_service service
+// get-event-settings endpoint Unauthorized error.
+func NewGetEventSettingsUnauthorized(body *GetEventSettingsUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // NewValidateCventWebhookNotFound builds a lfx_v2_event_service service
 // validate-cvent-webhook endpoint NotFound error.
 func NewValidateCventWebhookNotFound(body *ValidateCventWebhookNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
@@ -2209,6 +2294,18 @@ func ValidateGetMyRegistrationResponseBody(body *GetMyRegistrationResponseBody) 
 		if !(*body.Status == "Accepted") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.status", *body.Status, []any{"Accepted"}))
 		}
+	}
+	return
+}
+
+// ValidateGetEventSettingsResponseBody runs the validations defined on
+// GetEventSettingsResponseBody
+func ValidateGetEventSettingsResponseBody(body *GetEventSettingsResponseBody) (err error) {
+	if body.NativeRegistration == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("native_registration", "body"))
+	}
+	if body.RegistrationLookup == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_lookup", "body"))
 	}
 	return
 }
@@ -2916,6 +3013,42 @@ func ValidateGetMyRegistrationUnauthorizedResponseBody(body *GetMyRegistrationUn
 // ValidateGetMyRegistrationUpstreamUnavailableResponseBody runs the
 // validations defined on GetMyRegistrationUpstreamUnavailableResponseBody
 func ValidateGetMyRegistrationUpstreamUnavailableResponseBody(body *GetMyRegistrationUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetEventSettingsInternalServerErrorResponseBody runs the validations
+// defined on GetEventSettingsInternalServerErrorResponseBody
+func ValidateGetEventSettingsInternalServerErrorResponseBody(body *GetEventSettingsInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetEventSettingsNotFoundResponseBody runs the validations defined on
+// GetEventSettingsNotFoundResponseBody
+func ValidateGetEventSettingsNotFoundResponseBody(body *GetEventSettingsNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetEventSettingsUnauthorizedResponseBody runs the validations
+// defined on GetEventSettingsUnauthorizedResponseBody
+func ValidateGetEventSettingsUnauthorizedResponseBody(body *GetEventSettingsUnauthorizedResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}
