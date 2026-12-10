@@ -692,6 +692,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		ConfirmationNumber string `json:"confirmationNumber"`
 		ReferenceID        string `json:"referenceId"`
 		Status             string `json:"status"`
+		Guest              bool   `json:"guest"`
 		Event              *struct {
 			ID string `json:"id"`
 		} `json:"event"`
@@ -713,7 +714,8 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
 		return Attendee{}, false
 	}
-	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status}
+	a := Attendee{ID: v.ID, ConfirmationNumber: v.ConfirmationNumber, ReferenceID: v.ReferenceID, Status: v.Status,
+		Guest: v.Guest}
 	if v.AdmissionItem != nil {
 		a.AdmissionItemID, a.AdmissionItemName = v.AdmissionItem.ID, v.AdmissionItem.Name
 	}
