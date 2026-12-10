@@ -50,6 +50,8 @@ func TestSurveyJudgesEveryTicketAsTheFormDoes(t *testing.T) {
 	sponsor := surveyTicket(t, s, sponsorType)
 	assert.Equal(t, ReasonNotFree, sponsor.Reason)
 	assert.Equal(t, []cvent.FeeItem{paid}, sponsor.Paid, "only the active, non-zero fee that applies")
+	assert.True(t, sponsor.PriceShown)
+	assert.Equal(t, Fee{AmountMinor: 1000, Currency: "USD"}, sponsor.Price, "the price the form would show")
 	assert.EqualValues(t, 5, fake.reads.Load(), "one read of each resource")
 }
 

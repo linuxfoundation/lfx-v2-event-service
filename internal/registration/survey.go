@@ -5,8 +5,6 @@ package registration
 
 import (
 	"context"
-	"slices"
-	"strings"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
@@ -36,6 +34,10 @@ type SurveyTicket struct {
 	Fee Fee
 	// Paid are the active fees that apply to a ticket that is not free.
 	Paid []cvent.FeeItem
+	// Price is the price the form shows for a paid ticket, when PriceShown;
+	// a paid ticket whose price is uncertain is not listed on the form.
+	Price      Fee
+	PriceShown bool
 }
 
 // SurveyQuestion is a question on the event's form.
@@ -62,6 +64,7 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 			st := SurveyTicket{RegistrationType: rt, AdmissionItem: item, Reason: reason, Fee: ticket.Fee}
 			if reason == ReasonNotFree {
 				st.Paid = paidFees(d.fees, item.ID, rt.ID)
+				st.Price, st.PriceShown = paidPrice(d.fees, item.ID, rt.ID)
 			}
 			s.Tickets = append(s.Tickets, st)
 		}
@@ -77,11 +80,7 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 func paidFees(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) []cvent.FeeItem {
 	var out []cvent.FeeItem
 	for _, fee := range fees {
-		if !strings.EqualFold(fee.ProductID, admissionItemID) || fee.Active == nil || !*fee.Active || fee.Amount == 0 {
-			continue
-		}
-		if len(fee.RegistrationTypeIDs) > 0 && !slices.ContainsFunc(fee.RegistrationTypeIDs,
-			func(id string) bool { return cvent.SameID(id, registrationTypeID) }) {
+		if !feeApplies(fee, admissionItemID, registrationTypeID) || fee.Active == nil || !*fee.Active || fee.Amount == 0 {
 			continue
 		}
 		out = append(out, fee)

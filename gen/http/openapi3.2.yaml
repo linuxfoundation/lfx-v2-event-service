@@ -180,13 +180,17 @@ paths:
                                         amount_minor: 0
                                         currency: USD
                                       name: Sit at occaecati ipsum voluptatem illum.
+                                      registration: native
                                       registration_type_id: Tempore placeat non.
+                                      registration_url: https://cvent.example.com/event/register
                                     - admission_item_id: Eaque velit.
                                       fee:
                                         amount_minor: 0
                                         currency: USD
                                       name: Sit at occaecati ipsum voluptatem illum.
+                                      registration: native
                                       registration_type_id: Tempore placeat non.
+                                      registration_url: https://cvent.example.com/event/register
                 "401":
                     description: 'Unauthorized: Missing or invalid token'
                     content:
@@ -1601,22 +1605,37 @@ components:
                     type: string
                     description: Registration type name
                     example: Sit at occaecati ipsum voluptatem illum.
+                registration:
+                    type: string
+                    description: 'Where the ticket is registered for: native, here, with this form; cvent, on Cvent at registration_url, since paid tickets are bought there. Submitting a cvent ticket is refused.'
+                    example: native
+                    enum:
+                        - native
+                        - cvent
                 registration_type_id:
                     type: string
                     description: Cvent registration type ID
                     example: Tempore placeat non.
+                registration_url:
+                    type: string
+                    description: The Cvent page where a cvent ticket is bought; absent for a native ticket
+                    example: https://cvent.example.com/event/register
+                    format: uri
             example:
                 admission_item_id: Eaque velit.
                 fee:
                     amount_minor: 0
                     currency: USD
                 name: Sit at occaecati ipsum voluptatem illum.
+                registration: native
                 registration_type_id: Tempore placeat non.
+                registration_url: https://cvent.example.com/event/register
             required:
                 - registration_type_id
                 - admission_item_id
                 - name
                 - fee
+                - registration
         InternalServerError:
             type: object
             properties:
@@ -2041,20 +2060,24 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/FormTicket'
-                    description: Approved tickets that Cvent currently shows open and free
+                    description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free.'
                     example:
                         - admission_item_id: Eaque velit.
                           fee:
                             amount_minor: 0
                             currency: USD
                           name: Sit at occaecati ipsum voluptatem illum.
+                          registration: native
                           registration_type_id: Tempore placeat non.
+                          registration_url: https://cvent.example.com/event/register
                         - admission_item_id: Eaque velit.
                           fee:
                             amount_minor: 0
                             currency: USD
                           name: Sit at occaecati ipsum voluptatem illum.
+                          registration: native
                           registration_type_id: Tempore placeat non.
+                          registration_url: https://cvent.example.com/event/register
             description: An event's registration form, read from Cvent when requested.
             example:
                 contact:
@@ -2101,13 +2124,17 @@ components:
                         amount_minor: 0
                         currency: USD
                       name: Sit at occaecati ipsum voluptatem illum.
+                      registration: native
                       registration_type_id: Tempore placeat non.
+                      registration_url: https://cvent.example.com/event/register
                     - admission_item_id: Eaque velit.
                       fee:
                         amount_minor: 0
                         currency: USD
                       name: Sit at occaecati ipsum voluptatem illum.
+                      registration: native
                       registration_type_id: Tempore placeat non.
+                      registration_url: https://cvent.example.com/event/register
             required:
                 - event_uid
                 - form_revision
@@ -2266,7 +2293,7 @@ components:
             properties:
                 amount_minor:
                     type: integer
-                    description: Amount in minor units of the currency
+                    description: Amount in ISO 4217 minor units of the currency, such as cents
                     example: 0
                     format: int64
                 currency:

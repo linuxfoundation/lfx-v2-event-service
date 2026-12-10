@@ -42,6 +42,10 @@ type Ticket struct {
 	RegistrationTypeID string      `json:"registration_type_id"`
 	AdmissionItemID    string      `json:"admission_item_id"`
 	Eligibility        Eligibility `json:"eligibility"`
+	// RegistrationURL is the Cvent page where the ticket is bought, when it
+	// is paid; empty uses the event's FallbackURL. A paid ticket is never
+	// registered for natively.
+	RegistrationURL string `json:"registration_url,omitempty"`
 }
 
 // EventRegistration holds one event's native registration settings.
@@ -284,6 +288,11 @@ func validateEvent(uid string, event EventRegistration) error {
 		}
 		if ticket.Eligibility != EligibilityPublic && ticket.Eligibility != EligibilityEntitled {
 			return fmt.Errorf("event %s: ticket eligibility must be %q or %q", uid, EligibilityPublic, EligibilityEntitled)
+		}
+		if ticket.RegistrationURL != "" {
+			if err := validateHTTPSURL(ticket.RegistrationURL); err != nil {
+				return fmt.Errorf("event %s: ticket registration_url: %w", uid, err)
+			}
 		}
 		key := [2]string{strings.ToLower(ticket.RegistrationTypeID), strings.ToLower(ticket.AdmissionItemID)}
 		if seen[key] {

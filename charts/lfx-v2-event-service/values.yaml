@@ -371,8 +371,15 @@ eventRegistration:
   #         # and free. entitled: never offered until an approved entitlement
   #         # verifier exists.
   #         eligibility: public
+  #       # A paid public ticket is listed with its price and bought on Cvent,
+  #       # at its own registration_url (optional, https) or else fallback_url.
+  #       - registration_type_id: <Cvent registration type ID>
+  #         admission_item_id: <Cvent admission item ID>
+  #         eligibility: public
+  #         registration_url: https://...
   #     # Optional Cvent registration page offered when native registration is
-  #     # unavailable. Must be https; never constructed by the service.
+  #     # unavailable, and where paid tickets are bought. Must be https; never
+  #     # constructed by the service.
   #     fallback_url: https://...
   #     # Required questions, by Cvent question ID (Cvent's API does not say
   #     # which are required). Required when enabled; {} means none.

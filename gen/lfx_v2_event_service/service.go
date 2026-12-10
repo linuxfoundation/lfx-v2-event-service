@@ -329,8 +329,14 @@ type FormTicket struct {
 	AdmissionItemID string
 	// Registration type name
 	Name string
-	// Current fee
+	// Current fee: zero for a native ticket, the price of a cvent one
 	Fee *TicketFee
+	// Where the ticket is registered for: native, here, with this form; cvent, on
+	// Cvent at registration_url, since paid tickets are bought there. Submitting a
+	// cvent ticket is refused.
+	Registration string
+	// The Cvent page where a cvent ticket is bought; absent for a native ticket
+	RegistrationURL *string
 }
 
 // GetEventSettingsPayload is the payload type of the lfx_v2_event_service
@@ -476,7 +482,8 @@ type RegistrationForm struct {
 	// links. Send it back on submit; a different current revision means the form
 	// changed and must be reloaded.
 	FormRevision string
-	// Approved tickets that Cvent currently shows open and free
+	// Approved tickets that Cvent currently shows open: free ones, registered for
+	// here, and paid ones, bought on Cvent. At least one is free.
 	Tickets []*FormTicket
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
@@ -556,7 +563,7 @@ type ServiceUnavailableError struct {
 }
 
 type TicketFee struct {
-	// Amount in minor units of the currency
+	// Amount in ISO 4217 minor units of the currency, such as cents
 	AmountMinor int64
 	// ISO 4217 currency code
 	Currency string

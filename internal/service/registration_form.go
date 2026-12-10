@@ -163,12 +163,18 @@ func formResult(eventUID string, form *registration.Form) *svc.RegistrationForm 
 		Questions:    make([]*svc.FormQuestion, 0, len(form.Questions)),
 	}
 	for _, t := range form.Tickets {
-		res.Tickets = append(res.Tickets, &svc.FormTicket{
+		ticket := &svc.FormTicket{
 			RegistrationTypeID: t.RegistrationTypeID,
 			AdmissionItemID:    t.AdmissionItemID,
 			Name:               t.Name,
 			Fee:                &svc.TicketFee{AmountMinor: t.Fee.AmountMinor, Currency: t.Fee.Currency},
-		})
+			Registration:       "native",
+		}
+		if !t.Native() {
+			ticket.Registration = "cvent"
+			ticket.RegistrationURL = &t.RegistrationURL
+		}
+		res.Tickets = append(res.Tickets, ticket)
 	}
 	for _, q := range form.Questions {
 		question := &svc.FormQuestion{

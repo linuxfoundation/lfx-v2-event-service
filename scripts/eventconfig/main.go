@@ -203,11 +203,15 @@ func reason(t registration.SurveyTicket) string {
 		}
 		return string(t.Reason)
 	}
+	if t.PriceShown {
+		return "paid, " + oneLine(t.Price.Decimal()) + "; to list it on the form, bought on Cvent, add it with " +
+			"its registration_url or give the event a fallback_url"
+	}
 	var fees []string
 	for _, f := range t.Paid {
 		fees = append(fees, strings.TrimSpace(strconv.FormatFloat(f.Amount, 'f', 2, 64)+" "+oneLine(f.Currency)))
 	}
-	return "paid, " + strings.Join(fees, " or ") + "; registered on Cvent"
+	return "paid, " + strings.Join(fees, " or ") + "; its price is uncertain, so the form would not list it"
 }
 
 // oneLine keeps Cvent's text to one printable line, so a comment cannot

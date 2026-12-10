@@ -216,6 +216,18 @@ func TestParseRegistrationsRejectsInvalidEvents(t *testing.T) {
 			wantErr: "fallback_url",
 		},
 		{
+			name: "plain-HTTP ticket registration URL",
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [{"registration_type_id": "t",
+				"admission_item_id": "i", "eligibility": "public", "registration_url": "http://cvent.example.com/t"}]}}`,
+			wantErr: "ticket registration_url",
+		},
+		{
+			name: "ticket registration URL with credentials",
+			raw: `{"e": {"enabled": true, "cvent_event_id": "c", "questions": {}, "tickets": [{"registration_type_id": "t",
+				"admission_item_id": "i", "eligibility": "public", "registration_url": "https://u:p@cvent.example.com/t"}]}}`,
+			wantErr: "ticket registration_url",
+		},
+		{
 			name:    "non-ASCII fallback",
 			raw:     `{"e": {"enabled": false, "fallback_url": "https://cvent.ex\u0430mple.com"}}`,
 			wantErr: "printable ASCII",

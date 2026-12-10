@@ -5,9 +5,12 @@
 package registration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"math"
+	"strconv"
 	"slices"
 	"strings"
 	"sync"
@@ -32,20 +35,34 @@ type Reader interface {
 }
 
 // Fee is a ticket's price in integer minor units of a real currency. Only
-// tickets whose fee is conclusively zero are ever offered.
+// tickets whose fee is conclusively zero are registered for natively; a paid
+// ticket is shown only with a price that is certain.
 type Fee struct {
 	AmountMinor int64
 	Currency    string
 }
 
-// Ticket is an approved ticket that current Cvent data shows is open and free.
+// Ticket is an approved ticket that current Cvent data shows is open: free,
+// or paid and bought on Cvent.
 type Ticket struct {
 	RegistrationTypeID string
 	RegistrationPathID string
 	AdmissionItemID    string
 	Name               string
 	Fee                Fee
+	// RegistrationURL is set for a paid ticket: the Cvent page where it is
+	// bought. Empty for a free ticket, which is registered for natively.
+	RegistrationURL string
 }
+
+// Decimal writes the fee in major units, such as "10.00 USD".
+func (f Fee) Decimal() string {
+	scale := isoMinorDigits[f.Currency]
+	return strconv.FormatFloat(float64(f.AmountMinor)/math.Pow10(scale), 'f', scale, 64) + " " + f.Currency
+}
+
+// Native reports whether the ticket is registered for here rather than on Cvent.
+func (t Ticket) Native() bool { return t.RegistrationURL == "" }
 
 // Offer is what an event offers natively right now.
 type Offer struct {
@@ -215,12 +232,23 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		return nil, err
 	}
 	var tickets []Ticket
+	native := 0
 	for _, approved := range event.Tickets {
 		if approved.Eligibility != config.EligibilityPublic {
 			// No entitlement verifier is approved yet.
 			continue
 		}
 		ticket, reason := data.evaluate(approved)
+		switch reason {
+		case "":
+			native++
+		case ReasonNotFree:
+			// A paid ticket is bought on Cvent: shown with its price, only
+			// when there is a page to send the person to.
+			if url := cmp.Or(approved.RegistrationURL, event.FallbackURL); url != "" {
+				ticket, reason = data.paidTicket(approved, url)
+			}
+		}
 		if reason != "" {
 			slog.InfoContext(ctx, "approved ticket not offered",
 				"event_uid", eventUID,
@@ -231,7 +259,9 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		}
 		tickets = append(tickets, ticket)
 	}
-	if len(tickets) == 0 {
+	// The form is for registering here: an event with only paid tickets
+	// sends the person to Cvent, as one with none does.
+	if native == 0 {
 		err := &UnavailableError{Reason: ReasonNoEligibleTicket}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
@@ -467,6 +497,39 @@ func (d *cventData) requiredOnForm(required []config.RequiredQuestion) ([]string
 
 // evaluate checks one approved ticket and returns it, or why it is not offered.
 func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
+	ticket, reason := d.match(approved)
+	if reason != "" {
+		return Ticket{}, reason
+	}
+	fee, reason := freeFee(d.fees, ticket.AdmissionItemID, ticket.RegistrationTypeID)
+	if reason != "" {
+		return Ticket{}, reason
+	}
+	ticket.Fee = fee
+	return ticket, ""
+}
+
+// paidTicket returns an approved, open ticket with its price, bought on
+// Cvent at url. A price that is not certain leaves the fee unknown, so the
+// ticket is not shown.
+func (d *cventData) paidTicket(approved config.Ticket, url string) (Ticket, Reason) {
+	ticket, reason := d.match(approved)
+	if reason != "" {
+		return Ticket{}, reason
+	}
+	fee, ok := paidPrice(d.fees, ticket.AdmissionItemID, ticket.RegistrationTypeID)
+	if !ok {
+		return Ticket{}, ReasonFeeUnknown
+	}
+	ticket.Fee = fee
+	ticket.RegistrationURL = url
+	return ticket, ""
+}
+
+// match finds the approved ticket's registration type and admission item on
+// the event, and checks the type is open and has a registration path. The
+// ticket returned has no fee.
+func (d *cventData) match(approved config.Ticket) (Ticket, Reason) {
 	var regType *cvent.RegistrationType
 	for i, rt := range d.types {
 		if strings.EqualFold(rt.ID, approved.RegistrationTypeID) {
@@ -489,17 +552,91 @@ func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
 	case !regType.OpenForRegistration:
 		return Ticket{}, ReasonTicketClosed
 	}
-	fee, reason := freeFee(d.fees, item.ID, regType.ID)
-	if reason != "" {
-		return Ticket{}, reason
-	}
 	return Ticket{
 		RegistrationTypeID: regType.ID,
 		RegistrationPathID: regType.PathID,
 		AdmissionItemID:    item.ID,
 		Name:               regType.Name,
-		Fee:                fee,
 	}, ""
+}
+
+// feeApplies reports whether a fee is for the admission item and applies to
+// the registration type. A fee that names registration types applies only to
+// them; one that names none applies to every type.
+func feeApplies(fee cvent.FeeItem, admissionItemID, registrationTypeID string) bool {
+	if !strings.EqualFold(fee.ProductID, admissionItemID) {
+		return false
+	}
+	return len(fee.RegistrationTypeIDs) == 0 || slices.ContainsFunc(fee.RegistrationTypeIDs,
+		func(id string) bool { return cvent.SameID(id, registrationTypeID) })
+}
+
+// paidPrice returns the price shown for a paid ticket. The fees that name
+// the registration type are taken over those for every type, as on LF's
+// events, where a type's own fee sits beside a $0 default (a provisional
+// reading of Cvent's data; Cvent's page shows the price charged). Fee items do
+// not say which date tier they apply to, so the price is certain only when
+// every active fee taken has the same positive amount, in whole minor units of
+// one real currency; a fee whose active flag is unknown makes it uncertain.
+func paidPrice(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (Fee, bool) {
+	own := slices.ContainsFunc(fees, func(fee cvent.FeeItem) bool {
+		return len(fee.RegistrationTypeIDs) > 0 && feeApplies(fee, admissionItemID, registrationTypeID)
+	})
+	var price *Fee
+	for _, fee := range fees {
+		if !feeApplies(fee, admissionItemID, registrationTypeID) || (own && len(fee.RegistrationTypeIDs) == 0) {
+			continue
+		}
+		if fee.Active == nil {
+			return Fee{}, false
+		}
+		if !*fee.Active {
+			continue
+		}
+		minor, ok := minorUnits(fee.Amount, fee.Currency)
+		if !ok || minor <= 0 {
+			return Fee{}, false
+		}
+		f := Fee{AmountMinor: minor, Currency: fee.Currency}
+		if price != nil && *price != f {
+			return Fee{}, false
+		}
+		price = &f
+	}
+	if price == nil {
+		return Fee{}, false
+	}
+	return *price, true
+}
+
+// maxMinorUnits bounds a price, far above any ticket, so the conversion is
+// exact in a float64.
+const maxMinorUnits = 1e12
+
+// isoMinorDigits are the ISO 4217 minor units of the currencies a paid price
+// is shown in, which clients such as Intl.NumberFormat also use. CLDR's
+// digits differ from ISO's for some currencies, such as IDR and COP, so they
+// are not used; a price in a currency not listed here is not shown.
+var isoMinorDigits = map[string]int{
+	"AUD": 2, "BRL": 2, "CAD": 2, "CHF": 2, "CNY": 2, "CZK": 2, "DKK": 2, "EUR": 2, "GBP": 2,
+	"HKD": 2, "ILS": 2, "INR": 2, "JPY": 0, "KRW": 0, "MXN": 2, "NOK": 2, "NZD": 2, "PLN": 2,
+	"SEK": 2, "SGD": 2, "USD": 2, "ZAR": 2,
+}
+
+// minorUnits converts an amount to whole ISO 4217 minor units of its
+// currency, such as cents. An amount with a fraction of a minor unit, or in a
+// currency not in isoMinorDigits, is refused.
+func minorUnits(amount float64, code string) (int64, bool) {
+	scale, ok := isoMinorDigits[code]
+	if !ok {
+		return 0, false
+	}
+	v := amount * math.Pow10(scale)
+	r := math.Round(v)
+	if math.IsNaN(v) || math.Abs(r) > maxMinorUnits || math.Abs(v-r) > 1e-6 {
+		return 0, false
+	}
+	return int64(r), true
 }
 
 // freeFee returns the zero fee of an admission item for a registration type.
@@ -509,13 +646,16 @@ func (d *cventData) evaluate(approved config.Ticket) (Ticket, Reason) {
 // currency. A fee whose active flag is unknown, or no active fee that applies,
 // leaves the fee unknown.
 func freeFee(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (Fee, Reason) {
+	// A paid fee is looked for first, so the reason does not depend on the
+	// order of Cvent's list: a paid ticket may be listed for Cvent.
+	if slices.ContainsFunc(fees, func(fee cvent.FeeItem) bool {
+		return feeApplies(fee, admissionItemID, registrationTypeID) && fee.Active != nil && *fee.Active && fee.Amount != 0
+	}) {
+		return Fee{}, ReasonNotFree
+	}
 	seenCurrency := ""
 	for _, fee := range fees {
-		if !strings.EqualFold(fee.ProductID, admissionItemID) {
-			continue
-		}
-		if len(fee.RegistrationTypeIDs) > 0 && !slices.ContainsFunc(fee.RegistrationTypeIDs,
-			func(id string) bool { return cvent.SameID(id, registrationTypeID) }) {
+		if !feeApplies(fee, admissionItemID, registrationTypeID) {
 			continue
 		}
 		if fee.Active == nil {
@@ -523,9 +663,6 @@ func freeFee(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (
 		}
 		if !*fee.Active {
 			continue
-		}
-		if fee.Amount != 0 {
-			return Fee{}, ReasonNotFree
 		}
 		if !isCurrencyCode(fee.Currency) || (seenCurrency != "" && fee.Currency != seenCurrency) {
 			return Fee{}, ReasonFeeUnknown

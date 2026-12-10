@@ -32,7 +32,7 @@ In the background it confirms registrations whose outcome is uncertain, follows 
 ### Principles
 
 - **Cvent is the system of record.** The service never shows a registration as confirmed until Cvent shows it, and never invents data Cvent does not provide, such as which questions are required.
-- **Free registration only.** Phase 1 offers only tickets whose fee is exactly zero in Cvent. Anything paid, or a form the service cannot reproduce, goes to the event's Cvent page (`fallback_url`).
+- **Free registration only.** Phase 1 registers only tickets whose fee is exactly zero in Cvent. A paid ticket can be listed on the form with its price, but it is bought on Cvent; an event with no free ticket, or a form the service cannot reproduce, goes to the event's Cvent page (`fallback_url`).
 - **No answers are kept.** Answers go to Cvent in the request that sends them and are never stored or logged. Accessibility, diversity and allergy answers are never read back or prefilled.
 - **At most one registration per person and event.** A per-person reservation, idempotency keys and compare-and-set state make double-clicks, retries, crashes and several replicas safe.
 - **Uncertainty is explicit.** A Cvent write whose outcome is unknown is never repeated blindly; it is reconciled, and the client is told to check back.
@@ -191,7 +191,7 @@ type QuestionType = 'OpenEndedTextOneLine' | 'OpenEndedTextCommentBox' | 'Single
 interface RegistrationForm {
   event_uid: string;
   form_revision: string;          // opaque; send back unchanged
-  tickets: FormTicket[];          // open, free tickets this person may choose
+  tickets: FormTicket[];          // open tickets: free ones registered here, paid ones bought on Cvent
   questions: FormQuestion[];      // in Cvent's order
   contact?: ContactDetails;       // prefill from the LFX profile; absent when unavailable
 }
@@ -199,7 +199,9 @@ interface FormTicket {
   registration_type_id: string;
   admission_item_id: string;
   name: string;
-  fee: { amount_minor: number; currency: string };   // amount_minor is 0 in Phase 1
+  fee: { amount_minor: number; currency: string };   // 0 for native; the price for cvent
+  registration: "native" | "cvent";  // native: register with this form; cvent: buy on Cvent
+  registration_url?: string;         // present for cvent: the Cvent page to send the person to
 }
 interface FormQuestion {
   id: string;
@@ -298,7 +300,9 @@ Authorization: Bearer <token>
 - **`404 not_found`**: the event does not offer native registration. Show the event's regular Cvent registration link, if the page has one.
 - **`409 registration_unavailable`**: not registrable natively right now. `reason` is `event_closed`, `unsupported_question`, `form_config_mismatch` or `no_eligible_ticket`. If `fallback_url` is present, offer "Register on Cvent" with it; otherwise say registration is unavailable.
 - **`200`**: render the form:
-  - **Tickets.** Let the person pick one of `tickets` (often just one; preselect it). Show the name; the fee is 0 in Phase 1 (`amount_minor` is in minor units: divide by 100 for USD).
+  - **Tickets.** Let the person pick one of `tickets` (often just one; preselect the first `native` one). Show the name and the fee: `amount_minor` is in ISO 4217 minor units of `currency`, as `Intl.NumberFormat` uses (divide by 100 for USD; JPY has none). At least one ticket is `native`.
+    - A `native` ticket (fee 0) is registered for with this form.
+    - A `cvent` ticket is paid and bought on Cvent: show its price and a "Continue on Cvent" link to `registration_url` instead of the form's Register button. Never submit it: it is refused with `409 registration_unavailable` (`reason: ticket_unavailable`). The price shown is from Cvent's fee data; Cvent's page shows the price charged.
   - **Questions.** Render in the order given, by `type`:
 
     | `type`                    | Control                        | Answer `values`                                  |
@@ -500,6 +504,8 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 - the registration type is open and has a registration path;
 - every active fee on the admission item that applies to the registration type is exactly zero in one currency. A fee that lists registration types (Cvent's `registrationTypes`) applies only to those; one that lists none applies to every type. A fee whose list cannot be read fails the read.
 
+A public ticket that passes the first two checks but is paid is listed on the form as a `cvent` ticket, bought on Cvent, when there is a page to send the person to: the ticket's own `registration_url`, or else the event's `fallback_url`. Its price is shown only when certain: the fees that name the registration type are taken over those for every type (on LF's events a type's own fee sits beside a $0 default), and every active fee taken must have the same positive amount, in whole ISO 4217 minor units of one currency the service knows the minor unit of (AUD, BRL, CAD, CHF, CNY, CZK, DKK, EUR, GBP, HKD, ILS, INR, JPY, KRW, MXN, NOK, NZD, PLN, SEK, SGD, USD, ZAR). Otherwise the ticket is left out. A paid ticket is never registered for here, and an event whose only open tickets are paid has no form: the person is sent to Cvent.
+
 A missing or ambiguous fee is never taken for zero. The supported question types are one-line text, comment box (multi-line text), single choice and multi choice; an event with any other type, such as a file upload or matrix, offers no native path. A `fallback_url` is offered only when configured.
 
 To write an event's entry, run `go run ./scripts/eventconfig -cvent-event <Cvent event ID> -event <LFX event ID>`. It reads the event from LF's Cvent account (`-account sandbox` for the sandbox), with credentials from `bin/.vars` (`LF_CVENT_HOST`, `LF_CVENT_CLIENT_ID` and `LF_CVENT_CLIENT_SECRET`, or the same names without `LF_`), which it never prints. It only reads: about 6 Cvent calls (a token and 5 reads) plus one per question, and more for a list longer than a page. It prints a YAML entry indented to paste under `eventRegistration.events` in the environment's values:
@@ -511,7 +517,7 @@ To write an event's entry, run `go run ./scripts/eventconfig -cvent-event <Cvent
 
 ## API
 
-`GET /events/{event_uid}/registration-form` returns the event's live form to any signed-in user (Heimdall JWT): the public tickets that pass the checks above, with their fee in integer minor units, and the event's questions as Cvent returns them. Optional values such as a question's `tag` or `code`, or a choice's `id`, are included only when Cvent supplies them. Each question's `required` flag comes from the event's required-question configuration (below), never from Cvent's tags or wording. Applicability and display order are not exposed by Cvent's API and are not inferred, so the form does not reproduce Cvent's conditional rules. Every request reads Cvent; nothing is cached. Concurrent opens of the same event share the one read in flight, and the next open reads again. Because each read spends the account-wide Cvent budget, each principal may open forms 5 times in a burst, then once every 6 seconds, per replica.
+`GET /events/{event_uid}/registration-form` returns the event's live form to any signed-in user (Heimdall JWT): the public tickets that pass the checks above, with their fee in integer minor units and where each is registered for (`registration`: `native`, or `cvent` with its `registration_url`), and the event's questions as Cvent returns them. Optional values such as a question's `tag` or `code`, or a choice's `id`, are included only when Cvent supplies them. Each question's `required` flag comes from the event's required-question configuration (below), never from Cvent's tags or wording. Applicability and display order are not exposed by Cvent's API and are not inferred, so the form does not reproduce Cvent's conditional rules. Every request reads Cvent; nothing is cached. Concurrent opens of the same event share the one read in flight, and the next open reads again. Because each read spends the account-wide Cvent budget, each principal may open forms 5 times in a burst, then once every 6 seconds, per replica.
 
 The form also carries `contact`: the signed-in person's first and last name, company, job title, work address lines 1 and 2, city, `region_code` (a US state code) and `country_code` (ISO 3166-1 alpha-2), read from their LFX profile through the platform auth service (`lfx.auth-service.user_metadata.read`). A value longer than Cvent accepts, a value holding a control character, or a country or state that does not map to a code, is left out, so the prefill is valid as shown; empty fields are left out. The profile's address lines after the first are joined, with ", ", into `address2`. The profile is read alongside the Cvent form, and a ready form waits at most 1 second more for it, so a slow auth service never holds the form. Debug payload logging leaves `contact` out. When the profile cannot be read, or holds none of these details, the form is returned without `contact` rather than failing, and the person types their details. The person confirms or edits these and sends them back as `contact` on submit. They are personal data, so they are not part of `form_revision`, which describes the event's form for everyone.
 

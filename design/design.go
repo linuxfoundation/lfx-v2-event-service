@@ -686,7 +686,8 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
 	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices, required questions and question links. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
-	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open and free")
+	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open: free ones, "+
+		"registered for here, and paid ones, bought on Cvent. At least one is free.")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
 	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+
@@ -737,13 +738,23 @@ var FormTicket = dsl.Type("FormTicket", func() {
 	dsl.Attribute("registration_type_id", dsl.String, "Cvent registration type ID")
 	dsl.Attribute("admission_item_id", dsl.String, "Cvent admission item ID")
 	dsl.Attribute("name", dsl.String, "Registration type name")
-	dsl.Attribute("fee", TicketFee, "Current fee")
-	dsl.Required("registration_type_id", "admission_item_id", "name", "fee")
+	dsl.Attribute("fee", TicketFee, "Current fee: zero for a native ticket, the price of a cvent one")
+	dsl.Attribute("registration", dsl.String, "Where the ticket is registered for: native, here, with this "+
+		"form; cvent, on Cvent at registration_url, since paid tickets are bought there. Submitting a cvent "+
+		"ticket is refused.", func() {
+		dsl.Enum("native", "cvent")
+	})
+	dsl.Attribute("registration_url", dsl.String, "The Cvent page where a cvent ticket is bought; absent "+
+		"for a native ticket", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://cvent.example.com/event/register")
+	})
+	dsl.Required("registration_type_id", "admission_item_id", "name", "fee", "registration")
 })
 
 // TicketFee is a fee in integer minor units.
 var TicketFee = dsl.Type("TicketFee", func() {
-	dsl.Attribute("amount_minor", dsl.Int64, "Amount in minor units of the currency", func() { dsl.Example(0) })
+	dsl.Attribute("amount_minor", dsl.Int64, "Amount in ISO 4217 minor units of the currency, such as cents", func() { dsl.Example(0) })
 	dsl.Attribute("currency", dsl.String, "ISO 4217 currency code", func() { dsl.Example("USD") })
 	dsl.Required("amount_minor", "currency")
 })
