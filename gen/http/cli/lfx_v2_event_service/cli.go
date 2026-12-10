@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|validate-cvent-webhook|receive-cvent-webhook)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|get-event-settings|validate-cvent-webhook|receive-cvent-webhook)",
 	}
 }
 
@@ -99,6 +99,10 @@ func ParseEndpoint(
 		lfxV2EventServiceGetMyRegistrationEventUIDFlag    = new(cliStringFlag)
 		lfxV2EventServiceGetMyRegistrationBearerTokenFlag = new(cliStringFlag)
 
+		lfxV2EventServiceGetEventSettingsFlags           = flag.NewFlagSet("get-event-settings", flag.ExitOnError)
+		lfxV2EventServiceGetEventSettingsEventUIDFlag    = new(cliStringFlag)
+		lfxV2EventServiceGetEventSettingsBearerTokenFlag = new(cliStringFlag)
+
 		lfxV2EventServiceValidateCventWebhookFlags     = flag.NewFlagSet("validate-cvent-webhook", flag.ExitOnError)
 		lfxV2EventServiceValidateCventWebhookTokenFlag = new(cliStringFlag)
 
@@ -124,6 +128,8 @@ func ParseEndpoint(
 	lfxV2EventServiceEditRegistrationFlags.Var(lfxV2EventServiceEditRegistrationBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceGetMyRegistrationFlags.Var(lfxV2EventServiceGetMyRegistrationBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceGetEventSettingsFlags.Var(lfxV2EventServiceGetEventSettingsEventUIDFlag, "event-uid", "LFX event UID")
+	lfxV2EventServiceGetEventSettingsFlags.Var(lfxV2EventServiceGetEventSettingsBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceValidateCventWebhookFlags.Var(lfxV2EventServiceValidateCventWebhookTokenFlag, "token", "")
 	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookRouteFlag, "route", "The event type and message ID Cvent appends to the path; ignored")
 	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookTokenFlag, "token", "")
@@ -139,6 +145,7 @@ func ParseEndpoint(
 	lfxV2EventServiceGetRegistrationEditFormFlags.Usage = lfxV2EventServiceGetRegistrationEditFormUsage
 	lfxV2EventServiceEditRegistrationFlags.Usage = lfxV2EventServiceEditRegistrationUsage
 	lfxV2EventServiceGetMyRegistrationFlags.Usage = lfxV2EventServiceGetMyRegistrationUsage
+	lfxV2EventServiceGetEventSettingsFlags.Usage = lfxV2EventServiceGetEventSettingsUsage
 	lfxV2EventServiceValidateCventWebhookFlags.Usage = lfxV2EventServiceValidateCventWebhookUsage
 	lfxV2EventServiceReceiveCventWebhookFlags.Usage = lfxV2EventServiceReceiveCventWebhookUsage
 
@@ -203,6 +210,9 @@ func ParseEndpoint(
 			case "get-my-registration":
 				epf = lfxV2EventServiceGetMyRegistrationFlags
 
+			case "get-event-settings":
+				epf = lfxV2EventServiceGetEventSettingsFlags
+
 			case "validate-cvent-webhook":
 				epf = lfxV2EventServiceValidateCventWebhookFlags
 
@@ -259,6 +269,9 @@ func ParseEndpoint(
 			case "get-my-registration":
 				endpoint = c.GetMyRegistration()
 				data, err = lfxv2eventservicec.BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUIDFlag.value, lfxV2EventServiceGetMyRegistrationBearerTokenFlag.value)
+			case "get-event-settings":
+				endpoint = c.GetEventSettings()
+				data, err = lfxv2eventservicec.BuildGetEventSettingsPayload(lfxV2EventServiceGetEventSettingsEventUIDFlag.value, lfxV2EventServiceGetEventSettingsBearerTokenFlag.value)
 			case "validate-cvent-webhook":
 				endpoint = c.ValidateCventWebhook()
 				data, err = lfxv2eventservicec.BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookTokenFlag.value)
@@ -297,6 +310,7 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    get-registration-edit-form: Read the edit form of the signed-in user's confirmed registration (#14): the event's questions, read live from Cvent, and the current answers of the questions LFX lets the form show back. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back, and it is listed in hidden_answers. Only its owner may read it, and not while impersonated. Only a registration made here, for an event open for native registration, is edited here.`)
 	fmt.Fprintln(os.Stderr, `    edit-registration: Change the answers of the signed-in user's confirmed registration (#14). Only the answers sent change: a question left out keeps its answer, including a hidden one, and one sent with no values is cleared, unless it is required. The answers are checked against the current form, as on submit. Cvent is read first, so the registration is still the person's. The answers are sent to Cvent once and never stored or logged; Cvent sends whatever email the event is set up to send for a change. 200 means Cvent shows the new answers. Cvent shows a change seconds after accepting it: one it does not show within about 12 seconds gets 503 edit_unconfirmed, and sending the same edit again is safe. Only its owner may edit it, and not while impersonated.`)
 	fmt.Fprintln(os.Stderr, `    get-my-registration: Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.`)
+	fmt.Fprintln(os.Stderr, `    get-event-settings: Read which registration features the service offers for an event, so the client knows what to show before it asks for more. It reads the service's configuration only: it never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may read it. native_registration says the registration form may be requested; the form can still answer registration_unavailable from current Cvent data. registration_lookup says get-my-registration can find the person's registration, wherever it was made.`)
 	fmt.Fprintln(os.Stderr, `    validate-cvent-webhook: Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
 	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook: A Cvent webhook message. Cvent appends the event type and message ID to the configured path. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
 	fmt.Fprintln(os.Stderr)
@@ -479,6 +493,26 @@ func lfxV2EventServiceGetMyRegistrationUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-my-registration --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceGetEventSettingsUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service get-event-settings", os.Args[0])
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Read which registration features the service offers for an event, so the client knows what to show before it asks for more. It reads the service's configuration only: it never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may read it. native_registration says the registration form may be requested; the form can still answer registration_unavailable from current Cvent data. registration_lookup says get-my-registration can find the person's registration, wherever it was made.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service get-event-settings --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\"")
 }
 
 func lfxV2EventServiceValidateCventWebhookUsage() {

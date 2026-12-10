@@ -92,6 +92,15 @@ func TestCventEventIDIgnoresTheSwitches(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestConfiguredIgnoresTheSwitches(t *testing.T) {
+	off, err := ParseRegistrations(false, eventsJSON)
+	require.NoError(t, err)
+
+	assert.True(t, off.Configured("enabled-event"), "whatever the global switch")
+	assert.True(t, off.Configured("disabled-event"), "whatever the event's switch")
+	assert.False(t, off.Configured("unknown-event"))
+}
+
 func TestHasCventEventMatchesInEitherCase(t *testing.T) {
 	off, err := ParseRegistrations(false, eventsJSON)
 	require.NoError(t, err)

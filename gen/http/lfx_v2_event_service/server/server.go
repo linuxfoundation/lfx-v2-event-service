@@ -28,6 +28,7 @@ type Server struct {
 	GetRegistrationEditForm http.Handler
 	EditRegistration        http.Handler
 	GetMyRegistration       http.Handler
+	GetEventSettings        http.Handler
 	ValidateCventWebhook    http.Handler
 	ReceiveCventWebhook     http.Handler
 }
@@ -68,6 +69,7 @@ func New(
 			{"GetRegistrationEditForm", "GET", "/registrations/{registration_uid}/form"},
 			{"EditRegistration", "PUT", "/registrations/{registration_uid}"},
 			{"GetMyRegistration", "GET", "/events/{event_uid}/registration"},
+			{"GetEventSettings", "GET", "/events/{event_uid}/settings"},
 			{"ValidateCventWebhook", "GET", "/webhooks/cvent"},
 			{"ReceiveCventWebhook", "POST", "/webhooks/cvent/{*route}"},
 		},
@@ -80,6 +82,7 @@ func New(
 		GetRegistrationEditForm: NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
 		EditRegistration:        NewEditRegistrationHandler(e.EditRegistration, mux, decoder, encoder, errhandler, formatter),
 		GetMyRegistration:       NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetEventSettings:        NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
 		ValidateCventWebhook:    NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
 		ReceiveCventWebhook:     NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
 	}
@@ -99,6 +102,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.GetRegistrationEditForm = m(s.GetRegistrationEditForm)
 	s.EditRegistration = m(s.EditRegistration)
 	s.GetMyRegistration = m(s.GetMyRegistration)
+	s.GetEventSettings = m(s.GetEventSettings)
 	s.ValidateCventWebhook = m(s.ValidateCventWebhook)
 	s.ReceiveCventWebhook = m(s.ReceiveCventWebhook)
 }
@@ -117,6 +121,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountGetRegistrationEditFormHandler(mux, h.GetRegistrationEditForm)
 	MountEditRegistrationHandler(mux, h.EditRegistration)
 	MountGetMyRegistrationHandler(mux, h.GetMyRegistration)
+	MountGetEventSettingsHandler(mux, h.GetEventSettings)
 	MountValidateCventWebhookHandler(mux, h.ValidateCventWebhook)
 	MountReceiveCventWebhookHandler(mux, h.ReceiveCventWebhook)
 }
@@ -573,6 +578,60 @@ func NewGetMyRegistrationHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "get-my-registration")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountGetEventSettingsHandler configures the mux to serve the
+// "lfx_v2_event_service" service "get-event-settings" endpoint.
+func MountGetEventSettingsHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/events/{event_uid}/settings", f)
+}
+
+// NewGetEventSettingsHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service "get-event-settings"
+// endpoint.
+func NewGetEventSettingsHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeGetEventSettingsRequest(mux, decoder)
+		encodeResponse = EncodeGetEventSettingsResponse(encoder)
+		encodeError    = EncodeGetEventSettingsError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "get-event-settings")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

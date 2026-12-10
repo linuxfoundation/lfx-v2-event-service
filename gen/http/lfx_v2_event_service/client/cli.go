@@ -354,6 +354,36 @@ func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *s
 	return v, nil
 }
 
+// BuildGetEventSettingsPayload builds the payload for the lfx_v2_event_service
+// get-event-settings endpoint from CLI flags.
+func BuildGetEventSettingsPayload(lfxV2EventServiceGetEventSettingsEventUID *string, lfxV2EventServiceGetEventSettingsBearerToken *string) (*lfxv2eventservice.GetEventSettingsPayload, error) {
+	var err error
+	var eventUID string
+	{
+		if lfxV2EventServiceGetEventSettingsEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceGetEventSettingsEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceGetEventSettingsBearerToken != nil {
+			bearerToken = lfxV2EventServiceGetEventSettingsBearerToken
+		}
+	}
+	v := &lfxv2eventservice.GetEventSettingsPayload{}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildValidateCventWebhookPayload builds the payload for the
 // lfx_v2_event_service validate-cvent-webhook endpoint from CLI flags.
 func BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookToken *string) (*lfxv2eventservice.ValidateCventWebhookPayload, error) {

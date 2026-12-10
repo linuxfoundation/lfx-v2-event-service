@@ -25,13 +25,14 @@ type Client struct {
 	GetRegistrationEditFormEndpoint goa.Endpoint
 	EditRegistrationEndpoint        goa.Endpoint
 	GetMyRegistrationEndpoint       goa.Endpoint
+	GetEventSettingsEndpoint        goa.Endpoint
 	ValidateCventWebhookEndpoint    goa.Endpoint
 	ReceiveCventWebhookEndpoint     goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                   livez,
 		ReadyzEndpoint:                  readyz,
@@ -42,6 +43,7 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegist
 		GetRegistrationEditFormEndpoint: getRegistrationEditForm,
 		EditRegistrationEndpoint:        editRegistration,
 		GetMyRegistrationEndpoint:       getMyRegistration,
+		GetEventSettingsEndpoint:        getEventSettings,
 		ValidateCventWebhookEndpoint:    validateCventWebhook,
 		ReceiveCventWebhookEndpoint:     receiveCventWebhook,
 	}
@@ -210,6 +212,22 @@ func (c *Client) GetMyRegistration(ctx context.Context, p *GetMyRegistrationPayl
 		return
 	}
 	return ires.(*AcceptedRegistration), nil
+}
+
+// GetEventSettings calls the "get-event-settings" endpoint of the
+// "lfx_v2_event_service" service.
+// GetEventSettings may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "NotFound" (type *NotFoundError): The event is not configured
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetEventSettings(ctx context.Context, p *GetEventSettingsPayload) (res *EventSettings, err error) {
+	var ires any
+	ires, err = c.GetEventSettingsEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*EventSettings), nil
 }
 
 // ValidateCventWebhook calls the "validate-cvent-webhook" endpoint of the

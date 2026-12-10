@@ -26,6 +26,7 @@ type Endpoints struct {
 	GetRegistrationEditForm goa.Endpoint
 	EditRegistration        goa.Endpoint
 	GetMyRegistration       goa.Endpoint
+	GetEventSettings        goa.Endpoint
 	ValidateCventWebhook    goa.Endpoint
 	ReceiveCventWebhook     goa.Endpoint
 }
@@ -54,6 +55,7 @@ func NewEndpoints(s Service) *Endpoints {
 		GetRegistrationEditForm: NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
 		EditRegistration:        NewEditRegistrationEndpoint(s, a.JWTAuth),
 		GetMyRegistration:       NewGetMyRegistrationEndpoint(s, a.JWTAuth),
+		GetEventSettings:        NewGetEventSettingsEndpoint(s, a.JWTAuth),
 		ValidateCventWebhook:    NewValidateCventWebhookEndpoint(s),
 		ReceiveCventWebhook:     NewReceiveCventWebhookEndpoint(s),
 	}
@@ -71,6 +73,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetRegistrationEditForm = m(e.GetRegistrationEditForm)
 	e.EditRegistration = m(e.EditRegistration)
 	e.GetMyRegistration = m(e.GetMyRegistration)
+	e.GetEventSettings = m(e.GetEventSettings)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
 }
@@ -249,6 +252,29 @@ func NewGetMyRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa
 			return nil, err
 		}
 		return s.GetMyRegistration(ctx, p)
+	}
+}
+
+// NewGetEventSettingsEndpoint returns an endpoint function that calls the
+// method "get-event-settings" of service "lfx_v2_event_service".
+func NewGetEventSettingsEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetEventSettingsPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetEventSettings(ctx, p)
 	}
 }
 

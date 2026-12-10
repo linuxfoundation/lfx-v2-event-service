@@ -54,6 +54,11 @@ func GetMyRegistrationLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registration", eventUID)
 }
 
+// GetEventSettingsLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-event-settings HTTP endpoint.
+func GetEventSettingsLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/settings", eventUID)
+}
+
 // ValidateCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service validate-cvent-webhook HTTP endpoint.
 func ValidateCventWebhookLfxV2EventServicePath() string {
 	return "/webhooks/cvent"
