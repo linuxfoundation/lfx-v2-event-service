@@ -54,6 +54,9 @@ type Service struct {
 	// webhooks receives Cvent webhook messages; nil turns the webhook
 	// endpoints off.
 	webhooks Webhooks
+	// events reads the events' registration configuration for
+	// GetEventSettings; nil answers not found.
+	events EventConfig
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
 	// submissions bounds how often one principal can submit a new registration.

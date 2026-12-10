@@ -439,6 +439,63 @@ paths:
                                 message: Registration data is temporarily unavailable. Try again.
             security:
                 - jwt_header_Authorization: []
+    /events/{event_uid}/settings:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: get-event-settings lfx_v2_event_service
+            description: 'Read which registration features the service offers for an event, so the client knows what to show before it asks for more. It reads the service''s configuration only: it never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may read it. native_registration says the registration form may be requested; the form can still answer registration_unavailable from current Cvent data. registration_lookup says get-my-registration can find the person''s registration, wherever it was made.'
+            operationId: lfx_v2_event_service#get-event-settings
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  schema:
+                    type: string
+                    description: LFX event UID
+                    example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                    minLength: 1
+                  example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EventSettings'
+                            example:
+                                native_registration: true
+                                registration_lookup: true
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "404":
+                    description: 'NotFound: The event is not configured'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+            security:
+                - jwt_header_Authorization: []
     /registrations/{registration_uid}:
         delete:
             tags:
@@ -1415,6 +1472,23 @@ components:
             required:
                 - form_revision
                 - answers
+        EventSettings:
+            type: object
+            properties:
+                native_registration:
+                    type: boolean
+                    description: 'Native registration is on for the event: the registration form may be requested. When false, send the person to Cvent.'
+                    example: true
+                registration_lookup:
+                    type: boolean
+                    description: The person's registration can be read with get-my-registration, whether it was made here or on Cvent's own site.
+                    example: true
+            example:
+                native_registration: true
+                registration_lookup: true
+            required:
+                - native_registration
+                - registration_lookup
         ForbiddenError:
             type: object
             properties:

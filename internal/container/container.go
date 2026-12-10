@@ -159,6 +159,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
+	svcImpl.WithEventConfig(cfg.Registrations)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
 	}

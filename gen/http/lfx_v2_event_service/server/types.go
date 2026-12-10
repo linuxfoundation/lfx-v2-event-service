@@ -260,6 +260,17 @@ type GetMyRegistrationResponseBody struct {
 	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
 }
 
+// GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
+// service "get-event-settings" endpoint HTTP response body.
+type GetEventSettingsResponseBody struct {
+	// Native registration is on for the event: the registration form may be
+	// requested. When false, send the person to Cvent.
+	NativeRegistration bool `form:"native_registration" json:"native_registration" xml:"native_registration"`
+	// The person's registration can be read with get-my-registration, whether it
+	// was made here or on Cvent's own site.
+	RegistrationLookup bool `form:"registration_lookup" json:"registration_lookup" xml:"registration_lookup"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -820,6 +831,36 @@ type GetMyRegistrationUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// GetEventSettingsInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetEventSettingsInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetEventSettingsNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "NotFound" error.
+type GetEventSettingsNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetEventSettingsUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
+// body for the "Unauthorized" error.
+type GetEventSettingsUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // ValidateCventWebhookNotFoundResponseBody is the type of the
 // "lfx_v2_event_service" service "validate-cvent-webhook" endpoint HTTP
 // response body for the "NotFound" error.
@@ -1216,6 +1257,17 @@ func NewGetMyRegistrationResponseBody(res *lfxv2eventservice.AcceptedRegistratio
 		Venue:              res.Venue,
 		VenueCity:          res.VenueCity,
 		VenueAddress:       res.VenueAddress,
+	}
+	return body
+}
+
+// NewGetEventSettingsResponseBody builds the HTTP response body from the
+// result of the "get-event-settings" endpoint of the "lfx_v2_event_service"
+// service.
+func NewGetEventSettingsResponseBody(res *lfxv2eventservice.EventSettings) *GetEventSettingsResponseBody {
+	body := &GetEventSettingsResponseBody{
+		NativeRegistration: res.NativeRegistration,
+		RegistrationLookup: res.RegistrationLookup,
 	}
 	return body
 }
@@ -1806,6 +1858,39 @@ func NewGetMyRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.
 	return body
 }
 
+// NewGetEventSettingsInternalServerErrorResponseBody builds the HTTP response
+// body from the result of the "get-event-settings" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetEventSettingsInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *GetEventSettingsInternalServerErrorResponseBody {
+	body := &GetEventSettingsInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetEventSettingsNotFoundResponseBody builds the HTTP response body from
+// the result of the "get-event-settings" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetEventSettingsNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *GetEventSettingsNotFoundResponseBody {
+	body := &GetEventSettingsNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetEventSettingsUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "get-event-settings" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetEventSettingsUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *GetEventSettingsUnauthorizedResponseBody {
+	body := &GetEventSettingsUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewValidateCventWebhookNotFoundResponseBody builds the HTTP response body
 // from the result of the "validate-cvent-webhook" endpoint of the
 // "lfx_v2_event_service" service.
@@ -1992,6 +2077,16 @@ func NewEditRegistrationPayload(body *EditRegistrationRequestBody, registrationU
 // get-my-registration endpoint payload.
 func NewGetMyRegistrationPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetMyRegistrationPayload {
 	v := &lfxv2eventservice.GetMyRegistrationPayload{}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewGetEventSettingsPayload builds a lfx_v2_event_service service
+// get-event-settings endpoint payload.
+func NewGetEventSettingsPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetEventSettingsPayload {
+	v := &lfxv2eventservice.GetEventSettingsPayload{}
 	v.EventUID = eventUID
 	v.BearerToken = bearerToken
 

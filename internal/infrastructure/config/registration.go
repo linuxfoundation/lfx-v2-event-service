@@ -319,6 +319,13 @@ func (r *Registrations) Native(eventUID string) (EventRegistration, error) {
 	return event, nil
 }
 
+// Configured reports whether the event is in the configuration, enabled or
+// not, whatever the global switch says.
+func (r *Registrations) Configured(eventUID string) bool {
+	_, ok := r.events[eventUID]
+	return ok
+}
+
 // CventEventID returns the Cvent event of a configured event, whether or not
 // native registration is on for it, so attempts already recorded can still be
 // reconciled after it is switched off.

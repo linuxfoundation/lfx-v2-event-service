@@ -1799,6 +1799,154 @@ func DecodeGetMyRegistrationResponse(decoder func(*http.Response) goahttp.Decode
 	}
 }
 
+// BuildGetEventSettingsRequest instantiates a HTTP request object with method
+// and path set to call the "lfx_v2_event_service" service "get-event-settings"
+// endpoint
+func (c *Client) BuildGetEventSettingsRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.GetEventSettingsPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "get-event-settings", "*lfxv2eventservice.GetEventSettingsPayload", v)
+		}
+		eventUID = p.EventUID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/settings", url.PathEscape(fmt.Sprint(eventUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: GetEventSettingsLfxV2EventServicePath(eventUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "get-event-settings", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeGetEventSettingsRequest returns an encoder for requests sent to the
+// lfx_v2_event_service get-event-settings server.
+func EncodeGetEventSettingsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.GetEventSettingsPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "get-event-settings", "*lfxv2eventservice.GetEventSettingsPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeGetEventSettingsResponse returns a decoder for responses returned by
+// the lfx_v2_event_service get-event-settings endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeGetEventSettingsResponse may return the following errors:
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - error: internal error
+func DecodeGetEventSettingsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body GetEventSettingsResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			err = ValidateGetEventSettingsResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			res := NewGetEventSettingsEventSettingsOK(&body)
+			return res, nil
+		case http.StatusInternalServerError:
+			var (
+				body GetEventSettingsInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			err = ValidateGetEventSettingsInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			return nil, NewGetEventSettingsInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body GetEventSettingsNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			err = ValidateGetEventSettingsNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			return nil, NewGetEventSettingsNotFound(&body)
+		case http.StatusUnauthorized:
+			var (
+				body GetEventSettingsUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			err = ValidateGetEventSettingsUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			return nil, NewGetEventSettingsUnauthorized(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-event-settings", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "get-event-settings", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildValidateCventWebhookRequest instantiates a HTTP request object with
 // method and path set to call the "lfx_v2_event_service" service
 // "validate-cvent-webhook" endpoint

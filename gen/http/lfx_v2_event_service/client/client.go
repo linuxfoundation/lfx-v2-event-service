@@ -51,6 +51,10 @@ type Client struct {
 	// get-my-registration endpoint.
 	GetMyRegistrationDoer goahttp.Doer
 
+	// GetEventSettings Doer is the HTTP client used to make requests to the
+	// get-event-settings endpoint.
+	GetEventSettingsDoer goahttp.Doer
+
 	// ValidateCventWebhook Doer is the HTTP client used to make requests to the
 	// validate-cvent-webhook endpoint.
 	ValidateCventWebhookDoer goahttp.Doer
@@ -96,6 +100,7 @@ func NewClient(
 		GetRegistrationEditFormDoer: doer,
 		EditRegistrationDoer:        doer,
 		GetMyRegistrationDoer:       doer,
+		GetEventSettingsDoer:        doer,
 		ValidateCventWebhookDoer:    doer,
 		ReceiveCventWebhookDoer:     doer,
 		RestoreResponseBody:         restoreBody,
@@ -307,6 +312,30 @@ func (c *Client) GetMyRegistration() goa.Endpoint {
 		resp, err := c.GetMyRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-my-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetEventSettings returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-event-settings server.
+func (c *Client) GetEventSettings() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetEventSettingsRequest(c.encoder)
+		decodeResponse = DecodeGetEventSettingsResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetEventSettingsRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetEventSettingsDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-event-settings", err)
 		}
 		return decodeResponse(resp)
 	}
