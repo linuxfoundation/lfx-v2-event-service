@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -16,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +32,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
+	"github.com/linuxfoundation/lfx-v2-event-service/scripts/internal/vars"
 )
 
 // The sandbox test event's free ticket ("Lewis Test Conf 2027 B").
@@ -60,12 +59,12 @@ type stack struct {
 }
 
 func startLocal(binary, varsPath string) (*stack, error) {
-	vars, err := readVars(varsPath)
+	creds, err := vars.Read(varsPath)
 	if err != nil {
 		return nil, err
 	}
 	for _, k := range []string{"CVENT_HOST", "CVENT_CLIENT_ID", "CVENT_CLIENT_SECRET", "CVENT_EVENT_ID"} {
-		if vars[k] == "" {
+		if creds[k] == "" {
 			return nil, fmt.Errorf("%s missing from %s", k, varsPath)
 		}
 	}
@@ -128,7 +127,7 @@ func startLocal(binary, varsPath string) (*stack, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.webhookToken = vars["WEBHOOK_TOKEN"]
+	st.webhookToken = creds["WEBHOOK_TOKEN"]
 	if st.webhookToken == "" {
 		st.webhookToken = "smoke-" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
@@ -136,7 +135,7 @@ func startLocal(binary, varsPath string) (*stack, error) {
 	stateKey := make([]byte, 32)
 	_, _ = rand.Read(stateKey)
 	eventConfig, _ := json.Marshal(map[string]any{st.eventUID: map[string]any{
-		"enabled": true, "cvent_event_id": vars["CVENT_EVENT_ID"],
+		"enabled": true, "cvent_event_id": creds["CVENT_EVENT_ID"],
 		"tickets": []map[string]string{{"registration_type_id": sandboxRegType,
 			"admission_item_id": sandboxAdmissionItem, "eligibility": "public"}},
 		"questions": map[string]any{},
@@ -150,9 +149,9 @@ func startLocal(binary, varsPath string) (*stack, error) {
 		constants.EnvHost:                         "127.0.0.1",
 		constants.EnvJWKSURL:                      st.jwks.URL,
 		constants.EnvNATSURL:                      st.ns.ClientURL(),
-		constants.EnvCventBaseURL:                 cventBase(vars["CVENT_HOST"]),
-		constants.EnvCventClientID:                vars["CVENT_CLIENT_ID"],
-		constants.EnvCventClientSecret:            vars["CVENT_CLIENT_SECRET"],
+		constants.EnvCventBaseURL:                 vars.CventBase(creds["CVENT_HOST"]),
+		constants.EnvCventClientID:                creds["CVENT_CLIENT_ID"],
+		constants.EnvCventClientSecret:            creds["CVENT_CLIENT_SECRET"],
 		constants.EnvCventRequestsPerSecond:       "2",
 		constants.EnvRegistrationEnabled:          "true",
 		constants.EnvEventRegistrationConfig:      string(eventConfig),
@@ -281,38 +280,6 @@ func sign(key *rsa.PrivateKey, claims map[string]any) (string, error) {
 		Issuer: constants.DefaultIssuer, Audience: jwt.Audience{constants.DefaultAudience},
 		IssuedAt: jwt.NewNumericDate(time.Now().Add(-time.Minute)), Expiry: jwt.NewNumericDate(time.Now().Add(2 * time.Hour)),
 	}).Claims(claims).CompactSerialize()
-}
-
-// readVars reads KEY=value lines. Values are never printed.
-func readVars(path string) (map[string]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	vars := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		k, v, found := strings.Cut(line, "=")
-		if !found || strings.HasPrefix(line, "#") {
-			continue
-		}
-		vars[strings.TrimSpace(strings.TrimPrefix(k, "export "))] = strings.Trim(strings.TrimSpace(v), `"'`)
-	}
-	return vars, sc.Err()
-}
-
-// cventBase makes the host an https base ending in /ea.
-func cventBase(host string) string {
-	host = strings.TrimRight(host, "/")
-	if !strings.HasPrefix(host, "http") {
-		host = "https://" + host
-	}
-	if u, err := url.Parse(host); err == nil && !strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/ea") {
-		host += "/ea"
-	}
-	return host
 }
 
 func freePort() (int, error) {
