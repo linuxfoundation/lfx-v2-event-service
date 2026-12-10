@@ -103,8 +103,15 @@ const indent = "    "
 // render prints the entry as YAML, indented to paste under
 // eventRegistration.events. Cvent's text goes only into comments, through
 // oneLine; an ID is printed as YAML only once it is checked to be a Cvent ID.
+// The first write error is returned, so a truncated entry is never taken for
+// a complete one.
 func render(w io.Writer, key string, s *registration.Survey, now time.Time) error {
-	p := func(format string, a ...any) { _, _ = fmt.Fprintf(w, indent+format+"\n", a...) }
+	var werr error
+	p := func(format string, a ...any) {
+		if werr == nil {
+			_, werr = fmt.Fprintf(w, indent+format+"\n", a...)
+		}
+	}
 	e := s.Event
 	if !cvent.IsID(e.ID) {
 		return errors.New("cvent returned an event ID that is not an ID")
@@ -160,7 +167,7 @@ func render(w io.Writer, key string, s *registration.Survey, now time.Time) erro
 	p("  questions:")
 	if len(s.Questions) == 0 {
 		p("    {}")
-		return nil
+		return werr
 	}
 	p("    # Questions on the form, none required yet. Uncomment those to require; consents too, since")
 	p("    # Cvent does not enforce them for API registrations. Add a question to reusable only if its")
@@ -170,7 +177,7 @@ func render(w io.Writer, key string, s *registration.Survey, now time.Time) erro
 		p("    #   - %s  # %s (%s)", q.ID, oneLine(q.Text), oneLine(q.Type))
 	}
 	p("    reusable:")
-	return nil
+	return werr
 }
 
 // price describes a free ticket's fee.

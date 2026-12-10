@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,6 +158,32 @@ func keys(m map[string]any) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// failingWriter accepts n writes, then fails every one after.
+type failingWriter struct{ n, writes int }
+
+func (f *failingWriter) Write(b []byte) (int, error) {
+	f.writes++
+	if f.writes > f.n {
+		return 0, errors.New("disk full")
+	}
+	return len(b), nil
+}
+
+func TestAFailedWriteFailsTheRender(t *testing.T) {
+	noQuestions := testSurvey()
+	noQuestions.Questions = nil
+	for name, s := range map[string]*registration.Survey{"with questions": testSurvey(), "without questions": noQuestions} {
+		for _, n := range []int{0, 3} {
+			w := &failingWriter{n: n}
+			err := render(w, "lfx-event", s, time.Now())
+			assert.ErrorContains(t, err, "disk full", "%s, failing after %d writes", name, n)
+			assert.Equal(t, n+1, w.writes, "nothing is written after the first failure")
+		}
+		w := &failingWriter{n: strings.Count(rendered(t, "lfx-event", s), "\n") - 1}
+		assert.ErrorContains(t, render(w, "lfx-event", s, time.Now()), "disk full", "%s: the last line fails", name)
+	}
 }
 
 func TestAnEventWithoutQuestionsOrOfferedTicketsStillParses(t *testing.T) {
