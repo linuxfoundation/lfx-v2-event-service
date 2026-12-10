@@ -132,9 +132,10 @@ func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt) (stri
 // Cvent, and links only an accepted registration with a confirmation
 // number. A guest, registered by another attendee, is never linked, even
 // when its contact carries an LFID. Its cancellation and later changes are
-// found as for any confirmed registration. A check-in or a cancellation spends no Cvent read: neither
-// can be linked. A registration whose webhooks were missed is found by the
-// daily sync, which links it here too (SyncCventRegistrations).
+// found as for any confirmed registration. A check-in or a cancellation
+// spends no Cvent read: neither can be linked. A registration whose
+// webhooks were missed is found by the daily sync, which links it here too
+// (SyncCventRegistrations).
 func (r *Registrar) handleExternal(ctx context.Context, item webhook.Item) (string, error) {
 	if !r.tickets.events.HasCventEvent(item.EventID) {
 		return WebhookEventNotConfigured, nil
