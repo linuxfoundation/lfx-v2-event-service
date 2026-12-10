@@ -53,7 +53,10 @@ apigen: deps #@ Generate API code using Goa
 	goa gen github.com/linuxfoundation/lfx-v2-event-service/design
 
 .PHONY: lint
-lint: ## Run golangci-lint (local Go linting)
+lint: ## Check gofmt, then run golangci-lint (local Go linting)
+	@echo "Checking gofmt..."
+	@unformatted=$$(gofmt -l .); if [ -n "$$unformatted" ]; then \
+		echo "Not gofmt-formatted (run gofmt -w on them):"; echo "$$unformatted"; exit 1; fi
 	@echo "Running golangci-lint..."
 	@which golangci-lint >/dev/null 2>&1 || (echo "Installing golangci-lint $(GOLANGCI_LINT_VERSION)..." && go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION))
 	@golangci-lint run ./... && echo "==> Lint OK"
