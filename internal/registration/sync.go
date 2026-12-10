@@ -26,7 +26,8 @@ type SyncClaims interface {
 }
 
 // WithCventSync turns on the daily sync of registrations made in Cvent,
-// the fallback for webhooks Cvent did not send (Nirav, Dec 10).
+// the fallback for webhooks Cvent did not send (see "Missed-webhook sync"
+// in docs/registration-contract-decisions.md).
 func WithCventSync(attendees EventAttendees, claims SyncClaims) Option {
 	return func(r *Registrar) { r.attendees, r.syncClaims = attendees, claims }
 }
@@ -90,17 +91,16 @@ type syncCounts struct {
 }
 
 func (r *Registrar) syncEvent(ctx context.Context, eventUID, cventEventID string) error {
-	ended, err := r.eventEnded(ctx, cventEventID)
-	if err != nil {
-		return err
-	}
-	if ended {
+	listed, ended, err := r.listForSync(ctx, cventEventID)
+	if notFound(err) {
+		// A configured Cvent event that is gone or mistyped: the
+		// configuration is wrong, not the sync, so it is not retried as a
+		// failure every day.
+		slog.WarnContext(ctx, "cvent registrations not synced: cvent does not find the event",
+			"event_uid", eventUID)
 		return nil
 	}
-	ctx, done := r.metrics.measure(ctx, opCventSync)
-	listed, err := r.attendees.ListEventAttendees(ctx, cventEventID)
-	done()
-	if err != nil {
+	if err != nil || ended {
 		return err
 	}
 	c := syncCounts{listed: len(listed)}
@@ -150,6 +150,19 @@ func (r *Registrar) syncEvent(ctx context.Context, eventUID, cventEventID string
 	}
 	r.logSync(ctx, eventUID, c)
 	return nil
+}
+
+// listForSync reads whether the event ended and, if not, its accepted
+// attendees: the sync's own Cvent calls, counted together.
+func (r *Registrar) listForSync(ctx context.Context, cventEventID string) ([]cvent.Attendee, bool, error) {
+	ctx, done := r.metrics.measure(ctx, opCventSync)
+	defer done()
+	ended, err := r.eventEnded(ctx, cventEventID)
+	if err != nil || ended {
+		return nil, ended, err
+	}
+	listed, err := r.attendees.ListEventAttendees(ctx, cventEventID)
+	return listed, false, err
 }
 
 // heldHere reports whether an LFX record holds the attendee: one made here,

@@ -336,3 +336,27 @@ func TestAQuotaPausedByAnotherReplicaMidSyncStopsItQuietly(t *testing.T) {
 	assert.NoError(t, err, "the quota is not a failure to report")
 	assert.Equal(t, calls, h.writer.calls.Load(), "no read while the quota is paused")
 }
+
+func TestACventEventThatIsGoneIsNotAFailure(t *testing.T) {
+	h := newHarness(t)
+	l := h.withSync()
+	h.reader.eventErr = &cvent.Error{Reason: cvent.ReasonNotFound, Status: 404}
+
+	require.NoError(t, h.r.SyncCventRegistrations(context.Background()))
+
+	assert.Zero(t, l.calls.Load())
+}
+
+func TestADuplicateIsReadAgainEachDay(t *testing.T) {
+	h := newHarness(t)
+	h.withSync()
+	h.register(t, "key-1")
+	h.madeInCventFor(lfid, nil)
+	require.NoError(t, h.r.SyncCventRegistrations(context.Background()))
+	h.advance(syncClaimInterval)
+	calls := h.writer.calls.Load()
+
+	require.NoError(t, h.r.SyncCventRegistrations(context.Background()))
+
+	assert.Equal(t, calls+2, h.writer.calls.Load(), "nothing records it, so its attendee and contact are read again")
+}
