@@ -161,6 +161,7 @@ Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND
 | `pkg/`                            | Logging, telemetry and constants.                                                             |
 | `charts/lfx-v2-event-service/`    | The Helm chart: deployment, route, Heimdall rules, KV bucket, stream, network policy.         |
 | `scripts/smoke/`                  | The smoke test of every endpoint.                                                             |
+| `scripts/eventconfig/`            | Prints an event's configuration entry from its Cvent event.                                   |
 
 ## Frontend integration guide
 
@@ -480,6 +481,13 @@ An event can be registered for natively only when `REGISTRATION_ENABLED` is `tru
 - every active fee on the admission item that applies to the registration type is exactly zero in one currency. A fee that lists registration types (Cvent's `registrationTypes`) applies only to those; one that lists none applies to every type. A fee whose list cannot be read fails the read.
 
 A missing or ambiguous fee is never taken for zero. The supported question types are one-line text, comment box (multi-line text), single choice and multi choice; an event with any other type, such as a file upload or matrix, offers no native path. A `fallback_url` is offered only when configured.
+
+To write an event's entry, run `go run ./scripts/eventconfig -cvent-event <Cvent event ID> -event <LFX event ID>`. It reads the event from LF's Cvent account (`-account sandbox` for the sandbox), with credentials from `bin/.vars` (`LF_CVENT_HOST`, `LF_CVENT_CLIENT_ID` and `LF_CVENT_CLIENT_SECRET`, or the same names without `LF_`), which it never prints. It only reads, about 5 Cvent calls plus one per question, and prints a YAML entry for `eventRegistration.events`:
+
+- the tickets the form would offer now, judged by the rules above; every other ticket is a comment with its IDs and the reason, such as its price;
+- every question as a comment with its ID, text and type, to copy into `required` (consents included) or `reusable`. None is required for you: Cvent's API does not say which are;
+- a warning when the whole event cannot be offered, such as when it is not `Active` or has an unsupported question;
+- `enabled: false`, to set once the entry is reviewed, and a commented `fallback_url`.
 
 ## API
 
