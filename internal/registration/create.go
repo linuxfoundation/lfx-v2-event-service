@@ -162,8 +162,12 @@ type Registrar struct {
 	// created.
 	profiles Profiles
 	// rs is the reconciliation schedule and state.
-	rs      reconcileState
-	metrics *metrics
+	rs reconcileState
+	// attendees and syncClaims run the daily sync of registrations made in
+	// Cvent; nil turns it off.
+	attendees  EventAttendees
+	syncClaims SyncClaims
+	metrics    *metrics
 	// quota is the Cvent daily-quota pause background work follows. It is
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate

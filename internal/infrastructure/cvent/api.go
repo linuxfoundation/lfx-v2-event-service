@@ -31,4 +31,5 @@ type API interface {
 	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error)
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]Order, error)
+	ListEventAttendees(ctx context.Context, eventID string) ([]Attendee, error)
 }

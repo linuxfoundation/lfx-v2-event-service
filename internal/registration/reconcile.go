@@ -154,6 +154,11 @@ func (r *Registrar) RunReconciliation(ctx context.Context) {
 				wait = r.rs.scanRetry
 			}
 			r.purgeIfDue(ctx)
+			// Each event is claimed by one replica a day, so a scan retried
+			// sooner syncs nothing again.
+			if err := r.SyncCventRegistrations(ctx); err != nil && ctx.Err() == nil {
+				slog.ErrorContext(ctx, "cvent registration sync incomplete", log.ErrKey, err)
+			}
 		}
 	}()
 	defer wg.Wait()
