@@ -34,6 +34,10 @@ type SurveyTicket struct {
 	Fee Fee
 	// Paid are the active fees that apply to a ticket that is not free.
 	Paid []cvent.FeeItem
+	// Price is the price the form shows for a paid ticket, when PriceShown;
+	// a paid ticket whose price is uncertain is not listed on the form.
+	Price      Fee
+	PriceShown bool
 }
 
 // SurveyQuestion is a question on the event's form.
@@ -60,6 +64,7 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 			st := SurveyTicket{RegistrationType: rt, AdmissionItem: item, Reason: reason, Fee: ticket.Fee}
 			if reason == ReasonNotFree {
 				st.Paid = paidFees(d.fees, item.ID, rt.ID)
+				st.Price, st.PriceShown = paidPrice(d.fees, item.ID, rt.ID)
 			}
 			s.Tickets = append(s.Tickets, st)
 		}

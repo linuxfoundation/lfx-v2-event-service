@@ -2017,7 +2017,7 @@ definitions:
         properties:
             amount_minor:
                 type: integer
-                description: Amount in minor units of the currency
+                description: Amount in ISO 4217 minor units of the currency, such as cents
                 example: 0
                 format: int64
             currency:

@@ -41,6 +41,7 @@ func testSurvey() *registration.Survey {
 	free.Fee = registration.Fee{Currency: "USD"}
 	paid := ticket(sponsor, "Sponsor", registration.ReasonNotFree)
 	paid.Paid = []cvent.FeeItem{{Amount: 10, Currency: "USD"}}
+	paid.Price, paid.PriceShown = registration.Fee{AmountMinor: 1000, Currency: "USD"}, true
 	return &registration.Survey{
 		Event: &cvent.Event{ID: cventEventID, Name: "Test\nevent: # not YAML", Status: "Active",
 			StartDate: "2027-12-01T17:00:00.000Z", EndDate: "2027-12-03T02:00:00.000Z"},
@@ -88,10 +89,20 @@ func TestTheEntryParsesAndStartsDisabled(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"registration_type_id": attendee, "admission_item_id": item, "eligibility": "public"}},
 		entry["tickets"], "only the ticket the form would offer")
 	assert.NotContains(t, out, cvent.DefaultRegistrationTypeID, "the default type is never listed")
-	assert.Contains(t, out, "Sponsor, on \"Event Registration\" ("+sponsor+", "+item+"): paid, 10.00 USD; add it to list it on the form, bought on Cvent at fallback_url or its registration_url.")
+	assert.Contains(t, out, "Sponsor, on \"Event Registration\" ("+sponsor+", "+item+"): paid, 10.00 USD; to list it on the form, bought on Cvent, add it with its registration_url or give the event a fallback_url.")
 	assert.Contains(t, out, "Project Staff, on \"Event Registration\" ("+staff+", "+item+"): no registration path in Cvent's API.")
 	assert.Contains(t, out, "Unsupported question, which keeps the form unavailable: ed6699f0-eb3e-457d-8985-d4ace8ba6ee3")
 	assert.Contains(t, out, "# Test event: # not YAML, 2027-12-01T17:00:00.000Z", "Cvent's text stays on one comment line")
+}
+
+func TestAPaidTicketWithAnUncertainPriceIsSaidNotToBeListed(t *testing.T) {
+	s := testSurvey()
+	s.Tickets[2].Paid = []cvent.FeeItem{{Amount: 10, Currency: "USD"}, {Amount: 20, Currency: "USD"}}
+	s.Tickets[2].PriceShown = false
+
+	out := rendered(t, "lfx-event", s)
+
+	assert.Contains(t, out, "paid, 10.00 USD or 20.00 USD; its price is uncertain, so the form would not list it.")
 }
 
 func TestTheEntryStillParsesOnceQuestionsAreRequiredAndItIsEnabled(t *testing.T) {

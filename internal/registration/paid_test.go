@@ -188,7 +188,11 @@ func TestMinorUnitsFollowTheCurrency(t *testing.T) {
 		{10.5, "USD", 1050, true},
 		{19.99, "EUR", 1999, true},
 		{1500, "JPY", 1500, true},
-		{1.234, "KWD", 1234, true},
+		{0.1 + 0.2, "USD", 30, true},
+		{1500, "KRW", 1500, true},
+		{1.234, "KWD", 0, false}, // not in the table
+		{15000, "IDR", 0, false}, // CLDR says 0 digits, ISO 4217 says 2
+		{15000, "COP", 0, false},
 		{10.005, "USD", 0, false},
 		{1.5, "JPY", 0, false},
 		{10, "usd", 0, false},
@@ -207,4 +211,27 @@ func mustJSON(t *testing.T, v any) string {
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
 	return string(b)
+}
+
+func TestAFeeIsWrittenInMajorUnits(t *testing.T) {
+	assert.Equal(t, "10.00 USD", Fee{AmountMinor: 1000, Currency: "USD"}.Decimal())
+	assert.Equal(t, "19.99 EUR", Fee{AmountMinor: 1999, Currency: "EUR"}.Decimal())
+	assert.Equal(t, "1500 JPY", Fee{AmountMinor: 1500, Currency: "JPY"}.Decimal())
+}
+
+// TestTheSameFeesInAnyOrderGiveTheSameForm puts a fee of unknown state for
+// every type beside the Sponsor's own $10 fee, in both orders.
+func TestTheSameFeesInAnyOrderGiveTheSameForm(t *testing.T) {
+	unknown := cvent.FeeItem{ID: "unknown", Amount: 0, Currency: "USD", ProductID: itemID}
+	own := cvent.FeeItem{ID: "own", Amount: 10, Currency: "USD", ProductID: itemID, Active: ptr(true),
+		RegistrationTypeIDs: []string{sponsorType}}
+	for _, fees := range [][]cvent.FeeItem{{unknown, own}, {own, unknown}} {
+		_, r := freeFee(fees, itemID, sponsorType)
+		assert.Equal(t, ReasonNotFree, r)
+		price, ok := paidPrice(fees, itemID, sponsorType)
+		assert.True(t, ok)
+		assert.Equal(t, Fee{AmountMinor: 1000, Currency: "USD"}, price)
+	}
+	_, r := freeFee([]cvent.FeeItem{unknown}, itemID, attendeeType)
+	assert.Equal(t, ReasonFeeUnknown, r, "an unknown fee alone is still unknown")
 }

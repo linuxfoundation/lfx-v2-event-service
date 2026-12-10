@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"strconv"
 	"slices"
 	"strings"
 	"sync"
@@ -52,6 +53,12 @@ type Ticket struct {
 	// RegistrationURL is set for a paid ticket: the Cvent page where it is
 	// bought. Empty for a free ticket, which is registered for natively.
 	RegistrationURL string
+}
+
+// Decimal writes the fee in major units, such as "10.00 USD".
+func (f Fee) Decimal() string {
+	scale := isoMinorDigits[f.Currency]
+	return strconv.FormatFloat(float64(f.AmountMinor)/math.Pow10(scale), 'f', scale, 64) + " " + f.Currency
 }
 
 // Native reports whether the ticket is registered for here rather than on Cvent.
@@ -606,13 +613,24 @@ func paidPrice(fees []cvent.FeeItem, admissionItemID, registrationTypeID string)
 // exact in a float64.
 const maxMinorUnits = 1e12
 
-// minorUnits converts an amount to whole minor units of its currency, such as
-// cents. An amount with a fraction of a minor unit is refused.
+// isoMinorDigits are the ISO 4217 minor units of the currencies a paid price
+// is shown in, which clients such as Intl.NumberFormat also use. CLDR's
+// digits differ from ISO's for some currencies, such as IDR and COP, so they
+// are not used; a price in a currency not listed here is not shown.
+var isoMinorDigits = map[string]int{
+	"AUD": 2, "BRL": 2, "CAD": 2, "CHF": 2, "CNY": 2, "CZK": 2, "DKK": 2, "EUR": 2, "GBP": 2,
+	"HKD": 2, "ILS": 2, "INR": 2, "JPY": 0, "KRW": 0, "MXN": 2, "NOK": 2, "NZD": 2, "PLN": 2,
+	"SEK": 2, "SGD": 2, "USD": 2, "ZAR": 2,
+}
+
+// minorUnits converts an amount to whole ISO 4217 minor units of its
+// currency, such as cents. An amount with a fraction of a minor unit, or in a
+// currency not in isoMinorDigits, is refused.
 func minorUnits(amount float64, code string) (int64, bool) {
-	if !isCurrencyCode(code) {
+	scale, ok := isoMinorDigits[code]
+	if !ok {
 		return 0, false
 	}
-	scale, _ := currency.Standard.Rounding(currency.MustParseISO(code))
 	v := amount * math.Pow10(scale)
 	r := math.Round(v)
 	if math.IsNaN(v) || math.Abs(r) > maxMinorUnits || math.Abs(v-r) > 1e-6 {
@@ -628,6 +646,13 @@ func minorUnits(amount float64, code string) (int64, bool) {
 // currency. A fee whose active flag is unknown, or no active fee that applies,
 // leaves the fee unknown.
 func freeFee(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (Fee, Reason) {
+	// A paid fee is looked for first, so the reason does not depend on the
+	// order of Cvent's list: a paid ticket may be listed for Cvent.
+	if slices.ContainsFunc(fees, func(fee cvent.FeeItem) bool {
+		return feeApplies(fee, admissionItemID, registrationTypeID) && fee.Active != nil && *fee.Active && fee.Amount != 0
+	}) {
+		return Fee{}, ReasonNotFree
+	}
 	seenCurrency := ""
 	for _, fee := range fees {
 		if !feeApplies(fee, admissionItemID, registrationTypeID) {
@@ -638,9 +663,6 @@ func freeFee(fees []cvent.FeeItem, admissionItemID, registrationTypeID string) (
 		}
 		if !*fee.Active {
 			continue
-		}
-		if fee.Amount != 0 {
-			return Fee{}, ReasonNotFree
 		}
 		if !isCurrencyCode(fee.Currency) || (seenCurrency != "" && fee.Currency != seenCurrency) {
 			return Fee{}, ReasonFeeUnknown

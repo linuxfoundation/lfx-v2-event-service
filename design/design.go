@@ -754,7 +754,7 @@ var FormTicket = dsl.Type("FormTicket", func() {
 
 // TicketFee is a fee in integer minor units.
 var TicketFee = dsl.Type("TicketFee", func() {
-	dsl.Attribute("amount_minor", dsl.Int64, "Amount in minor units of the currency", func() { dsl.Example(0) })
+	dsl.Attribute("amount_minor", dsl.Int64, "Amount in ISO 4217 minor units of the currency, such as cents", func() { dsl.Example(0) })
 	dsl.Attribute("currency", dsl.String, "ISO 4217 currency code", func() { dsl.Example("USD") })
 	dsl.Required("amount_minor", "currency")
 })

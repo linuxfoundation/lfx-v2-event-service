@@ -962,7 +962,7 @@ type FormTicketResponseBody struct {
 
 // TicketFeeResponseBody is used to define fields on response body types.
 type TicketFeeResponseBody struct {
-	// Amount in minor units of the currency
+	// Amount in ISO 4217 minor units of the currency, such as cents
 	AmountMinor *int64 `form:"amount_minor,omitempty" json:"amount_minor,omitempty" xml:"amount_minor,omitempty"`
 	// ISO 4217 currency code
 	Currency *string `form:"currency,omitempty" json:"currency,omitempty" xml:"currency,omitempty"`

@@ -563,7 +563,7 @@ type ServiceUnavailableError struct {
 }
 
 type TicketFee struct {
-	// Amount in minor units of the currency
+	// Amount in ISO 4217 minor units of the currency, such as cents
 	AmountMinor int64
 	// ISO 4217 currency code
 	Currency string
