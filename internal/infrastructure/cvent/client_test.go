@@ -648,14 +648,17 @@ func TestEventAttendeesAreTheEventsAcceptedOnes(t *testing.T) {
 				"event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID}},
 			map[string]any{"id": "a-3", "status": "Accepted",
 				"event": map[string]any{"id": otherEvent}, "contact": map[string]any{"id": contactID}},
+			map[string]any{"id": "a-4", "status": "ACCEPTED",
+				"event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID}},
 		}})
 	})
 
 	attendees, err := c.ListEventAttendees(context.Background(), eventID)
 
 	require.NoError(t, err)
-	require.Len(t, attendees, 1, "a filter Cvent ignored cannot return other statuses or events")
+	require.Len(t, attendees, 2, "a filter Cvent ignored cannot return other statuses or events")
 	assert.Equal(t, "a-1", attendees[0].ID)
+	assert.Equal(t, "a-4", attendees[1].ID, "the status in any case, as elsewhere")
 	assert.Equal(t, "jdoe", attendees[0].ContactSourceID, "the embedded contact's sourceId")
 	assert.Contains(t, fake.calls[0], "/ea/attendees?filter=event.id%20eq%20%27"+eventID+"%27%20and%20status%20eq%20%27Accepted%27&limit=200")
 }

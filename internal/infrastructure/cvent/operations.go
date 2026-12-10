@@ -608,7 +608,7 @@ func (c *Client) ListEventAttendees(ctx context.Context, eventID string) ([]Atte
 		if !ok || a.EventID == "" || a.Status == "" {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		if SameID(a.EventID, eventID) && a.Status == acceptedStatus {
+		if SameID(a.EventID, eventID) && strings.EqualFold(a.Status, acceptedStatus) {
 			attendees = append(attendees, a)
 		}
 	}
