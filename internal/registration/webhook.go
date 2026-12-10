@@ -130,8 +130,9 @@ func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt) (stri
 // the identity this service trusts for Cvent contacts. An email match alone
 // is never trusted. It reads the attendee and its contact, never writes to
 // Cvent, and links only an accepted registration with a confirmation
-// number. Its cancellation and later changes are found as for any confirmed
-// registration. A check-in or a cancellation spends no Cvent read: neither
+// number. A guest, registered by another attendee, is never linked, even
+// when its contact carries an LFID. Its cancellation and later changes are
+// found as for any confirmed registration. A check-in or a cancellation spends no Cvent read: neither
 // can be linked. A registration whose webhooks were missed is found by the
 // daily sync, which links it here too (SyncCventRegistrations).
 func (r *Registrar) handleExternal(ctx context.Context, item webhook.Item) (string, error) {
@@ -168,7 +169,7 @@ func (r *Registrar) link(ctx context.Context, item webhook.Item, eventUID string
 		return "", err
 	}
 	if !strings.EqualFold(at.EventID, item.EventID) || !strings.EqualFold(at.Status, acceptedStatus) ||
-		at.ConfirmationNumber == "" || at.ContactID == "" {
+		at.ConfirmationNumber == "" || at.ContactID == "" || at.Guest {
 		return WebhookExternal, nil
 	}
 	contact, err := r.cvent.GetContact(ctx, at.ContactID)

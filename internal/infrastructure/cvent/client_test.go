@@ -969,7 +969,7 @@ func TestGetAttendee(t *testing.T) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id": attendeeID, "confirmationNumber": "F7NXDLNVHF9", "referenceId": "utm_source=x",
 			"status": "Accepted", "event": map[string]any{"id": eventID}, "contact": map[string]any{"id": contactID},
-			"admissionItem": map[string]any{"id": itemID, "name": "General"},
+			"admissionItem": map[string]any{"id": itemID, "name": "General"}, "guest": true,
 		})
 	})
 
@@ -978,6 +978,7 @@ func TestGetAttendee(t *testing.T) {
 	assert.Equal(t, &Attendee{
 		ID: attendeeID, ConfirmationNumber: "F7NXDLNVHF9", EventID: eventID, ContactID: contactID,
 		ReferenceID: "utm_source=x", Status: "Accepted", AdmissionItemID: itemID, AdmissionItemName: "General",
+		Guest: true,
 	}, a)
 
 	_, err = c.GetAttendee(context.Background(), attendeeID)

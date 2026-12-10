@@ -87,7 +87,7 @@ func (r *Registrar) SyncCventRegistrations(ctx context.Context) error {
 
 // syncCounts are what one event's sync found, for its log line.
 type syncCounts struct {
-	listed, held, noLFID, linked, duplicate, external, failed int
+	listed, held, guest, noLFID, linked, duplicate, external, failed int
 }
 
 func (r *Registrar) syncEvent(ctx context.Context, eventUID, cventEventID string) error {
@@ -108,6 +108,12 @@ func (r *Registrar) syncEvent(ctx context.Context, eventUID, cventEventID string
 	for _, at := range listed {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if at.Guest {
+			// Never linked, and Cvent lists a guest's contact without its
+			// sourceId anyway.
+			c.guest++
+			continue
 		}
 		if !isLFID(at.ContactSourceID) {
 			// Not linkable, so not worth a read.
@@ -181,6 +187,6 @@ func (r *Registrar) heldHere(ctx context.Context, attendeeID string) (bool, erro
 
 func (r *Registrar) logSync(ctx context.Context, eventUID string, c syncCounts) {
 	slog.InfoContext(ctx, "cvent registrations synced", "event_uid", eventUID,
-		"listed", c.listed, "held", c.held, "no_lfid", c.noLFID, "linked", c.linked,
+		"listed", c.listed, "held", c.held, "guest", c.guest, "no_lfid", c.noLFID, "linked", c.linked,
 		"duplicate", c.duplicate, "external", c.external, "failed", c.failed)
 }

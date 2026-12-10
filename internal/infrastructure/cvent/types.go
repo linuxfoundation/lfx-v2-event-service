@@ -258,6 +258,10 @@ type Attendee struct {
 	// It only says which attendees may be worth reading: a link reads the
 	// contact again.
 	ContactSourceID string
+	// Guest is set on a guest: an attendee registered by another attendee,
+	// its primary. Cvent leaves the sourceId out of a guest's contact when
+	// it returns the contact with the attendee.
+	Guest bool
 }
 
 // Cancellation names the attendee to cancel. Cvent requires its event,

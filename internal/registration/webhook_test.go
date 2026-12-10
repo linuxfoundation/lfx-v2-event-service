@@ -252,6 +252,7 @@ func TestARegistrationMadeInCventIsNotLinkedWithoutAnLFID(t *testing.T) {
 		"no confirmation number":                        {someoneElse, func(a *cvent.Attendee) { a.ConfirmationNumber = "" }},
 		"for another event":                             {someoneElse, func(a *cvent.Attendee) { a.EventID = "0e0e0e0e-0000-4000-8000-000000000000" }},
 		"without a contact":                             {someoneElse, func(a *cvent.Attendee) { a.ContactID = "" }},
+		"a guest, though its contact carries an LFID":   {someoneElse, func(a *cvent.Attendee) { a.Guest = true }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)

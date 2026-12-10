@@ -360,3 +360,17 @@ func TestADuplicateIsReadAgainEachDay(t *testing.T) {
 
 	assert.Equal(t, calls+2, h.writer.calls.Load(), "nothing records it, so its attendee and contact are read again")
 }
+
+func TestTheSyncNeverLinksAGuest(t *testing.T) {
+	h := newHarness(t)
+	h.withSync()
+	// As if Cvent listed the guest's contact with its sourceId, which it does not.
+	h.madeInCventFor(someoneElse, func(a *cvent.Attendee) { a.Guest = true })
+	calls := h.writer.calls.Load()
+
+	require.NoError(t, h.r.SyncCventRegistrations(context.Background()))
+
+	assert.Equal(t, calls, h.writer.calls.Load(), "a guest costs no read")
+	_, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	assert.ErrorIs(t, err, attempts.ErrNotFound)
+}
