@@ -54,6 +54,11 @@ spec:
         type: Exact
         value: /webhooks/cvent
       method: GET
+    # Live Cvent posts deliveries to the configured URL itself.
+    - path:
+        type: Exact
+        value: /webhooks/cvent
+      method: POST
     - path:
         type: PathPrefix
         value: /webhooks/cvent/

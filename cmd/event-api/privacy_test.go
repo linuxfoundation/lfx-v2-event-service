@@ -939,7 +939,8 @@ func (h *harness) webhookDeadLetter(t *testing.T) {
 				"answers": []map[string]string{{"text": canaryInviteeAnswer}},
 			}},
 		}
-		code, _ := h.call(t, http.MethodPost, "/webhooks/cvent/"+eventType+"/"+msgID, "", body, auth)
+		// Posted to the configured URL itself, as LF's live Cvent account does.
+		code, _ := h.call(t, http.MethodPost, "/webhooks/cvent", "", body, auth)
 		return code
 	}
 

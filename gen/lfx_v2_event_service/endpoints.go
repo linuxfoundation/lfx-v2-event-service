@@ -17,18 +17,19 @@ import (
 
 // Endpoints wraps the "lfx_v2_event_service" service endpoints.
 type Endpoints struct {
-	Livez                   goa.Endpoint
-	Readyz                  goa.Endpoint
-	GetRegistrationForm     goa.Endpoint
-	CreateRegistration      goa.Endpoint
-	GetRegistrationStatus   goa.Endpoint
-	CancelRegistration      goa.Endpoint
-	GetRegistrationEditForm goa.Endpoint
-	EditRegistration        goa.Endpoint
-	GetMyRegistration       goa.Endpoint
-	GetEventSettings        goa.Endpoint
-	ValidateCventWebhook    goa.Endpoint
-	ReceiveCventWebhook     goa.Endpoint
+	Livez                     goa.Endpoint
+	Readyz                    goa.Endpoint
+	GetRegistrationForm       goa.Endpoint
+	CreateRegistration        goa.Endpoint
+	GetRegistrationStatus     goa.Endpoint
+	CancelRegistration        goa.Endpoint
+	GetRegistrationEditForm   goa.Endpoint
+	EditRegistration          goa.Endpoint
+	GetMyRegistration         goa.Endpoint
+	GetEventSettings          goa.Endpoint
+	ValidateCventWebhook      goa.Endpoint
+	ReceiveCventWebhook       goa.Endpoint
+	ReceiveCventWebhookRouted goa.Endpoint
 }
 
 // ReceiveCventWebhookRequestData holds both the payload and the HTTP request
@@ -40,24 +41,34 @@ type ReceiveCventWebhookRequestData struct {
 	Body io.ReadCloser
 }
 
+// ReceiveCventWebhookRoutedRequestData holds both the payload and the HTTP
+// request body reader of the "receive-cvent-webhook-routed" method.
+type ReceiveCventWebhookRoutedRequestData struct {
+	// Payload is the method payload.
+	Payload *ReceiveCventWebhookRoutedPayload
+	// Body streams the HTTP request body.
+	Body io.ReadCloser
+}
+
 // NewEndpoints wraps the methods of the "lfx_v2_event_service" service with
 // endpoints.
 func NewEndpoints(s Service) *Endpoints {
 	// Casting service to Auther interface
 	a := s.(Auther)
 	return &Endpoints{
-		Livez:                   NewLivezEndpoint(s),
-		Readyz:                  NewReadyzEndpoint(s),
-		GetRegistrationForm:     NewGetRegistrationFormEndpoint(s, a.JWTAuth),
-		CreateRegistration:      NewCreateRegistrationEndpoint(s, a.JWTAuth),
-		GetRegistrationStatus:   NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
-		CancelRegistration:      NewCancelRegistrationEndpoint(s, a.JWTAuth),
-		GetRegistrationEditForm: NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
-		EditRegistration:        NewEditRegistrationEndpoint(s, a.JWTAuth),
-		GetMyRegistration:       NewGetMyRegistrationEndpoint(s, a.JWTAuth),
-		GetEventSettings:        NewGetEventSettingsEndpoint(s, a.JWTAuth),
-		ValidateCventWebhook:    NewValidateCventWebhookEndpoint(s),
-		ReceiveCventWebhook:     NewReceiveCventWebhookEndpoint(s),
+		Livez:                     NewLivezEndpoint(s),
+		Readyz:                    NewReadyzEndpoint(s),
+		GetRegistrationForm:       NewGetRegistrationFormEndpoint(s, a.JWTAuth),
+		CreateRegistration:        NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationStatus:     NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
+		CancelRegistration:        NewCancelRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationEditForm:   NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
+		EditRegistration:          NewEditRegistrationEndpoint(s, a.JWTAuth),
+		GetMyRegistration:         NewGetMyRegistrationEndpoint(s, a.JWTAuth),
+		GetEventSettings:          NewGetEventSettingsEndpoint(s, a.JWTAuth),
+		ValidateCventWebhook:      NewValidateCventWebhookEndpoint(s),
+		ReceiveCventWebhook:       NewReceiveCventWebhookEndpoint(s),
+		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedEndpoint(s),
 	}
 }
 
@@ -76,6 +87,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetEventSettings = m(e.GetEventSettings)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
+	e.ReceiveCventWebhookRouted = m(e.ReceiveCventWebhookRouted)
 }
 
 // NewLivezEndpoint returns an endpoint function that calls the method "livez"
@@ -293,5 +305,14 @@ func NewReceiveCventWebhookEndpoint(s Service) goa.Endpoint {
 	return func(ctx context.Context, req any) (any, error) {
 		ep := req.(*ReceiveCventWebhookRequestData)
 		return nil, s.ReceiveCventWebhook(ctx, ep.Payload, ep.Body)
+	}
+}
+
+// NewReceiveCventWebhookRoutedEndpoint returns an endpoint function that calls
+// the method "receive-cvent-webhook-routed" of service "lfx_v2_event_service".
+func NewReceiveCventWebhookRoutedEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		ep := req.(*ReceiveCventWebhookRoutedRequestData)
+		return nil, s.ReceiveCventWebhookRouted(ctx, ep.Payload, ep.Body)
 	}
 }

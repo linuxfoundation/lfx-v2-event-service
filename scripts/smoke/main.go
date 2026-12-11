@@ -297,7 +297,7 @@ func (r *runner) webhooks() {
 		code, _, _ := r.call(http.MethodGet, "/webhooks/cvent", "", nil, nil)
 		r.add("GET /webhooks/cvent", "404 while no webhook token is set, or 401", code == 404 || code == 401,
 			fmt.Sprint(code, " (no SMOKE_WEBHOOK_TOKEN given)"))
-		r.skip("POST /webhooks/cvent/{*route}", "no SMOKE_WEBHOOK_TOKEN given")
+		r.skip("POST /webhooks/cvent", "no SMOKE_WEBHOOK_TOKEN given")
 		return
 	}
 	auth := map[string]string{"Authorization": r.webhookToken}
@@ -309,10 +309,13 @@ func (r *runner) webhooks() {
 
 	msgID := uuid.NewString()
 	ignored := map[string]any{"eventType": "SmokeTest", "messageStub": msgID, "messageTime": time.Now().UTC().Format(time.RFC3339)}
-	code, _, raw := r.call(http.MethodPost, "/webhooks/cvent/SmokeTest/"+msgID, "", ignored, auth)
+	// LF's live Cvent account posts to the configured URL itself.
+	code, _, raw := r.call(http.MethodPost, "/webhooks/cvent", "", ignored, auth)
+	r.add("POST /webhooks/cvent", "200 for a message it ignores", code == 200, fmt.Sprint(code)+errText(code, raw))
+	code, _, _ = r.call(http.MethodPost, "/webhooks/cvent", "", ignored, wrong)
+	r.add("POST /webhooks/cvent", "401 with a wrong token", code == 401, fmt.Sprint(code))
+	code, _, raw = r.call(http.MethodPost, "/webhooks/cvent/SmokeTest/"+msgID, "", ignored, auth)
 	r.add("POST /webhooks/cvent/{*route}", "200 for a message it ignores", code == 200, fmt.Sprint(code)+errText(code, raw))
-	code, _, _ = r.call(http.MethodPost, "/webhooks/cvent/SmokeTest/"+msgID, "", ignored, wrong)
-	r.add("POST /webhooks/cvent/{*route}", "401 with a wrong token", code == 401, fmt.Sprint(code))
 	code, _, _ = r.call(http.MethodPost, "/webhooks/cvent/InviteeOrGuestAccepted/"+msgID, "",
 		map[string]any{"eventType": "InviteeOrGuestAccepted", "message": []map[string]string{{}}}, auth)
 	r.add("POST /webhooks/cvent/{*route}", "422 for a registration message without IDs", code == 422, fmt.Sprint(code))

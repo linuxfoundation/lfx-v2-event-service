@@ -80,6 +80,10 @@ func send(t *testing.T, h http.Handler, method, path, token, body string) (int, 
 
 const deliveryPath = "/webhooks/cvent/InviteeOrGuestAccepted/" + messageID
 
+// deliveryPaths are where Cvent may post: LF's live account posts to the
+// configured URL itself; Cvent's docs append the type and message ID.
+var deliveryPaths = []string{"/webhooks/cvent", deliveryPath}
+
 func TestCventValidatesTheEndpointWithItsToken(t *testing.T) {
 	h := webhookHandler(webhook.NewReceiver(webhookToken, &publisher{}))
 
@@ -94,25 +98,29 @@ func TestCventValidatesTheEndpointWithItsToken(t *testing.T) {
 }
 
 func TestADeliveryIsAcknowledgedOnceQueued(t *testing.T) {
-	p := &publisher{}
-	h := webhookHandler(webhook.NewReceiver(webhookToken, p))
+	for _, path := range deliveryPaths {
+		p := &publisher{}
+		h := webhookHandler(webhook.NewReceiver(webhookToken, p))
 
-	code, body := send(t, h, http.MethodPost, deliveryPath, webhookToken, webhookBody(attendeeID))
+		code, body := send(t, h, http.MethodPost, path, webhookToken, webhookBody(attendeeID))
 
-	assert.Equal(t, http.StatusOK, code)
-	assert.Nil(t, body)
-	require.Len(t, p.items, 1)
-	assert.Equal(t, strings.ToLower(attendeeID), p.items[0].AttendeeID)
+		assert.Equal(t, http.StatusOK, code, path)
+		assert.Nil(t, body, path)
+		require.Len(t, p.items, 1, path)
+		assert.Equal(t, strings.ToLower(attendeeID), p.items[0].AttendeeID, path)
+	}
 }
 
 func TestADeliveryIsRefusedWithoutTheToken(t *testing.T) {
 	p := &publisher{}
 	h := webhookHandler(webhook.NewReceiver(webhookToken, p))
 
-	for _, token := range []string{"", "wrong"} {
-		code, body := send(t, h, http.MethodPost, deliveryPath, token, webhookBody(attendeeID))
-		assert.Equal(t, http.StatusUnauthorized, code, "%q", token)
-		assert.Equal(t, "unauthorized", body["code"])
+	for _, path := range deliveryPaths {
+		for _, token := range []string{"", "wrong"} {
+			code, body := send(t, h, http.MethodPost, path, token, webhookBody(attendeeID))
+			assert.Equal(t, http.StatusUnauthorized, code, "%s %q", path, token)
+			assert.Equal(t, "unauthorized", body["code"])
+		}
 	}
 	assert.Empty(t, p.items, "nothing is read or queued")
 }
@@ -144,14 +152,16 @@ func TestAFailedDeliveryIsNotAcknowledged(t *testing.T) {
 			"upstream_unavailable"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := &publisher{err: tc.queue}
-			h := webhookHandler(webhook.NewReceiver(webhookToken, p))
+			for _, path := range deliveryPaths {
+				p := &publisher{err: tc.queue}
+				h := webhookHandler(webhook.NewReceiver(webhookToken, p))
 
-			code, body := send(t, h, http.MethodPost, deliveryPath, webhookToken, tc.body)
+				code, body := send(t, h, http.MethodPost, path, webhookToken, tc.body)
 
-			assert.Equal(t, tc.status, code)
-			assert.Equal(t, tc.code, body["code"])
-			assert.Empty(t, p.items)
+				assert.Equal(t, tc.status, code, path)
+				assert.Equal(t, tc.code, body["code"], path)
+				assert.Empty(t, p.items, path)
+			}
 		})
 	}
 }
@@ -163,6 +173,8 @@ func TestWebhooksAreOffWithoutAToken(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, code)
 	assert.Equal(t, "not_found", body["code"])
 
-	code, _ = send(t, h, http.MethodPost, deliveryPath, webhookToken, webhookBody(attendeeID))
-	assert.Equal(t, http.StatusNotFound, code)
+	for _, path := range deliveryPaths {
+		code, _ = send(t, h, http.MethodPost, path, webhookToken, webhookBody(attendeeID))
+		assert.Equal(t, http.StatusNotFound, code, path)
+	}
 }

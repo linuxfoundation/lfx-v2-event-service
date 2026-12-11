@@ -93,14 +93,23 @@ type Service interface {
 	// the configured webhook token. This route is not behind Heimdall: Heimdall
 	// would replace the header.
 	ValidateCventWebhook(context.Context, *ValidateCventWebhookPayload) (err error)
-	// A Cvent webhook message. Cvent appends the event type and message ID to the
-	// configured path. The body is read as a stream, at most 1 MiB, and never
-	// logged. For a registration message, each entry's message ID, attendee and
-	// event IDs are durably queued before 200 is returned; nothing else in the
-	// message, such as answers or contact details, is kept. Other message types
-	// are acknowledged without being queued. Cvent does not retry a failed
-	// delivery, so every failure is logged as an error to alert on.
+	// A Cvent webhook message, posted to the configured URL. The body is read as a
+	// stream, at most 1 MiB, and never logged. For a registration message, each
+	// entry's message ID, attendee and event IDs are durably queued before 200 is
+	// returned; nothing else in the message, such as answers or contact details,
+	// is kept. Other message types are acknowledged without being queued. Cvent
+	// does not retry a failed delivery, so every failure is logged as an error to
+	// alert on.
 	ReceiveCventWebhook(context.Context, *ReceiveCventWebhookPayload, io.ReadCloser) (err error)
+	// A Cvent webhook message posted with the event type and message ID appended
+	// to the configured URL, as Cvent's documentation describes. The body is read
+	// as a stream, at most 1 MiB, and never logged. For a registration message,
+	// each entry's message ID, attendee and event IDs are durably queued before
+	// 200 is returned; nothing else in the message, such as answers or contact
+	// details, is kept. Other message types are acknowledged without being queued.
+	// Cvent does not retry a failed delivery, so every failure is logged as an
+	// error to alert on.
+	ReceiveCventWebhookRouted(context.Context, *ReceiveCventWebhookRoutedPayload, io.ReadCloser) (err error)
 }
 
 // Auther defines the authorization functions to be implemented by the service.
@@ -123,7 +132,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [12]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "validate-cvent-webhook", "receive-cvent-webhook"}
+var MethodNames = [13]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -419,7 +428,14 @@ type RateLimitedError struct {
 type ReceiveCventWebhookPayload struct {
 	// The webhook token configured in Cvent
 	Token *string
-	// The event type and message ID Cvent appends to the path; ignored
+}
+
+// ReceiveCventWebhookRoutedPayload is the payload type of the
+// lfx_v2_event_service service receive-cvent-webhook-routed method.
+type ReceiveCventWebhookRoutedPayload struct {
+	// The webhook token configured in Cvent
+	Token *string
+	// The event type and message ID appended to the path; ignored
 	Route *string
 }
 
