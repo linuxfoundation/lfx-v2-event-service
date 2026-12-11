@@ -521,36 +521,54 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 	})
 
 	dsl.Method("receive-cvent-webhook", func() {
-		dsl.Description("A Cvent webhook message. Cvent appends the event type and message ID to the " +
-			"configured path. The body is read as a stream, at most 1 MiB, and never logged. For a " +
-			"registration message, each entry's message ID, attendee and event IDs are durably queued " +
-			"before 200 is returned; nothing else in the message, such as answers or contact details, is " +
-			"kept. Other message types are acknowledged without being queued. Cvent does not retry a " +
-			"failed delivery, so every failure is logged as an error to alert on.")
+		dsl.Description("A Cvent webhook message, posted to the configured URL. " + cventDeliveryDescription)
 		dsl.Payload(func() {
 			dsl.Attribute("token", dsl.String, "The webhook token configured in Cvent")
-			dsl.Attribute("route", dsl.String, "The event type and message ID Cvent appends to the path; ignored")
 		})
-		dsl.Error("BadRequest", BadRequestError, "The body is not a Cvent webhook message, or its type is not a plain name")
-		dsl.Error("Unauthorized", UnauthorizedError, "Missing or wrong webhook token")
-		dsl.Error("NotFound", NotFoundError, "No webhook token is configured: webhooks are off")
-		dsl.Error("PayloadTooLarge", PayloadTooLargeError, "The body is larger than 1 MiB")
-		dsl.Error("Unprocessable", UnprocessableError, "A registration message lacks a valid attendee or event ID")
-		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The message could not be queued")
-		dsl.HTTP(func() {
-			dsl.POST("/webhooks/cvent/{*route}")
-			dsl.Header("token:Authorization")
-			dsl.SkipRequestBodyEncodeDecode()
-			dsl.Response(dsl.StatusOK)
-			dsl.Response("BadRequest", dsl.StatusBadRequest)
-			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
-			dsl.Response("NotFound", dsl.StatusNotFound)
-			dsl.Response("PayloadTooLarge", dsl.StatusRequestEntityTooLarge)
-			dsl.Response("Unprocessable", dsl.StatusUnprocessableEntity)
-			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+		cventDelivery("/webhooks/cvent")
+	})
+
+	dsl.Method("receive-cvent-webhook-routed", func() {
+		dsl.Description("A Cvent webhook message posted with the event type and message ID appended to " +
+			"the configured URL, as Cvent's documentation describes. " + cventDeliveryDescription)
+		dsl.Payload(func() {
+			dsl.Attribute("token", dsl.String, "The webhook token configured in Cvent")
+			dsl.Attribute("route", dsl.String, "The event type and message ID appended to the path; ignored")
 		})
+		cventDelivery("/webhooks/cvent/{*route}")
 	})
 })
+
+// cventDeliveryDescription is what both Cvent delivery routes do.
+const cventDeliveryDescription = "The body is read as a stream, at most 1 MiB, and never logged. For a " +
+	"registration message, each entry's message ID, attendee and event IDs are durably queued " +
+	"before 200 is returned; nothing else in the message, such as answers or contact details, is " +
+	"kept. Other message types are acknowledged without being queued. Cvent does not retry a " +
+	"failed delivery, so every failure is logged as an error to alert on."
+
+// cventDelivery declares the errors and HTTP mapping of a Cvent delivery
+// route. Live Cvent posts to the configured URL itself, so the plain path is
+// a method of its own: Goa needs a method's params in all its routes.
+func cventDelivery(path string) {
+	dsl.Error("BadRequest", BadRequestError, "The body is not a Cvent webhook message, or its type is not a plain name")
+	dsl.Error("Unauthorized", UnauthorizedError, "Missing or wrong webhook token")
+	dsl.Error("NotFound", NotFoundError, "No webhook token is configured: webhooks are off")
+	dsl.Error("PayloadTooLarge", PayloadTooLargeError, "The body is larger than 1 MiB")
+	dsl.Error("Unprocessable", UnprocessableError, "A registration message lacks a valid attendee or event ID")
+	dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The message could not be queued")
+	dsl.HTTP(func() {
+		dsl.POST(path)
+		dsl.Header("token:Authorization")
+		dsl.SkipRequestBodyEncodeDecode()
+		dsl.Response(dsl.StatusOK)
+		dsl.Response("BadRequest", dsl.StatusBadRequest)
+		dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+		dsl.Response("NotFound", dsl.StatusNotFound)
+		dsl.Response("PayloadTooLarge", dsl.StatusRequestEntityTooLarge)
+		dsl.Response("Unprocessable", dsl.StatusUnprocessableEntity)
+		dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+	})
+}
 
 // EventSettings says which registration features the service offers for an event.
 var EventSettings = dsl.Type("EventSettings", func() {

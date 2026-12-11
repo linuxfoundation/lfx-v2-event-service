@@ -30,15 +30,25 @@ func (s *Service) ValidateCventWebhook(ctx context.Context, p *svc.ValidateCvent
 	return s.authorizeWebhook(ctx, p.Token)
 }
 
-// ReceiveCventWebhook hands off a Cvent webhook message, answering only once
-// its items are durably queued.
+// ReceiveCventWebhook hands off a Cvent webhook message posted to the
+// configured URL, answering only once its items are durably queued.
 func (s *Service) ReceiveCventWebhook(ctx context.Context, p *svc.ReceiveCventWebhookPayload, body io.ReadCloser) error {
-	if err := s.authorizeWebhook(ctx, p.Token); err != nil {
-		return err
-	}
+	return s.receiveCventWebhook(ctx, p.Token, "", body)
+}
+
+// ReceiveCventWebhookRouted hands off a Cvent webhook message posted with
+// its type and ID appended to the configured URL.
+func (s *Service) ReceiveCventWebhookRouted(ctx context.Context, p *svc.ReceiveCventWebhookRoutedPayload, body io.ReadCloser) error {
 	route := ""
 	if p.Route != nil {
 		route = *p.Route
+	}
+	return s.receiveCventWebhook(ctx, p.Token, route, body)
+}
+
+func (s *Service) receiveCventWebhook(ctx context.Context, token *string, route string, body io.Reader) error {
+	if err := s.authorizeWebhook(ctx, token); err != nil {
+		return err
 	}
 	err := s.webhooks.Receive(ctx, route, body)
 	switch {

@@ -18,19 +18,20 @@ import (
 
 // Server lists the lfx_v2_event_service service endpoint HTTP handlers.
 type Server struct {
-	Mounts                  []*MountPoint
-	Livez                   http.Handler
-	Readyz                  http.Handler
-	GetRegistrationForm     http.Handler
-	CreateRegistration      http.Handler
-	GetRegistrationStatus   http.Handler
-	CancelRegistration      http.Handler
-	GetRegistrationEditForm http.Handler
-	EditRegistration        http.Handler
-	GetMyRegistration       http.Handler
-	GetEventSettings        http.Handler
-	ValidateCventWebhook    http.Handler
-	ReceiveCventWebhook     http.Handler
+	Mounts                    []*MountPoint
+	Livez                     http.Handler
+	Readyz                    http.Handler
+	GetRegistrationForm       http.Handler
+	CreateRegistration        http.Handler
+	GetRegistrationStatus     http.Handler
+	CancelRegistration        http.Handler
+	GetRegistrationEditForm   http.Handler
+	EditRegistration          http.Handler
+	GetMyRegistration         http.Handler
+	GetEventSettings          http.Handler
+	ValidateCventWebhook      http.Handler
+	ReceiveCventWebhook       http.Handler
+	ReceiveCventWebhookRouted http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -71,20 +72,22 @@ func New(
 			{"GetMyRegistration", "GET", "/events/{event_uid}/registration"},
 			{"GetEventSettings", "GET", "/events/{event_uid}/settings"},
 			{"ValidateCventWebhook", "GET", "/webhooks/cvent"},
-			{"ReceiveCventWebhook", "POST", "/webhooks/cvent/{*route}"},
+			{"ReceiveCventWebhook", "POST", "/webhooks/cvent"},
+			{"ReceiveCventWebhookRouted", "POST", "/webhooks/cvent/{*route}"},
 		},
-		Livez:                   NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
-		Readyz:                  NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationForm:     NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
-		CreateRegistration:      NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationStatus:   NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
-		CancelRegistration:      NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationEditForm: NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
-		EditRegistration:        NewEditRegistrationHandler(e.EditRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetMyRegistration:       NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetEventSettings:        NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
-		ValidateCventWebhook:    NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
-		ReceiveCventWebhook:     NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		Livez:                     NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
+		Readyz:                    NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationForm:       NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
+		CreateRegistration:        NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationStatus:     NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
+		CancelRegistration:        NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationEditForm:   NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
+		EditRegistration:          NewEditRegistrationHandler(e.EditRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetMyRegistration:         NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetEventSettings:          NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
+		ValidateCventWebhook:      NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		ReceiveCventWebhook:       NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedHandler(e.ReceiveCventWebhookRouted, mux, decoder, encoder, errhandler, formatter),
 	}
 }
 
@@ -105,6 +108,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.GetEventSettings = m(s.GetEventSettings)
 	s.ValidateCventWebhook = m(s.ValidateCventWebhook)
 	s.ReceiveCventWebhook = m(s.ReceiveCventWebhook)
+	s.ReceiveCventWebhookRouted = m(s.ReceiveCventWebhookRouted)
 }
 
 // MethodNames returns the methods served.
@@ -124,6 +128,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountGetEventSettingsHandler(mux, h.GetEventSettings)
 	MountValidateCventWebhookHandler(mux, h.ValidateCventWebhook)
 	MountReceiveCventWebhookHandler(mux, h.ReceiveCventWebhook)
+	MountReceiveCventWebhookRoutedHandler(mux, h.ReceiveCventWebhookRouted)
 }
 
 // Mount configures the mux to serve the lfx_v2_event_service endpoints.
@@ -718,7 +723,7 @@ func MountReceiveCventWebhookHandler(mux goahttp.Muxer, h http.Handler) {
 			h.ServeHTTP(w, r)
 		}
 	}
-	mux.Handle("POST", "/webhooks/cvent/{*route}", f)
+	mux.Handle("POST", "/webhooks/cvent", f)
 }
 
 // NewReceiveCventWebhookHandler creates a HTTP handler which loads the HTTP
@@ -749,6 +754,61 @@ func NewReceiveCventWebhookHandler(
 			return
 		}
 		data := &lfxv2eventservice.ReceiveCventWebhookRequestData{Payload: payload, Body: r.Body}
+		res, err := endpoint(ctx, data)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountReceiveCventWebhookRoutedHandler configures the mux to serve the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint.
+func MountReceiveCventWebhookRoutedHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/webhooks/cvent/{*route}", f)
+}
+
+// NewReceiveCventWebhookRoutedHandler creates a HTTP handler which loads the
+// HTTP request and calls the "lfx_v2_event_service" service
+// "receive-cvent-webhook-routed" endpoint.
+func NewReceiveCventWebhookRoutedHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeReceiveCventWebhookRoutedRequest(mux, decoder)
+		encodeResponse = EncodeReceiveCventWebhookRoutedResponse(encoder)
+		encodeError    = EncodeReceiveCventWebhookRoutedError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "receive-cvent-webhook-routed")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		data := &lfxv2eventservice.ReceiveCventWebhookRoutedRequestData{Payload: payload, Body: r.Body}
 		res, err := endpoint(ctx, data)
 		if err != nil {
 			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {

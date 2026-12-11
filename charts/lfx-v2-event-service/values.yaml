@@ -278,8 +278,8 @@ app:
     #         key: webhook_token
 
 # cventWebhook configures the Cvent webhook endpoints: GET /webhooks/cvent, Cvent's
-# check of the endpoint, and POST /webhooks/cvent/<EventType>/<messageId>, its
-# deliveries. Configure the Cvent webhook with the URL https://lfx-api.<domain>/webhooks/cvent
+# check of the endpoint, and POST /webhooks/cvent, its deliveries (also accepted at
+# /webhooks/cvent/<EventType>/<messageId>). Configure the Cvent webhook with the URL https://lfx-api.<domain>/webhooks/cvent
 # and token-based authentication.
 cventWebhook:
   # enabled routes /webhooks/cvent to the service and provisions the stream. The

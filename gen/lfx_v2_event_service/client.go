@@ -16,36 +16,38 @@ import (
 
 // Client is the "lfx_v2_event_service" service client.
 type Client struct {
-	LivezEndpoint                   goa.Endpoint
-	ReadyzEndpoint                  goa.Endpoint
-	GetRegistrationFormEndpoint     goa.Endpoint
-	CreateRegistrationEndpoint      goa.Endpoint
-	GetRegistrationStatusEndpoint   goa.Endpoint
-	CancelRegistrationEndpoint      goa.Endpoint
-	GetRegistrationEditFormEndpoint goa.Endpoint
-	EditRegistrationEndpoint        goa.Endpoint
-	GetMyRegistrationEndpoint       goa.Endpoint
-	GetEventSettingsEndpoint        goa.Endpoint
-	ValidateCventWebhookEndpoint    goa.Endpoint
-	ReceiveCventWebhookEndpoint     goa.Endpoint
+	LivezEndpoint                     goa.Endpoint
+	ReadyzEndpoint                    goa.Endpoint
+	GetRegistrationFormEndpoint       goa.Endpoint
+	CreateRegistrationEndpoint        goa.Endpoint
+	GetRegistrationStatusEndpoint     goa.Endpoint
+	CancelRegistrationEndpoint        goa.Endpoint
+	GetRegistrationEditFormEndpoint   goa.Endpoint
+	EditRegistrationEndpoint          goa.Endpoint
+	GetMyRegistrationEndpoint         goa.Endpoint
+	GetEventSettingsEndpoint          goa.Endpoint
+	ValidateCventWebhookEndpoint      goa.Endpoint
+	ReceiveCventWebhookEndpoint       goa.Endpoint
+	ReceiveCventWebhookRoutedEndpoint goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, validateCventWebhook, receiveCventWebhook goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
-		LivezEndpoint:                   livez,
-		ReadyzEndpoint:                  readyz,
-		GetRegistrationFormEndpoint:     getRegistrationForm,
-		CreateRegistrationEndpoint:      createRegistration,
-		GetRegistrationStatusEndpoint:   getRegistrationStatus,
-		CancelRegistrationEndpoint:      cancelRegistration,
-		GetRegistrationEditFormEndpoint: getRegistrationEditForm,
-		EditRegistrationEndpoint:        editRegistration,
-		GetMyRegistrationEndpoint:       getMyRegistration,
-		GetEventSettingsEndpoint:        getEventSettings,
-		ValidateCventWebhookEndpoint:    validateCventWebhook,
-		ReceiveCventWebhookEndpoint:     receiveCventWebhook,
+		LivezEndpoint:                     livez,
+		ReadyzEndpoint:                    readyz,
+		GetRegistrationFormEndpoint:       getRegistrationForm,
+		CreateRegistrationEndpoint:        createRegistration,
+		GetRegistrationStatusEndpoint:     getRegistrationStatus,
+		CancelRegistrationEndpoint:        cancelRegistration,
+		GetRegistrationEditFormEndpoint:   getRegistrationEditForm,
+		EditRegistrationEndpoint:          editRegistration,
+		GetMyRegistrationEndpoint:         getMyRegistration,
+		GetEventSettingsEndpoint:          getEventSettings,
+		ValidateCventWebhookEndpoint:      validateCventWebhook,
+		ReceiveCventWebhookEndpoint:       receiveCventWebhook,
+		ReceiveCventWebhookRoutedEndpoint: receiveCventWebhookRouted,
 	}
 }
 
@@ -253,5 +255,20 @@ func (c *Client) ValidateCventWebhook(ctx context.Context, p *ValidateCventWebho
 //   - error: internal error
 func (c *Client) ReceiveCventWebhook(ctx context.Context, p *ReceiveCventWebhookPayload, req io.ReadCloser) (err error) {
 	_, err = c.ReceiveCventWebhookEndpoint(ctx, &ReceiveCventWebhookRequestData{Payload: p, Body: req})
+	return
+}
+
+// ReceiveCventWebhookRouted calls the "receive-cvent-webhook-routed" endpoint
+// of the "lfx_v2_event_service" service.
+// ReceiveCventWebhookRouted may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The body is not a Cvent webhook message, or its type is not a plain name
+//   - "Unauthorized" (type *UnauthorizedError): Missing or wrong webhook token
+//   - "NotFound" (type *NotFoundError): No webhook token is configured: webhooks are off
+//   - "PayloadTooLarge" (type *PayloadTooLargeError): The body is larger than 1 MiB
+//   - "Unprocessable" (type *UnprocessableError): A registration message lacks a valid attendee or event ID
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): The message could not be queued
+//   - error: internal error
+func (c *Client) ReceiveCventWebhookRouted(ctx context.Context, p *ReceiveCventWebhookRoutedPayload, req io.ReadCloser) (err error) {
+	_, err = c.ReceiveCventWebhookRoutedEndpoint(ctx, &ReceiveCventWebhookRoutedRequestData{Payload: p, Body: req})
 	return
 }

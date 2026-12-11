@@ -65,6 +65,11 @@ func ValidateCventWebhookLfxV2EventServicePath() string {
 }
 
 // ReceiveCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service receive-cvent-webhook HTTP endpoint.
-func ReceiveCventWebhookLfxV2EventServicePath(route string) string {
+func ReceiveCventWebhookLfxV2EventServicePath() string {
+	return "/webhooks/cvent"
+}
+
+// ReceiveCventWebhookRoutedLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service receive-cvent-webhook-routed HTTP endpoint.
+func ReceiveCventWebhookRoutedLfxV2EventServicePath(route string) string {
 	return fmt.Sprintf("/webhooks/cvent/%v", route)
 }

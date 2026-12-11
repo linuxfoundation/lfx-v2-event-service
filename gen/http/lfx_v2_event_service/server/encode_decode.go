@@ -1465,17 +1465,13 @@ func DecodeReceiveCventWebhookRequest(mux goahttp.Muxer, decoder func(*http.Requ
 	return func(r *http.Request) (*lfxv2eventservice.ReceiveCventWebhookPayload, error) {
 		var payload *lfxv2eventservice.ReceiveCventWebhookPayload
 		var (
-			route string
 			token *string
-
-			params = mux.Vars(r)
 		)
-		route = params["route"]
 		tokenRaw := r.Header.Get("Authorization")
 		if tokenRaw != "" {
 			token = &tokenRaw
 		}
-		payload = NewReceiveCventWebhookPayload(route, token)
+		payload = NewReceiveCventWebhookPayload(token)
 
 		return payload, nil
 	}
@@ -1565,6 +1561,131 @@ func EncodeReceiveCventWebhookError(encoder func(context.Context, http.ResponseW
 				body = formatter(ctx, res)
 			} else {
 				body = NewReceiveCventWebhookUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeReceiveCventWebhookRoutedResponse returns an encoder for responses
+// returned by the lfx_v2_event_service receive-cvent-webhook-routed endpoint.
+func EncodeReceiveCventWebhookRoutedResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}
+}
+
+// DecodeReceiveCventWebhookRoutedRequest returns a decoder for requests sent
+// to the lfx_v2_event_service receive-cvent-webhook-routed endpoint.
+func DecodeReceiveCventWebhookRoutedRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ReceiveCventWebhookRoutedPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ReceiveCventWebhookRoutedPayload, error) {
+		var payload *lfxv2eventservice.ReceiveCventWebhookRoutedPayload
+		var (
+			route string
+			token *string
+
+			params = mux.Vars(r)
+		)
+		route = params["route"]
+		tokenRaw := r.Header.Get("Authorization")
+		if tokenRaw != "" {
+			token = &tokenRaw
+		}
+		payload = NewReceiveCventWebhookRoutedPayload(route, token)
+
+		return payload, nil
+	}
+}
+
+// EncodeReceiveCventWebhookRoutedError returns an encoder for errors returned
+// by the receive-cvent-webhook-routed lfx_v2_event_service endpoint.
+func EncodeReceiveCventWebhookRoutedError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "PayloadTooLarge":
+			var res *lfxv2eventservice.PayloadTooLargeError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedPayloadTooLargeResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "Unprocessable":
+			var res *lfxv2eventservice.UnprocessableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedUnprocessableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewReceiveCventWebhookRoutedUpstreamUnavailableResponseBody(res)
 			}
 			w.Header().Set("goa-error", res.GoaErrorName())
 			w.WriteHeader(http.StatusServiceUnavailable)

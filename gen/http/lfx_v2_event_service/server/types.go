@@ -942,6 +942,66 @@ type ReceiveCventWebhookUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// ReceiveCventWebhookRoutedBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "BadRequest" error.
+type ReceiveCventWebhookRoutedBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ReceiveCventWebhookRoutedNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "NotFound" error.
+type ReceiveCventWebhookRoutedNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ReceiveCventWebhookRoutedPayloadTooLargeResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "PayloadTooLarge" error.
+type ReceiveCventWebhookRoutedPayloadTooLargeResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ReceiveCventWebhookRoutedUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ReceiveCventWebhookRoutedUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ReceiveCventWebhookRoutedUnprocessableResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "Unprocessable" error.
+type ReceiveCventWebhookRoutedUnprocessableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ReceiveCventWebhookRoutedUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "receive-cvent-webhook-routed" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type ReceiveCventWebhookRoutedUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // FormTicketResponseBody is used to define fields on response body types.
 type FormTicketResponseBody struct {
 	// Cvent registration type ID
@@ -1986,6 +2046,72 @@ func NewReceiveCventWebhookUpstreamUnavailableResponseBody(res *lfxv2eventservic
 	return body
 }
 
+// NewReceiveCventWebhookRoutedBadRequestResponseBody builds the HTTP response
+// body from the result of the "receive-cvent-webhook-routed" endpoint of the
+// "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *ReceiveCventWebhookRoutedBadRequestResponseBody {
+	body := &ReceiveCventWebhookRoutedBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewReceiveCventWebhookRoutedNotFoundResponseBody builds the HTTP response
+// body from the result of the "receive-cvent-webhook-routed" endpoint of the
+// "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *ReceiveCventWebhookRoutedNotFoundResponseBody {
+	body := &ReceiveCventWebhookRoutedNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewReceiveCventWebhookRoutedPayloadTooLargeResponseBody builds the HTTP
+// response body from the result of the "receive-cvent-webhook-routed" endpoint
+// of the "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedPayloadTooLargeResponseBody(res *lfxv2eventservice.PayloadTooLargeError) *ReceiveCventWebhookRoutedPayloadTooLargeResponseBody {
+	body := &ReceiveCventWebhookRoutedPayloadTooLargeResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewReceiveCventWebhookRoutedUnauthorizedResponseBody builds the HTTP
+// response body from the result of the "receive-cvent-webhook-routed" endpoint
+// of the "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *ReceiveCventWebhookRoutedUnauthorizedResponseBody {
+	body := &ReceiveCventWebhookRoutedUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewReceiveCventWebhookRoutedUnprocessableResponseBody builds the HTTP
+// response body from the result of the "receive-cvent-webhook-routed" endpoint
+// of the "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedUnprocessableResponseBody(res *lfxv2eventservice.UnprocessableError) *ReceiveCventWebhookRoutedUnprocessableResponseBody {
+	body := &ReceiveCventWebhookRoutedUnprocessableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewReceiveCventWebhookRoutedUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "receive-cvent-webhook-routed" endpoint
+// of the "lfx_v2_event_service" service.
+func NewReceiveCventWebhookRoutedUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *ReceiveCventWebhookRoutedUpstreamUnavailableResponseBody {
+	body := &ReceiveCventWebhookRoutedUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewGetRegistrationFormPayload builds a lfx_v2_event_service service
 // get-registration-form endpoint payload.
 func NewGetRegistrationFormPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetRegistrationFormPayload {
@@ -2111,8 +2237,17 @@ func NewValidateCventWebhookPayload(token *string) *lfxv2eventservice.ValidateCv
 
 // NewReceiveCventWebhookPayload builds a lfx_v2_event_service service
 // receive-cvent-webhook endpoint payload.
-func NewReceiveCventWebhookPayload(route string, token *string) *lfxv2eventservice.ReceiveCventWebhookPayload {
+func NewReceiveCventWebhookPayload(token *string) *lfxv2eventservice.ReceiveCventWebhookPayload {
 	v := &lfxv2eventservice.ReceiveCventWebhookPayload{}
+	v.Token = token
+
+	return v
+}
+
+// NewReceiveCventWebhookRoutedPayload builds a lfx_v2_event_service service
+// receive-cvent-webhook-routed endpoint payload.
+func NewReceiveCventWebhookRoutedPayload(route string, token *string) *lfxv2eventservice.ReceiveCventWebhookRoutedPayload {
+	v := &lfxv2eventservice.ReceiveCventWebhookRoutedPayload{}
 	v.Route = &route
 	v.Token = token
 

@@ -2055,26 +2055,16 @@ func DecodeValidateCventWebhookResponse(decoder func(*http.Response) goahttp.Dec
 // "receive-cvent-webhook" endpoint
 func (c *Client) BuildReceiveCventWebhookRequest(ctx context.Context, v any) (*http.Request, error) {
 	var (
-		route string
-		body  io.Reader
+		body io.Reader
 	)
-	{
-		rd, ok := v.(*lfxv2eventservice.ReceiveCventWebhookRequestData)
-		if !ok {
-			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "receive-cvent-webhook", "lfxv2eventservice.ReceiveCventWebhookRequestData", v)
-		}
-		p := rd.Payload
-		body = rd.Body
-		if p.Route != nil {
-			route = *p.Route
-		}
+	rd, ok := v.(*lfxv2eventservice.ReceiveCventWebhookRequestData)
+	if !ok {
+		return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "receive-cvent-webhook", "lfxv2eventservice.ReceiveCventWebhookRequestData", v)
 	}
-
-	rawPath := fmt.Sprintf("/webhooks/cvent/%v", (&url.URL{Path: fmt.Sprint(route)}).EscapedPath())
-	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ReceiveCventWebhookLfxV2EventServicePath(route), RawPath: rawPath}
+	body = rd.Body
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ReceiveCventWebhookLfxV2EventServicePath()}
 	if prefix := path.Join("/", c.BasePath); prefix != "/" {
 		u.Path = prefix + u.Path
-		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
 	}
 	req, err := http.NewRequest("POST", u.String(), body)
 	if err != nil {
@@ -2241,6 +2231,203 @@ func BuildReceiveCventWebhookStreamPayload(payload any, fpath string) (*lfxv2eve
 	}
 	return &lfxv2eventservice.ReceiveCventWebhookRequestData{
 		Payload: payload.(*lfxv2eventservice.ReceiveCventWebhookPayload),
+		Body:    f,
+	}, nil
+}
+
+// BuildReceiveCventWebhookRoutedRequest instantiates a HTTP request object
+// with method and path set to call the "lfx_v2_event_service" service
+// "receive-cvent-webhook-routed" endpoint
+func (c *Client) BuildReceiveCventWebhookRoutedRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		route string
+		body  io.Reader
+	)
+	{
+		rd, ok := v.(*lfxv2eventservice.ReceiveCventWebhookRoutedRequestData)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "receive-cvent-webhook-routed", "lfxv2eventservice.ReceiveCventWebhookRoutedRequestData", v)
+		}
+		p := rd.Payload
+		body = rd.Body
+		if p.Route != nil {
+			route = *p.Route
+		}
+	}
+
+	rawPath := fmt.Sprintf("/webhooks/cvent/%v", (&url.URL{Path: fmt.Sprint(route)}).EscapedPath())
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ReceiveCventWebhookRoutedLfxV2EventServicePath(route), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), body)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "receive-cvent-webhook-routed", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeReceiveCventWebhookRoutedRequest returns an encoder for requests sent
+// to the lfx_v2_event_service receive-cvent-webhook-routed server.
+func EncodeReceiveCventWebhookRoutedRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		data, ok := v.(*lfxv2eventservice.ReceiveCventWebhookRoutedRequestData)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "receive-cvent-webhook-routed", "*lfxv2eventservice.ReceiveCventWebhookRoutedRequestData", v)
+		}
+		p := data.Payload
+		if p.Token != nil {
+			head := *p.Token
+			req.Header.Set("Authorization", head)
+		}
+		return nil
+	}
+}
+
+// DecodeReceiveCventWebhookRoutedResponse returns a decoder for responses
+// returned by the lfx_v2_event_service receive-cvent-webhook-routed endpoint.
+// restoreBody controls whether the response body should be restored after
+// having been read.
+// DecodeReceiveCventWebhookRoutedResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "PayloadTooLarge" (type *lfxv2eventservice.PayloadTooLargeError): http.StatusRequestEntityTooLarge
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "Unprocessable" (type *lfxv2eventservice.UnprocessableError): http.StatusUnprocessableEntity
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeReceiveCventWebhookRoutedResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			return nil, nil
+		case http.StatusBadRequest:
+			var (
+				body ReceiveCventWebhookRoutedBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedBadRequest(&body)
+		case http.StatusNotFound:
+			var (
+				body ReceiveCventWebhookRoutedNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedNotFound(&body)
+		case http.StatusRequestEntityTooLarge:
+			var (
+				body ReceiveCventWebhookRoutedPayloadTooLargeResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedPayloadTooLargeResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedPayloadTooLarge(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ReceiveCventWebhookRoutedUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedUnauthorized(&body)
+		case http.StatusUnprocessableEntity:
+			var (
+				body ReceiveCventWebhookRoutedUnprocessableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedUnprocessableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedUnprocessable(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ReceiveCventWebhookRoutedUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			err = ValidateReceiveCventWebhookRoutedUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, NewReceiveCventWebhookRoutedUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "receive-cvent-webhook-routed", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "receive-cvent-webhook-routed", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// // BuildReceiveCventWebhookRoutedStreamPayload creates a streaming endpoint
+// request payload from the method payload and the path to the file to be
+// streamed
+func BuildReceiveCventWebhookRoutedStreamPayload(payload any, fpath string) (*lfxv2eventservice.ReceiveCventWebhookRoutedRequestData, error) {
+	f, err := os.Open(fpath)
+	if err != nil {
+		return nil, err
+	}
+	return &lfxv2eventservice.ReceiveCventWebhookRoutedRequestData{
+		Payload: payload.(*lfxv2eventservice.ReceiveCventWebhookRoutedPayload),
 		Body:    f,
 	}, nil
 }

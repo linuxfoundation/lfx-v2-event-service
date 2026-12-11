@@ -723,17 +723,76 @@ paths:
                             - message
             schemes:
                 - http
-    /webhooks/cvent/{route}:
         post:
             tags:
                 - lfx_v2_event_service
             summary: receive-cvent-webhook lfx_v2_event_service
-            description: A Cvent webhook message. Cvent appends the event type and message ID to the configured path. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.
+            description: A Cvent webhook message, posted to the configured URL. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.
             operationId: lfx_v2_event_service#receive-cvent-webhook
+            parameters:
+                - name: Authorization
+                  in: header
+                  description: The webhook token configured in Cvent
+                  required: false
+                  type: string
+            responses:
+                "200":
+                    description: OK response.
+                "400":
+                    description: 'BadRequest: The body is not a Cvent webhook message, or its type is not a plain name'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or wrong webhook token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: No webhook token is configured: webhooks are off'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "413":
+                    description: 'PayloadTooLarge: The body is larger than 1 MiB'
+                    schema:
+                        $ref: '#/definitions/PayloadTooLargeError'
+                        required:
+                            - code
+                            - message
+                "422":
+                    description: 'Unprocessable: A registration message lacks a valid attendee or event ID'
+                    schema:
+                        $ref: '#/definitions/UnprocessableError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: The message could not be queued'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+    /webhooks/cvent/{route}:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: receive-cvent-webhook-routed lfx_v2_event_service
+            description: A Cvent webhook message posted with the event type and message ID appended to the configured URL, as Cvent's documentation describes. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.
+            operationId: lfx_v2_event_service#receive-cvent-webhook-routed
             parameters:
                 - name: route
                   in: path
-                  description: The event type and message ID Cvent appends to the path; ignored
+                  description: The event type and message ID appended to the path; ignored
                   required: true
                   type: string
                 - name: Authorization
