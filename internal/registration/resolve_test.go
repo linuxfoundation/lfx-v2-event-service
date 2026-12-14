@@ -389,3 +389,26 @@ func TestWithoutCventLinkCodesAreNotServed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "lfx-a", got.EventUID)
 }
+
+func TestAReadThatFailsAsTheRequestEndsLeavesItsEventUnread(t *testing.T) {
+	h := newResolveHarness(t)
+	_, err := h.r.ByLinkCode(context.Background(), "zzzzzz")
+	require.ErrorIs(t, err, ErrEventNotServed)
+	outage := &cvent.Error{Reason: cvent.ReasonServerError, Status: 503}
+	for range 50 {
+		// Event A was never read, and its read has just failed; the request
+		// has already ended, so either branch may take the read.
+		failed := &linkCodeRead{done: make(chan struct{}), err: outage}
+		close(failed.done)
+		h.r.mu.Lock()
+		h.r.codes[resolveA] = linkCodeEntry{}
+		h.r.reads[resolveA] = failed
+		h.r.mu.Unlock()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := h.r.ByLinkCode(ctx, "zzzzzz")
+		var upstream *UpstreamError
+		require.ErrorAs(t, err, &upstream, "unavailable, not taken for an unknown code")
+	}
+}

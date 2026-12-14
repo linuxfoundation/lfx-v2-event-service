@@ -166,34 +166,41 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 			}
 		}()
 	}
+	// take handles a read that ended: a match, or an event left unread.
+	take := func(p pending) (Identity, bool) {
+		entry := p.read.entry
+		if entry.read && entry.code == code {
+			return r.identity(p.event.EventUID), true
+		}
+		if !entry.read {
+			unread = p.read.err
+		}
+		return Identity{}, false
+	}
 	taken := make([]bool, len(waiting))
 	for range waiting {
 		select {
 		case i := <-finished:
 			taken[i] = true
-			p := waiting[i]
-			if entry := p.read.entry; entry.read && entry.code == code {
-				return r.identity(p.event.EventUID), nil
-			} else if !entry.read {
-				unread = p.read.err
+			if id, ok := take(waiting[i]); ok {
+				return id, nil
 			}
 		case <-ctx.Done():
-			// A read that ended as the request did still counts.
-			for drained := false; !drained; {
+			// A read that ended as the request did still counts; one still
+			// running leaves its event unread unless a code was read before.
+			for i, p := range waiting {
+				if taken[i] {
+					continue
+				}
 				select {
-				case i := <-finished:
-					taken[i] = true
-					p := waiting[i]
-					if entry := p.read.entry; entry.read && entry.code == code {
-						return r.identity(p.event.EventUID), nil
+				case <-p.read.done:
+					if id, ok := take(p); ok {
+						return id, nil
 					}
 				default:
-					drained = true
-				}
-			}
-			for i, p := range waiting {
-				if !taken[i] && !p.known {
-					unread = ctx.Err()
+					if !p.known {
+						unread = ctx.Err()
+					}
 				}
 			}
 			return r.unmatched(unread)
