@@ -6,6 +6,7 @@ package cvent
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -66,7 +67,8 @@ const eventListPageSize = "200"
 const testEventField = "Test Event"
 
 // ListEvents reads every event of the account, from the event list. Items
-// without an event ID are skipped.
+// without an event ID are skipped; an event whose fields cannot be read
+// fails the list, as a partial list is never returned as complete.
 func (c *Client) ListEvents(ctx context.Context) ([]EventListing, error) {
 	items, err := c.list(ctx, "/events", [][2]string{{"limit", eventListPageSize}})
 	if err != nil {
@@ -85,8 +87,17 @@ func (c *Client) ListEvents(ctx context.Context) ([]EventListing, error) {
 				Value json.RawMessage `json:"value"`
 			} `json:"customFields"`
 		}
-		if err := json.Unmarshal(item, &raw); err != nil || !IsID(raw.ID) {
+		var id struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(item, &id) != nil || !IsID(id.ID) {
 			continue
+		}
+		// An event that cannot be read whole fails the list: dropping it
+		// could hide its link code from a clash, or the event itself.
+		if err := json.Unmarshal(item, &raw); err != nil {
+			slog.WarnContext(ctx, "cvent event list item unreadable", "cvent_event_id", id.ID)
+			return nil, fail(ReasonBadResponse, 0)
 		}
 		e := EventListing{ID: raw.ID, Status: raw.Status, LinkCode: eventLinkCode(raw.Links)}
 		if href := raw.Links["registration"].Href; linkCode(href) != "" {
