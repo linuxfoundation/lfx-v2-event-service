@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -227,7 +228,10 @@ func TestResolveIsNotRateLimitedAndReadsCventOnce(t *testing.T) {
 		code, out := resolve(t, h, url.Values{"link_code": {"5czt8h"}}, "good")
 		require.Equal(t, http.StatusOK, code, out)
 	}
-	assert.EqualValues(t, 1, reader.lists.Load(), "the list once")
+	// The list read starts with the first request but may be counted after
+	// a configured match answers it.
+	assert.Eventually(t, func() bool { return reader.lists.Load() == 1 }, time.Second, time.Millisecond, "the list once")
+	assert.EqualValues(t, 1, reader.lists.Load(), "and only once")
 	assert.LessOrEqual(t, reader.calls.Load(), int32(2), "and the link code at most once, read alongside")
 }
 

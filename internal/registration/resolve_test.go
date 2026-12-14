@@ -548,7 +548,10 @@ func TestAConfiguredCodeIsMatchedReadingTheListAtMostEveryQuarterHour(t *testing
 		require.NoError(t, err)
 		assert.Equal(t, Identity{EventUID: "lfx-b", CventEventID: resolveB}, got)
 	}
-	assert.EqualValues(t, 1, h.reader.listReads.Load())
+	// The list read starts with the first request but may be counted after
+	// a configured match answers it.
+	assert.Eventually(t, func() bool { return h.reader.listReads.Load() == 1 }, time.Second, time.Millisecond)
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "and only once")
 }
 
 // stalled holds every configured event's link code read until the test
