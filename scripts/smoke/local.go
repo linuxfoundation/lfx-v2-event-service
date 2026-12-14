@@ -38,6 +38,7 @@ import (
 // The sandbox test event's free ticket ("Lewis Test Conf 2027 B").
 const (
 	sandboxEventTitle    = "Lewis Test Conf 2027 B"
+	sandboxLinkCode      = "c5qf7z"
 	sandboxRegType       = "1217bc8a-2b79-4d8d-a51c-8fbef7db168d"
 	sandboxAdmissionItem = "3c33a544-a30d-43d6-95ee-889f0712b83c"
 )
