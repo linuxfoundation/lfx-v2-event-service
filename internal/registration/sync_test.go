@@ -84,6 +84,30 @@ func TestTheSyncLinksARegistrationWhoseWebhookWasMissed(t *testing.T) {
 	assert.Equal(t, attempts.StateConfirmed, a.State)
 }
 
+func TestTheSyncLinksARegistrationToTheEventAnAliasNames(t *testing.T) {
+	h := newHarness(t)
+	// The alias sorts first, so the sync reaches it first.
+	regs, err := config.ParseRegistrations(false, `{
+		"a-event-slug": {"enabled": false, "cvent_event_id": "`+cventEventID+`", "alias_of": "lfx-id"},
+		"lfx-id": {"enabled": false, "cvent_event_id": "`+cventEventID+`"}}`)
+	require.NoError(t, err)
+	l := &eventLister{w: h.writer}
+	r := NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store, WithCventSync(l, h.store))
+	h.madeInCventFor(someoneElse, nil)
+
+	require.NoError(t, r.SyncCventRegistrations(context.Background()))
+
+	assert.EqualValues(t, 1, l.calls.Load(), "the Cvent event is listed once")
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.Equal(t, "lfx-id", a.EventUID, "not the alias")
+
+	h.advance(syncClaimInterval)
+	l.err = errors.New("boom")
+	assert.EqualError(t, r.SyncCventRegistrations(context.Background()), "syncing event lfx-id: boom",
+		"reported under the event the alias names")
+}
+
 func TestAnEventIsSyncedOnceADayWhicheverReplicaRuns(t *testing.T) {
 	h := newHarness(t)
 	l := h.withSync()
@@ -178,13 +202,15 @@ func TestTheSyncStopsAWeekAfterTheEventEnds(t *testing.T) {
 
 func TestTheSyncCoversEveryEventWithItsOwnCventEvent(t *testing.T) {
 	h := newHarness(t)
-	const lookupOnly, shared, own = "b1b1b1b1-0000-4000-8000-000000000001", "b2b2b2b2-0000-4000-8000-000000000002",
-		"b3b3b3b3-0000-4000-8000-000000000003"
+	const lookupOnly, shared, own, aliased = "b1b1b1b1-0000-4000-8000-000000000001", "b2b2b2b2-0000-4000-8000-000000000002",
+		"b3b3b3b3-0000-4000-8000-000000000003", "b4b4b4b4-0000-4000-8000-000000000004"
 	regs, err := config.ParseRegistrations(false, `{
 		"lfx-lookup-only": {"enabled": false, "cvent_event_id": "`+lookupOnly+`"},
 		"lfx-shared-a": {"enabled": false, "cvent_event_id": "`+shared+`"},
 		"lfx-shared-b": {"enabled": false, "cvent_event_id": "`+shared+`"},
 		"lfx-own": {"enabled": false, "cvent_event_id": "`+own+`"},
+		"lfx-aliased": {"enabled": false, "cvent_event_id": "`+aliased+`"},
+		"lfx-aliased-slug": {"enabled": false, "cvent_event_id": "`+aliased+`", "alias_of": "lfx-aliased"},
 		"lfx-no-cvent": {"enabled": false}}`)
 	require.NoError(t, err)
 	l := &eventLister{w: h.writer}
@@ -192,8 +218,9 @@ func TestTheSyncCoversEveryEventWithItsOwnCventEvent(t *testing.T) {
 
 	require.NoError(t, r.SyncCventRegistrations(context.Background()))
 
-	assert.Equal(t, []string{lookupOnly, own}, l.events,
-		"native registration on or not; a Cvent event shared by two LFX events cannot be linked")
+	assert.Equal(t, []string{aliased, lookupOnly, own}, l.events,
+		"native registration on or not; a Cvent event shared by two LFX events cannot be linked; "+
+			"one with an alias is listed once")
 }
 
 func TestTheSyncIsOffWithoutWebhooksAndWhileTheQuotaIsPaused(t *testing.T) {

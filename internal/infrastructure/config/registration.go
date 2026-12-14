@@ -60,6 +60,12 @@ type EventRegistration struct {
 	// since Cvent's API does not. Required when enabled; an empty object
 	// means none.
 	Questions *Questions `json:"questions,omitempty"`
+	// AliasOf names the configured event this entry is another key of, such
+	// as an event's slug kept beside its LFX event ID while clients move to
+	// the ID. The alias still serves requests under its own key, but its
+	// Cvent event belongs to the named event: webhooks and the daily sync
+	// link Cvent registrations to that event, not to the alias.
+	AliasOf string `json:"alias_of,omitempty"`
 }
 
 // Questions is an event's required-question configuration: an optional
@@ -254,8 +260,33 @@ func ParseRegistrations(enabled bool, raw string) (*Registrations, error) {
 		if err := validateEvent(uid, event); err != nil {
 			return nil, err
 		}
+		if err := validateAlias(uid, event, events); err != nil {
+			return nil, err
+		}
 	}
 	return &Registrations{enabled: enabled, events: events}, nil
+}
+
+// validateAlias checks that an alias names another configured event, one
+// that is not itself an alias, with the same Cvent event.
+func validateAlias(uid string, event EventRegistration, events map[string]EventRegistration) error {
+	if event.AliasOf == "" {
+		return nil
+	}
+	if event.AliasOf == uid {
+		return fmt.Errorf("event %s: alias_of names the event itself", uid)
+	}
+	target, ok := events[event.AliasOf]
+	if !ok {
+		return fmt.Errorf("event %s: alias_of names an event that is not configured", uid)
+	}
+	if target.AliasOf != "" {
+		return fmt.Errorf("event %s: alias_of names another alias", uid)
+	}
+	if strings.TrimSpace(event.CventEventID) == "" || !strings.EqualFold(event.CventEventID, target.CventEventID) {
+		return fmt.Errorf("event %s: an alias needs the cvent_event_id of the event it names", uid)
+	}
+	return nil
 }
 
 func validateEvent(uid string, event EventRegistration) error {
@@ -377,12 +408,13 @@ func (r *Registrations) HasCventEvent(cventEventID string) bool {
 }
 
 // EventForCvent returns the LFX event configured with the Cvent event,
-// whether or not it is enabled. It returns false when none is, or when
+// whether or not it is enabled. Aliases are not counted: their Cvent event
+// belongs to the event they name. It returns false when none is, or when
 // several are, which leaves the registration's event unknown.
 func (r *Registrations) EventForCvent(cventEventID string) (string, bool) {
 	found := ""
 	for uid, event := range r.events {
-		if event.CventEventID == "" || !strings.EqualFold(event.CventEventID, cventEventID) {
+		if event.AliasOf != "" || event.CventEventID == "" || !strings.EqualFold(event.CventEventID, cventEventID) {
 			continue
 		}
 		if found != "" {

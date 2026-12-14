@@ -337,6 +337,24 @@ func TestARegistrationOfACventEventSharedByTwoLFXEventsIsNotLinked(t *testing.T)
 	assert.Equal(t, calls, h.writer.calls.Load())
 }
 
+func TestARegistrationOfACventEventWithAnAliasIsLinkedToTheEventItNames(t *testing.T) {
+	h := newHarness(t)
+	regs, err := config.ParseRegistrations(true, `{
+		"event-slug": {"enabled": false, "cvent_event_id": "`+cventEventID+`", "alias_of": "lfx-id"},
+		"lfx-id": {"enabled": false, "cvent_event_id": "`+cventEventID+`"}}`)
+	require.NoError(t, err)
+	r := NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+	h.madeInCventFor(someoneElse, nil)
+
+	outcome, err := r.HandleWebhook(context.Background(), item("InviteeOrGuestAccepted", madeInCvent))
+
+	require.NoError(t, err)
+	assert.Equal(t, WebhookLinked, outcome)
+	a, err := h.store.ByAttendee(context.Background(), madeInCvent)
+	require.NoError(t, err)
+	assert.Equal(t, "lfx-id", a.EventUID, "not the alias")
+}
+
 func TestACancellationOfAnUnlinkedAttendeeReadsNothing(t *testing.T) {
 	h := newHarness(t)
 	h.madeInCventFor(someoneElse, nil)
