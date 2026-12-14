@@ -255,6 +255,11 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 		}
 		return list
 	}
+	// A clash or a match in the list as last read is answered at once,
+	// without waiting for the configured events' reads.
+	if shared(list) {
+		return Identity{}, ErrEventNotServed
+	}
 	if listing, ok := find(list); ok {
 		return r.fromList(listing)
 	}

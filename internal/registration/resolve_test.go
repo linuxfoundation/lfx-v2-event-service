@@ -838,6 +838,21 @@ func TestACodeSharedWithAConfiguredEventIsNotServed(t *testing.T) {
 		var upstream *UpstreamError
 		assert.NotErrorAs(t, err, &upstream)
 	})
+	t.Run("list read before, with a stalled configured read", func(t *testing.T) {
+		h := newResolveHarness(t)
+		h.reader.setList(clash, nil)
+		_, err := h.r.ByCventEventID(context.Background(), unservedD)
+		require.ErrorIs(t, err, ErrEventNotServed)
+		stalled(t, h)
+
+		err = within(t, func() error {
+			_, err := h.r.ByLinkCode(context.Background(), "5czt8h")
+			return err
+		})
+		assert.ErrorIs(t, err, ErrEventNotServed, "the cached list already shows the clash")
+		var upstream *UpstreamError
+		assert.NotErrorAs(t, err, &upstream)
+	})
 	t.Run("list read alongside a stalled configured read", func(t *testing.T) {
 		h := newResolveHarness(t)
 		h.reader.setList(clash, nil)

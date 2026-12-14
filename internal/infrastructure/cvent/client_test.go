@@ -1701,3 +1701,21 @@ func TestListEventsFailsWithAFailedPage(t *testing.T) {
 
 	assert.Equal(t, ReasonBadResponse, reason(t, err), "a partial list is never returned")
 }
+
+func TestListEventsFailsWithAnEventItCannotRead(t *testing.T) {
+	for name, item := range map[string]map[string]any{
+		"custom fields not a list": {"id": eventID, "customFields": "x"},
+		"status not text":          {"id": eventID, "status": 3},
+		"links not an object":      {"id": eventID, "_links": []any{"x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+				writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": contactID}, item}})
+			})
+
+			_, err := c.ListEvents(context.Background())
+
+			assert.Equal(t, ReasonBadResponse, reason(t, err), "an event is never dropped from the list")
+		})
+	}
+}
