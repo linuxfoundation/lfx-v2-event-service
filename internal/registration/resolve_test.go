@@ -32,6 +32,9 @@ type eventReader struct {
 	total atomic.Int32
 	// gate, when set, holds every read until it is closed.
 	gate chan struct{}
+	// slow, when set, holds the reads of its events until it is closed.
+	slow     chan struct{}
+	slowOnes map[string]bool
 }
 
 func (f *eventReader) GetEvent(ctx context.Context, eventID string) (*cvent.Event, error) {
@@ -42,6 +45,12 @@ func (f *eventReader) GetEvent(ctx context.Context, eventID string) (*cvent.Even
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+	f.mu.Lock()
+	slow := f.slow != nil && f.slowOnes[eventID]
+	f.mu.Unlock()
+	if slow {
+		<-f.slow
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -167,10 +176,12 @@ func TestLinkCodesAreReadAgainDaily(t *testing.T) {
 
 	h.advance(time.Second)
 	_, err = h.r.ByLinkCode(ctx, "5czt8h")
-	assert.ErrorIs(t, err, ErrEventNotServed, "then read again")
+	require.NoError(t, err, "then still matched while it is read again")
 	got, err := h.r.ByLinkCode(ctx, "n3wc0d")
-	require.NoError(t, err)
+	require.NoError(t, err, "and, once read, the new code")
 	assert.Equal(t, "lfx-a", got.EventUID)
+	_, err = h.r.ByLinkCode(ctx, "5czt8h")
+	assert.ErrorIs(t, err, ErrEventNotServed, "no longer the old one")
 	assert.Equal(t, 2, h.reader.readsOf(resolveA))
 }
 
@@ -257,6 +268,45 @@ func TestConcurrentRequestsShareOneReadOfEachEventMadeSideBySide(t *testing.T) {
 	wg.Wait()
 
 	assert.EqualValues(t, 2, h.reader.total.Load(), "one read per event, however many requests")
+}
+
+func TestAKnownCodeIsMatchedWhileItIsReadAgain(t *testing.T) {
+	h := newResolveHarness(t)
+	ctx := context.Background()
+	_, err := h.r.ByLinkCode(ctx, "b0b0b0")
+	require.NoError(t, err)
+
+	h.advance(linkCodeTTL)
+	h.r.timeout = 50 * time.Millisecond
+	h.reader.gate = make(chan struct{})
+	defer close(h.reader.gate)
+	for code, uid := range map[string]string{"5czt8h": "lfx-a", "b0b0b0": "lfx-b"} {
+		got, err := h.r.ByLinkCode(ctx, code)
+		require.NoError(t, err, "matched at once, while Cvent is slow to read it again")
+		assert.Equal(t, uid, got.EventUID)
+	}
+	_, err = h.r.ByLinkCode(ctx, "zzzzzz")
+	assert.ErrorIs(t, err, ErrEventNotServed, "every event's code is known, so an unknown one is not served")
+}
+
+func TestASlowReadDoesNotHoldUpAMatch(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.slow = make(chan struct{})
+	h.reader.slowOnes = map[string]bool{resolveA: true}
+	defer close(h.reader.slow)
+
+	done := make(chan Identity, 1)
+	go func() {
+		got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
+		assert.NoError(t, err)
+		done <- got
+	}()
+	select {
+	case got := <-done:
+		assert.Equal(t, "lfx-b", got.EventUID)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the match waited for the slow read of another event")
+	}
 }
 
 func TestARequestThatEndsLeavesTheReadToTheOthers(t *testing.T) {

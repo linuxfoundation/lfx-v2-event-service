@@ -118,10 +118,11 @@ func (r *Resolver) identity(uid string) Identity {
 // configured event's code is read from Cvent once a day per replica, and a
 // failed read is tried again after a minute, so the Cvent reads do not grow
 // with requests: a read is never cancelled by a request, and its outcome is
-// always kept. The events due are read side by side. It fails with
-// ErrEventNotServed when no configured event has the code, and with an
-// *UpstreamError when an event whose code was never read cannot be read now,
-// or the request ends first.
+// always kept. A code read before is matched at once, even while it is read
+// again; the reads due run side by side, and a match ends the wait for the
+// others. It fails with ErrEventNotServed when no configured event has the
+// code, and with an *UpstreamError when an event whose code was never read
+// cannot be read now, or the request ends first.
 func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error) {
 	if r.cvent == nil || !cvent.IsLinkCode(code) {
 		return Identity{}, ErrEventNotServed
@@ -130,10 +131,13 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 	defer cancel()
 	type pending struct {
 		event config.CventEvent
-		entry linkCodeEntry
+		// known says a code was read before, so the event is not unread
+		// if the request ends before the new read does.
+		known bool
 		read  *linkCodeRead
 	}
-	var all []pending
+	var waiting []pending
+	var unread error
 	for _, e := range r.events.CventEvents() {
 		// Aliases share their event's Cvent event, and a Cvent event of
 		// several events is served by none.
@@ -141,29 +145,53 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 			continue
 		}
 		entry, read := r.linkCode(ctx, e.CventEventID)
-		all = append(all, pending{event: e, entry: entry, read: read})
-	}
-	var unread error
-	for _, p := range all {
-		entry := p.entry
-		if p.read != nil {
-			select {
-			case <-p.read.done:
-				entry = p.read.entry
-				if !entry.read {
-					unread = p.read.err
-				}
-			case <-ctx.Done():
-				unread = ctx.Err()
-				continue
-			}
-		} else if !entry.read {
+		if entry.read && entry.code == code {
+			return r.identity(e.EventUID), nil
+		}
+		switch {
+		case read != nil:
+			waiting = append(waiting, pending{event: e, known: entry.read, read: read})
+		case !entry.read:
 			unread = errLinkCodeUnread
 		}
-		if entry.read && entry.code == code {
-			return r.identity(p.event.EventUID), nil
+	}
+	// Each read is taken as it ends, so a slow one does not hold up a match.
+	finished := make(chan int, len(waiting))
+	for i, p := range waiting {
+		go func() {
+			select {
+			case <-p.read.done:
+				finished <- i
+			case <-ctx.Done():
+			}
+		}()
+	}
+	taken := make([]bool, len(waiting))
+	for range waiting {
+		select {
+		case i := <-finished:
+			taken[i] = true
+			p := waiting[i]
+			if entry := p.read.entry; entry.read && entry.code == code {
+				return r.identity(p.event.EventUID), nil
+			} else if !entry.read {
+				unread = p.read.err
+			}
+		case <-ctx.Done():
+			for i, p := range waiting {
+				if !taken[i] && !p.known {
+					unread = ctx.Err()
+				}
+			}
+			return r.unmatched(unread)
 		}
 	}
+	return r.unmatched(unread)
+}
+
+// unmatched is the outcome of a link code no event read has: unknown, or
+// unavailable while an event's code could not be read.
+func (r *Resolver) unmatched(unread error) (Identity, error) {
 	if unread != nil {
 		return Identity{}, &UpstreamError{Err: unread}
 	}
@@ -174,17 +202,18 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 // read failed less than linkCodeRetry ago.
 var errLinkCodeUnread = errors.New("event link code not read yet")
 
-// linkCode returns the Cvent event's link code entry while it is current,
-// or else the read that renews it: the one in flight, or a new one.
+// linkCode returns the Cvent event's link code entry, as last read, and,
+// when it is due, the read that renews it: the one in flight, or a new one.
 func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeEntry, *linkCodeRead) {
 	key := strings.ToLower(cventEventID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if entry, ok := r.codes[key]; ok && r.now().Before(entry.next) {
+	entry := r.codes[key]
+	if r.now().Before(entry.next) {
 		return entry, nil
 	}
 	if read, ok := r.reads[key]; ok {
-		return linkCodeEntry{}, read
+		return entry, read
 	}
 	read := &linkCodeRead{done: make(chan struct{})}
 	r.reads[key] = read
@@ -216,5 +245,5 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 		read.entry, read.err = entry, err
 		close(read.done)
 	}()
-	return linkCodeEntry{}, read
+	return entry, read
 }
