@@ -402,6 +402,14 @@ eventRegistration:
   #       # returned with the question, since Cvent drops links from its text.
   #       links:
   #         <Cvent question ID>: https://...
+  #   # A second key of the same event, such as its slug while clients move to
+  #   # the LFX event ID: same cvent_event_id, plus alias_of naming the event.
+  #   # Cvent registrations are linked to the named event. Keep it, disabled,
+  #   # until records made through it are purged (see the README).
+  #   <event-slug>:
+  #     enabled: false
+  #     cvent_event_id: <Cvent event ID>
+  #     alias_of: <event-uid>
   events: {}
 
 # serviceAccount is the configuration for the Kubernetes service account (used by multiple components)

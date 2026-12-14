@@ -63,10 +63,13 @@ func (r *Registrar) SyncCventRegistrations(ctx context.Context) error {
 		if r.paused() {
 			break
 		}
-		if _, ok := r.tickets.events.EventForCvent(e.CventEventID); !ok {
+		eventUID, ok := r.tickets.events.EventForCvent(e.CventEventID)
+		if !ok {
 			// Linking needs the one LFX event the Cvent event belongs to.
 			continue
 		}
+		// An alias's Cvent event is synced, logged and reported under the
+		// event it names.
 		ok, err := r.syncClaims.ClaimEventSync(ctx, e.CventEventID, syncClaimInterval)
 		if err != nil {
 			errs = append(errs, err)
@@ -75,11 +78,11 @@ func (r *Registrar) SyncCventRegistrations(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if err := r.syncEvent(ctx, e.EventUID, e.CventEventID); err != nil {
+		if err := r.syncEvent(ctx, eventUID, e.CventEventID); err != nil {
 			if r.quotaExhausted(ctx, err) || errors.Is(err, ErrQuotaPaused) {
 				break
 			}
-			errs = append(errs, fmt.Errorf("syncing event %s: %w", e.EventUID, err))
+			errs = append(errs, fmt.Errorf("syncing event %s: %w", eventUID, err))
 		}
 	}
 	return errors.Join(errs...)

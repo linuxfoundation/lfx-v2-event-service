@@ -400,6 +400,55 @@ func TestEventForCventFindsTheOneEventConfiguredWithIt(t *testing.T) {
 	assert.False(t, ok, "two LFX events with one Cvent event: unknown, not a guess")
 }
 
+func TestEventForCventSkipsAliases(t *testing.T) {
+	r, err := ParseRegistrations(true, `{
+		"event-slug": {"enabled": false, "cvent_event_id": "CVENT-9", "alias_of": "lfx-id"},
+		"lfx-id": {"enabled": false, "cvent_event_id": "cvent-9"}
+	}`)
+	require.NoError(t, err)
+
+	uid, ok := r.EventForCvent("cvent-9")
+	assert.True(t, ok)
+	assert.Equal(t, "lfx-id", uid, "the event the alias names, in either case")
+	assert.True(t, r.Configured("event-slug"), "the alias is still served under its own key")
+	id, ok := r.CventEventID("event-slug")
+	assert.True(t, ok)
+	assert.Equal(t, "CVENT-9", id)
+
+	third, err := ParseRegistrations(true, `{
+		"event-slug": {"enabled": false, "cvent_event_id": "cvent-9", "alias_of": "lfx-id"},
+		"lfx-id": {"enabled": false, "cvent_event_id": "cvent-9"},
+		"lfx-other": {"enabled": false, "cvent_event_id": "cvent-9"}
+	}`)
+	require.NoError(t, err)
+	_, ok = third.EventForCvent("cvent-9")
+	assert.False(t, ok, "an alias does not settle two events that are not aliases")
+}
+
+func TestAnAliasMustNameAnotherEventWithItsCventEvent(t *testing.T) {
+	for name, tc := range map[string]struct{ config, want string }{
+		"itself": {`{"a": {"enabled": false, "cvent_event_id": "c", "alias_of": "a"}}`,
+			"event a: alias_of names the event itself"},
+		"not configured": {`{"a": {"enabled": false, "cvent_event_id": "c", "alias_of": "b"}}`,
+			"event a: alias_of names an event that is not configured"},
+		"another alias": {`{"a": {"enabled": false, "cvent_event_id": "c", "alias_of": "b"},
+			"b": {"enabled": false, "cvent_event_id": "c", "alias_of": "x"},
+			"x": {"enabled": false, "cvent_event_id": "c"}}`,
+			"alias_of names another alias"},
+		"another Cvent event": {`{"a": {"enabled": false, "cvent_event_id": "c", "alias_of": "b"},
+			"b": {"enabled": false, "cvent_event_id": "d"}}`,
+			"event a: an alias needs the cvent_event_id of the event it names"},
+		"no Cvent event": {`{"a": {"enabled": false, "alias_of": "b"}, "b": {"enabled": false}}`,
+			"event a: an alias needs the cvent_event_id of the event it names"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseRegistrations(true, tc.config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
 func TestReusableQuestionsAreTheSlotsAndTheListedOnes(t *testing.T) {
 	regs, err := ParseRegistrations(true, `{"e": {"enabled": true, "cvent_event_id": "c",
 		"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}],
