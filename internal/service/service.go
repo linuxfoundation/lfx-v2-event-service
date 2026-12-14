@@ -57,6 +57,9 @@ type Service struct {
 	// events reads the events' registration configuration for
 	// GetEventSettings; nil answers not found.
 	events EventConfig
+	// resolver finds the event served for a Cvent event, link code or
+	// configured key; nil answers not found.
+	resolver EventResolver
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
 	// submissions bounds how often one principal can submit a new registration.

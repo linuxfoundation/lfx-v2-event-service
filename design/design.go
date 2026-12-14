@@ -502,6 +502,55 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("resolve-event", func() {
+		dsl.Description("Find the event this service serves, and the event_uid to call it with, from exactly " +
+			"one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of " +
+			"https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as " +
+			"an event's slug kept as an alias of its LFX event ID. Only configured events are served; any " +
+			"other is not found. A Cvent event ID or a key is resolved from the configuration alone; a link " +
+			"code from each configured event's link code, read from Cvent once a day. It says nothing about " +
+			"the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent " +
+			"reads do not grow with requests.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("cvent_event_id", dsl.String, "Cvent event ID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042")
+			})
+			dsl.Attribute("link_code", dsl.String, "Code of the event's Cvent web link", func() {
+				dsl.Pattern("^[A-Za-z0-9]{1,32}$")
+				dsl.Example("5czt8h")
+			})
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
+				dsl.MaxLength(200)
+				dsl.Example("test-one-page-form-2027")
+			})
+		})
+		dsl.Result(EventIdentity)
+		dsl.Error("BadRequest", BadRequestError, "Not exactly one of cvent_event_id, link_code and slug, or one is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("NotFound", NotFoundError, "No event this service serves matches")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "A link code could not be matched because "+
+			"Cvent could not be read; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/events/resolve")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Param("cvent_event_id")
+			dsl.Param("link_code")
+			dsl.Param("slug")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("validate-cvent-webhook", func() {
 		dsl.Description("Cvent's check of the webhook endpoint, sent when a webhook configuration is " +
 			"activated or validated. It answers 200 when the Authorization header holds the configured " +
@@ -577,6 +626,18 @@ var EventSettings = dsl.Type("EventSettings", func() {
 	dsl.Attribute("registration_lookup", dsl.Boolean, "The person's registration can be read with "+
 		"get-my-registration, whether it was made here or on Cvent's own site.")
 	dsl.Required("native_registration", "registration_lookup")
+})
+
+// EventIdentity is how the service serves an event.
+var EventIdentity = dsl.Type("EventIdentity", func() {
+	dsl.Attribute("event_uid", dsl.String, "The event_uid to call the service's other endpoints with: the LFX "+
+		"event ID, or whatever key the event is configured under", func() {
+		dsl.Example("lfmZSsBde09Nb7LMue")
+	})
+	dsl.Attribute("cvent_event_id", dsl.String, "The event's Cvent event ID, when it has one", func() {
+		dsl.Example("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042")
+	})
+	dsl.Required("event_uid")
 })
 
 // AcceptedRegistration is a person's accepted Cvent registration for an event.

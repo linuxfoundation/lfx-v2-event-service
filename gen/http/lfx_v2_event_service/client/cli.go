@@ -384,6 +384,57 @@ func BuildGetEventSettingsPayload(lfxV2EventServiceGetEventSettingsEventUID *str
 	return v, nil
 }
 
+// BuildResolveEventPayload builds the payload for the lfx_v2_event_service
+// resolve-event endpoint from CLI flags.
+func BuildResolveEventPayload(lfxV2EventServiceResolveEventCventEventID *string, lfxV2EventServiceResolveEventLinkCode *string, lfxV2EventServiceResolveEventSlug *string, lfxV2EventServiceResolveEventBearerToken *string) (*lfxv2eventservice.ResolveEventPayload, error) {
+	var err error
+	var cventEventID *string
+	{
+		if lfxV2EventServiceResolveEventCventEventID != nil {
+			cventEventID = lfxV2EventServiceResolveEventCventEventID
+			err = goa.MergeErrors(err, goa.ValidateFormat("cvent_event_id", *lfxV2EventServiceResolveEventCventEventID, goa.FormatUUID))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var linkCode *string
+	{
+		if lfxV2EventServiceResolveEventLinkCode != nil {
+			linkCode = lfxV2EventServiceResolveEventLinkCode
+			err = goa.MergeErrors(err, goa.ValidatePattern("link_code", *lfxV2EventServiceResolveEventLinkCode, "^[A-Za-z0-9]{1,32}$"))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var slug *string
+	{
+		if lfxV2EventServiceResolveEventSlug != nil {
+			slug = lfxV2EventServiceResolveEventSlug
+			if utf8.RuneCountInString(*lfxV2EventServiceResolveEventSlug) > 200 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("slug", *lfxV2EventServiceResolveEventSlug, utf8.RuneCountInString(*lfxV2EventServiceResolveEventSlug), 200, false))
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceResolveEventBearerToken != nil {
+			bearerToken = lfxV2EventServiceResolveEventBearerToken
+		}
+	}
+	v := &lfxv2eventservice.ResolveEventPayload{}
+	v.CventEventID = cventEventID
+	v.LinkCode = linkCode
+	v.Slug = slug
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildValidateCventWebhookPayload builds the payload for the
 // lfx_v2_event_service validate-cvent-webhook endpoint from CLI flags.
 func BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookToken *string) (*lfxv2eventservice.ValidateCventWebhookPayload, error) {

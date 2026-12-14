@@ -55,6 +55,10 @@ type Client struct {
 	// get-event-settings endpoint.
 	GetEventSettingsDoer goahttp.Doer
 
+	// ResolveEvent Doer is the HTTP client used to make requests to the
+	// resolve-event endpoint.
+	ResolveEventDoer goahttp.Doer
+
 	// ValidateCventWebhook Doer is the HTTP client used to make requests to the
 	// validate-cvent-webhook endpoint.
 	ValidateCventWebhookDoer goahttp.Doer
@@ -105,6 +109,7 @@ func NewClient(
 		EditRegistrationDoer:          doer,
 		GetMyRegistrationDoer:         doer,
 		GetEventSettingsDoer:          doer,
+		ResolveEventDoer:              doer,
 		ValidateCventWebhookDoer:      doer,
 		ReceiveCventWebhookDoer:       doer,
 		ReceiveCventWebhookRoutedDoer: doer,
@@ -341,6 +346,30 @@ func (c *Client) GetEventSettings() goa.Endpoint {
 		resp, err := c.GetEventSettingsDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-event-settings", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ResolveEvent returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service resolve-event server.
+func (c *Client) ResolveEvent() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeResolveEventRequest(c.encoder)
+		decodeResponse = DecodeResolveEventResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildResolveEventRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ResolveEventDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "resolve-event", err)
 		}
 		return decodeResponse(resp)
 	}

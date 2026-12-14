@@ -425,6 +425,22 @@ func TestEventForCventSkipsAliases(t *testing.T) {
 	assert.False(t, ok, "an alias does not settle two events that are not aliases")
 }
 
+func TestAnEventIsServedAsTheEventItsAliasNames(t *testing.T) {
+	r, err := ParseRegistrations(true, `{
+		"event-slug": {"enabled": false, "cvent_event_id": "cvent-9", "alias_of": "lfx-id"},
+		"lfx-id": {"enabled": false, "cvent_event_id": "cvent-9"}
+	}`)
+	require.NoError(t, err)
+
+	for key, want := range map[string]string{"event-slug": "lfx-id", "lfx-id": "lfx-id"} {
+		got, ok := r.ServedAs(key)
+		assert.True(t, ok, key)
+		assert.Equal(t, want, got, key)
+	}
+	_, ok := r.ServedAs("unknown")
+	assert.False(t, ok)
+}
+
 func TestAnAliasMustNameAnotherEventWithItsCventEvent(t *testing.T) {
 	for name, tc := range map[string]struct{ config, want string }{
 		"itself": {`{"a": {"enabled": false, "cvent_event_id": "c", "alias_of": "a"}}`,

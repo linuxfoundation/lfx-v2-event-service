@@ -1947,6 +1947,181 @@ func DecodeGetEventSettingsResponse(decoder func(*http.Response) goahttp.Decoder
 	}
 }
 
+// BuildResolveEventRequest instantiates a HTTP request object with method and
+// path set to call the "lfx_v2_event_service" service "resolve-event" endpoint
+func (c *Client) BuildResolveEventRequest(ctx context.Context, v any) (*http.Request, error) {
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ResolveEventLfxV2EventServicePath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "resolve-event", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeResolveEventRequest returns an encoder for requests sent to the
+// lfx_v2_event_service resolve-event server.
+func EncodeResolveEventRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ResolveEventPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "resolve-event", "*lfxv2eventservice.ResolveEventPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		values := req.URL.Query()
+		if p.CventEventID != nil {
+			values.Add("cvent_event_id", *p.CventEventID)
+		}
+		if p.LinkCode != nil {
+			values.Add("link_code", *p.LinkCode)
+		}
+		if p.Slug != nil {
+			values.Add("slug", *p.Slug)
+		}
+		req.URL.RawQuery = values.Encode()
+		return nil
+	}
+}
+
+// DecodeResolveEventResponse returns a decoder for responses returned by the
+// lfx_v2_event_service resolve-event endpoint. restoreBody controls whether
+// the response body should be restored after having been read.
+// DecodeResolveEventResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeResolveEventResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ResolveEventResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			res := NewResolveEventEventIdentityOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body ResolveEventBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventBadRequest(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ResolveEventInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ResolveEventNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventNotFound(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ResolveEventUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ResolveEventUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "resolve-event", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildValidateCventWebhookRequest instantiates a HTTP request object with
 // method and path set to call the "lfx_v2_event_service" service
 // "validate-cvent-webhook" endpoint

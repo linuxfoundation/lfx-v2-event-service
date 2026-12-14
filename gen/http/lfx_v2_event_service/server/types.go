@@ -272,6 +272,16 @@ type GetEventSettingsResponseBody struct {
 	RegistrationLookup bool `form:"registration_lookup" json:"registration_lookup" xml:"registration_lookup"`
 }
 
+// ResolveEventResponseBody is the type of the "lfx_v2_event_service" service
+// "resolve-event" endpoint HTTP response body.
+type ResolveEventResponseBody struct {
+	// The event_uid to call the service's other endpoints with: the LFX event ID,
+	// or whatever key the event is configured under
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// The event's Cvent event ID, when it has one
+	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -862,6 +872,55 @@ type GetEventSettingsUnauthorizedResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// ResolveEventBadRequestResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "BadRequest"
+// error.
+type ResolveEventBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ResolveEventInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "InternalServerError" error.
+type ResolveEventInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ResolveEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "NotFound" error.
+type ResolveEventNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ResolveEventUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "Unauthorized" error.
+type ResolveEventUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ResolveEventUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "UpstreamUnavailable" error.
+type ResolveEventUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // ValidateCventWebhookNotFoundResponseBody is the type of the
 // "lfx_v2_event_service" service "validate-cvent-webhook" endpoint HTTP
 // response body for the "NotFound" error.
@@ -1335,6 +1394,16 @@ func NewGetEventSettingsResponseBody(res *lfxv2eventservice.EventSettings) *GetE
 	body := &GetEventSettingsResponseBody{
 		NativeRegistration: res.NativeRegistration,
 		RegistrationLookup: res.RegistrationLookup,
+	}
+	return body
+}
+
+// NewResolveEventResponseBody builds the HTTP response body from the result of
+// the "resolve-event" endpoint of the "lfx_v2_event_service" service.
+func NewResolveEventResponseBody(res *lfxv2eventservice.EventIdentity) *ResolveEventResponseBody {
+	body := &ResolveEventResponseBody{
+		EventUID:     res.EventUID,
+		CventEventID: res.CventEventID,
 	}
 	return body
 }
@@ -1958,6 +2027,59 @@ func NewGetEventSettingsUnauthorizedResponseBody(res *lfxv2eventservice.Unauthor
 	return body
 }
 
+// NewResolveEventBadRequestResponseBody builds the HTTP response body from the
+// result of the "resolve-event" endpoint of the "lfx_v2_event_service" service.
+func NewResolveEventBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *ResolveEventBadRequestResponseBody {
+	body := &ResolveEventBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewResolveEventInternalServerErrorResponseBody builds the HTTP response body
+// from the result of the "resolve-event" endpoint of the
+// "lfx_v2_event_service" service.
+func NewResolveEventInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *ResolveEventInternalServerErrorResponseBody {
+	body := &ResolveEventInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewResolveEventNotFoundResponseBody builds the HTTP response body from the
+// result of the "resolve-event" endpoint of the "lfx_v2_event_service" service.
+func NewResolveEventNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *ResolveEventNotFoundResponseBody {
+	body := &ResolveEventNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewResolveEventUnauthorizedResponseBody builds the HTTP response body from
+// the result of the "resolve-event" endpoint of the "lfx_v2_event_service"
+// service.
+func NewResolveEventUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *ResolveEventUnauthorizedResponseBody {
+	body := &ResolveEventUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewResolveEventUpstreamUnavailableResponseBody builds the HTTP response body
+// from the result of the "resolve-event" endpoint of the
+// "lfx_v2_event_service" service.
+func NewResolveEventUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *ResolveEventUpstreamUnavailableResponseBody {
+	body := &ResolveEventUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewValidateCventWebhookNotFoundResponseBody builds the HTTP response body
 // from the result of the "validate-cvent-webhook" endpoint of the
 // "lfx_v2_event_service" service.
@@ -2221,6 +2343,18 @@ func NewGetMyRegistrationPayload(eventUID string, bearerToken *string) *lfxv2eve
 func NewGetEventSettingsPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetEventSettingsPayload {
 	v := &lfxv2eventservice.GetEventSettingsPayload{}
 	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewResolveEventPayload builds a lfx_v2_event_service service resolve-event
+// endpoint payload.
+func NewResolveEventPayload(cventEventID *string, linkCode *string, slug *string, bearerToken *string) *lfxv2eventservice.ResolveEventPayload {
+	v := &lfxv2eventservice.ResolveEventPayload{}
+	v.CventEventID = cventEventID
+	v.LinkCode = linkCode
+	v.Slug = slug
 	v.BearerToken = bearerToken
 
 	return v

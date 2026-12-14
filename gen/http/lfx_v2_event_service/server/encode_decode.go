@@ -1381,6 +1381,156 @@ func EncodeGetEventSettingsError(encoder func(context.Context, http.ResponseWrit
 	}
 }
 
+// EncodeResolveEventResponse returns an encoder for responses returned by the
+// lfx_v2_event_service resolve-event endpoint.
+func EncodeResolveEventResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.EventIdentity)
+		enc := encoder(ctx, w)
+		body := NewResolveEventResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeResolveEventRequest returns a decoder for requests sent to the
+// lfx_v2_event_service resolve-event endpoint.
+func DecodeResolveEventRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ResolveEventPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ResolveEventPayload, error) {
+		var payload *lfxv2eventservice.ResolveEventPayload
+		var (
+			cventEventID *string
+			linkCode     *string
+			slug         *string
+			bearerToken  *string
+			err          error
+		)
+		qp := r.URL.Query()
+		cventEventIDRaw := qp.Get("cvent_event_id")
+		if cventEventIDRaw != "" {
+			cventEventID = &cventEventIDRaw
+		}
+		if cventEventID != nil {
+			err = goa.MergeErrors(err, goa.ValidateFormat("cvent_event_id", *cventEventID, goa.FormatUUID))
+		}
+		linkCodeRaw := qp.Get("link_code")
+		if linkCodeRaw != "" {
+			linkCode = &linkCodeRaw
+		}
+		if linkCode != nil {
+			err = goa.MergeErrors(err, goa.ValidatePattern("link_code", *linkCode, "^[A-Za-z0-9]{1,32}$"))
+		}
+		slugRaw := qp.Get("slug")
+		if slugRaw != "" {
+			slug = &slugRaw
+		}
+		if slug != nil {
+			if utf8.RuneCountInString(*slug) > 200 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("slug", *slug, utf8.RuneCountInString(*slug), 200, false))
+			}
+		}
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewResolveEventPayload(cventEventID, linkCode, slug, bearerToken)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeResolveEventError returns an encoder for errors returned by the
+// resolve-event lfx_v2_event_service endpoint.
+func EncodeResolveEventError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResolveEventBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResolveEventInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResolveEventNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResolveEventUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewResolveEventUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // EncodeValidateCventWebhookResponse returns an encoder for responses returned
 // by the lfx_v2_event_service validate-cvent-webhook endpoint.
 func EncodeValidateCventWebhookResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {

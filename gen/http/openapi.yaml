@@ -336,6 +336,78 @@ paths:
                 - http
             security:
                 - jwt_header_Authorization: []
+    /events/resolve:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: resolve-event lfx_v2_event_service
+            description: 'Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event''s Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event''s slug kept as an alias of its LFX event ID. Only configured events are served; any other is not found. A Cvent event ID or a key is resolved from the configuration alone; a link code from each configured event''s link code, read from Cvent once a day. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.'
+            operationId: lfx_v2_event_service#resolve-event
+            parameters:
+                - name: cvent_event_id
+                  in: query
+                  description: Cvent event ID
+                  required: false
+                  type: string
+                  format: uuid
+                - name: link_code
+                  in: query
+                  description: Code of the event's Cvent web link
+                  required: false
+                  type: string
+                  pattern: ^[A-Za-z0-9]{1,32}$
+                - name: slug
+                  in: query
+                  description: A key the service is configured with, such as the event's slug
+                  required: false
+                  type: string
+                  maxLength: 200
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/EventIdentity'
+                        required:
+                            - event_uid
+                "400":
+                    description: 'BadRequest: Not exactly one of cvent_event_id, link_code and slug, or one is malformed'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: No event this service serves matches'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: A link code could not be matched because Cvent could not be read; retry later'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
     /registrations/{registration_uid}:
         put:
             tags:
@@ -1069,6 +1141,23 @@ definitions:
         required:
             - question_id
             - values
+    EventIdentity:
+        title: EventIdentity
+        type: object
+        properties:
+            cvent_event_id:
+                type: string
+                description: The event's Cvent event ID, when it has one
+                example: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+            event_uid:
+                type: string
+                description: 'The event_uid to call the service''s other endpoints with: the LFX event ID, or whatever key the event is configured under'
+                example: lfmZSsBde09Nb7LMue
+        example:
+            cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+            event_uid: lfmZSsBde09Nb7LMue
+        required:
+            - event_uid
     EventSettings:
         title: EventSettings
         type: object

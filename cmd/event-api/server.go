@@ -119,6 +119,7 @@ func newHandler(cfg *config.Config, endpoints *svc.Endpoints) http.Handler {
 		eh,
 		service.ErrorFormatter,
 	)
+	server.ResolveEvent = service.StrictResolveQuery(server.ResolveEvent)
 	svcsvr.Mount(mux, server)
 
 	var handler http.Handler = mux

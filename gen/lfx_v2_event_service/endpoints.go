@@ -27,6 +27,7 @@ type Endpoints struct {
 	EditRegistration          goa.Endpoint
 	GetMyRegistration         goa.Endpoint
 	GetEventSettings          goa.Endpoint
+	ResolveEvent              goa.Endpoint
 	ValidateCventWebhook      goa.Endpoint
 	ReceiveCventWebhook       goa.Endpoint
 	ReceiveCventWebhookRouted goa.Endpoint
@@ -66,6 +67,7 @@ func NewEndpoints(s Service) *Endpoints {
 		EditRegistration:          NewEditRegistrationEndpoint(s, a.JWTAuth),
 		GetMyRegistration:         NewGetMyRegistrationEndpoint(s, a.JWTAuth),
 		GetEventSettings:          NewGetEventSettingsEndpoint(s, a.JWTAuth),
+		ResolveEvent:              NewResolveEventEndpoint(s, a.JWTAuth),
 		ValidateCventWebhook:      NewValidateCventWebhookEndpoint(s),
 		ReceiveCventWebhook:       NewReceiveCventWebhookEndpoint(s),
 		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedEndpoint(s),
@@ -85,6 +87,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.EditRegistration = m(e.EditRegistration)
 	e.GetMyRegistration = m(e.GetMyRegistration)
 	e.GetEventSettings = m(e.GetEventSettings)
+	e.ResolveEvent = m(e.ResolveEvent)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
 	e.ReceiveCventWebhookRouted = m(e.ReceiveCventWebhookRouted)
@@ -287,6 +290,29 @@ func NewGetEventSettingsEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.
 			return nil, err
 		}
 		return s.GetEventSettings(ctx, p)
+	}
+}
+
+// NewResolveEventEndpoint returns an endpoint function that calls the method
+// "resolve-event" of service "lfx_v2_event_service".
+func NewResolveEventEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ResolveEventPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ResolveEvent(ctx, p)
 	}
 }
 
