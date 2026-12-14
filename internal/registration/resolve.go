@@ -219,6 +219,10 @@ func (r *Resolver) identity(uid string) Identity {
 // waiting for the configured events' reads: the configured event that has
 // it, or an *InCventError for an event no one configured.
 //
+// A code several events of the list have is not served, even when one of
+// them is configured: which one the person meant cannot be told. A request
+// answered from a configured code before the list was ever read cannot know.
+//
 // It fails with ErrEventNotServed when no event has the code, and with an
 // *UpstreamError when an event whose code was never read, or the list, cannot
 // be read now, or the request ends first.
@@ -234,7 +238,23 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 		}
 		return cvent.EventListing{}, false
 	}
+	// shared says several events of the list have the code: which one the
+	// person meant cannot be told, so none is served, a configured one
+	// included, as with a Cvent event of several configured events.
+	shared := func(l eventList) bool { return len(l.byCode[code]) > 1 }
 	list, read := r.eventList(ctx)
+	// latest is the list as last read, or as the due read left it once it
+	// ended.
+	latest := func() eventList {
+		if read != nil {
+			select {
+			case <-read.done:
+				return read.list
+			default:
+			}
+		}
+		return list
+	}
 	if listing, ok := find(list); ok {
 		return r.fromList(listing)
 	}
@@ -255,17 +275,25 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 		select {
 		case <-listRead:
 			listRead = nil
+			if shared(read.list) {
+				return Identity{}, ErrEventNotServed
+			}
 			if listing, ok := find(read.list); ok {
 				return r.fromList(listing)
 			}
 		case o := <-configured:
 			if o.err == nil {
+				if shared(latest()) {
+					return Identity{}, ErrEventNotServed
+				}
 				return o.id, nil
 			}
 			listing, found, listErr := r.listed(ctx, list, read, find)
 			switch {
 			case found:
 				return r.fromList(listing)
+			case shared(latest()):
+				return Identity{}, ErrEventNotServed
 			case errors.Is(o.err, ErrEventNotServed) && listErr != nil:
 				return Identity{}, &UpstreamError{Err: listErr}
 			}

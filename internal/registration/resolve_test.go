@@ -455,6 +455,7 @@ func TestAReadThatFailsAsTheRequestEndsLeavesItsEventUnread(t *testing.T) {
 }
 
 const (
+	unservedD2 = "d2d2d2d2-0000-4000-8000-00000000000c"
 	unservedD  = "dddddddd-0000-4000-8000-000000000004"
 	testE      = "eeeeeeee-0000-4000-8000-000000000005"
 	dupF       = "ffffffff-0000-4000-8000-000000000006"
@@ -809,4 +810,44 @@ func TestTheListIsReadWithTheListerSet(t *testing.T) {
 	require.NoError(t, err)
 	_, err = NewResolver(regs, nil).ListWith(other).ByCventEventID(context.Background(), unservedD)
 	assert.NotErrorAs(t, err, &inCvent, "without Cvent, a lister alone does not turn the fallback on")
+}
+
+func TestACodeSharedWithAConfiguredEventIsNotServed(t *testing.T) {
+	// A configured event's code that an event no one configured also has.
+	clash := append(accountEvents(), cvent.EventListing{ID: unservedD2, Status: "Active", LinkCode: "5czt8h"})
+	t.Run("list read before", func(t *testing.T) {
+		h := newResolveHarness(t)
+		h.reader.setList(clash, nil)
+		_, err := h.r.ByCventEventID(context.Background(), unservedD)
+		require.ErrorIs(t, err, ErrEventNotServed)
+
+		_, err = h.r.ByLinkCode(context.Background(), "5czt8h")
+		assert.ErrorIs(t, err, ErrEventNotServed, "the configured match is not taken")
+		var inCvent *InCventError
+		assert.NotErrorAs(t, err, &inCvent, "which event was meant cannot be told")
+	})
+	t.Run("configured code that cannot be read", func(t *testing.T) {
+		h := newResolveHarness(t)
+		h.reader.setList(clash, nil)
+		_, err := h.r.ByCventEventID(context.Background(), unservedD)
+		require.ErrorIs(t, err, ErrEventNotServed)
+		h.reader.set(resolveA, "", &cvent.Error{Reason: cvent.ReasonServerError, Status: 503})
+
+		_, err = h.r.ByLinkCode(context.Background(), "5czt8h")
+		assert.ErrorIs(t, err, ErrEventNotServed, "the list already shows the clash, so Cvent is not needed")
+		var upstream *UpstreamError
+		assert.NotErrorAs(t, err, &upstream)
+	})
+	t.Run("list read alongside a stalled configured read", func(t *testing.T) {
+		h := newResolveHarness(t)
+		h.reader.setList(clash, nil)
+		stalled(t, h)
+		err := within(t, func() error {
+			_, err := h.r.ByLinkCode(context.Background(), "5czt8h")
+			return err
+		})
+		assert.ErrorIs(t, err, ErrEventNotServed, "answered once the list shows the clash")
+		var upstream *UpstreamError
+		assert.NotErrorAs(t, err, &upstream)
+	})
 }
