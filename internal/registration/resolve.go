@@ -203,41 +203,75 @@ func (r *Resolver) identity(uid string) Identity {
 }
 
 // ByLinkCode resolves the code of an event's Cvent web link, the <code> of
-// https://register.linuxfoundation.org/d/<code>, matched exactly. Each
-// configured event's code is read from Cvent once a day per replica, and a
-// failed read is tried again after a minute, so the Cvent reads do not grow
-// with requests: a read is never cancelled by a request, and its outcome is
-// always kept. A code read before is matched at once, even while it is read
-// again; the reads due run side by side, and a match ends the wait for the
-// others. It fails with ErrEventNotServed when no configured event has the
-// code, and with an *UpstreamError when an event whose code was never read
-// cannot be read now, or the request ends first. A code no configured event
-// has is then looked up in the event list, and fails with an *InCventError
-// when an event of the account has it.
+// https://register.linuxfoundation.org/d/<code>, matched exactly, against
+// the configured events' codes and the Cvent account's event list.
+//
+// Each configured event's code is read from Cvent once a day per replica,
+// and a failed read is tried again after a minute, so the Cvent reads do not
+// grow with requests: a read is never cancelled by a request, and its
+// outcome is always kept. A code read before is matched at once, even while
+// it is read again; the reads due run side by side, and a match ends the
+// wait for the others.
+//
+// The event list is read alongside, at most every 15 minutes. A code only
+// one event of the list has can be no other event's, so it is answered from
+// the list at once, as last read or as soon as a due read ends, without
+// waiting for the configured events' reads: the configured event that has
+// it, or an *InCventError for an event no one configured.
+//
+// It fails with ErrEventNotServed when no event has the code, and with an
+// *UpstreamError when an event whose code was never read, or the list, cannot
+// be read now, or the request ends first.
 func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error) {
 	if r.cvent == nil || !cvent.IsLinkCode(code) {
 		return Identity{}, ErrEventNotServed
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	id, err := r.byConfiguredLinkCode(ctx, code)
-	if err == nil {
-		return id, nil
-	}
-	list, read := r.eventList(ctx)
-	listing, found, listErr := r.listed(ctx, list, read, func(l eventList) (cvent.EventListing, bool) {
+	find := func(l eventList) (cvent.EventListing, bool) {
 		if events := l.byCode[code]; len(events) == 1 {
 			return events[0], true
 		}
 		return cvent.EventListing{}, false
-	})
-	switch {
-	case found:
-		return r.fromList(listing)
-	case errors.Is(err, ErrEventNotServed) && listErr != nil:
-		return Identity{}, &UpstreamError{Err: listErr}
 	}
-	return Identity{}, err
+	list, read := r.eventList(ctx)
+	if listing, ok := find(list); ok {
+		return r.fromList(listing)
+	}
+	type outcome struct {
+		id  Identity
+		err error
+	}
+	configured := make(chan outcome, 1)
+	go func() {
+		id, err := r.byConfiguredLinkCode(ctx, code)
+		configured <- outcome{id: id, err: err}
+	}()
+	var listRead <-chan struct{}
+	if read != nil {
+		listRead = read.done
+	}
+	for {
+		select {
+		case <-listRead:
+			listRead = nil
+			if listing, ok := find(read.list); ok {
+				return r.fromList(listing)
+			}
+		case o := <-configured:
+			if o.err == nil {
+				return o.id, nil
+			}
+			listing, found, listErr := r.listed(ctx, list, read, find)
+			switch {
+			case found:
+				return r.fromList(listing)
+			case errors.Is(o.err, ErrEventNotServed) && listErr != nil:
+				return Identity{}, &UpstreamError{Err: listErr}
+			}
+			return Identity{}, o.err
+		}
+	}
 }
 
 // byConfiguredLinkCode matches a link code against the configured events'

@@ -39,16 +39,18 @@ const resolveEvents = `{
 }`
 
 // linkCodes serves the test event's web link code, and the account's event
-// list. calls counts every read.
+// list. calls counts every read, lists the list reads.
 type linkCodes struct {
 	err   error
 	calls atomic.Int32
+	lists atomic.Int32
 }
 
 // ListEvents lists the test event, and an event of the account no one
 // configured.
 func (f *linkCodes) ListEvents(context.Context) ([]cvent.EventListing, error) {
 	f.calls.Add(1)
+	f.lists.Add(1)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -218,14 +220,15 @@ func TestResolveNeedsASignedInCallerButNotTheirOwnSession(t *testing.T) {
 	assert.ErrorAs(t, err, &unauthorized, "no principal")
 }
 
-func TestResolveIsNotRateLimitedAndReadsEachLinkCodeOnce(t *testing.T) {
+func TestResolveIsNotRateLimitedAndReadsCventOnce(t *testing.T) {
 	reader := &linkCodes{}
 	h := resolveHandler(t, realResolver(t, reader))
 	for range formReadBurst + 5 {
 		code, out := resolve(t, h, url.Values{"link_code": {"5czt8h"}}, "good")
 		require.Equal(t, http.StatusOK, code, out)
 	}
-	assert.EqualValues(t, 1, reader.calls.Load())
+	assert.EqualValues(t, 1, reader.lists.Load(), "the list once")
+	assert.LessOrEqual(t, reader.calls.Load(), int32(2), "and the link code at most once, read alongside")
 }
 
 func TestAQueryThatCannotBeDecodedIsRefused(t *testing.T) {

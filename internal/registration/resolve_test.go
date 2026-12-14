@@ -540,13 +540,67 @@ func TestAConfiguredCventEventIDNeverReadsTheList(t *testing.T) {
 	assert.Zero(t, h.reader.total.Load())
 }
 
-func TestAConfiguredCodeIsMatchedNeverReadingTheList(t *testing.T) {
+func TestAConfiguredCodeIsMatchedReadingTheListAtMostEveryQuarterHour(t *testing.T) {
 	h := newResolveHarness(t)
 	h.reader.setList(accountEvents(), nil)
-	got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
-	require.NoError(t, err)
-	assert.Equal(t, "lfx-b", got.EventUID)
-	assert.Zero(t, h.reader.listReads.Load())
+	for range 5 {
+		got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
+		require.NoError(t, err)
+		assert.Equal(t, Identity{EventUID: "lfx-b", CventEventID: resolveB}, got)
+	}
+	assert.EqualValues(t, 1, h.reader.listReads.Load())
+}
+
+// stalled holds every configured event's link code read until the test
+// ends, as a Cvent that does not answer.
+func stalled(t *testing.T, h *resolveHarness) {
+	t.Helper()
+	gate := h.reader.hold()
+	t.Cleanup(func() { close(gate) })
+}
+
+// within fails the test unless f returns within a second, well under the
+// request's wait for Cvent.
+func within(t *testing.T, f func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(time.Second):
+		t.Fatal("waited for a stalled read of a configured event")
+		return nil
+	}
+}
+
+func TestAStalledConfiguredReadDoesNotHoldUpTheList(t *testing.T) {
+	for name, warm := range map[string]bool{"list read before": true, "list never read": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newResolveHarness(t)
+			h.reader.setList(accountEvents(), nil)
+			if warm {
+				_, err := h.r.ByCventEventID(context.Background(), unservedD)
+				require.ErrorIs(t, err, ErrEventNotServed)
+			}
+			stalled(t, h)
+
+			var inCvent *InCventError
+			err := within(t, func() error {
+				_, err := h.r.ByLinkCode(context.Background(), "d0d0d0")
+				return err
+			})
+			assert.ErrorAs(t, err, &inCvent, "an event no one configured")
+			err = within(t, func() error {
+				got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
+				if err == nil && got.EventUID != "lfx-b" {
+					err = ErrEventNotServed
+				}
+				return err
+			})
+			assert.NoError(t, err, "a configured event, from the list")
+		})
+	}
 }
 
 func TestTheListServesAConfiguredEventWhoseCodeCannotBeRead(t *testing.T) {
