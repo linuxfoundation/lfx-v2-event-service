@@ -57,6 +57,11 @@ type EventReader interface {
 	ListEvents(ctx context.Context) ([]cvent.EventListing, error)
 }
 
+// EventLister reads the Cvent account's event list.
+type EventLister interface {
+	ListEvents(ctx context.Context) ([]cvent.EventListing, error)
+}
+
 // Identity is how an event is served: the key the service serves it under
 // and its Cvent event, empty when it has none.
 type Identity struct {
@@ -87,6 +92,8 @@ type Resolver struct {
 	codes map[string]linkCodeEntry
 	// reads are the link code reads in flight, by lower-case Cvent event ID.
 	reads map[string]*linkCodeRead
+	// lister reads the event list; the reader, unless ListWith set another.
+	lister EventLister
 	// listTimeout bounds one read of the event list.
 	listTimeout time.Duration
 	// list is the Cvent account's event list, as last read.
@@ -134,9 +141,23 @@ type linkCodeRead struct {
 // NewResolver returns a Resolver over the configuration. Without a Cvent
 // reader, link codes are never resolved.
 func NewResolver(events *config.Registrations, reader EventReader) *Resolver {
-	return &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
+	r := &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
 		readTimeout: formReadTimeout, now: time.Now, codes: map[string]linkCodeEntry{},
 		reads: map[string]*linkCodeRead{}, listTimeout: eventListReadTimeout}
+	if reader != nil {
+		r.lister = reader
+	}
+	return r
+}
+
+// ListWith reads the event list with lister, such as a client paced apart
+// from requests, since the list is several requests. Without a Cvent
+// reader the list is never read, lister or not.
+func (r *Resolver) ListWith(lister EventLister) *Resolver {
+	if lister != nil {
+		r.lister = lister
+	}
+	return r
 }
 
 // ByCventEventID resolves a Cvent event ID, in either case, from the
@@ -372,13 +393,14 @@ func (r *Resolver) configured(cventEventID string) bool {
 }
 
 // fromList is the outcome of an event found in the event list: the
-// configured event that has it, or an *InCventError. A test event, or a
-// Cvent event of several configured events, is not served.
+// configured event that has it, or an *InCventError for an Active event, the
+// only status Cvent takes registrations in. A test event, an event not
+// Active, or a Cvent event of several configured events, is not served.
 func (r *Resolver) fromList(e cvent.EventListing) (Identity, error) {
 	if uid, ok := r.events.EventForCvent(e.ID); ok {
 		return r.identity(uid), nil
 	}
-	if e.Test || r.configured(e.ID) {
+	if e.Test || e.Status != activeEventStatus || r.configured(e.ID) {
 		return Identity{}, ErrEventNotServed
 	}
 	return Identity{}, &InCventError{CventEventID: e.ID, RegistrationURL: e.RegistrationURL}
@@ -441,14 +463,20 @@ func (r *Resolver) eventList(ctx context.Context) (eventList, *eventListRead) {
 	readCtx, cancel := context.WithTimeout(readCtx, r.listTimeout)
 	go func() {
 		defer cancel()
-		events, err := r.cvent.ListEvents(readCtx)
+		events, err := r.lister.ListEvents(readCtx)
 		done()
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		list := r.list
-		if err == nil {
+		switch {
+		case err == nil:
 			list = newEventList(events, r.now().Add(eventListTTL))
-		} else {
+		case cvent.IsReason(err, cvent.ReasonBadResponse):
+			// A list Cvent answers that cannot be read whole, such as one
+			// past the page bound, would fail again at once: it waits as
+			// long as a list read, keeping the list read before.
+			list.next = r.now().Add(eventListTTL)
+		default:
 			// The list read before is kept, and the read is tried again
 			// after a minute.
 			list.next = r.now().Add(linkCodeRetry)

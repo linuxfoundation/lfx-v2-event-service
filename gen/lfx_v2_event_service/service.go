@@ -92,15 +92,16 @@ type Service interface {
 	// exactly one of: a Cvent event ID, the code of the event's Cvent web link
 	// (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the
 	// service is configured with, such as an event's slug kept as an alias of its
-	// LFX event ID. Only configured events are served; any other is not found. A
-	// Cvent event ID or a key is resolved from the configuration; a link code from
-	// each configured event's link code, read from Cvent once a day. A Cvent event
-	// ID or link code no configured event has is looked up in the Cvent account's
-	// event list, read at most every 15 minutes: an event found there that is not
-	// a test event is answered not_served, with its Cvent event ID and
-	// registration page, so the client can send the person to Cvent. It says
-	// nothing about the caller, so an impersonated session may use it, and it is
-	// not rate-limited, since its Cvent reads do not grow with requests.
+	// LFX event ID. Only configured events are served; any other is not_found or
+	// not_served. A Cvent event ID or a key is resolved from the configuration; a
+	// link code from each configured event's link code, read from Cvent once a
+	// day. A Cvent event ID or link code no configured event has is looked up in
+	// the Cvent account's event list, read at most every 15 minutes: an Active
+	// event found there that is not a test event is answered not_served, with its
+	// Cvent event ID and registration page, so the client can send the person to
+	// Cvent. It says nothing about the caller, so an impersonated session may use
+	// it, and it is not rate-limited, since its Cvent reads do not grow with
+	// requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds

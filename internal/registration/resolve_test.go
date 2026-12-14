@@ -455,10 +455,12 @@ func TestAReadThatFailsAsTheRequestEndsLeavesItsEventUnread(t *testing.T) {
 }
 
 const (
-	unservedD = "dddddddd-0000-4000-8000-000000000004"
-	testE     = "eeeeeeee-0000-4000-8000-000000000005"
-	dupF      = "ffffffff-0000-4000-8000-000000000006"
-	dupG      = "abababab-0000-4000-8000-000000000007"
+	unservedD  = "dddddddd-0000-4000-8000-000000000004"
+	testE      = "eeeeeeee-0000-4000-8000-000000000005"
+	dupF       = "ffffffff-0000-4000-8000-000000000006"
+	dupG       = "abababab-0000-4000-8000-000000000007"
+	pendingH   = "cdcdcdcd-0000-4000-8000-00000000000a"
+	completedI = "efefefef-0000-4000-8000-00000000000b"
 )
 
 // accountEvents is the Cvent account's event list: the configured events, an
@@ -468,10 +470,12 @@ func accountEvents() []cvent.EventListing {
 		{ID: resolveA, LinkCode: "5czt8h"},
 		{ID: resolveB, LinkCode: "b0b0b0"},
 		{ID: sharedC, LinkCode: "c0c0c0", RegistrationURL: "https://register.linuxfoundation.org/d/c0c0c0/4W"},
-		{ID: unservedD, LinkCode: "d0d0d0", RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W"},
-		{ID: testE, LinkCode: "e0e0e0", RegistrationURL: "https://register.linuxfoundation.org/d/e0e0e0/4W", Test: true},
-		{ID: dupF, LinkCode: "f0f0f0"},
-		{ID: dupG, LinkCode: "f0f0f0"},
+		{ID: unservedD, Status: "Active", LinkCode: "d0d0d0", RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W"},
+		{ID: testE, Status: "Active", LinkCode: "e0e0e0", RegistrationURL: "https://register.linuxfoundation.org/d/e0e0e0/4W", Test: true},
+		{ID: dupF, Status: "Active", LinkCode: "f0f0f0"},
+		{ID: dupG, Status: "Active", LinkCode: "f0f0f0"},
+		{ID: pendingH, Status: "Pending", LinkCode: "h0h0h0", RegistrationURL: "https://register.linuxfoundation.org/d/h0h0h0/4W"},
+		{ID: completedI, Status: "Completed", LinkCode: "i0i0i0", RegistrationURL: "https://register.linuxfoundation.org/d/i0i0i0/4W"},
 	}
 }
 
@@ -498,8 +502,10 @@ func TestAnEventTheListCannotServeIsNotFound(t *testing.T) {
 	h.reader.setList(accountEvents(), nil)
 	ctx := context.Background()
 	for name, id := range map[string]string{
-		"a test event": testE,
-		"not in Cvent": "12121212-0000-4000-8000-000000000008",
+		"a test event":            testE,
+		"not launched":            pendingH,
+		"no longer taking places": completedI,
+		"not in Cvent":            "12121212-0000-4000-8000-000000000008",
 	} {
 		_, err := h.r.ByCventEventID(ctx, id)
 		assert.ErrorIs(t, err, ErrEventNotServed, name)
@@ -508,6 +514,7 @@ func TestAnEventTheListCannotServeIsNotFound(t *testing.T) {
 	}
 	for name, code := range map[string]string{
 		"a test event":                       "e0e0e0",
+		"not launched":                       "h0h0h0",
 		"not in Cvent":                       "zzzzzz",
 		"two events":                         "f0f0f0",
 		"a Cvent event of configured events": "c0c0c0",
@@ -565,7 +572,7 @@ func TestTheListIsReadAgainAfterAQuarterOfAnHour(t *testing.T) {
 	assert.EqualValues(t, 1, h.reader.listReads.Load())
 
 	newEvent := "13131313-0000-4000-8000-000000000009"
-	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent}), nil)
+	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent, Status: "Active"}), nil)
 	h.advance(eventListTTL - time.Second)
 	_, err := h.r.ByCventEventID(ctx, newEvent)
 	var inCvent *InCventError
@@ -628,12 +635,17 @@ func TestAnEventInTheListIsFoundWhileItIsReadAgain(t *testing.T) {
 	assert.ErrorAs(t, err, &inCvent, "found at once, while Cvent is slow to list again")
 
 	newEvent := "13131313-0000-4000-8000-000000000009"
-	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent}), nil)
+	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent, Status: "Active"}), nil)
 	found := make(chan error, 1)
 	go func() {
 		_, err := h.r.ByCventEventID(ctx, newEvent)
 		found <- err
 	}()
+	select {
+	case <-found:
+		t.Fatal("an event not in the list was answered before the read in flight ended")
+	case <-time.After(50 * time.Millisecond):
+	}
 	close(gate)
 	assert.ErrorAs(t, <-found, &inCvent, "an event not in the list waits for the read in flight")
 	assert.EqualValues(t, 2, h.reader.listReads.Load(), "the read in flight is shared")
@@ -686,9 +698,58 @@ func TestWithoutCventTheListIsNeverRead(t *testing.T) {
 func TestTheListIsMatchedInEitherCase(t *testing.T) {
 	h := newResolveHarness(t)
 	upper := "13131313-AAAA-4000-8000-000000000009"
-	h.reader.setList([]cvent.EventListing{{ID: upper}}, nil)
+	h.reader.setList([]cvent.EventListing{{ID: upper, Status: "Active"}}, nil)
 	_, err := h.r.ByCventEventID(context.Background(), "13131313-aaaa-4000-8000-000000000009")
 	var inCvent *InCventError
 	require.ErrorAs(t, err, &inCvent, "Cvent writes its IDs in either case")
 	assert.Equal(t, upper, inCvent.CventEventID)
+}
+
+func TestAnEventListedNotWholeWaitsAQuarterOfAnHour(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(nil, &cvent.Error{Reason: cvent.ReasonBadResponse})
+	ctx := context.Background()
+	var upstream *UpstreamError
+	_, err := h.r.ByCventEventID(ctx, unservedD)
+	require.ErrorAs(t, err, &upstream)
+	h.advance(eventListTTL - time.Second)
+	_, err = h.r.ByCventEventID(ctx, unservedD)
+	require.ErrorAs(t, err, &upstream)
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "not read again within the quarter hour")
+	h.advance(time.Second)
+	_, _ = h.r.ByCventEventID(ctx, unservedD)
+	assert.EqualValues(t, 2, h.reader.listReads.Load())
+}
+
+func TestAConfiguredCodeUnreadIsUnavailableWhenTheListHasNoMatch(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	h.reader.set(resolveB, "", &cvent.Error{Reason: cvent.ReasonServerError, Status: 503})
+	_, err := h.r.ByLinkCode(context.Background(), "zzzzzz")
+	var upstream *UpstreamError
+	assert.ErrorAs(t, err, &upstream, "an event's code was never read")
+}
+
+// lister counts the list reads made apart from the reader.
+type lister struct{ reads atomic.Int32 }
+
+func (l *lister) ListEvents(context.Context) ([]cvent.EventListing, error) {
+	l.reads.Add(1)
+	return accountEvents(), nil
+}
+
+func TestTheListIsReadWithTheListerSet(t *testing.T) {
+	h := newResolveHarness(t)
+	other := &lister{}
+	h.r.ListWith(other)
+	var inCvent *InCventError
+	_, err := h.r.ByCventEventID(context.Background(), unservedD)
+	require.ErrorAs(t, err, &inCvent)
+	assert.EqualValues(t, 1, other.reads.Load())
+	assert.Zero(t, h.reader.listReads.Load(), "not with the reader")
+
+	regs, err := config.ParseRegistrations(true, `{}`)
+	require.NoError(t, err)
+	_, err = NewResolver(regs, nil).ListWith(other).ByCventEventID(context.Background(), unservedD)
+	assert.NotErrorAs(t, err, &inCvent, "without Cvent, a lister alone does not turn the fallback on")
 }

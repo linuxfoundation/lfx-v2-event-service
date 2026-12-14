@@ -507,10 +507,10 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of " +
 			"https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as " +
 			"an event's slug kept as an alias of its LFX event ID. Only configured events are served; any " +
-			"other is not found. A Cvent event ID or a key is resolved from the configuration; a link code " +
+			"other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code " +
 			"from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code " +
 			"no configured event has is looked up in the Cvent account's event list, read at most every 15 " +
-			"minutes: an event found there that is not a test event is answered not_served, with its Cvent " +
+			"minutes: an Active event found there that is not a test event is answered not_served, with its Cvent " +
 			"event ID and registration page, so the client can send the person to Cvent. It says nothing about " +
 			"the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent " +
 			"reads do not grow with requests.")
@@ -536,7 +536,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("BadRequest", BadRequestError, "Not exactly one of cvent_event_id, link_code and slug, or one is malformed")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
 		dsl.Error("NotServed", EventNotServedError, "No event this service serves matches: not_served when "+
-			"the event is one of the Cvent account's, with its Cvent event ID and registration page; "+
+			"the event is an Active one of the Cvent account's, with its Cvent event ID and registration page; "+
 			"not_found otherwise")
 		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "A Cvent event ID or link code could not be "+
 			"matched because Cvent could not be read; retry later")

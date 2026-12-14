@@ -54,7 +54,7 @@ func (f *linkCodes) ListEvents(context.Context) ([]cvent.EventListing, error) {
 	}
 	return []cvent.EventListing{
 		{ID: testCventEvent, LinkCode: "5czt8h", RegistrationURL: "https://register.linuxfoundation.org/d/5czt8h/4W"},
-		{ID: unservedCventEvent, LinkCode: "u9u9u9", RegistrationURL: "https://register.linuxfoundation.org/d/u9u9u9/4W"},
+		{ID: unservedCventEvent, Status: "Active", LinkCode: "u9u9u9", RegistrationURL: "https://register.linuxfoundation.org/d/u9u9u9/4W"},
 	}, nil
 }
 
