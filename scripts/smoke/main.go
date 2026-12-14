@@ -14,7 +14,9 @@
 // serves them inside the cluster, not on its public route. With -write it registers the token's
 // person, edits and cancels the registration, so use a test account and a
 // test event only. Give the webhook token with SMOKE_WEBHOOK_TOKEN to check
-// the webhook endpoints.
+// the webhook endpoints. Give -link-code, the event's Cvent web link code,
+// to resolve it by, and -unserved, the Cvent event ID of an Active event not
+// configured there, to check it resolves as not_served.
 //
 // With -local it starts the built service itself (-binary) against sandbox
 // Cvent, with credentials read from -vars, an embedded NATS, and fake JWKS,
@@ -46,9 +48,11 @@ func main() {
 	local := flag.Bool("local", false, "start the service locally against sandbox Cvent")
 	binary := flag.String("binary", "bin/lfx-v2-event-service", "service binary, with -local")
 	vars := flag.String("vars", "bin/.vars", "sandbox Cvent credentials file, with -local")
+	linkCode := flag.String("link-code", "", "the event's Cvent web link code, to resolve it by (set with -local)")
+	unserved := flag.String("unserved", "", "Cvent event ID of an Active event not configured, to resolve as not_served")
 	flag.Parse()
 
-	r := &runner{base: strings.TrimRight(*base, "/"), event: *event, write: *write,
+	r := &runner{base: strings.TrimRight(*base, "/"), event: *event, write: *write, linkCode: *linkCode, unserved: *unserved,
 		token: os.Getenv("SMOKE_TOKEN"), webhookToken: os.Getenv("SMOKE_WEBHOOK_TOKEN"),
 		client: &http.Client{Timeout: 60 * time.Second}}
 	if *local {
@@ -59,6 +63,9 @@ func main() {
 		}
 		defer st.stop()
 		r.base, r.event, r.token, r.webhookToken, r.write, r.local = st.base, st.eventUID, st.token, st.webhookToken, true, st
+		if r.linkCode == "" {
+			r.linkCode = sandboxLinkCode
+		}
 		fmt.Printf("service logs: %s\n", st.logPath)
 	}
 	if r.base == "" || r.event == "" {
@@ -82,6 +89,7 @@ type result struct {
 
 type runner struct {
 	base, event, token, webhookToken string
+	linkCode, unserved               string
 	write                            bool
 	client                           *http.Client
 	local                            *stack
@@ -311,6 +319,27 @@ func (r *runner) resolve() {
 	again, _ := byID["event_uid"].(string)
 	r.add(name, "200 by its Cvent event ID, the same event", code == 200 && again == uid,
 		fmt.Sprintf("%d, event_uid %s", code, again)+errText(code, raw))
+
+	if r.linkCode == "" {
+		r.skip(name+" by link code", "no -link-code given")
+	} else {
+		code, byCode, raw := r.call(http.MethodGet, "/events/resolve?"+url.Values{"link_code": {r.linkCode}}.Encode(), r.token, nil, nil)
+		again, _ := byCode["event_uid"].(string)
+		r.add(name, "200 by its link code, the same event", code == 200 && again == uid,
+			fmt.Sprintf("%d, event_uid %s", code, again)+errText(code, raw))
+	}
+	code, unknown, _ := r.call(http.MethodGet, "/events/resolve?"+url.Values{"link_code": {"zz0smoke0zz"}}.Encode(), r.token, nil, nil)
+	r.add(name, "404 not_found for an unknown link code", code == 404 && unknown["code"] == "not_found",
+		fmt.Sprint(code, " ", unknown["code"]))
+	if r.unserved == "" {
+		r.skip(name+" not_served", "no -unserved given")
+		return
+	}
+	code, other, raw := r.call(http.MethodGet, "/events/resolve?"+url.Values{"cvent_event_id": {r.unserved}}.Encode(), r.token, nil, nil)
+	link, _ := other["registration_url"].(string)
+	r.add(name, "404 not_served with a registration URL for an Active event not configured",
+		code == 404 && other["code"] == "not_served" && strings.HasPrefix(link, "https://"),
+		fmt.Sprint(code, " ", other["code"], " ", link)+errText(code, raw))
 }
 
 func (r *runner) webhooks() {

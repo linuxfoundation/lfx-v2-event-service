@@ -760,7 +760,7 @@ Each email is sent at most once:
   - By default it only reads: the form, the person's registration and the webhook checks. The health checks (`/livez`, `/readyz`) run only with `-local`: a deployment serves them inside the cluster, not on its public route.
   - `-write` also registers the token's person, then edits and cancels the registration. Use it with a test account and a test event only.
   - Without `SMOKE_WEBHOOK_TOKEN`, it only checks that the webhook endpoints refuse requests.
-- **Locally:** `make build && go run ./scripts/smoke -local`.
+- **Locally:** `make build && go run ./scripts/smoke -local`. Resolve is checked by the event's key, Cvent event ID and link code (`-link-code`; the sandbox event's code with `-local`), an unknown link code (`404 not_found`) and, given `-unserved <Cvent event ID>` of an `Active` event not configured there, `404 not_served` with a registration URL.
   - It starts the built service against sandbox Cvent, with credentials read from `bin/.vars`, which it never prints.
   - It runs an embedded NATS and fake JWKS, profile, email and indexer services, and signs its own tokens for a fake `@example.com` person.
   - It runs the full write flow on the sandbox test event, then checks that one confirmation email went to that person and that the registration was published.
