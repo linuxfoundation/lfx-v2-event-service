@@ -91,6 +91,8 @@ func designedBody(err error) (any, bool) {
 		return svcsvr.NewReceiveCventWebhookPayloadTooLargeResponseBody(e), true
 	case *svc.UnprocessableError:
 		return svcsvr.NewReceiveCventWebhookUnprocessableResponseBody(e), true
+	case *svc.EventNotServedError:
+		return svcsvr.NewResolveEventNotServedResponseBody(e), true
 	}
 	return nil, false
 }

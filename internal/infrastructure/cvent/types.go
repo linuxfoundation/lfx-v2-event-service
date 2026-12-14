@@ -31,6 +31,21 @@ type Event struct {
 	Venue Venue
 }
 
+// EventListing is an event as the account's event list gives it, for
+// finding an event no one configured.
+type EventListing struct {
+	ID     string
+	Status string
+	// LinkCode is the code in the event's Cvent web links, as on Event.
+	LinkCode string
+	// RegistrationURL is the event's Cvent registration page, empty when
+	// Cvent returns no such web link.
+	RegistrationURL string
+	// Test says the Event team marked the event a test event, with its
+	// "Test Event" custom field set to "Yes".
+	Test bool
+}
+
 // Venue is where an event takes place.
 type Venue struct {
 	Name     string

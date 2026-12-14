@@ -507,8 +507,11 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of " +
 			"https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as " +
 			"an event's slug kept as an alias of its LFX event ID. Only configured events are served; any " +
-			"other is not found. A Cvent event ID or a key is resolved from the configuration alone; a link " +
-			"code from each configured event's link code, read from Cvent once a day. It says nothing about " +
+			"other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code " +
+			"from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code " +
+			"no configured event has is looked up in the Cvent account's event list, read at most every 15 " +
+			"minutes: an Active event found there that is not a test event is answered not_served, with its Cvent " +
+			"event ID and registration page, so the client can send the person to Cvent. It says nothing about " +
 			"the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent " +
 			"reads do not grow with requests.")
 		dsl.Security(JWTAuth)
@@ -532,9 +535,11 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Result(EventIdentity)
 		dsl.Error("BadRequest", BadRequestError, "Not exactly one of cvent_event_id, link_code and slug, or one is malformed")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
-		dsl.Error("NotFound", NotFoundError, "No event this service serves matches")
-		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "A link code could not be matched because "+
-			"Cvent could not be read; retry later")
+		dsl.Error("NotServed", EventNotServedError, "No event this service serves matches: not_served when "+
+			"the event is an Active one of the Cvent account's, with its Cvent event ID and registration page; "+
+			"not_found otherwise")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "A Cvent event ID or link code could not be "+
+			"matched because Cvent could not be read; retry later")
 		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
 		dsl.HTTP(func() {
 			dsl.GET("/events/resolve")
@@ -545,7 +550,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response(dsl.StatusOK)
 			dsl.Response("BadRequest", dsl.StatusBadRequest)
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
-			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("NotServed", dsl.StatusNotFound)
 			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
 			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
 		})
@@ -888,6 +893,29 @@ var NotFoundError = dsl.Type("NotFoundError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() { dsl.Example("not_found") })
 	dsl.Attribute("message", dsl.String, "Error message", func() {
 		dsl.Example("The event does not offer native registration.")
+	})
+	dsl.Required("code", "message")
+})
+
+// EventNotServedError is returned by resolve-event when no event the service
+// serves matches. An event of the Cvent account the service does not serve is
+// not_served, with what the client needs to send the person to Cvent.
+var EventNotServedError = dsl.Type("EventNotServedError", func() {
+	dsl.Attribute("code", dsl.String, "Machine-readable error code: not_served for an event of the Cvent "+
+		"account the service does not serve, not_found otherwise", func() {
+		dsl.Enum("not_found", "not_served")
+		dsl.Example("not_served")
+	})
+	dsl.Attribute("message", dsl.String, "Error message", func() {
+		dsl.Example("The event is not served here. Register on Cvent.")
+	})
+	dsl.Attribute("cvent_event_id", dsl.String, "The event's Cvent event ID, with not_served", func() {
+		dsl.Example("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042")
+	})
+	dsl.Attribute("registration_url", dsl.String, "The event's Cvent registration page, with not_served, "+
+		"when Cvent has one", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://register.linuxfoundation.org/d/5czt8h/4W")
 	})
 	dsl.Required("code", "message")
 })

@@ -50,17 +50,88 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 	}
 	e := &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status,
 		Timezone: raw.Timezone}
-	for _, rel := range []string{"summary", "registration", "invitation"} {
-		if code := linkCode(raw.Links[rel].Href); code != "" {
-			e.LinkCode = code
-			break
-		}
-	}
+	e.LinkCode = eventLinkCode(raw.Links)
 	if len(raw.Venues) > 0 {
 		v := raw.Venues[0]
 		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1}
 	}
 	return e, nil
+}
+
+// eventListPageSize is the page size of the event list, Cvent's largest.
+const eventListPageSize = "200"
+
+// testEventField is the event custom field the Event team marks test events
+// with; its value "Yes" makes an event a test event.
+const testEventField = "Test Event"
+
+// ListEvents reads every event of the account, from the event list. Items
+// without an event ID are skipped.
+func (c *Client) ListEvents(ctx context.Context) ([]EventListing, error) {
+	items, err := c.list(ctx, "/events", [][2]string{{"limit", eventListPageSize}})
+	if err != nil {
+		return nil, err
+	}
+	events := make([]EventListing, 0, len(items))
+	for _, item := range items {
+		var raw struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Links  map[string]struct {
+				Href string `json:"href"`
+			} `json:"_links"`
+			CustomFields []struct {
+				Name  string          `json:"name"`
+				Value json.RawMessage `json:"value"`
+			} `json:"customFields"`
+		}
+		if err := json.Unmarshal(item, &raw); err != nil || !IsID(raw.ID) {
+			continue
+		}
+		e := EventListing{ID: raw.ID, Status: raw.Status, LinkCode: eventLinkCode(raw.Links)}
+		if href := raw.Links["registration"].Href; linkCode(href) != "" {
+			e.RegistrationURL = href
+		}
+		for _, f := range raw.CustomFields {
+			if strings.EqualFold(strings.TrimSpace(f.Name), testEventField) && hasYes(f.Value) {
+				e.Test = true
+			}
+		}
+		events = append(events, e)
+	}
+	return events, nil
+}
+
+// hasYes reports whether a custom field's value, a list of selections or a
+// single one, holds "Yes".
+func hasYes(value json.RawMessage) bool {
+	var values []string
+	if err := json.Unmarshal(value, &values); err != nil {
+		var one string
+		if json.Unmarshal(value, &one) != nil {
+			return false
+		}
+		values = []string{one}
+	}
+	for _, v := range values {
+		if strings.EqualFold(strings.TrimSpace(v), "Yes") {
+			return true
+		}
+	}
+	return false
+}
+
+// eventLinkCode returns the code of the first of an event's web links that
+// has one: its summary, registration or invitation page.
+func eventLinkCode(links map[string]struct {
+	Href string `json:"href"`
+}) string {
+	for _, rel := range []string{"summary", "registration", "invitation"} {
+		if code := linkCode(links[rel].Href); code != "" {
+			return code
+		}
+	}
+	return ""
 }
 
 // maxLinkCodeLength bounds a link code, in bytes.

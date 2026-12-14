@@ -158,9 +158,10 @@ spec:
             values:
               aud: {{ .Values.app.audience }}
     # Which event the service serves for a Cvent event ID, a Cvent web link
-    # code or a configured key such as a slug. It reads the configuration and
-    # each configured event's link code, says nothing about the caller, so any
-    # signed-in user may read it. No OpenFGA relation applies.
+    # code or a configured key such as a slug. It reads the configuration,
+    # each configured event's link code and the Cvent account's event list,
+    # says nothing about the caller, so any signed-in user may read it. No
+    # OpenFGA relation applies.
     - id: "rule:lfx:lfx-v2-event-service:events:resolve"
       match:
         methods:

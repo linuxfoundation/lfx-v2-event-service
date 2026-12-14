@@ -239,8 +239,8 @@ func (c *Client) GetEventSettings(ctx context.Context, p *GetEventSettingsPayloa
 // ResolveEvent may return the following errors:
 //   - "BadRequest" (type *BadRequestError): Not exactly one of cvent_event_id, link_code and slug, or one is malformed
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
-//   - "NotFound" (type *NotFoundError): No event this service serves matches
-//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): A link code could not be matched because Cvent could not be read; retry later
+//   - "NotServed" (type *EventNotServedError): No event this service serves matches: not_served when the event is an Active one of the Cvent account's, with its Cvent event ID and registration page; not_found otherwise
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): A Cvent event ID or link code could not be matched because Cvent could not be read; retry later
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
 //   - error: internal error
 func (c *Client) ResolveEvent(ctx context.Context, p *ResolveEventPayload) (res *EventIdentity, err error) {

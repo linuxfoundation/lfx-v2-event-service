@@ -882,19 +882,25 @@ type ResolveEventBadRequestResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// ResolveEventNotServedResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "NotServed"
+// error.
+type ResolveEventNotServedResponseBody struct {
+	// Machine-readable error code: not_served for an event of the Cvent account
+	// the service does not serve, not_found otherwise
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// The event's Cvent event ID, with not_served
+	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+	// The event's Cvent registration page, with not_served, when Cvent has one
+	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
+}
+
 // ResolveEventInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
 // for the "InternalServerError" error.
 type ResolveEventInternalServerErrorResponseBody struct {
-	// Machine-readable error code
-	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
-	// Error message
-	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
-}
-
-// ResolveEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
-// service "resolve-event" endpoint HTTP response body for the "NotFound" error.
-type ResolveEventNotFoundResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -2085,21 +2091,23 @@ func NewResolveEventBadRequest(body *ResolveEventBadRequestResponseBody) *lfxv2e
 	return v
 }
 
-// NewResolveEventInternalServerError builds a lfx_v2_event_service service
-// resolve-event endpoint InternalServerError error.
-func NewResolveEventInternalServerError(body *ResolveEventInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
-	v := &lfxv2eventservice.InternalServerError{
-		Code:    *body.Code,
-		Message: *body.Message,
+// NewResolveEventNotServed builds a lfx_v2_event_service service resolve-event
+// endpoint NotServed error.
+func NewResolveEventNotServed(body *ResolveEventNotServedResponseBody) *lfxv2eventservice.EventNotServedError {
+	v := &lfxv2eventservice.EventNotServedError{
+		Code:            *body.Code,
+		Message:         *body.Message,
+		CventEventID:    body.CventEventID,
+		RegistrationURL: body.RegistrationURL,
 	}
 
 	return v
 }
 
-// NewResolveEventNotFound builds a lfx_v2_event_service service resolve-event
-// endpoint NotFound error.
-func NewResolveEventNotFound(body *ResolveEventNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
-	v := &lfxv2eventservice.NotFoundError{
+// NewResolveEventInternalServerError builds a lfx_v2_event_service service
+// resolve-event endpoint InternalServerError error.
+func NewResolveEventInternalServerError(body *ResolveEventInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
 		Code:    *body.Code,
 		Message: *body.Message,
 	}
@@ -3338,21 +3346,29 @@ func ValidateResolveEventBadRequestResponseBody(body *ResolveEventBadRequestResp
 	return
 }
 
-// ValidateResolveEventInternalServerErrorResponseBody runs the validations
-// defined on ResolveEventInternalServerErrorResponseBody
-func ValidateResolveEventInternalServerErrorResponseBody(body *ResolveEventInternalServerErrorResponseBody) (err error) {
+// ValidateResolveEventNotServedResponseBody runs the validations defined on
+// ResolveEventNotServedResponseBody
+func ValidateResolveEventNotServedResponseBody(body *ResolveEventNotServedResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}
 	if body.Message == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
+	if body.Code != nil {
+		if !(*body.Code == "not_found" || *body.Code == "not_served") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"not_found", "not_served"}))
+		}
+	}
+	if body.RegistrationURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.registration_url", *body.RegistrationURL, goa.FormatURI))
+	}
 	return
 }
 
-// ValidateResolveEventNotFoundResponseBody runs the validations defined on
-// ResolveEventNotFoundResponseBody
-func ValidateResolveEventNotFoundResponseBody(body *ResolveEventNotFoundResponseBody) (err error) {
+// ValidateResolveEventInternalServerErrorResponseBody runs the validations
+// defined on ResolveEventInternalServerErrorResponseBody
+func ValidateResolveEventInternalServerErrorResponseBody(body *ResolveEventInternalServerErrorResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}
