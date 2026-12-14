@@ -11,9 +11,15 @@ import "unicode/utf16"
 
 // Event is a Cvent event.
 type Event struct {
-	ID        string
-	Name      string
-	Code      string
+	ID   string
+	Name string
+	// Code is Cvent's event code, such as 24N4XTGWC62; it is not the code
+	// in the event's web links (LinkCode).
+	Code string
+	// LinkCode is the code in the event's Cvent web links, the <code> of
+	// https://register.linuxfoundation.org/d/<code>; empty when Cvent
+	// returns no such link.
+	LinkCode  string
 	StartDate string
 	EndDate   string
 	Status    string

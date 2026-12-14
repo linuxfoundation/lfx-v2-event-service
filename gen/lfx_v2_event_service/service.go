@@ -88,6 +88,16 @@ type Service interface {
 	// registration_lookup says get-my-registration can find the person's
 	// registration, wherever it was made.
 	GetEventSettings(context.Context, *GetEventSettingsPayload) (res *EventSettings, err error)
+	// Find the event this service serves, and the event_uid to call it with, from
+	// exactly one of: a Cvent event ID, the code of the event's Cvent web link
+	// (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the
+	// service is configured with, such as an event's slug kept as an alias of its
+	// LFX event ID. Only configured events are served; any other is not found. A
+	// Cvent event ID or a key is resolved from the configuration alone; a link
+	// code from each configured event's link code, read from Cvent once a day. It
+	// says nothing about the caller, so an impersonated session may use it, and it
+	// is not rate-limited, since its Cvent reads do not grow with requests.
+	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
 	// the configured webhook token. This route is not behind Heimdall: Heimdall
@@ -132,7 +142,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [13]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [14]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -278,6 +288,16 @@ type EditRegistrationPayload struct {
 	// The answers to change, at least one. They are sent to Cvent and never stored
 	// or logged.
 	Answers []*EditAnswer
+}
+
+// EventIdentity is the result type of the lfx_v2_event_service service
+// resolve-event method.
+type EventIdentity struct {
+	// The event_uid to call the service's other endpoints with: the LFX event ID,
+	// or whatever key the event is configured under
+	EventUID string
+	// The event's Cvent event ID, when it has one
+	CventEventID *string
 }
 
 // EventSettings is the result type of the lfx_v2_event_service service
@@ -569,6 +589,19 @@ type RegistrationUnavailableError struct {
 	Reason string
 	// Operator-configured Cvent registration page, when one is configured
 	FallbackURL *string
+}
+
+// ResolveEventPayload is the payload type of the lfx_v2_event_service service
+// resolve-event method.
+type ResolveEventPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Cvent event ID
+	CventEventID *string
+	// Code of the event's Cvent web link
+	LinkCode *string
+	// A key the service is configured with, such as the event's slug
+	Slug *string
 }
 
 type ServiceUnavailableError struct {

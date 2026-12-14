@@ -26,6 +26,7 @@ type Client struct {
 	EditRegistrationEndpoint          goa.Endpoint
 	GetMyRegistrationEndpoint         goa.Endpoint
 	GetEventSettingsEndpoint          goa.Endpoint
+	ResolveEventEndpoint              goa.Endpoint
 	ValidateCventWebhookEndpoint      goa.Endpoint
 	ReceiveCventWebhookEndpoint       goa.Endpoint
 	ReceiveCventWebhookRoutedEndpoint goa.Endpoint
@@ -33,7 +34,7 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                     livez,
 		ReadyzEndpoint:                    readyz,
@@ -45,6 +46,7 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegist
 		EditRegistrationEndpoint:          editRegistration,
 		GetMyRegistrationEndpoint:         getMyRegistration,
 		GetEventSettingsEndpoint:          getEventSettings,
+		ResolveEventEndpoint:              resolveEvent,
 		ValidateCventWebhookEndpoint:      validateCventWebhook,
 		ReceiveCventWebhookEndpoint:       receiveCventWebhook,
 		ReceiveCventWebhookRoutedEndpoint: receiveCventWebhookRouted,
@@ -230,6 +232,24 @@ func (c *Client) GetEventSettings(ctx context.Context, p *GetEventSettingsPayloa
 		return
 	}
 	return ires.(*EventSettings), nil
+}
+
+// ResolveEvent calls the "resolve-event" endpoint of the
+// "lfx_v2_event_service" service.
+// ResolveEvent may return the following errors:
+//   - "BadRequest" (type *BadRequestError): Not exactly one of cvent_event_id, link_code and slug, or one is malformed
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "NotFound" (type *NotFoundError): No event this service serves matches
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): A link code could not be matched because Cvent could not be read; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) ResolveEvent(ctx context.Context, p *ResolveEventPayload) (res *EventIdentity, err error) {
+	var ires any
+	ires, err = c.ResolveEventEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*EventIdentity), nil
 }
 
 // ValidateCventWebhook calls the "validate-cvent-webhook" endpoint of the

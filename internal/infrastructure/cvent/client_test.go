@@ -1610,3 +1610,36 @@ func TestGetAttendeeAnswersRefusesAnUnreadableAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestGetEventReadsTheCodeOfItsWebLinks(t *testing.T) {
+	links := map[string]any{
+		"invitation":   map[string]any{"href": "https://register.linuxfoundation.org/d/5czt8h/1Q"},
+		"summary":      map[string]any{"href": "https://register.linuxfoundation.org/d/5czt8h"},
+		"registration": map[string]any{"href": "https://register.linuxfoundation.org/d/5czt8h/4W"},
+	}
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"id": eventID, "title": "Test", "code": "24N4XTGWC62", "_links": links})
+	})
+
+	e, err := c.GetEvent(context.Background(), eventID)
+	require.NoError(t, err)
+	assert.Equal(t, "24N4XTGWC62", e.Code, "Cvent's event code")
+	assert.Equal(t, "5czt8h", e.LinkCode, "the code of its web links")
+}
+
+func TestLinkCodeIsReadFromTheLinkPathOnly(t *testing.T) {
+	for href, want := range map[string]string{
+		"https://register.linuxfoundation.org/d/5czt8h":                     "5czt8h",
+		"https://register.linuxfoundation.org/d/5czt8h/4W":                  "5czt8h",
+		"https://www-eur.cvent.com/d/c5qf7z/":                               "c5qf7z",
+		"https://register.linuxfoundation.org/d/5czt8h/4W/x":                "",
+		"http://register.linuxfoundation.org/d/5czt8h":                      "",
+		"https://register.linuxfoundation.org/e/5czt8h":                     "",
+		"https://register.linuxfoundation.org/d/":                           "",
+		"https://register.linuxfoundation.org/d/5c-zt8h":                    "",
+		"https://register.linuxfoundation.org/d/" + strings.Repeat("a", 33): "",
+		"": "",
+	} {
+		assert.Equal(t, want, linkCode(href), href)
+	}
+}

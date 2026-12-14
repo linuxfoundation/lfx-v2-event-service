@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -153,6 +154,8 @@ func (r *runner) run() {
 	r.add("GET /events/{event_uid}/registration-form", "200 with a ticket", code == 200 && len(tickets) > 0,
 		fmt.Sprintf("%d, %d tickets, %d questions, contact prefill %v", code, len(tickets), len(list(form, "questions")),
 			form["contact"] != nil)+errText(code, raw))
+
+	r.resolve()
 
 	code, _, raw = r.call(http.MethodGet, ev+"/registration", r.token, nil, nil)
 	r.add("GET /events/{event_uid}/registration", "404 or 200 before registering", code == 404 || code == 200,
@@ -290,6 +293,24 @@ func (r *runner) edit(reg string) {
 	code, res, raw := r.call(http.MethodPut, reg, r.token, body, nil)
 	r.add("PUT /registrations/{registration_uid}", "200 confirmed", code == 200 && res["status"] == "confirmed",
 		fmt.Sprint(code, " ", res["status"], " ", res["next_action"])+errText(code, raw))
+}
+
+// resolve finds the event by its configured key, then by the Cvent event
+// the service returns for it, and expects the same event both times.
+func (r *runner) resolve() {
+	const name = "GET /events/resolve"
+	code, byKey, raw := r.call(http.MethodGet, "/events/resolve?"+url.Values{"slug": {r.event}}.Encode(), r.token, nil, nil)
+	uid, _ := byKey["event_uid"].(string)
+	r.add(name, "200 by the event's key", code == 200 && uid != "", fmt.Sprintf("%d, event_uid %s", code, uid)+errText(code, raw))
+	cventID, _ := byKey["cvent_event_id"].(string)
+	if code != 200 || cventID == "" {
+		r.skip(name+" by Cvent event ID", "no Cvent event returned")
+		return
+	}
+	code, byID, raw := r.call(http.MethodGet, "/events/resolve?"+url.Values{"cvent_event_id": {cventID}}.Encode(), r.token, nil, nil)
+	again, _ := byID["event_uid"].(string)
+	r.add(name, "200 by its Cvent event ID, the same event", code == 200 && again == uid,
+		fmt.Sprintf("%d, event_uid %s", code, again)+errText(code, raw))
 }
 
 func (r *runner) webhooks() {

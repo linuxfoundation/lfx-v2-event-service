@@ -366,6 +366,20 @@ func (r *Registrations) Configured(eventUID string) bool {
 	return ok
 }
 
+// ServedAs returns the key an event is served under: the event an alias
+// names, or the key itself when it is not an alias. It returns false when
+// the key is not configured.
+func (r *Registrations) ServedAs(key string) (string, bool) {
+	event, ok := r.events[key]
+	if !ok {
+		return "", false
+	}
+	if event.AliasOf != "" {
+		return event.AliasOf, true
+	}
+	return key, true
+}
+
 // CventEventID returns the Cvent event of a configured event, whether or not
 // native registration is on for it, so attempts already recorded can still be
 // reconciled after it is switched off.

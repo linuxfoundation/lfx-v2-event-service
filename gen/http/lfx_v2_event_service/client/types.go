@@ -272,6 +272,16 @@ type GetEventSettingsResponseBody struct {
 	RegistrationLookup *bool `form:"registration_lookup,omitempty" json:"registration_lookup,omitempty" xml:"registration_lookup,omitempty"`
 }
 
+// ResolveEventResponseBody is the type of the "lfx_v2_event_service" service
+// "resolve-event" endpoint HTTP response body.
+type ResolveEventResponseBody struct {
+	// The event_uid to call the service's other endpoints with: the LFX event ID,
+	// or whatever key the event is configured under
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// The event's Cvent event ID, when it has one
+	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+}
+
 // ReadyzServiceUnavailableResponseBody is the type of the
 // "lfx_v2_event_service" service "readyz" endpoint HTTP response body for the
 // "ServiceUnavailable" error.
@@ -856,6 +866,55 @@ type GetEventSettingsNotFoundResponseBody struct {
 // "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
 // body for the "Unauthorized" error.
 type GetEventSettingsUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ResolveEventBadRequestResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "BadRequest"
+// error.
+type ResolveEventBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ResolveEventInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "InternalServerError" error.
+type ResolveEventInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ResolveEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "NotFound" error.
+type ResolveEventNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ResolveEventUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "Unauthorized" error.
+type ResolveEventUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ResolveEventUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
+// for the "UpstreamUnavailable" error.
+type ResolveEventUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -2004,6 +2063,72 @@ func NewGetEventSettingsUnauthorized(body *GetEventSettingsUnauthorizedResponseB
 	return v
 }
 
+// NewResolveEventEventIdentityOK builds a "lfx_v2_event_service" service
+// "resolve-event" endpoint result from a HTTP "OK" response.
+func NewResolveEventEventIdentityOK(body *ResolveEventResponseBody) *lfxv2eventservice.EventIdentity {
+	v := &lfxv2eventservice.EventIdentity{
+		EventUID:     *body.EventUID,
+		CventEventID: body.CventEventID,
+	}
+
+	return v
+}
+
+// NewResolveEventBadRequest builds a lfx_v2_event_service service
+// resolve-event endpoint BadRequest error.
+func NewResolveEventBadRequest(body *ResolveEventBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewResolveEventInternalServerError builds a lfx_v2_event_service service
+// resolve-event endpoint InternalServerError error.
+func NewResolveEventInternalServerError(body *ResolveEventInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewResolveEventNotFound builds a lfx_v2_event_service service resolve-event
+// endpoint NotFound error.
+func NewResolveEventNotFound(body *ResolveEventNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewResolveEventUnauthorized builds a lfx_v2_event_service service
+// resolve-event endpoint Unauthorized error.
+func NewResolveEventUnauthorized(body *ResolveEventUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewResolveEventUpstreamUnavailable builds a lfx_v2_event_service service
+// resolve-event endpoint UpstreamUnavailable error.
+func NewResolveEventUpstreamUnavailable(body *ResolveEventUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // NewValidateCventWebhookNotFound builds a lfx_v2_event_service service
 // validate-cvent-webhook endpoint NotFound error.
 func NewValidateCventWebhookNotFound(body *ValidateCventWebhookNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
@@ -2440,6 +2565,15 @@ func ValidateGetEventSettingsResponseBody(body *GetEventSettingsResponseBody) (e
 	}
 	if body.RegistrationLookup == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("registration_lookup", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventResponseBody runs the validations defined on
+// ResolveEventResponseBody
+func ValidateResolveEventResponseBody(body *ResolveEventResponseBody) (err error) {
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
 	}
 	return
 }
@@ -3183,6 +3317,66 @@ func ValidateGetEventSettingsNotFoundResponseBody(body *GetEventSettingsNotFound
 // ValidateGetEventSettingsUnauthorizedResponseBody runs the validations
 // defined on GetEventSettingsUnauthorizedResponseBody
 func ValidateGetEventSettingsUnauthorizedResponseBody(body *GetEventSettingsUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventBadRequestResponseBody runs the validations defined on
+// ResolveEventBadRequestResponseBody
+func ValidateResolveEventBadRequestResponseBody(body *ResolveEventBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventInternalServerErrorResponseBody runs the validations
+// defined on ResolveEventInternalServerErrorResponseBody
+func ValidateResolveEventInternalServerErrorResponseBody(body *ResolveEventInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventNotFoundResponseBody runs the validations defined on
+// ResolveEventNotFoundResponseBody
+func ValidateResolveEventNotFoundResponseBody(body *ResolveEventNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventUnauthorizedResponseBody runs the validations defined on
+// ResolveEventUnauthorizedResponseBody
+func ValidateResolveEventUnauthorizedResponseBody(body *ResolveEventUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateResolveEventUpstreamUnavailableResponseBody runs the validations
+// defined on ResolveEventUpstreamUnavailableResponseBody
+func ValidateResolveEventUpstreamUnavailableResponseBody(body *ResolveEventUpstreamUnavailableResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

@@ -38,6 +38,9 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 				City     string `json:"city"`
 			} `json:"address"`
 		} `json:"venues"`
+		Links map[string]struct {
+			Href string `json:"href"`
+		} `json:"_links"`
 	}
 	if err := c.get(ctx, "/events/"+url.PathEscape(eventID), &raw); err != nil {
 		return nil, err
@@ -47,11 +50,50 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 	}
 	e := &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status,
 		Timezone: raw.Timezone}
+	for _, rel := range []string{"summary", "registration", "invitation"} {
+		if code := linkCode(raw.Links[rel].Href); code != "" {
+			e.LinkCode = code
+			break
+		}
+	}
 	if len(raw.Venues) > 0 {
 		v := raw.Venues[0]
 		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1}
 	}
 	return e, nil
+}
+
+// maxLinkCodeLength bounds a link code, in bytes.
+const maxLinkCodeLength = 32
+
+// linkCode returns the code of an event's Cvent web link, the <code> of
+// https://<host>/d/<code>[/<page>], or empty when href is not such a link.
+// The host differs between Cvent accounts (register.linuxfoundation.org on
+// LF's, www-eur.cvent.com on the sandbox), so only the path is read.
+func linkCode(href string) string {
+	u, err := url.Parse(href)
+	if err != nil || u.Scheme != "https" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || len(parts) > 3 || parts[0] != "d" || !IsLinkCode(parts[1]) {
+		return ""
+	}
+	return parts[1]
+}
+
+// IsLinkCode reports whether s has the shape of a Cvent web link code:
+// letters and digits only, at most 32.
+func IsLinkCode(s string) bool {
+	if s == "" || len(s) > maxLinkCodeLength {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // ListRegistrationTypes reads an event's registration types, including the

@@ -157,6 +157,27 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # Which event the service serves for a Cvent event ID, a Cvent web link
+    # code or a configured key such as a slug. It reads the configuration and
+    # each configured event's link code, says nothing about the caller, so any
+    # signed-in user may read it. No OpenFGA relation applies.
+    - id: "rule:lfx:lfx-v2-event-service:events:resolve"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/resolve
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
     # A person's own accepted registration for an event, for My Events and
     # the wallet pass. The service reads only the JWT's person: their LFID,
     # then their email, which Heimdall's create_jwt includes only once
