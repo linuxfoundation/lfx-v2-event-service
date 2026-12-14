@@ -178,6 +178,19 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 				unread = p.read.err
 			}
 		case <-ctx.Done():
+			// A read that ended as the request did still counts.
+			for drained := false; !drained; {
+				select {
+				case i := <-finished:
+					taken[i] = true
+					p := waiting[i]
+					if entry := p.read.entry; entry.read && entry.code == code {
+						return r.identity(p.event.EventUID), nil
+					}
+				default:
+					drained = true
+				}
+			}
 			for i, p := range waiting {
 				if !taken[i] && !p.known {
 					unread = ctx.Err()

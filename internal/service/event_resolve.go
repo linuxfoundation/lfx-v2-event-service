@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
@@ -86,21 +87,27 @@ func errEventNotServed() error {
 var resolveNames = []string{"cvent_event_id", "link_code", "slug"}
 
 // StrictResolveQuery wraps the ResolveEvent handler. It refuses a request
-// that gives one of the names empty or more than once, before Goa decodes
-// it: Goa takes an empty value for none and keeps the first of repeated
+// whose query cannot be decoded, or that gives one of the names empty or
+// more than once, before Goa decodes it: Goa takes an empty value for none and keeps the first of repeated
 // ones, so it would answer for a name the caller did not mean.
 func StrictResolveQuery(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
+		// URL.Query drops a pair it cannot decode, which could hide a
+		// repeated name, so an undecodable query is refused.
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		valid := err == nil
 		for _, name := range resolveNames {
 			if values, ok := q[name]; ok && (len(values) != 1 || values[0] == "") {
-				body, _ := designedBody(&svc.BadRequestError{Code: "invalid_request",
-					Message: "Give exactly one of cvent_event_id, link_code and slug, once and not empty."})
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(body)
-				return
+				valid = false
 			}
+		}
+		if !valid {
+			body, _ := designedBody(&svc.BadRequestError{Code: "invalid_request",
+				Message: "Give exactly one of cvent_event_id, link_code and slug, once and not empty."})
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(body)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

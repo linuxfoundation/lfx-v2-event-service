@@ -39,9 +39,12 @@ type eventReader struct {
 
 func (f *eventReader) GetEvent(ctx context.Context, eventID string) (*cvent.Event, error) {
 	f.total.Add(1)
-	if f.gate != nil {
+	f.mu.Lock()
+	gate := f.gate
+	f.mu.Unlock()
+	if gate != nil {
 		select {
-		case <-f.gate:
+		case <-gate:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -66,6 +69,15 @@ func (f *eventReader) set(eventID, code string, err error) {
 	defer f.mu.Unlock()
 	f.codes[eventID] = code
 	f.errs[eventID] = err
+}
+
+// hold makes the reads that start from now on wait until the returned gate
+// is closed.
+func (f *eventReader) hold() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gate = make(chan struct{})
+	return f.gate
 }
 
 func (f *eventReader) readsOf(eventID string) int {
@@ -236,7 +248,7 @@ func TestAnEventCventDoesNotHaveHasNoCode(t *testing.T) {
 
 func TestACallerGivingUpDoesNotCountAsAFailedRead(t *testing.T) {
 	h := newResolveHarness(t)
-	h.reader.gate = make(chan struct{})
+	gate := h.reader.hold()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -244,7 +256,7 @@ func TestACallerGivingUpDoesNotCountAsAFailedRead(t *testing.T) {
 	var upstream *UpstreamError
 	require.ErrorAs(t, err, &upstream)
 
-	close(h.reader.gate)
+	close(gate)
 	got, err := h.r.ByLinkCode(context.Background(), "5czt8h")
 	require.NoError(t, err, "read at once, not after the retry wait")
 	assert.Equal(t, "lfx-a", got.EventUID)
@@ -252,7 +264,7 @@ func TestACallerGivingUpDoesNotCountAsAFailedRead(t *testing.T) {
 
 func TestConcurrentRequestsShareOneReadOfEachEventMadeSideBySide(t *testing.T) {
 	h := newResolveHarness(t)
-	h.reader.gate = make(chan struct{})
+	gate := h.reader.hold()
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Add(1)
@@ -264,7 +276,7 @@ func TestConcurrentRequestsShareOneReadOfEachEventMadeSideBySide(t *testing.T) {
 	}
 	assert.Eventually(t, func() bool { return h.reader.total.Load() == 2 }, time.Second, time.Millisecond,
 		"both events are read at once, not one after the other")
-	close(h.reader.gate)
+	close(gate)
 	wg.Wait()
 
 	assert.EqualValues(t, 2, h.reader.total.Load(), "one read per event, however many requests")
@@ -273,13 +285,13 @@ func TestConcurrentRequestsShareOneReadOfEachEventMadeSideBySide(t *testing.T) {
 func TestAKnownCodeIsMatchedWhileItIsReadAgain(t *testing.T) {
 	h := newResolveHarness(t)
 	ctx := context.Background()
-	_, err := h.r.ByLinkCode(ctx, "b0b0b0")
-	require.NoError(t, err)
+	// An unknown code waits for every event's read.
+	_, err := h.r.ByLinkCode(ctx, "zzzzzz")
+	require.ErrorIs(t, err, ErrEventNotServed)
 
 	h.advance(linkCodeTTL)
 	h.r.timeout = 50 * time.Millisecond
-	h.reader.gate = make(chan struct{})
-	defer close(h.reader.gate)
+	defer close(h.reader.hold())
 	for code, uid := range map[string]string{"5czt8h": "lfx-a", "b0b0b0": "lfx-b"} {
 		got, err := h.r.ByLinkCode(ctx, code)
 		require.NoError(t, err, "matched at once, while Cvent is slow to read it again")
@@ -311,7 +323,7 @@ func TestASlowReadDoesNotHoldUpAMatch(t *testing.T) {
 
 func TestARequestThatEndsLeavesTheReadToTheOthers(t *testing.T) {
 	h := newResolveHarness(t)
-	h.reader.gate = make(chan struct{})
+	gate := h.reader.hold()
 	first, cancel := context.WithCancel(context.Background())
 	failed := make(chan error, 1)
 	go func() {
@@ -331,14 +343,14 @@ func TestARequestThatEndsLeavesTheReadToTheOthers(t *testing.T) {
 	cancel()
 	var upstream *UpstreamError
 	assert.ErrorAs(t, <-failed, &upstream, "the request that ended")
-	close(h.reader.gate)
+	close(gate)
 	assert.NoError(t, <-waiter, "the other request still gets the read")
 	assert.EqualValues(t, 2, h.reader.total.Load())
 }
 
 func TestAbortedRequestsDoNotReadCventAgain(t *testing.T) {
 	h := newResolveHarness(t)
-	h.reader.gate = make(chan struct{})
+	gate := h.reader.hold()
 	for range 10 {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -346,7 +358,7 @@ func TestAbortedRequestsDoNotReadCventAgain(t *testing.T) {
 		var upstream *UpstreamError
 		require.ErrorAs(t, err, &upstream)
 	}
-	close(h.reader.gate)
+	close(gate)
 	_, err := h.r.ByLinkCode(context.Background(), "5czt8h")
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, h.reader.total.Load(), "one read per event")
@@ -355,8 +367,8 @@ func TestAbortedRequestsDoNotReadCventAgain(t *testing.T) {
 func TestAReadThatRunsOutOfTimeIsRetriedAfterAMinute(t *testing.T) {
 	h := newResolveHarness(t)
 	h.r.readTimeout = 10 * time.Millisecond
-	h.reader.gate = make(chan struct{})
-	defer close(h.reader.gate)
+	gate := h.reader.hold()
+	defer close(gate)
 
 	_, err := h.r.ByLinkCode(context.Background(), "5czt8h")
 	var upstream *UpstreamError

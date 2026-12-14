@@ -209,3 +209,16 @@ func TestResolveIsNotRateLimitedAndReadsEachLinkCodeOnce(t *testing.T) {
 	}
 	assert.Equal(t, 1, reader.calls)
 }
+
+func TestAQueryThatCannotBeDecodedIsRefused(t *testing.T) {
+	h := resolveHandler(t, realResolver(t, &linkCodes{}))
+	for _, raw := range []string{"slug=test-one-page-form-2027&slug=%zz", "slug=%zz", "cvent_event_id=" + testCventEvent + "&x=%zz"} {
+		req := httptest.NewRequest(http.MethodGet, "/events/resolve?x=1", nil)
+		req.URL.RawQuery = raw
+		req.Header.Set("Authorization", "Bearer good")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, raw)
+		assert.Contains(t, rec.Body.String(), `"invalid_request"`, raw)
+	}
+}
