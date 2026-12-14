@@ -93,10 +93,14 @@ type Service interface {
 	// (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the
 	// service is configured with, such as an event's slug kept as an alias of its
 	// LFX event ID. Only configured events are served; any other is not found. A
-	// Cvent event ID or a key is resolved from the configuration alone; a link
-	// code from each configured event's link code, read from Cvent once a day. It
-	// says nothing about the caller, so an impersonated session may use it, and it
-	// is not rate-limited, since its Cvent reads do not grow with requests.
+	// Cvent event ID or a key is resolved from the configuration; a link code from
+	// each configured event's link code, read from Cvent once a day. A Cvent event
+	// ID or link code no configured event has is looked up in the Cvent account's
+	// event list, read at most every 15 minutes: an event found there that is not
+	// a test event is answered not_served, with its Cvent event ID and
+	// registration page, so the client can send the person to Cvent. It says
+	// nothing about the caller, so an impersonated session may use it, and it is
+	// not rate-limited, since its Cvent reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
@@ -298,6 +302,18 @@ type EventIdentity struct {
 	EventUID string
 	// The event's Cvent event ID, when it has one
 	CventEventID *string
+}
+
+type EventNotServedError struct {
+	// Machine-readable error code: not_served for an event of the Cvent account
+	// the service does not serve, not_found otherwise
+	Code string
+	// Error message
+	Message string
+	// The event's Cvent event ID, with not_served
+	CventEventID *string
+	// The event's Cvent registration page, with not_served, when Cvent has one
+	RegistrationURL *string
 }
 
 // EventSettings is the result type of the lfx_v2_event_service service
@@ -678,6 +694,23 @@ func (e *ConflictError) ErrorName() string {
 // GoaErrorName returns the error name.
 func (e *ConflictError) GoaErrorName() string {
 	return "Conflict"
+}
+
+// Error returns an error description.
+func (e *EventNotServedError) Error() string {
+	return ""
+}
+
+// ErrorName returns the error name.
+//
+// Deprecated: Use GoaErrorName - https://github.com/goadesign/goa/issues/3105
+func (e *EventNotServedError) ErrorName() string {
+	return e.GoaErrorName()
+}
+
+// GoaErrorName returns the error name.
+func (e *EventNotServedError) GoaErrorName() string {
+	return "NotServed"
 }
 
 // Error returns an error description.

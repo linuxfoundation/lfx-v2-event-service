@@ -13,6 +13,7 @@ import "context"
 // the record up before deciding anything, and never replays the create.
 type API interface {
 	GetEvent(ctx context.Context, eventID string) (*Event, error)
+	ListEvents(ctx context.Context) ([]EventListing, error)
 	ListRegistrationTypes(ctx context.Context, eventID string) ([]RegistrationType, error)
 	ListAdmissionItems(ctx context.Context, eventID string) ([]AdmissionItem, error)
 	ListFeeItems(ctx context.Context, eventID string) ([]FeeItem, error)

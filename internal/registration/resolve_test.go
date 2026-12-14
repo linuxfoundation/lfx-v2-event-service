@@ -35,6 +35,47 @@ type eventReader struct {
 	// slow, when set, holds the reads of its events until it is closed.
 	slow     chan struct{}
 	slowOnes map[string]bool
+	// list is the account's event list; listErr fails its reads, and
+	// listGate, when set, holds them until it is closed.
+	list      []cvent.EventListing
+	listErr   error
+	listGate  chan struct{}
+	listReads atomic.Int32
+}
+
+func (f *eventReader) ListEvents(ctx context.Context) ([]cvent.EventListing, error) {
+	f.listReads.Add(1)
+	f.mu.Lock()
+	gate := f.listGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return append([]cvent.EventListing(nil), f.list...), nil
+}
+
+func (f *eventReader) setList(list []cvent.EventListing, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list, f.listErr = list, err
+}
+
+// holdList makes the list reads that start from now on wait until the
+// returned gate is closed.
+func (f *eventReader) holdList() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listGate = make(chan struct{})
+	return f.listGate
 }
 
 func (f *eventReader) GetEvent(ctx context.Context, eventID string) (*cvent.Event, error) {
@@ -125,13 +166,13 @@ func newResolveHarness(t *testing.T) *resolveHarness {
 func TestAnEventIsResolvedByItsCventEventIDFromTheConfigurationOnly(t *testing.T) {
 	h := newResolveHarness(t)
 
-	got, err := h.r.ByCventEventID("AAAAAAAA-0000-4000-8000-000000000001")
+	got, err := h.r.ByCventEventID(context.Background(), "AAAAAAAA-0000-4000-8000-000000000001")
 	require.NoError(t, err)
 	assert.Equal(t, Identity{EventUID: "lfx-a", CventEventID: resolveA}, got,
 		"in either case, as the event the alias names, with the configured Cvent ID")
 
 	for _, id := range []string{sharedC, "dddddddd-0000-4000-8000-000000000004", ""} {
-		_, err = h.r.ByCventEventID(id)
+		_, err = h.r.ByCventEventID(context.Background(), id)
 		assert.ErrorIs(t, err, ErrEventNotServed, "shared by two events, or not configured: %q", id)
 	}
 	assert.Zero(t, h.reader.total.Load(), "Cvent is never read")
@@ -385,7 +426,7 @@ func TestWithoutCventLinkCodesAreNotServed(t *testing.T) {
 
 	_, err = r.ByLinkCode(context.Background(), "5czt8h")
 	assert.ErrorIs(t, err, ErrEventNotServed)
-	got, err := r.ByCventEventID(resolveA)
+	got, err := r.ByCventEventID(context.Background(), resolveA)
 	require.NoError(t, err)
 	assert.Equal(t, "lfx-a", got.EventUID)
 }
@@ -411,4 +452,243 @@ func TestAReadThatFailsAsTheRequestEndsLeavesItsEventUnread(t *testing.T) {
 		var upstream *UpstreamError
 		require.ErrorAs(t, err, &upstream, "unavailable, not taken for an unknown code")
 	}
+}
+
+const (
+	unservedD = "dddddddd-0000-4000-8000-000000000004"
+	testE     = "eeeeeeee-0000-4000-8000-000000000005"
+	dupF      = "ffffffff-0000-4000-8000-000000000006"
+	dupG      = "abababab-0000-4000-8000-000000000007"
+)
+
+// accountEvents is the Cvent account's event list: the configured events, an
+// event no one configured, a test event, and two events sharing a code.
+func accountEvents() []cvent.EventListing {
+	return []cvent.EventListing{
+		{ID: resolveA, LinkCode: "5czt8h"},
+		{ID: resolveB, LinkCode: "b0b0b0"},
+		{ID: sharedC, LinkCode: "c0c0c0", RegistrationURL: "https://register.linuxfoundation.org/d/c0c0c0/4W"},
+		{ID: unservedD, LinkCode: "d0d0d0", RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W"},
+		{ID: testE, LinkCode: "e0e0e0", RegistrationURL: "https://register.linuxfoundation.org/d/e0e0e0/4W", Test: true},
+		{ID: dupF, LinkCode: "f0f0f0"},
+		{ID: dupG, LinkCode: "f0f0f0"},
+	}
+}
+
+func TestAnEventOfTheAccountNoOneConfiguredIsInCvent(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	want := &InCventError{CventEventID: unservedD, RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W"}
+	ctx := context.Background()
+
+	_, err := h.r.ByCventEventID(ctx, "DDDDDDDD-0000-4000-8000-000000000004")
+	var inCvent *InCventError
+	require.ErrorAs(t, err, &inCvent, "in either case")
+	assert.Equal(t, want, inCvent)
+	assert.ErrorIs(t, err, ErrEventNotServed, "it is still not served")
+
+	_, err = h.r.ByLinkCode(ctx, "d0d0d0")
+	require.ErrorAs(t, err, &inCvent)
+	assert.Equal(t, want, inCvent)
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "one list read serves both")
+}
+
+func TestAnEventTheListCannotServeIsNotFound(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	ctx := context.Background()
+	for name, id := range map[string]string{
+		"a test event": testE,
+		"not in Cvent": "12121212-0000-4000-8000-000000000008",
+	} {
+		_, err := h.r.ByCventEventID(ctx, id)
+		assert.ErrorIs(t, err, ErrEventNotServed, name)
+		var inCvent *InCventError
+		assert.NotErrorAs(t, err, &inCvent, name)
+	}
+	for name, code := range map[string]string{
+		"a test event":                       "e0e0e0",
+		"not in Cvent":                       "zzzzzz",
+		"two events":                         "f0f0f0",
+		"a Cvent event of configured events": "c0c0c0",
+	} {
+		_, err := h.r.ByLinkCode(ctx, code)
+		assert.ErrorIs(t, err, ErrEventNotServed, name)
+		var inCvent *InCventError
+		assert.NotErrorAs(t, err, &inCvent, name)
+	}
+}
+
+func TestAConfiguredCventEventIDNeverReadsTheList(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	for _, id := range []string{resolveA, sharedC} {
+		_, _ = h.r.ByCventEventID(context.Background(), id)
+	}
+	_, err := h.r.ByCventEventID(context.Background(), sharedC)
+	assert.ErrorIs(t, err, ErrEventNotServed, "shared by two events")
+	var inCvent *InCventError
+	assert.NotErrorAs(t, err, &inCvent, "configured, so not sent to Cvent")
+	assert.Zero(t, h.reader.listReads.Load())
+	assert.Zero(t, h.reader.total.Load())
+}
+
+func TestAConfiguredCodeIsMatchedNeverReadingTheList(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
+	require.NoError(t, err)
+	assert.Equal(t, "lfx-b", got.EventUID)
+	assert.Zero(t, h.reader.listReads.Load())
+}
+
+func TestTheListServesAConfiguredEventWhoseCodeCannotBeRead(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	h.reader.set(resolveB, "", &cvent.Error{Reason: cvent.ReasonServerError, Status: 503})
+
+	got, err := h.r.ByLinkCode(context.Background(), "b0b0b0")
+	require.NoError(t, err)
+	assert.Equal(t, Identity{EventUID: "lfx-b", CventEventID: resolveB}, got)
+}
+
+func TestTheListIsReadAgainAfterAQuarterOfAnHour(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	ctx := context.Background()
+	for range 5 {
+		_, err := h.r.ByCventEventID(ctx, unservedD)
+		require.ErrorIs(t, err, ErrEventNotServed)
+		_, err = h.r.ByLinkCode(ctx, "zzzzzz")
+		require.ErrorIs(t, err, ErrEventNotServed)
+	}
+	assert.EqualValues(t, 1, h.reader.listReads.Load())
+
+	newEvent := "13131313-0000-4000-8000-000000000009"
+	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent}), nil)
+	h.advance(eventListTTL - time.Second)
+	_, err := h.r.ByCventEventID(ctx, newEvent)
+	var inCvent *InCventError
+	assert.NotErrorAs(t, err, &inCvent, "not read again yet")
+	h.advance(time.Second)
+	_, err = h.r.ByCventEventID(ctx, newEvent)
+	assert.ErrorAs(t, err, &inCvent, "a new event is found once the list is read again")
+	assert.EqualValues(t, 2, h.reader.listReads.Load())
+}
+
+func TestAListNeverReadIsUnavailableAndRetriedAfterAMinute(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(nil, &cvent.Error{Reason: cvent.ReasonServerError, Status: 503})
+	ctx := context.Background()
+
+	var upstream *UpstreamError
+	_, err := h.r.ByCventEventID(ctx, unservedD)
+	require.ErrorAs(t, err, &upstream)
+	_, err = h.r.ByLinkCode(ctx, "d0d0d0")
+	require.ErrorAs(t, err, &upstream, "the configured codes are read, the list is not")
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "not read again within the minute")
+
+	h.reader.setList(accountEvents(), nil)
+	h.advance(linkCodeRetry)
+	_, err = h.r.ByCventEventID(ctx, unservedD)
+	var inCvent *InCventError
+	assert.ErrorAs(t, err, &inCvent)
+	assert.EqualValues(t, 2, h.reader.listReads.Load())
+}
+
+func TestAFailedListReadKeepsTheListReadBefore(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	ctx := context.Background()
+	_, err := h.r.ByCventEventID(ctx, unservedD)
+	require.ErrorIs(t, err, ErrEventNotServed)
+
+	h.reader.setList(nil, &cvent.Error{Reason: cvent.ReasonServerError, Status: 503})
+	h.advance(eventListTTL)
+	_, err = h.r.ByCventEventID(ctx, "12121212-0000-4000-8000-000000000008")
+	assert.NotErrorAs(t, err, new(*UpstreamError), "an event not in the list read before is not found")
+	assert.ErrorIs(t, err, ErrEventNotServed)
+	var inCvent *InCventError
+	_, err = h.r.ByCventEventID(ctx, unservedD)
+	assert.ErrorAs(t, err, &inCvent, "the list read before is kept")
+	assert.EqualValues(t, 2, h.reader.listReads.Load(), "not read again within the minute")
+}
+
+func TestAnEventInTheListIsFoundWhileItIsReadAgain(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	ctx := context.Background()
+	_, err := h.r.ByCventEventID(ctx, unservedD)
+	require.ErrorIs(t, err, ErrEventNotServed)
+
+	h.advance(eventListTTL)
+	gate := h.reader.holdList()
+	var inCvent *InCventError
+	_, err = h.r.ByCventEventID(ctx, unservedD)
+	assert.ErrorAs(t, err, &inCvent, "found at once, while Cvent is slow to list again")
+
+	newEvent := "13131313-0000-4000-8000-000000000009"
+	h.reader.setList(append(accountEvents(), cvent.EventListing{ID: newEvent}), nil)
+	found := make(chan error, 1)
+	go func() {
+		_, err := h.r.ByCventEventID(ctx, newEvent)
+		found <- err
+	}()
+	close(gate)
+	assert.ErrorAs(t, <-found, &inCvent, "an event not in the list waits for the read in flight")
+	assert.EqualValues(t, 2, h.reader.listReads.Load(), "the read in flight is shared")
+}
+
+func TestARequestThatEndsLeavesTheListReadToTheOthers(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	gate := h.reader.holdList()
+	first, cancel := context.WithCancel(context.Background())
+	failed := make(chan error, 1)
+	go func() {
+		_, err := h.r.ByCventEventID(first, unservedD)
+		failed <- err
+	}()
+	assert.Eventually(t, func() bool { return h.reader.listReads.Load() == 1 }, time.Second, time.Millisecond)
+	cancel()
+	var upstream *UpstreamError
+	assert.ErrorAs(t, <-failed, &upstream, "the list was never read")
+	close(gate)
+
+	var inCvent *InCventError
+	_, err := h.r.ByCventEventID(context.Background(), unservedD)
+	assert.ErrorAs(t, err, &inCvent, "the read the request left is kept")
+	assert.EqualValues(t, 1, h.reader.listReads.Load())
+}
+
+func TestAListReadThatRunsOutOfTimeIsRetriedAfterAMinute(t *testing.T) {
+	h := newResolveHarness(t)
+	h.r.listTimeout = 10 * time.Millisecond
+	defer close(h.reader.holdList())
+
+	var upstream *UpstreamError
+	_, err := h.r.ByCventEventID(context.Background(), unservedD)
+	require.ErrorAs(t, err, &upstream)
+	_, err = h.r.ByCventEventID(context.Background(), unservedD)
+	require.ErrorAs(t, err, &upstream)
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "not read again within the minute")
+}
+
+func TestWithoutCventTheListIsNeverRead(t *testing.T) {
+	regs, err := config.ParseRegistrations(true, `{"lfx-a": {"enabled": false, "cvent_event_id": "`+resolveA+`"}}`)
+	require.NoError(t, err)
+	_, err = NewResolver(regs, nil).ByCventEventID(context.Background(), unservedD)
+	assert.ErrorIs(t, err, ErrEventNotServed)
+	var inCvent *InCventError
+	assert.NotErrorAs(t, err, &inCvent)
+}
+
+func TestTheListIsMatchedInEitherCase(t *testing.T) {
+	h := newResolveHarness(t)
+	upper := "13131313-AAAA-4000-8000-000000000009"
+	h.reader.setList([]cvent.EventListing{{ID: upper}}, nil)
+	_, err := h.r.ByCventEventID(context.Background(), "13131313-aaaa-4000-8000-000000000009")
+	var inCvent *InCventError
+	require.ErrorAs(t, err, &inCvent, "Cvent writes its IDs in either case")
+	assert.Equal(t, upper, inCvent.CventEventID)
 }

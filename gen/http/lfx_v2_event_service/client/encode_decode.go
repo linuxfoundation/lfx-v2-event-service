@@ -2001,8 +2001,8 @@ func EncodeResolveEventRequest(encoder func(*http.Request) goahttp.Encoder) func
 // the response body should be restored after having been read.
 // DecodeResolveEventResponse may return the following errors:
 //   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "NotServed" (type *lfxv2eventservice.EventNotServedError): http.StatusNotFound
 //   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
-//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
 //   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
 //   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
 //   - error: internal error
@@ -2056,6 +2056,20 @@ func DecodeResolveEventResponse(decoder func(*http.Response) goahttp.Decoder, re
 				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
 			}
 			return nil, NewResolveEventBadRequest(&body)
+		case http.StatusNotFound:
+			var (
+				body ResolveEventNotServedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
+			}
+			err = ValidateResolveEventNotServedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
+			}
+			return nil, NewResolveEventNotServed(&body)
 		case http.StatusInternalServerError:
 			var (
 				body ResolveEventInternalServerErrorResponseBody
@@ -2070,20 +2084,6 @@ func DecodeResolveEventResponse(decoder func(*http.Response) goahttp.Decoder, re
 				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
 			}
 			return nil, NewResolveEventInternalServerError(&body)
-		case http.StatusNotFound:
-			var (
-				body ResolveEventNotFoundResponseBody
-				err  error
-			)
-			err = decoder(resp).Decode(&body)
-			if err != nil {
-				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "resolve-event", err)
-			}
-			err = ValidateResolveEventNotFoundResponseBody(&body)
-			if err != nil {
-				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "resolve-event", err)
-			}
-			return nil, NewResolveEventNotFound(&body)
 		case http.StatusUnauthorized:
 			var (
 				body ResolveEventUnauthorizedResponseBody

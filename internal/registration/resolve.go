@@ -17,6 +17,21 @@ import (
 // ErrEventNotServed means no event this service serves matches.
 var ErrEventNotServed = errors.New("event is not served")
 
+// InCventError means the event is one of the Cvent account's, but no event
+// this service serves: the client sends the person to its Cvent
+// registration page. It is ErrEventNotServed.
+type InCventError struct {
+	CventEventID string
+	// RegistrationURL is the event's Cvent registration page, empty when
+	// Cvent has none.
+	RegistrationURL string
+}
+
+func (e *InCventError) Error() string { return ErrEventNotServed.Error() }
+
+// Is makes an InCventError match ErrEventNotServed.
+func (e *InCventError) Is(target error) bool { return target == ErrEventNotServed }
+
 // opEventResolve labels the Cvent reads that learn events' link codes.
 const opEventResolve = "event_resolve"
 
@@ -27,11 +42,19 @@ const (
 	// linkCodeRetry is how long a failed read waits before it is tried
 	// again, so a Cvent outage costs at most one read a minute per event.
 	linkCodeRetry = time.Minute
+	// eventListTTL is how long the Cvent account's event list is used
+	// before it is read again, so an event created in Cvent is found
+	// within a quarter of an hour.
+	eventListTTL = 15 * time.Minute
+	// eventListReadTimeout bounds one read of the event list, every page
+	// of it.
+	eventListReadTimeout = time.Minute
 )
 
 // EventReader is the part of the Cvent client the resolver uses.
 type EventReader interface {
 	GetEvent(ctx context.Context, eventID string) (*cvent.Event, error)
+	ListEvents(ctx context.Context) ([]cvent.EventListing, error)
 }
 
 // Identity is how an event is served: the key the service serves it under
@@ -43,7 +66,10 @@ type Identity struct {
 
 // Resolver finds the event the service serves for a Cvent event ID, a Cvent
 // web link code or a configured key, such as a slug kept as an alias. Only
-// configured events are served; aliases resolve to the event they name.
+// configured events are served; aliases resolve to the event they name. A
+// Cvent event ID or link code no configured event has is looked up in the
+// Cvent account's event list, so the client can send the person to the
+// event's Cvent registration page.
 type Resolver struct {
 	events  *config.Registrations
 	cvent   EventReader
@@ -61,6 +87,31 @@ type Resolver struct {
 	codes map[string]linkCodeEntry
 	// reads are the link code reads in flight, by lower-case Cvent event ID.
 	reads map[string]*linkCodeRead
+	// listTimeout bounds one read of the event list.
+	listTimeout time.Duration
+	// list is the Cvent account's event list, as last read.
+	list eventList
+	// listRead is the event list read in flight.
+	listRead *eventListRead
+}
+
+// eventList is the Cvent account's event list, by lower-case event ID and
+// by link code.
+type eventList struct {
+	byID   map[string]cvent.EventListing
+	byCode map[string][]cvent.EventListing
+	// read says the list was read at least once.
+	read bool
+	// next is when the list is read again.
+	next time.Time
+}
+
+// eventListRead is one read of the event list, joined by every request that
+// needs it while it runs.
+type eventListRead struct {
+	done chan struct{}
+	list eventList
+	err  error
 }
 
 type linkCodeEntry struct {
@@ -85,17 +136,34 @@ type linkCodeRead struct {
 func NewResolver(events *config.Registrations, reader EventReader) *Resolver {
 	return &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
 		readTimeout: formReadTimeout, now: time.Now, codes: map[string]linkCodeEntry{},
-		reads: map[string]*linkCodeRead{}}
+		reads: map[string]*linkCodeRead{}, listTimeout: eventListReadTimeout}
 }
 
-// ByCventEventID resolves a Cvent event ID, in either case. It reads only
-// the configuration.
-func (r *Resolver) ByCventEventID(cventEventID string) (Identity, error) {
-	uid, ok := r.events.EventForCvent(cventEventID)
-	if !ok {
+// ByCventEventID resolves a Cvent event ID, in either case, from the
+// configuration. One no configured event has is looked up in the event
+// list, and fails with an *InCventError when the account has it.
+func (r *Resolver) ByCventEventID(ctx context.Context, cventEventID string) (Identity, error) {
+	if uid, ok := r.events.EventForCvent(cventEventID); ok {
+		return r.identity(uid), nil
+	}
+	if r.cvent == nil || r.configured(cventEventID) {
 		return Identity{}, ErrEventNotServed
 	}
-	return r.identity(uid), nil
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	list, read := r.eventList(ctx)
+	key := strings.ToLower(cventEventID)
+	listing, found, err := r.listed(ctx, list, read, func(l eventList) (cvent.EventListing, bool) {
+		e, ok := l.byID[key]
+		return e, ok
+	})
+	switch {
+	case found:
+		return r.fromList(listing)
+	case err != nil:
+		return Identity{}, &UpstreamError{Err: err}
+	}
+	return Identity{}, ErrEventNotServed
 }
 
 // ByKey resolves a configured key, such as an event's slug kept as an
@@ -122,13 +190,38 @@ func (r *Resolver) identity(uid string) Identity {
 // again; the reads due run side by side, and a match ends the wait for the
 // others. It fails with ErrEventNotServed when no configured event has the
 // code, and with an *UpstreamError when an event whose code was never read
-// cannot be read now, or the request ends first.
+// cannot be read now, or the request ends first. A code no configured event
+// has is then looked up in the event list, and fails with an *InCventError
+// when an event of the account has it.
 func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error) {
 	if r.cvent == nil || !cvent.IsLinkCode(code) {
 		return Identity{}, ErrEventNotServed
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+	id, err := r.byConfiguredLinkCode(ctx, code)
+	if err == nil {
+		return id, nil
+	}
+	list, read := r.eventList(ctx)
+	listing, found, listErr := r.listed(ctx, list, read, func(l eventList) (cvent.EventListing, bool) {
+		if events := l.byCode[code]; len(events) == 1 {
+			return events[0], true
+		}
+		return cvent.EventListing{}, false
+	})
+	switch {
+	case found:
+		return r.fromList(listing)
+	case errors.Is(err, ErrEventNotServed) && listErr != nil:
+		return Identity{}, &UpstreamError{Err: listErr}
+	}
+	return Identity{}, err
+}
+
+// byConfiguredLinkCode matches a link code against the configured events'
+// codes, within ctx.
+func (r *Resolver) byConfiguredLinkCode(ctx context.Context, code string) (Identity, error) {
 	type pending struct {
 		event config.CventEvent
 		// known says a code was read before, so the event is not unread
@@ -266,4 +359,116 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 		close(read.done)
 	}()
 	return entry, read
+}
+
+// configured reports whether any configured event has the Cvent event.
+func (r *Resolver) configured(cventEventID string) bool {
+	for _, e := range r.events.CventEvents() {
+		if strings.EqualFold(e.CventEventID, cventEventID) {
+			return true
+		}
+	}
+	return false
+}
+
+// fromList is the outcome of an event found in the event list: the
+// configured event that has it, or an *InCventError. A test event, or a
+// Cvent event of several configured events, is not served.
+func (r *Resolver) fromList(e cvent.EventListing) (Identity, error) {
+	if uid, ok := r.events.EventForCvent(e.ID); ok {
+		return r.identity(uid), nil
+	}
+	if e.Test || r.configured(e.ID) {
+		return Identity{}, ErrEventNotServed
+	}
+	return Identity{}, &InCventError{CventEventID: e.ID, RegistrationURL: e.RegistrationURL}
+}
+
+// errEventListUnread means the event list was never read and its last read
+// failed less than linkCodeRetry ago.
+var errEventListUnread = errors.New("event list not read yet")
+
+// listed finds an event in the event list with find. An event in the list
+// as last read is found at once; otherwise a due read is waited for, within
+// ctx. err is set when the list was never read and cannot be read now.
+func (r *Resolver) listed(ctx context.Context, list eventList, read *eventListRead,
+	find func(eventList) (cvent.EventListing, bool)) (cvent.EventListing, bool, error) {
+	if e, ok := find(list); ok {
+		return e, true, nil
+	}
+	if read == nil {
+		if !list.read {
+			return cvent.EventListing{}, false, errEventListUnread
+		}
+		return cvent.EventListing{}, false, nil
+	}
+	select {
+	case <-read.done:
+	case <-ctx.Done():
+		// A read that ended as the request did still counts.
+		select {
+		case <-read.done:
+		default:
+			if !list.read {
+				return cvent.EventListing{}, false, ctx.Err()
+			}
+			return cvent.EventListing{}, false, nil
+		}
+	}
+	if !read.list.read {
+		return cvent.EventListing{}, false, read.err
+	}
+	e, ok := find(read.list)
+	return e, ok, nil
+}
+
+// eventList returns the event list, as last read, and, when it is due, the
+// read that renews it: the one in flight, or a new one.
+func (r *Resolver) eventList(ctx context.Context) (eventList, *eventListRead) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.list
+	if r.now().Before(list.next) {
+		return list, nil
+	}
+	if r.listRead != nil {
+		return list, r.listRead
+	}
+	read := &eventListRead{done: make(chan struct{})}
+	r.listRead = read
+	// No request owns the read, as with link codes.
+	readCtx, done := r.metrics.measure(context.WithoutCancel(ctx), opEventResolve)
+	readCtx, cancel := context.WithTimeout(readCtx, r.listTimeout)
+	go func() {
+		defer cancel()
+		events, err := r.cvent.ListEvents(readCtx)
+		done()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		list := r.list
+		if err == nil {
+			list = newEventList(events, r.now().Add(eventListTTL))
+		} else {
+			// The list read before is kept, and the read is tried again
+			// after a minute.
+			list.next = r.now().Add(linkCodeRetry)
+		}
+		r.list = list
+		r.listRead = nil
+		read.list, read.err = list, err
+		close(read.done)
+	}()
+	return list, read
+}
+
+func newEventList(events []cvent.EventListing, next time.Time) eventList {
+	l := eventList{byID: make(map[string]cvent.EventListing, len(events)),
+		byCode: make(map[string][]cvent.EventListing, len(events)), read: true, next: next}
+	for _, e := range events {
+		l.byID[strings.ToLower(e.ID)] = e
+		if e.LinkCode != "" {
+			l.byCode[e.LinkCode] = append(l.byCode[e.LinkCode], e)
+		}
+	}
+	return l
 }

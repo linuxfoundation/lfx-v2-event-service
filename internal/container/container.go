@@ -165,8 +165,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
 	svcImpl.WithEventConfig(cfg.Registrations)
-	// Link codes are read with the client of API requests; without one,
-	// only Cvent event IDs and keys are resolved.
+	// Link codes and the event list are read with the client of API
+	// requests; without one, only configured Cvent event IDs and keys are
+	// resolved.
 	svcImpl.WithEventResolver(registration.NewResolver(cfg.Registrations, cventClient))
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)

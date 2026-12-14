@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,10 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
-const testCventEvent = "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"
+const (
+	testCventEvent     = "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"
+	unservedCventEvent = "eeeeeeee-0000-4000-8000-000000000005"
+)
 
 // resolveEvents is the dev test event under its LFX event ID, with its slug
 // kept as an alias, and an event without a Cvent event.
@@ -34,14 +38,28 @@ const resolveEvents = `{
 	"bare": {"enabled": false}
 }`
 
-// linkCodes serves the test event's web link code.
+// linkCodes serves the test event's web link code, and the account's event
+// list. calls counts every read.
 type linkCodes struct {
 	err   error
-	calls int
+	calls atomic.Int32
+}
+
+// ListEvents lists the test event, and an event of the account no one
+// configured.
+func (f *linkCodes) ListEvents(context.Context) ([]cvent.EventListing, error) {
+	f.calls.Add(1)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []cvent.EventListing{
+		{ID: testCventEvent, LinkCode: "5czt8h", RegistrationURL: "https://register.linuxfoundation.org/d/5czt8h/4W"},
+		{ID: unservedCventEvent, LinkCode: "u9u9u9", RegistrationURL: "https://register.linuxfoundation.org/d/u9u9u9/4W"},
+	}, nil
 }
 
 func (f *linkCodes) GetEvent(_ context.Context, eventID string) (*cvent.Event, error) {
-	f.calls++
+	f.calls.Add(1)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -141,7 +159,7 @@ func TestResolveNeedsExactlyOneWellFormedName(t *testing.T) {
 			h := resolveHandler(t, realResolver(t, reader))
 			code, out := resolve(t, h, query, "good")
 			assert.Equal(t, http.StatusBadRequest, code, out)
-			assert.Zero(t, reader.calls, "Cvent is not read")
+			assert.Zero(t, reader.calls.Load(), "Cvent is not read")
 		})
 	}
 }
@@ -162,7 +180,7 @@ func TestALinkCodeCventCannotMatchIsUnavailable(t *testing.T) {
 // failingResolver fails every lookup with err.
 type failingResolver struct{ err error }
 
-func (f failingResolver) ByCventEventID(string) (registration.Identity, error) {
+func (f failingResolver) ByCventEventID(context.Context, string) (registration.Identity, error) {
 	return registration.Identity{}, f.err
 }
 
@@ -207,7 +225,7 @@ func TestResolveIsNotRateLimitedAndReadsEachLinkCodeOnce(t *testing.T) {
 		code, out := resolve(t, h, url.Values{"link_code": {"5czt8h"}}, "good")
 		require.Equal(t, http.StatusOK, code, out)
 	}
-	assert.Equal(t, 1, reader.calls)
+	assert.EqualValues(t, 1, reader.calls.Load())
 }
 
 func TestAQueryThatCannotBeDecodedIsRefused(t *testing.T) {
@@ -221,4 +239,37 @@ func TestAQueryThatCannotBeDecodedIsRefused(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rec.Code, raw)
 		assert.Contains(t, rec.Body.String(), `"invalid_request"`, raw)
 	}
+}
+
+func TestAnEventOfTheAccountNotServedSendsThePersonToCvent(t *testing.T) {
+	want := map[string]any{"code": "not_served", "message": "The event is not served here. Register on Cvent.",
+		"cvent_event_id": unservedCventEvent, "registration_url": "https://register.linuxfoundation.org/d/u9u9u9/4W"}
+	for name, query := range map[string]url.Values{
+		"Cvent event ID": {"cvent_event_id": {unservedCventEvent}},
+		"link code":      {"link_code": {"u9u9u9"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := resolveHandler(t, realResolver(t, &linkCodes{}))
+			code, out := resolve(t, h, query, "good")
+			assert.Equal(t, http.StatusNotFound, code)
+			assert.Equal(t, want, out)
+		})
+	}
+}
+
+func TestAnUnconfiguredCventEventIDCventCannotListIsUnavailable(t *testing.T) {
+	reader := &linkCodes{err: &cvent.Error{Reason: cvent.ReasonServerError, Status: 503}}
+	h := resolveHandler(t, realResolver(t, reader))
+
+	code, out := resolve(t, h, url.Values{"cvent_event_id": {unservedCventEvent}}, "good")
+	assert.Equal(t, http.StatusServiceUnavailable, code)
+	assert.Equal(t, "upstream_unavailable", out["code"])
+}
+
+func TestTheNotServedBodyIsDesigned(t *testing.T) {
+	body, ok := designedBody(&svc.EventNotServedError{Code: "not_found", Message: "m"})
+	require.True(t, ok)
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"code":"not_found","message":"m"}`, string(raw), "no Cvent fields when not found")
 }

@@ -1643,3 +1643,61 @@ func TestLinkCodeIsReadFromTheLinkPathOnly(t *testing.T) {
 		assert.Equal(t, want, linkCode(href), href)
 	}
 }
+
+func TestListEventsReadsEveryEventOfTheAccount(t *testing.T) {
+	links := func(code string) map[string]any {
+		return map[string]any{
+			"summary":      map[string]any{"href": "https://register.linuxfoundation.org/d/" + code},
+			"registration": map[string]any{"href": "https://register.linuxfoundation.org/d/" + code + "/4W"},
+		}
+	}
+	test := func(value any) []any {
+		return []any{map[string]any{"name": "Region", "value": []any{"Yes"}},
+			map[string]any{"name": "Test Event", "value": value}}
+	}
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.URL.Query().Get("token") == "" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"data": []any{
+					map[string]any{"id": eventID, "status": "Active", "_links": links("5czt8h"), "customFields": test([]any{"No"})},
+					map[string]any{"id": contactID, "status": "Pending", "_links": links("c5qf7z"), "customFields": test([]any{"Yes"})},
+				},
+				"paging": map[string]any{"nextToken": "page-2"},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": itemID, "status": "Active", "customFields": test(" yes ")},
+			map[string]any{"status": "Active", "_links": links("nonext")},
+			map[string]any{"id": "not-an-id"},
+			map[string]any{"id": questionID, "_links": map[string]any{
+				"registration": map[string]any{"href": "http://register.linuxfoundation.org/d/abc"}}},
+		}})
+	})
+
+	events, err := c.ListEvents(context.Background())
+
+	require.NoError(t, err)
+	assert.Equal(t, []EventListing{
+		{ID: eventID, Status: "Active", LinkCode: "5czt8h", RegistrationURL: "https://register.linuxfoundation.org/d/5czt8h/4W"},
+		{ID: contactID, Status: "Pending", LinkCode: "c5qf7z", RegistrationURL: "https://register.linuxfoundation.org/d/c5qf7z/4W", Test: true},
+		{ID: itemID, Status: "Active", Test: true},
+		{ID: questionID},
+	}, events, "only a Test Event of Yes marks a test; an item without an event ID is skipped; a link that is not https is none")
+	assert.Equal(t, "GET /ea/events?limit=200", fake.calls[0])
+}
+
+func TestListEventsFailsWithAFailedPage(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.URL.Query().Get("token") == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": eventID}},
+				"paging": map[string]any{"nextToken": "page-2"}})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{})
+	})
+
+	_, err := c.ListEvents(context.Background())
+
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "a partial list is never returned")
+}

@@ -882,19 +882,25 @@ type ResolveEventBadRequestResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// ResolveEventNotServedResponseBody is the type of the "lfx_v2_event_service"
+// service "resolve-event" endpoint HTTP response body for the "NotServed"
+// error.
+type ResolveEventNotServedResponseBody struct {
+	// Machine-readable error code: not_served for an event of the Cvent account
+	// the service does not serve, not_found otherwise
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// The event's Cvent event ID, with not_served
+	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+	// The event's Cvent registration page, with not_served, when Cvent has one
+	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
+}
+
 // ResolveEventInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "resolve-event" endpoint HTTP response body
 // for the "InternalServerError" error.
 type ResolveEventInternalServerErrorResponseBody struct {
-	// Machine-readable error code
-	Code string `form:"code" json:"code" xml:"code"`
-	// Error message
-	Message string `form:"message" json:"message" xml:"message"`
-}
-
-// ResolveEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
-// service "resolve-event" endpoint HTTP response body for the "NotFound" error.
-type ResolveEventNotFoundResponseBody struct {
 	// Machine-readable error code
 	Code string `form:"code" json:"code" xml:"code"`
 	// Error message
@@ -2037,21 +2043,23 @@ func NewResolveEventBadRequestResponseBody(res *lfxv2eventservice.BadRequestErro
 	return body
 }
 
+// NewResolveEventNotServedResponseBody builds the HTTP response body from the
+// result of the "resolve-event" endpoint of the "lfx_v2_event_service" service.
+func NewResolveEventNotServedResponseBody(res *lfxv2eventservice.EventNotServedError) *ResolveEventNotServedResponseBody {
+	body := &ResolveEventNotServedResponseBody{
+		Code:            res.Code,
+		Message:         res.Message,
+		CventEventID:    res.CventEventID,
+		RegistrationURL: res.RegistrationURL,
+	}
+	return body
+}
+
 // NewResolveEventInternalServerErrorResponseBody builds the HTTP response body
 // from the result of the "resolve-event" endpoint of the
 // "lfx_v2_event_service" service.
 func NewResolveEventInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *ResolveEventInternalServerErrorResponseBody {
 	body := &ResolveEventInternalServerErrorResponseBody{
-		Code:    res.Code,
-		Message: res.Message,
-	}
-	return body
-}
-
-// NewResolveEventNotFoundResponseBody builds the HTTP response body from the
-// result of the "resolve-event" endpoint of the "lfx_v2_event_service" service.
-func NewResolveEventNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *ResolveEventNotFoundResponseBody {
-	body := &ResolveEventNotFoundResponseBody{
 		Code:    res.Code,
 		Message: res.Message,
 	}

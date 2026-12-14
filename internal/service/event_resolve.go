@@ -20,7 +20,7 @@ import (
 // EventResolver finds the event the service serves for a Cvent event ID, a
 // Cvent web link code or a configured key.
 type EventResolver interface {
-	ByCventEventID(cventEventID string) (registration.Identity, error)
+	ByCventEventID(ctx context.Context, cventEventID string) (registration.Identity, error)
 	ByLinkCode(ctx context.Context, code string) (registration.Identity, error)
 	ByKey(key string) (registration.Identity, error)
 }
@@ -58,14 +58,20 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 	var err error
 	switch {
 	case p.CventEventID != nil:
-		id, err = s.resolver.ByCventEventID(*p.CventEventID)
+		id, err = s.resolver.ByCventEventID(ctx, *p.CventEventID)
 	case p.LinkCode != nil:
 		id, err = s.resolver.ByLinkCode(ctx, *p.LinkCode)
 	default:
 		id, err = s.resolver.ByKey(*p.Slug)
 	}
 	var upstream *registration.UpstreamError
+	var inCvent *registration.InCventError
 	switch {
+	case errors.As(err, &inCvent):
+		return nil, &svc.EventNotServedError{Code: "not_served",
+			Message:         "The event is not served here. Register on Cvent.",
+			CventEventID:    optional(inCvent.CventEventID),
+			RegistrationURL: optional(inCvent.RegistrationURL)}
 	case errors.Is(err, registration.ErrEventNotServed):
 		return nil, errEventNotServed()
 	case errors.As(err, &upstream):
@@ -80,7 +86,7 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 }
 
 func errEventNotServed() error {
-	return &svc.NotFoundError{Code: "not_found", Message: "The event is not served."}
+	return &svc.EventNotServedError{Code: "not_found", Message: "The event is not served."}
 }
 
 // resolveNames are the query parameters of ResolveEvent.

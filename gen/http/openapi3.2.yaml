@@ -505,7 +505,7 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: resolve-event lfx_v2_event_service
-            description: 'Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event''s Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event''s slug kept as an alias of its LFX event ID. Only configured events are served; any other is not found. A Cvent event ID or a key is resolved from the configuration alone; a link code from each configured event''s link code, read from Cvent once a day. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.'
+            description: 'Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event''s Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event''s slug kept as an alias of its LFX event ID. Only configured events are served; any other is not found. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event''s link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account''s event list, read at most every 15 minutes: an event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.'
             operationId: lfx_v2_event_service#resolve-event
             parameters:
                 - name: cvent_event_id
@@ -567,14 +567,16 @@ paths:
                                 code: unauthorized
                                 message: Authentication is required.
                 "404":
-                    description: 'NotFound: No event this service serves matches'
+                    description: 'NotServed: No event this service serves matches: not_served when the event is one of the Cvent account''s, with its Cvent event ID and registration page; not_found otherwise'
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/NotFoundError'
+                                $ref: '#/components/schemas/EventNotServedError'
                             example:
-                                code: not_found
-                                message: The event does not offer native registration.
+                                code: not_served
+                                cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                message: The event is not served here. Register on Cvent.
+                                registration_url: https://register.linuxfoundation.org/d/5czt8h/4W
                 "500":
                     description: 'InternalServerError: Unexpected error'
                     content:
@@ -585,7 +587,7 @@ paths:
                                 code: internal_error
                                 message: An unexpected error occurred.
                 "503":
-                    description: 'UpstreamUnavailable: A link code could not be matched because Cvent could not be read; retry later'
+                    description: 'UpstreamUnavailable: A Cvent event ID or link code could not be matched because Cvent could not be read; retry later'
                     content:
                         application/json:
                             schema:
@@ -1659,6 +1661,37 @@ components:
                 event_uid: lfmZSsBde09Nb7LMue
             required:
                 - event_uid
+        EventNotServedError:
+            type: object
+            properties:
+                code:
+                    type: string
+                    description: 'Machine-readable error code: not_served for an event of the Cvent account the service does not serve, not_found otherwise'
+                    example: not_served
+                    enum:
+                        - not_found
+                        - not_served
+                cvent_event_id:
+                    type: string
+                    description: The event's Cvent event ID, with not_served
+                    example: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                message:
+                    type: string
+                    description: Error message
+                    example: The event is not served here. Register on Cvent.
+                registration_url:
+                    type: string
+                    description: The event's Cvent registration page, with not_served, when Cvent has one
+                    example: https://register.linuxfoundation.org/d/5czt8h/4W
+                    format: uri
+            example:
+                code: not_served
+                cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                message: The event is not served here. Register on Cvent.
+                registration_url: https://register.linuxfoundation.org/d/5czt8h/4W
+            required:
+                - code
+                - message
         EventSettings:
             type: object
             properties:
