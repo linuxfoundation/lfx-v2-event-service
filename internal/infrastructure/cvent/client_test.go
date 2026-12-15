@@ -396,6 +396,26 @@ func TestMultiStatusItemResults(t *testing.T) {
 			items: []any{map[string]any{"status": 400, "message": "Invalid answer 'Vegetarian' for a@b.org"}},
 			want:  ReasonItemRejected,
 		},
+		"item 400 with null data is rejected": {
+			items: []any{map[string]any{"status": 400, "data": nil}},
+			want:  ReasonItemRejected,
+		},
+		"item 400 with data that is not an object is not read": {
+			items: []any{map[string]any{"status": 400, "data": "x"}},
+			want:  ReasonOutcomeUnknown,
+		},
+		"item 2xx with a number id is not read": {
+			items: []any{map[string]any{"status": 201, "data": map[string]any{"id": 123}}},
+			want:  ReasonOutcomeUnknown,
+		},
+		"item 2xx with null data may have been created": {
+			items: []any{map[string]any{"status": 201, "data": nil}},
+			want:  ReasonOutcomeUnknown,
+		},
+		"item that is not an object is not read": {
+			items: []any{"created"},
+			want:  ReasonOutcomeUnknown,
+		},
 		"item 500 may have been created": {
 			items: []any{map[string]any{"status": 500}},
 			want:  ReasonOutcomeUnknown,
