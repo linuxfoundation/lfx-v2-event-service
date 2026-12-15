@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: MIT
 builds:
   - id: event-api
-    dir: ./cmd
+    # ko applies this build to the package it names: the one the workflows
+    # build, so the ldflags below are used.
+    main: ./cmd/event-api
     ldflags:
       - -X=main.version={{.Env.VERSION}}
       - -X=main.buildTime={{.Env.BUILD_TIME}}
