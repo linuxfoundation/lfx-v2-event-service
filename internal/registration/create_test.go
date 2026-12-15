@@ -101,7 +101,14 @@ type fakeWriter struct {
 	onAnswerRead func(*fakeWriter)
 	pending      map[string][]cvent.Answer
 	pendingReads int
-	calls        atomic.Int32
+	// reaccepts records re-acceptances. reacceptErr fails one;
+	// reacceptApplied, with it, says whether Cvent applied it anyway. It
+	// shows in a read only once reacceptLag is false.
+	reaccepts       []cvent.Reacceptance
+	reacceptErr     error
+	reacceptApplied bool
+	reacceptLag     bool
+	calls           atomic.Int32
 }
 
 func newWriter() *fakeWriter {
@@ -349,6 +356,45 @@ func (f *fakeWriter) CreateAttendee(_ context.Context, a cvent.NewAttendee) (str
 	return attendee, nil
 }
 
+func (f *fakeWriter) ReacceptAttendee(_ context.Context, x cvent.Reacceptance) error {
+	f.calls.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x.Answers = slices.Clone(x.Answers)
+	f.reaccepts = append(f.reaccepts, x)
+	if f.reacceptErr != nil && !f.reacceptApplied {
+		return f.reacceptErr
+	}
+	if !f.reacceptLag {
+		f.acceptLocked(x.AttendeeID)
+	}
+	return f.reacceptErr
+}
+
+// showReacceptance shows a re-acceptance sent while reacceptLag was set.
+func (f *fakeWriter) showReacceptance(attendeeID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reacceptLag = false
+	f.acceptLocked(attendeeID)
+}
+
+func (f *fakeWriter) acceptLocked(attendeeID string) {
+	if a, ok := f.byID[attendeeID]; ok {
+		a.Status = "Accepted"
+		f.byID[attendeeID] = a
+	}
+	for contact, list := range f.attendees {
+		for i := range list {
+			if list[i].ID == attendeeID {
+				list = slices.Clone(list)
+				list[i].Status = "Accepted"
+				f.attendees[contact] = list
+			}
+		}
+	}
+}
+
 func (f *fakeWriter) creates() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -539,6 +585,8 @@ func TestCancelledRegistrationDoesNotBlock(t *testing.T) {
 	h.writer.attendees[contactID] = []cvent.Attendee{{ID: "old", Status: "Cancelled"}}
 
 	assert.Equal(t, attempts.StateAwaitingConfirmation, h.register(t, "key-1").State)
+	assert.Empty(t, h.writer.reaccepts, "an attendee without a Cvent ID is never written to")
+	assert.Equal(t, 1, h.writer.creates())
 }
 
 func TestUncertainContactCreateIsFoundBeforeContinuing(t *testing.T) {

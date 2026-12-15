@@ -924,3 +924,52 @@ func TestOpeningAMissingBucketSaysSo(t *testing.T) {
 
 	assert.ErrorIs(t, err, jetstream.ErrBucketNotFound, "callers tell a missing bucket from a passing failure")
 }
+
+func TestMarkReaccepting(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	claim := claimNew(t, s, request("key-1"))
+	uid := claim.Attempt.UID
+
+	_, err := s.MarkReaccepting(ctx, uid, claim.LeaseToken, "")
+	assert.ErrorIs(t, err, ErrInvalidRequest)
+	_, err = s.MarkReaccepting(ctx, uid, "another-lease", "attendee-1")
+	assert.ErrorIs(t, err, ErrLeaseLost)
+
+	a, err := s.MarkReaccepting(ctx, uid, claim.LeaseToken, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, StateCreatingInCvent, a.State)
+	assert.Equal(t, "attendee-1", a.ReacceptAttendeeID)
+	assert.Empty(t, a.AttendeeID, "not the attempt's attendee until the write is known")
+	got, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+	assert.Equal(t, "attendee-1", got.ReacceptAttendeeID, "it is stored")
+
+	rejected, err := s.Reject(ctx, uid, "cvent_rejected")
+	require.NoError(t, err, "a refused write can still be rejected")
+	assert.Equal(t, StateRejected, rejected.State)
+}
+
+func TestAReacceptedAttendeeIsFoundFromItsNewAttempt(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, newBucket(t)(), nil)
+	first := claimNew(t, s, request("key-1"))
+	_, err := s.MarkCreating(ctx, first.Attempt.UID, first.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, first.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.Confirm(ctx, first.Attempt.UID, "CONF-1")
+	require.NoError(t, err)
+	_, err = s.MarkCancelled(ctx, first.Attempt.UID)
+	require.NoError(t, err)
+
+	second := claimNew(t, s, request("key-2"))
+	_, err = s.MarkReaccepting(ctx, second.Attempt.UID, second.LeaseToken, "attendee-1")
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, second.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+
+	got, err := s.ByAttendee(ctx, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, second.Attempt.UID, got.UID, "the attendee index points at the newest attempt")
+}

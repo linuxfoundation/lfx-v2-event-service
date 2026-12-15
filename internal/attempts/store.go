@@ -148,7 +148,10 @@ type stored struct {
 	// Retention counts from it. Zero in records saved before it was added,
 	// which count from UpdatedAt.
 	ChangedAt time.Time `json:"changed_at,omitzero"`
-	Progress  Progress  `json:"progress,omitzero"`
+	// ReacceptAttendeeID is the person's cancelled Cvent attendee the
+	// attempt registers again rather than creating one (MarkReaccepting).
+	ReacceptAttendeeID string   `json:"reaccept_attendee_id,omitempty"`
+	Progress           Progress `json:"progress,omitzero"`
 }
 
 // changed returns when the attempt last changed in more than bookkeeping.
@@ -408,6 +411,25 @@ func (s *Store) MarkAwaiting(ctx context.Context, uid, attendeeID string) (*Atte
 			return fmt.Errorf("%w: attendee ID differs from the recorded one", ErrInvalidTransition)
 		}
 		a.AttendeeID = attendeeID
+		return nil
+	})
+}
+
+// MarkReaccepting is MarkCreating for an attempt that registers the person's
+// cancelled Cvent attendee again instead of creating one. The attendee is
+// recorded before it is written, so reconciliation reads it back even if the
+// outcome is never recorded; it becomes the attempt's attendee only with
+// MarkAwaiting, so a refused write can still be rejected.
+func (s *Store) MarkReaccepting(ctx context.Context, uid, leaseToken, attendeeID string) (*Attempt, error) {
+	if attendeeID == "" {
+		return nil, fmt.Errorf("%w: attendee ID is required", ErrInvalidRequest)
+	}
+	return s.update(ctx, uid, func(a *stored, now time.Time) error {
+		if err := checkLease(a, leaseToken, now); err != nil {
+			return err
+		}
+		a.State, a.LeaseToken, a.LeaseExpires = StateCreatingInCvent, "", time.Time{}
+		a.ReacceptAttendeeID = attendeeID
 		return nil
 	})
 }
@@ -961,6 +983,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		CreatedAt:          a.CreatedAt,
 		UpdatedAt:          a.UpdatedAt,
 		LeaseExpires:       lease,
+		ReacceptAttendeeID: a.ReacceptAttendeeID,
 		Progress:           a.Progress,
 	}, nil
 }

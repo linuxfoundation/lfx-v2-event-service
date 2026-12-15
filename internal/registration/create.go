@@ -27,6 +27,7 @@ type Writer interface {
 	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
 	CreateAttendee(ctx context.Context, attendee cvent.NewAttendee) (string, error)
+	ReacceptAttendee(ctx context.Context, reacceptance cvent.Reacceptance) error
 	GetAttendee(ctx context.Context, attendeeID string) (*cvent.Attendee, error)
 	CancelAttendee(ctx context.Context, cancellation cvent.Cancellation) error
 	UpdateAttendeeAnswers(ctx context.Context, update cvent.AnswerUpdate) error
@@ -43,6 +44,7 @@ type Attempts interface {
 	RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*attempts.Attempt, error)
 	MarkCreating(ctx context.Context, uid, leaseToken string) (*attempts.Attempt, error)
 	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
+	MarkReaccepting(ctx context.Context, uid, leaseToken, attendeeID string) (*attempts.Attempt, error)
 	Confirm(ctx context.Context, uid, confirmationNumber string) (*attempts.Attempt, error)
 	MarkCancelled(ctx context.Context, uid string) (*attempts.Attempt, error)
 	ClaimCancel(ctx context.Context, uid string) (*attempts.Attempt, bool, error)
@@ -100,6 +102,17 @@ const (
 	// last name, so Cvent would refuse to register it. Contacts are never
 	// overwritten from LFX. Nothing was written.
 	CodeContactIncomplete = "contact_incomplete"
+	// CodeContactUnlinked means Cvent refused a new contact for the person
+	// while a contact with their email exists that does not carry their LFID.
+	// That contact is never reused, and Cvent accounts that hold one contact
+	// per email refuse another, so the person registers on Cvent. Nothing was
+	// created.
+	CodeContactUnlinked = "contact_unlinked"
+	// CodeReregistrationRefused means Cvent refused to register the person's
+	// cancelled attendee again with the submission's values. Submitting the
+	// same again would be refused again, so the person registers on Cvent.
+	// Nothing was changed.
+	CodeReregistrationRefused = "reregistration_refused"
 )
 
 // errNoProfiles means the Registrar has no profile reader, so it cannot name
@@ -355,6 +368,9 @@ type create struct {
 	// createSent is set once this attempt sent a contact create: a contact
 	// found afterwards holds what it sent, so it is not updated.
 	createSent bool
+	// cancelled maps a screened contact's lower-cased ID to its cancelled
+	// attendee on the event, if it has one.
+	cancelled map[string]string
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -372,13 +388,21 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
-	a, err = c.r.store.MarkCreating(ctx, c.uid, c.lease)
+	cancelledID := c.cancelled[strings.ToLower(contactID)]
+	if cancelledID != "" {
+		a, err = c.r.store.MarkReaccepting(ctx, c.uid, c.lease, cancelledID)
+	} else {
+		a, err = c.r.store.MarkCreating(ctx, c.uid, c.lease)
+	}
 	if err != nil {
 		return c.leaseOrStateError(ctx, err)
 	}
 	c.current = a
 	wctx := context.WithoutCancel(ctx)
 
+	if cancelledID != "" {
+		return c.reaccept(ctx, wctx, logger, sel, contactID, cancelledID, answers)
+	}
 	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
 		EventID:            sel.CventEventID,
 		ContactID:          contactID,
@@ -412,6 +436,69 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 		return c.current, nil
 	}
 	return a, nil
+}
+
+// reaccept registers the person's cancelled attendee again, since Cvent
+// refuses a second attendee for the contact. The attempt recorded the
+// attendee before the write (MarkReaccepting), so even when the outcome is
+// unknown or not recorded, reconciliation reads it back; until Cvent shows it
+// Accepted, which takes seconds, the attempt waits.
+//
+// Cvent merges answers into the attendee's, so each question of the form the
+// person did not answer is sent cleared: an answer from the cancelled
+// registration must not carry over.
+func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, sel *Selection, contactID, attendeeID string,
+	answers []cvent.Answer) (*attempts.Attempt, error) {
+	err := c.r.cvent.ReacceptAttendee(wctx, cvent.Reacceptance{
+		AttendeeID:         attendeeID,
+		EventID:            sel.CventEventID,
+		ContactID:          contactID,
+		AdmissionItemID:    sel.Ticket.AdmissionItemID,
+		RegistrationTypeID: sel.Ticket.RegistrationTypeID,
+		Answers:            withCleared(sel.Questions, answers),
+	})
+	var a *attempts.Attempt
+	switch {
+	case err == nil:
+		logger.InfoContext(ctx, "cancelled cvent attendee registered again")
+		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
+	case writeNotProcessed(err):
+		code := refusalCode(err)
+		switch {
+		case AccessDenied(err):
+			logger.ErrorContext(ctx, "cvent attendee re-acceptance refused: cvent refused the service's credentials",
+				deniedAttrs(err)...)
+		case valuesRefused(err):
+			code = CodeReregistrationRefused
+			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", "error_code", code, log.ErrKey, err)
+		default:
+			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", log.ErrKey, err)
+		}
+		a, err = c.r.store.Reject(wctx, c.uid, code)
+	default:
+		logger.ErrorContext(ctx, "cvent attendee re-acceptance outcome unknown; reconciliation reads it back",
+			log.ErrKey, err)
+		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
+	}
+	if err != nil {
+		// The attempt stays creating_in_cvent with the attendee recorded:
+		// reconciliation reads it back.
+		logger.ErrorContext(ctx, "registration outcome not recorded", log.ErrKey, err)
+		return c.current, nil
+	}
+	return a, nil
+}
+
+// withCleared returns the answers, with every other question of the form
+// added with no values, which clears it.
+func withCleared(questions []cvent.Question, answers []cvent.Answer) []cvent.Answer {
+	out := slices.Clone(answers)
+	for _, q := range questions {
+		if !slices.ContainsFunc(answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, q.ID) }) {
+			out = append(out, cvent.Answer{QuestionID: q.ID, Values: []string{}})
+		}
+	}
+	return out
 }
 
 // contact returns the Cvent contact to register. When the attempt ends
@@ -495,6 +582,13 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	case err == nil:
 		lock.Resolve()
 		return id, nil, nil
+	case valuesRefused(err) && len(contacts) > 0:
+		// None of the contacts listed carries the LFID, or it would have been
+		// used: each has the person's email alone, and is never reused. Cvent
+		// accounts that hold one contact per email refuse the new one while
+		// it exists. Nothing was created.
+		lock.Resolve()
+		return c.stop(ctx, CodeContactUnlinked, err)
 	case writeNotProcessed(err):
 		lock.Resolve()
 		return c.stop(ctx, refusalCode(err), err)
@@ -600,7 +694,7 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 		if checked[strings.ToLower(contact.ID)] {
 			continue
 		}
-		registered, err := c.registered(ctx, cventEventID, contact.ID)
+		registered, cancelledID, err := c.registered(ctx, cventEventID, contact.ID)
 		if err != nil {
 			id, a, err := c.stop(ctx, CodeUpstreamUnavailable, err)
 			return id, a, true, err
@@ -610,6 +704,10 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 			return id, a, true, err
 		}
 		checked[strings.ToLower(contact.ID)] = true
+		if c.cancelled == nil {
+			c.cancelled = map[string]string{}
+		}
+		c.cancelled[strings.ToLower(contact.ID)] = cancelledID
 	}
 	return c.pick(ctx, contacts)
 }
@@ -640,18 +738,24 @@ func (c *create) owned(contacts []cvent.Contact) []cvent.Contact {
 }
 
 // registered reports whether the contact has a registration for the event
-// that is not cancelled.
-func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, error) {
+// that is not cancelled, and otherwise the ID of its cancelled attendee on the
+// event, if any.
+func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, string, error) {
 	attendees, err := c.r.cvent.ListAttendeesForContact(ctx, cventEventID, contactID)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
+	cancelledID := ""
 	for _, a := range attendees {
 		if !strings.EqualFold(a.Status, cancelledStatus) {
-			return true, nil
+			return true, "", nil
+		}
+		// Cvent holds at most one attendee per contact and event.
+		if cvent.IsID(a.ID) {
+			cancelledID = a.ID
 		}
 	}
-	return false, nil
+	return false, cancelledID, nil
 }
 
 // stop rejects the attempt before any attendee write, which releases the

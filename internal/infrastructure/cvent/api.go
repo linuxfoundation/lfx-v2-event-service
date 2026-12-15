@@ -26,6 +26,7 @@ type API interface {
 	UpdateContact(ctx context.Context, id string, update ContactUpdate) error
 
 	CreateAttendee(ctx context.Context, attendee NewAttendee) (string, error)
+	ReacceptAttendee(ctx context.Context, reacceptance Reacceptance) error
 	GetAttendee(ctx context.Context, attendeeID string) (*Attendee, error)
 	CancelAttendee(ctx context.Context, cancellation Cancellation) error
 	UpdateAttendeeAnswers(ctx context.Context, update AnswerUpdate) error
