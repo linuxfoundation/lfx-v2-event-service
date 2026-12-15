@@ -84,7 +84,7 @@ const (
 	// attendee write. Nothing was created; the person may try again.
 	CodeUpstreamUnavailable = "upstream_unavailable"
 	// CodeCventAccessDenied means Cvent refused the service's own
-	// credentials (401 or 403, not the daily quota): they lack the access
+	// credentials (a 401 or 403, for the request or for its item): they lack the access
 	// registration needs. Nothing was created, and submitting again cannot
 	// help until an operator fixes the credentials, so the person is sent to
 	// Cvent.
@@ -394,7 +394,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	case err == nil:
 		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
 	case writeNotProcessed(err):
-		if accessDenied(err) {
+		if AccessDenied(err) {
 			logger.ErrorContext(ctx, "cvent attendee create refused: cvent refused the service's credentials",
 				log.ErrKey, err)
 		} else {
@@ -657,7 +657,7 @@ func (c *create) registered(ctx context.Context, cventEventID, contactID string)
 // stop rejects the attempt before any attendee write, which releases the
 // person's reservation.
 func (c *create) stop(ctx context.Context, code string, cause error) (string, *attempts.Attempt, error) {
-	if code == CodeUpstreamUnavailable && accessDenied(cause) {
+	if code == CodeUpstreamUnavailable && AccessDenied(cause) {
 		code = CodeCventAccessDenied
 	}
 	if code == CodeCventAccessDenied {
@@ -723,20 +723,32 @@ func valuesRefused(err error) bool {
 
 // refusalCode is the safe code recorded for a write Cvent did not process.
 func refusalCode(err error) string {
+	if AccessDenied(err) {
+		return CodeCventAccessDenied
+	}
 	var e *cvent.Error
 	if errors.As(err, &e) {
 		switch e.Reason {
 		case cvent.ReasonItemRejected, cvent.ReasonRejected, cvent.ReasonNotFound, cvent.ReasonInvalidInput:
 			return CodeCventRejected
-		case cvent.ReasonUnauthorized, cvent.ReasonForbidden:
-			return CodeCventAccessDenied
 		}
 	}
 	return CodeUpstreamUnavailable
 }
 
-// accessDenied reports whether Cvent refused the service's own credentials,
-// with a 401 or a 403 that is not the daily quota.
-func accessDenied(err error) bool {
-	return cvent.IsReason(err, cvent.ReasonUnauthorized) || cvent.IsReason(err, cvent.ReasonForbidden)
+// AccessDenied reports whether Cvent refused the service's own credentials:
+// a 401 or 403 for the request, or for its item in a batch write. The daily
+// quota is a 429, so it is never taken for refused credentials.
+func AccessDenied(err error) bool {
+	var e *cvent.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Reason {
+	case cvent.ReasonUnauthorized, cvent.ReasonForbidden:
+		return true
+	case cvent.ReasonItemRejected:
+		return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+	}
+	return false
 }

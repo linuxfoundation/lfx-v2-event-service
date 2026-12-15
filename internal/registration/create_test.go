@@ -507,6 +507,10 @@ func TestRegisterStopsBeforeAnyAttendeeWrite(t *testing.T) {
 			setup: func(f *fakeWriter) { f.createContactErr = &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403} },
 			state: attempts.StateRejected, code: CodeCventAccessDenied,
 		},
+		"contact create item refused for the credentials": {
+			setup: func(f *fakeWriter) { f.createContactErr = &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 401} },
+			state: attempts.StateRejected, code: CodeCventAccessDenied,
+		},
 		"contact create refused": {
 			setup: func(f *fakeWriter) { f.createContactErr = &cvent.Error{Reason: cvent.ReasonItemRejected} },
 			state: attempts.StateRejected, code: CodeCventRejected,
@@ -555,12 +559,13 @@ func TestAttendeeCreateOutcomes(t *testing.T) {
 		state attempts.State
 		code  string
 	}{
-		"timeout after send":   {&cvent.Error{Reason: cvent.ReasonOutcomeUnknown}, attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
-		"unexpected failure":   {errors.New("boom"), attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
-		"item rejected in 207": {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}, attempts.StateRejected, CodeCventRejected},
-		"rate limited":         {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, attempts.StateRejected, CodeUpstreamUnavailable},
-		"credentials refused":  {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, attempts.StateRejected, CodeCventAccessDenied},
-		"quota exhausted":      {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 403}, attempts.StateRejected, CodeUpstreamUnavailable},
+		"timeout after send":              {&cvent.Error{Reason: cvent.ReasonOutcomeUnknown}, attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
+		"unexpected failure":              {errors.New("boom"), attempts.StateOutcomeUnknown, CodeCreateOutcomeUnknown},
+		"item rejected in 207":            {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}, attempts.StateRejected, CodeCventRejected},
+		"rate limited":                    {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, attempts.StateRejected, CodeUpstreamUnavailable},
+		"credentials refused":             {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, attempts.StateRejected, CodeCventAccessDenied},
+		"item credentials refused in 207": {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 403}, attempts.StateRejected, CodeCventAccessDenied},
+		"quota exhausted":                 {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}, attempts.StateRejected, CodeUpstreamUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -1052,7 +1057,7 @@ func TestNonValueRefusalIsNotRetriedWithoutDetails(t *testing.T) {
 		"403":             {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, CodeCventAccessDenied},
 		"429":             {&cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}, CodeUpstreamUnavailable},
 		"item 429":        {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 429}, CodeCventRejected},
-		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 403}, CodeUpstreamUnavailable},
+		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}, CodeUpstreamUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -1262,7 +1267,9 @@ func TestRefusedCredentialsAreLoggedForAnOperator(t *testing.T) {
 		level string
 	}{
 		"403":             {&cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}, "level=ERROR"},
-		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 403}, "level=WARN"},
+		"item 403":        {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 403}, "level=ERROR"},
+		"item 400":        {&cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}, "level=WARN"},
+		"quota exhausted": {&cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}, "level=WARN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
