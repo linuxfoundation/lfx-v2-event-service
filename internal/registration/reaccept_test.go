@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -348,7 +349,7 @@ func TestWithoutReusableQuestionsEveryClearIsSensitive(t *testing.T) {
 	a := h.register(t, "key-1")
 
 	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
-	require.Len(t, h.writer.reaccepts, 2, "clearing only the sensitive questions is the same set: it is not sent")
+	require.Len(t, h.writer.reaccepts, 2, "every question is hidden on edit, so that set is the first again; topics names no sensitive topic, so that set is the answers alone")
 	assert.Equal(t, []cvent.Answer{
 		{QuestionID: companyQ, Values: []string{"Acme"}},
 		{QuestionID: dietQ, Values: []string{"Vegetarian"}},
@@ -384,4 +385,73 @@ func TestAQuestionNotListedAsReusableIsStillCleared(t *testing.T) {
 		{QuestionID: dietQ, Values: []string{"Vegetarian"}},
 		{QuestionID: topicsQ, Values: []string{}},
 	}, h.writer.reaccepts[1].Answers, "the edit form hides an answer not listed as reusable, so it is cleared with the sensitive ones")
+}
+
+func TestWithoutReusableQuestionsATopicNamedSensitiveIsStillCleared(t *testing.T) {
+	company := cvent.Answer{QuestionID: companyQ, Values: []string{"Acme"}}
+	diet := cvent.Answer{QuestionID: dietQ, Values: []string{}}
+	topics := cvent.Answer{QuestionID: topicsQ, Values: []string{}}
+	for name, tc := range map[string]struct {
+		refused []string
+		sent    [][]cvent.Answer
+	}{
+		// Every question is hidden on edit, so clearing the hidden ones is
+		// the first set again, and is not sent.
+		"another question refused: the one naming a sensitive topic is still cleared": {
+			refused: []string{topicsQ},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}},
+		},
+		"the one naming a sensitive topic refused: nothing is cleared": {
+			refused: []string{dietQ},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, req := clearingHarness(t)
+			h.r.tickets = newTicketsRequiring(t, true, h.reader, `{}`)
+			h.writer.reacceptRefusesClear = tc.refused
+
+			a, err := h.r.Register(context.Background(), who, req)
+
+			require.NoError(t, err)
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+			var sent [][]cvent.Answer
+			for _, x := range h.writer.reaccepts {
+				sent = append(sent, x.Answers)
+			}
+			assert.Equal(t, tc.sent, sent)
+		})
+	}
+}
+
+func TestClearingsGoFromEveryQuestionToNone(t *testing.T) {
+	q := func(id, text string) cvent.Question {
+		return cvent.Question{ID: id, Text: text, Type: "OpenEndedTextOneLine"}
+	}
+	const answeredQ, reusableQ, hiddenQ, sensitiveQ = companyQ, topicsQ, "d4444444-4444-4444-8444-444444444444", dietQ
+	questions := []cvent.Question{q(answeredQ, "Company"), q(reusableQ, "Topics"), q(hiddenQ, "Hotel"),
+		q(sensitiveQ, "Dietary needs")}
+	answers := []cvent.Answer{{QuestionID: answeredQ, Values: []string{"Acme"}}}
+	cleared := func(ids ...string) []cvent.Answer {
+		out := slices.Clone(answers)
+		for _, id := range ids {
+			out = append(out, cvent.Answer{QuestionID: id, Values: []string{}})
+		}
+		return out
+	}
+
+	got := clearings(questions, []string{answeredQ, reusableQ, sensitiveQ}, answers)
+
+	assert.Equal(t, [][]cvent.Answer{
+		cleared(reusableQ, hiddenQ, sensitiveQ),
+		cleared(hiddenQ, sensitiveQ),
+		cleared(sensitiveQ),
+		answers,
+	}, got, "every question, then those hidden on edit (a sensitive topic even if listed as reusable), "+
+		"then those naming a sensitive topic, then none")
+	for i := 1; i < len(got); i++ {
+		for _, a := range got[i] {
+			assert.Contains(t, got[i-1], a, "each set clears a subset of the one before it")
+		}
+	}
 }

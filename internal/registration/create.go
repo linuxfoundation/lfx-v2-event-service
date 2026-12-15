@@ -449,8 +449,9 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // registration must not carry over. On LF's account Cvent refuses to clear
 // some questions (422, Dec 15), and its API does not show which, so when it
 // refuses the values the re-acceptance is sent again clearing only the
-// questions the edit form hides as sensitive, then clearing none (see
-// clearings). A refused write changed nothing, so sending again is safe.
+// questions the edit form hides as sensitive, then only those naming a
+// sensitive topic, then clearing none (see clearings). A refused write
+// changed nothing, so sending again is safe.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
 	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
 	// The event was checked as native before the attempt; without its
@@ -510,13 +511,20 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 
 // clearings are the answer sets a re-acceptance tries, in order: the answers
 // with every other question of the form cleared; then with only the other
-// questions the edit form hides as sensitive cleared; then the answers alone.
-// A set that clears no fewer questions than the one before it is left out.
+// questions the edit form hides as sensitive cleared; then only those whose
+// text or code names a sensitive topic; then the answers alone. A set that
+// clears no fewer questions than the one before it is left out.
+//
+// Counting is enough to tell: each set clears a subset of the questions the
+// one before it clears, since a question naming a sensitive topic is always
+// hidden on edit (hiddenOnEdit), so a set of the same length is the same set.
 func clearings(questions []cvent.Question, reusable []string, answers []cvent.Answer) [][]cvent.Answer {
-	all := withCleared(questions, answers, func(cvent.Question) bool { return true })
-	sensitive := withCleared(questions, answers, func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) })
-	out := [][]cvent.Answer{all}
-	for _, next := range [][]cvent.Answer{sensitive, answers} {
+	out := [][]cvent.Answer{withCleared(questions, answers, func(cvent.Question) bool { return true })}
+	for _, next := range [][]cvent.Answer{
+		withCleared(questions, answers, func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) }),
+		withCleared(questions, answers, looksSensitive),
+		answers,
+	} {
 		if len(next) < len(out[len(out)-1]) {
 			out = append(out, next)
 		}
