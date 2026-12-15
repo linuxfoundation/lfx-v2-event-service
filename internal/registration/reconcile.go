@@ -485,6 +485,17 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 	}
 }
 
+// ReacceptGrace is how long an attempt that registered a cancelled attendee
+// again waits for Cvent to show it Accepted before the attendee, still
+// cancelled, is escalated (CodeAttendeeCancelled).
+const ReacceptGrace = 15 * time.Minute
+
+// reaccepting reports whether the attempt re-accepted its attendee less than
+// ReacceptGrace ago and is not yet confirmed.
+func reaccepting(a *attempts.Attempt, now time.Time) bool {
+	return a.State == attempts.StateAwaitingConfirmation && now.Sub(a.ReacceptedAt) < ReacceptGrace
+}
+
 // verify confirms the attempt once Cvent shows its attendee Accepted, with a
 // confirmation number and orders that charge nothing.
 func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
@@ -505,6 +516,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	case !cvent.SameID(at.EventID, eventID) || (a.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID)):
 		return r.escalate(ctx, logger, p, CodeAttendeeMismatch)
 	case strings.EqualFold(at.Status, cancelledStatus):
+		if reaccepting(a, r.now()) {
+			// Cvent shows a re-accepted attendee Accepted only seconds later.
+			return a, CodeAttendeeNotAccepted, nil
+		}
 		return r.escalate(ctx, logger, p, CodeAttendeeCancelled)
 	}
 	// Charges are checked before the status, so one is escalated at once

@@ -148,7 +148,10 @@ type stored struct {
 	// Retention counts from it. Zero in records saved before it was added,
 	// which count from UpdatedAt.
 	ChangedAt time.Time `json:"changed_at,omitzero"`
-	Progress  Progress  `json:"progress,omitzero"`
+	// ReacceptedAt is when the attempt registered a cancelled attendee again
+	// rather than creating one (MarkReaccepted).
+	ReacceptedAt time.Time `json:"reaccepted_at,omitzero"`
+	Progress     Progress  `json:"progress,omitzero"`
 }
 
 // changed returns when the attempt last changed in more than bookkeeping.
@@ -408,6 +411,26 @@ func (s *Store) MarkAwaiting(ctx context.Context, uid, attendeeID string) (*Atte
 			return fmt.Errorf("%w: attendee ID differs from the recorded one", ErrInvalidTransition)
 		}
 		a.AttendeeID = attendeeID
+		return nil
+	})
+}
+
+// MarkReaccepted is MarkAwaiting for an attempt that registered the person's
+// cancelled attendee again instead of creating one. It records when, since
+// Cvent shows the attendee cancelled for a few seconds after (ReacceptedAt).
+func (s *Store) MarkReaccepted(ctx context.Context, uid, attendeeID string) (*Attempt, error) {
+	if attendeeID == "" {
+		return nil, fmt.Errorf("%w: attendee ID is required", ErrInvalidRequest)
+	}
+	now := s.now().UTC()
+	return s.move(ctx, uid, StateAwaitingConfirmation, "", func(a *stored) error {
+		if a.AttendeeID != "" && a.AttendeeID != attendeeID {
+			return fmt.Errorf("%w: attendee ID differs from the recorded one", ErrInvalidTransition)
+		}
+		a.AttendeeID = attendeeID
+		if a.ReacceptedAt.IsZero() {
+			a.ReacceptedAt = now
+		}
 		return nil
 	})
 }
@@ -961,6 +984,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		CreatedAt:          a.CreatedAt,
 		UpdatedAt:          a.UpdatedAt,
 		LeaseExpires:       lease,
+		ReacceptedAt:       a.ReacceptedAt,
 		Progress:           a.Progress,
 	}, nil
 }

@@ -363,7 +363,8 @@ func (c *Client) ListContactsBySourceID(ctx context.Context, sourceID string) ([
 
 // listContacts lists the contacts matching filter. match re-checks each one,
 // so a filter Cvent ignored cannot return someone else; complete is false for
-// a record missing the filtered field.
+// a record missing the filtered field. Deleted contacts are left out: Cvent
+// lists them, flagged, but one can be neither registered nor reused.
 func (c *Client) listContacts(ctx context.Context, filter string,
 	match func(Contact) (matches, complete bool)) ([]Contact, error) {
 	items, err := c.list(ctx, "/contacts", [][2]string{{"filter", filter}})
@@ -382,7 +383,7 @@ func (c *Client) listContacts(ctx context.Context, filter string,
 		if !complete {
 			return nil, fail(ReasonBadResponse, 0)
 		}
-		if matches {
+		if matches && !contact.Deleted {
 			contacts = append(contacts, contact)
 		}
 	}
@@ -410,6 +411,50 @@ func (c *Client) CancelAttendee(ctx context.Context, x Cancellation) error {
 		"admissionItem": map[string]string{"id": x.AdmissionItemID},
 		"status":        "Cancelled",
 	}
+	return c.write(ctx, http.MethodPut, "/attendees/"+url.PathEscape(x.AttendeeID), body, nil)
+}
+
+// ReacceptAttendee registers a cancelled attendee again: a PUT of the
+// attendee with status Accepted, its event and contact, and the ticket's
+// admission item and registration type, which a cancellation removed, with
+// the answers. Cvent holds one attendee per contact and event: creating
+// another for a contact whose attendee is cancelled is refused (400, checked
+// on LF's account, Dec 15). This PUT, without answers, was checked there the
+// same day: it answers 200 and the attendee reads Accepted seconds later, not
+// at once. The registration path is left out, as in UpdateAttendeeAnswers,
+// which Cvent refuses it in. Cvent sends whatever email the event is set up
+// to send: a PUT carries no sendEmail.
+//
+// On ReasonOutcomeUnknown Cvent may have applied it: read the attendee back.
+// Sending it again sets the same values.
+func (c *Client) ReacceptAttendee(ctx context.Context, x Reacceptance) error {
+	for _, id := range []string{x.AttendeeID, x.EventID, x.ContactID, x.AdmissionItemID, x.RegistrationTypeID} {
+		if !IsID(id) {
+			return fail(ReasonInvalidInput, 0)
+		}
+	}
+	type ref struct {
+		ID string `json:"id"`
+	}
+	type answer struct {
+		Question ref      `json:"question"`
+		Value    []string `json:"value"`
+	}
+	answers := make([]answer, 0, len(x.Answers))
+	for _, a := range x.Answers {
+		if !IsID(a.QuestionID) {
+			return fail(ReasonInvalidInput, 0)
+		}
+		answers = append(answers, answer{Question: ref{a.QuestionID}, Value: append([]string{}, a.Values...)})
+	}
+	body := struct {
+		Event            ref      `json:"event"`
+		Contact          ref      `json:"contact"`
+		Status           string   `json:"status"`
+		AdmissionItem    ref      `json:"admissionItem"`
+		RegistrationType ref      `json:"registrationType"`
+		Answers          []answer `json:"answers,omitempty"`
+	}{ref{x.EventID}, ref{x.ContactID}, "Accepted", ref{x.AdmissionItemID}, ref{x.RegistrationTypeID}, answers}
 	return c.write(ctx, http.MethodPut, "/attendees/"+url.PathEscape(x.AttendeeID), body, nil)
 }
 
@@ -520,12 +565,14 @@ func mapContact(raw json.RawMessage) (Contact, bool) {
 		LastModified string `json:"lastModified"`
 		FirstName    string `json:"firstName"`
 		LastName     string `json:"lastName"`
+		Deleted      bool   `json:"deleted"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
 		return Contact{}, false
 	}
 	contact := Contact{ID: v.ID, Email: v.Email, SourceID: v.SourceID, LastModified: v.LastModified,
-		HasFirstName: strings.TrimSpace(v.FirstName) != "", HasLastName: strings.TrimSpace(v.LastName) != ""}
+		HasFirstName: strings.TrimSpace(v.FirstName) != "", HasLastName: strings.TrimSpace(v.LastName) != "",
+		Deleted: v.Deleted}
 	contact.Named = contact.HasFirstName && contact.HasLastName
 	return contact, true
 }

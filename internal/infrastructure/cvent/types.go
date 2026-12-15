@@ -125,6 +125,8 @@ type Contact struct {
 	// HasFirstName and HasLastName say which names the contact has.
 	HasFirstName bool
 	HasLastName  bool
+	// Deleted is set on a contact deleted in Cvent, which still reads it.
+	Deleted bool
 }
 
 // NewContact is a contact to create.
@@ -292,6 +294,18 @@ type Cancellation struct {
 	EventID         string
 	ContactID       string
 	AdmissionItemID string
+}
+
+// Reacceptance registers a cancelled attendee again, with a ticket and
+// answers, since Cvent holds one attendee per contact and event and refuses a
+// second.
+type Reacceptance struct {
+	AttendeeID         string
+	EventID            string
+	ContactID          string
+	AdmissionItemID    string
+	RegistrationTypeID string
+	Answers            []Answer
 }
 
 // AnswerUpdate changes an accepted attendee's answers. Cvent requires the

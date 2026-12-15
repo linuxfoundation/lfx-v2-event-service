@@ -924,3 +924,38 @@ func TestOpeningAMissingBucketSaysSo(t *testing.T) {
 
 	assert.ErrorIs(t, err, jetstream.ErrBucketNotFound, "callers tell a missing bucket from a passing failure")
 }
+
+func TestMarkReacceptedRecordsWhenOnce(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 15, 19, 0, 0, 0, time.UTC)}
+	s := newStore(t, newBucket(t)(), c)
+	claim := claimNew(t, s, request("key-1"))
+	uid := claim.Attempt.UID
+
+	_, err := s.MarkReaccepted(ctx, uid, "attendee-1")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "no attendee before the write began")
+	_, err = s.MarkCreating(ctx, uid, claim.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkReaccepted(ctx, uid, "")
+	assert.ErrorIs(t, err, ErrInvalidRequest)
+
+	a, err := s.MarkReaccepted(ctx, uid, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, StateAwaitingConfirmation, a.State)
+	assert.Equal(t, "attendee-1", a.AttendeeID)
+	assert.Equal(t, c.Now(), a.ReacceptedAt)
+
+	c.Advance(time.Minute)
+	a, err = s.MarkReaccepted(ctx, uid, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, c.Now().Add(-time.Minute), a.ReacceptedAt, "repeating it keeps the first time")
+	_, err = s.MarkReaccepted(ctx, uid, "attendee-2")
+	assert.ErrorIs(t, err, ErrInvalidTransition, "a recorded attendee is never replaced")
+
+	got, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+	assert.Equal(t, a.ReacceptedAt, got.ReacceptedAt, "it is stored")
+	byAttendee, err := s.ByAttendee(ctx, "attendee-1")
+	require.NoError(t, err)
+	assert.Equal(t, uid, byAttendee.UID, "the attendee index points at the attempt")
+}
