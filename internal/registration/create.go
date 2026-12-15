@@ -83,6 +83,12 @@ const (
 	// CodeUpstreamUnavailable means Cvent could not be used before any
 	// attendee write. Nothing was created; the person may try again.
 	CodeUpstreamUnavailable = "upstream_unavailable"
+	// CodeCventAccessDenied means Cvent refused the service's own
+	// credentials (a 401 or 403, for the request or for its item): they lack the access
+	// registration needs. Nothing was created, and submitting again cannot
+	// help until an operator fixes the credentials, so the person is sent to
+	// Cvent.
+	CodeCventAccessDenied = "cvent_access_denied"
 	// CodeCreateOutcomeUnknown means the attendee create may have taken
 	// effect. It is reconciled, never sent again.
 	CodeCreateOutcomeUnknown = "create_outcome_unknown"
@@ -388,7 +394,12 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	case err == nil:
 		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
 	case writeNotProcessed(err):
-		logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+		if AccessDenied(err) {
+			logger.ErrorContext(ctx, "cvent attendee create refused: cvent refused the service's credentials",
+				log.ErrKey, err)
+		} else {
+			logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+		}
 		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
 	default:
 		logger.ErrorContext(ctx, "cvent attendee create outcome unknown", log.ErrKey, err)
@@ -646,8 +657,17 @@ func (c *create) registered(ctx context.Context, cventEventID, contactID string)
 // stop rejects the attempt before any attendee write, which releases the
 // person's reservation.
 func (c *create) stop(ctx context.Context, code string, cause error) (string, *attempts.Attempt, error) {
-	slog.WarnContext(ctx, "registration stopped before create", "registration_uid", c.uid,
-		"error_code", code, log.ErrKey, cause)
+	if code == CodeUpstreamUnavailable && AccessDenied(cause) {
+		code = CodeCventAccessDenied
+	}
+	if code == CodeCventAccessDenied {
+		// An operator must fix the credentials: no retry will succeed.
+		slog.ErrorContext(ctx, "registration stopped: cvent refused the service's credentials",
+			"registration_uid", c.uid, "error_code", code, log.ErrKey, cause)
+	} else {
+		slog.WarnContext(ctx, "registration stopped before create", "registration_uid", c.uid,
+			"error_code", code, log.ErrKey, cause)
+	}
 	a, err := c.r.store.Reject(ctx, c.uid, code)
 	if err != nil {
 		// The lease expires and a later attempt closes this one.
@@ -703,6 +723,9 @@ func valuesRefused(err error) bool {
 
 // refusalCode is the safe code recorded for a write Cvent did not process.
 func refusalCode(err error) string {
+	if AccessDenied(err) {
+		return CodeCventAccessDenied
+	}
 	var e *cvent.Error
 	if errors.As(err, &e) {
 		switch e.Reason {
@@ -711,4 +734,21 @@ func refusalCode(err error) string {
 		}
 	}
 	return CodeUpstreamUnavailable
+}
+
+// AccessDenied reports whether Cvent refused the service's own credentials:
+// a 401 or 403 for the request, or for its item in a batch write. The daily
+// quota is a 429, so it is never taken for refused credentials.
+func AccessDenied(err error) bool {
+	var e *cvent.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Reason {
+	case cvent.ReasonUnauthorized, cvent.ReasonForbidden:
+		return true
+	case cvent.ReasonItemRejected:
+		return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+	}
+	return false
 }

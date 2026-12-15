@@ -97,6 +97,10 @@ func nextAction(a *attempts.Attempt) string {
 		case registration.CodeProfileIncomplete, registration.CodeContactIncomplete:
 			// Cvent needs a name LFX cannot supply; its own form asks for it.
 			return actionUseFallback
+		case registration.CodeCventAccessDenied:
+			// Cvent refuses the service's credentials: until an operator
+			// fixes them, the person can only register on Cvent.
+			return actionUseFallback
 		case registration.CodeContactOutcomeUnknown:
 			// New submissions are refused until the contact create resolves.
 			return actionRetryLater
