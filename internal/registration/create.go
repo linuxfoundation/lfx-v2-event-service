@@ -396,7 +396,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	case writeNotProcessed(err):
 		if AccessDenied(err) {
 			logger.ErrorContext(ctx, "cvent attendee create refused: cvent refused the service's credentials",
-				log.ErrKey, err)
+				deniedAttrs(err)...)
 		} else {
 			logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
 		}
@@ -734,6 +734,17 @@ func refusalCode(err error) string {
 		}
 	}
 	return CodeUpstreamUnavailable
+}
+
+// deniedAttrs are the log attributes of a Cvent failure: the error, and the
+// cvent_access_denied code operators alert on when Cvent refused the
+// service's own credentials.
+func deniedAttrs(err error) []any {
+	attrs := []any{log.ErrKey, err}
+	if AccessDenied(err) {
+		attrs = append(attrs, "error_code", CodeCventAccessDenied)
+	}
+	return attrs
 }
 
 // AccessDenied reports whether Cvent refused the service's own credentials:

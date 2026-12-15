@@ -262,13 +262,13 @@ func (r *Registrar) sendEdit(ctx context.Context, logger *slog.Logger, a *attemp
 	switch {
 	case err == nil, unknown:
 	case refused(err):
-		logger.ErrorContext(ctx, "edit refused by Cvent; the person is sent to Cvent", log.ErrKey, err)
+		logger.ErrorContext(ctx, "edit refused by Cvent; the person is sent to Cvent", deniedAttrs(err)...)
 		return false, true, &EditError{Code: CodeEditInCvent, EventUID: a.EventUID}
 	default:
 		logger.WarnContext(ctx, "edit not sent", log.ErrKey, err)
 		return false, true, err
 	}
-	shown = r.editShown(ctx, at, answers)
+	shown = r.editShown(ctx, logger, at, answers)
 	// Only an update Cvent answered, and that it shows, is finished. One
 	// with no answer may still be in flight even when the answers match:
 	// they may have been there already.
@@ -341,7 +341,7 @@ func (r *Registrar) editableAttendee(ctx context.Context, a *attempts.Attempt, f
 // editShown reads the attendee's answers back until they show the edit on
 // the same attendee, still accepted on its event for its contact, for at most
 // editReadBack.
-func (r *Registrar) editShown(ctx context.Context, before *cvent.Attendee, sent []cvent.Answer) bool {
+func (r *Registrar) editShown(ctx context.Context, logger *slog.Logger, before *cvent.Attendee, sent []cvent.Answer) bool {
 	ctx, cancel := context.WithTimeout(ctx, editReadBack.budget)
 	defer cancel()
 	for i := range editReadBack.tries {
@@ -353,6 +353,12 @@ func (r *Registrar) editShown(ctx context.Context, before *cvent.Attendee, sent 
 			}
 		}
 		at, current, err := r.cvent.GetAttendeeAnswers(ctx, before.ID)
+		if AccessDenied(err) {
+			// No later read can succeed; the edit stays unconfirmed.
+			logger.ErrorContext(ctx, "edit read-back refused: cvent refused the service's credentials",
+				deniedAttrs(err)...)
+			return false
+		}
 		if err == nil && strings.EqualFold(at.Status, acceptedStatus) && cvent.SameID(at.EventID, before.EventID) &&
 			cvent.SameID(at.ContactID, before.ContactID) && applied(current, sent) {
 			return true
