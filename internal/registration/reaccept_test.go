@@ -61,11 +61,11 @@ func TestCancelledAttendeeIsAcceptedAgain(t *testing.T) {
 	x := h.writer.reaccepts[0]
 	assert.Equal(t, cvent.Reacceptance{AttendeeID: attendee, EventID: cventEventID, ContactID: contactID,
 		AdmissionItemID: itemID, RegistrationTypeID: attendeeType, Answers: x.Answers}, x)
-	require.Len(t, x.Answers, 3)
-	assert.Equal(t, companyQ, x.Answers[0].QuestionID)
-	assert.Equal(t, dietQ, x.Answers[1].QuestionID)
-	assert.Equal(t, cvent.Answer{QuestionID: topicsQ, Values: []string{}}, x.Answers[2],
-		"an unanswered question is cleared: Cvent merges answers, so the cancelled registration's would stay")
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: companyQ, Values: []string{"Acme"}},
+		{QuestionID: dietQ, Values: []string{"Vegetarian"}},
+		{QuestionID: topicsQ, Values: []string{}},
+	}, x.Answers, "an unanswered question is cleared: Cvent merges answers, so the cancelled registration's would stay")
 
 	h.pass(t)
 	got := h.attempt(t, a.UID)
@@ -257,4 +257,131 @@ func TestASecondContactRefusedForAnUnlinkedEmailSendsThePersonToCvent(t *testing
 			assert.Empty(t, h.writer.reaccepts)
 		})
 	}
+}
+
+// clearingHarness is a harness whose event lists the company and topics as
+// reusable, so the diet question is hidden on edit as sensitive, and whose
+// submission answers the company only.
+func clearingHarness(t *testing.T) (*harness, CreateRequest) {
+	t.Helper()
+	h := newHarness(t)
+	h.r.tickets = newTicketsRequiring(t, true, h.reader, `{"reusable": ["`+companyQ+`", "`+topicsQ+`"]}`)
+	h.cancelledInCvent()
+	req := h.request("key-1")
+	req.Submission.Answers = []cvent.Answer{{QuestionID: companyQ, Values: []string{"Acme"}}}
+	return h, req
+}
+
+func TestRefusedClearsAreDroppedReusableFirst(t *testing.T) {
+	company := cvent.Answer{QuestionID: companyQ, Values: []string{"Acme"}}
+	diet := cvent.Answer{QuestionID: dietQ, Values: []string{}}
+	topics := cvent.Answer{QuestionID: topicsQ, Values: []string{}}
+	for name, tc := range map[string]struct {
+		refused []string
+		sent    [][]cvent.Answer
+	}{
+		"every clear taken": {sent: [][]cvent.Answer{{company, diet, topics}}},
+		"a reusable question refused: the sensitive one is still cleared": {
+			refused: []string{topicsQ},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}},
+		},
+		"the sensitive question refused: nothing is cleared": {
+			refused: []string{dietQ},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, req := clearingHarness(t)
+			h.writer.reacceptRefusesClear = tc.refused
+
+			a, err := h.r.Register(context.Background(), who, req)
+
+			require.NoError(t, err)
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+			assert.Equal(t, attendee, a.AttendeeID)
+			var sent [][]cvent.Answer
+			for _, x := range h.writer.reaccepts {
+				sent = append(sent, x.Answers)
+			}
+			assert.Equal(t, tc.sent, sent)
+		})
+	}
+}
+
+func TestOnlyRefusedValuesAreSentAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		sends int
+		code  string
+	}{
+		"values refused every time": {
+			err:   &cvent.Error{Reason: cvent.ReasonRejected, Status: http.StatusUnprocessableEntity},
+			sends: 3, code: CodeReregistrationRefused,
+		},
+		"not its values": {
+			err:   &cvent.Error{Reason: cvent.ReasonNotFound, Status: http.StatusNotFound},
+			sends: 1, code: CodeCventRejected,
+		},
+		"the outcome unknown": {err: &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}, sends: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, req := clearingHarness(t)
+			h.writer.reacceptErr = tc.err
+
+			a, err := h.r.Register(context.Background(), who, req)
+
+			require.NoError(t, err)
+			assert.Len(t, h.writer.reaccepts, tc.sends)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			if tc.code == "" {
+				assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "an unknown outcome is read back, never sent again")
+			}
+		})
+	}
+}
+
+func TestWithoutReusableQuestionsEveryClearIsSensitive(t *testing.T) {
+	h := newHarness(t)
+	h.cancelledInCvent()
+	h.writer.reacceptRefusesClear = []string{topicsQ}
+
+	a := h.register(t, "key-1")
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	require.Len(t, h.writer.reaccepts, 2, "clearing only the sensitive questions is the same set: it is not sent")
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: companyQ, Values: []string{"Acme"}},
+		{QuestionID: dietQ, Values: []string{"Vegetarian"}},
+	}, h.writer.reaccepts[1].Answers)
+}
+
+func TestAReusableQuestionNamingASensitiveTopicIsStillCleared(t *testing.T) {
+	h, req := clearingHarness(t)
+	h.r.tickets = newTicketsRequiring(t, true, h.reader, `{"reusable": ["`+companyQ+`", "`+dietQ+`", "`+topicsQ+`"]}`)
+	h.writer.reacceptRefusesClear = []string{topicsQ}
+
+	_, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.reaccepts, 2)
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: companyQ, Values: []string{"Acme"}},
+		{QuestionID: dietQ, Values: []string{}},
+	}, h.writer.reaccepts[1].Answers, "the edit form hides it, so it is cleared with the sensitive ones")
+}
+
+func TestAQuestionNotListedAsReusableIsStillCleared(t *testing.T) {
+	h, req := clearingHarness(t)
+	h.r.tickets = newTicketsRequiring(t, true, h.reader, `{"reusable": ["`+companyQ+`"]}`)
+	req.Submission.Answers = []cvent.Answer{{QuestionID: dietQ, Values: []string{"Vegetarian"}}}
+	h.writer.reacceptRefusesClear = []string{companyQ}
+
+	_, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.reaccepts, 2)
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: dietQ, Values: []string{"Vegetarian"}},
+		{QuestionID: topicsQ, Values: []string{}},
+	}, h.writer.reaccepts[1].Answers, "the edit form hides an answer not listed as reusable, so it is cleared with the sensitive ones")
 }

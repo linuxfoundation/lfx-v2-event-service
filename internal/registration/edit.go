@@ -115,7 +115,7 @@ func (r *Registrar) EditForm(ctx context.Context, principal, uid string) (*EditF
 	out := &EditForm{Attempt: a, Revision: form.revision, Questions: form.questions, Required: form.required,
 		Links: form.links}
 	for _, q := range form.questions {
-		if !slices.ContainsFunc(form.reusable, func(id string) bool { return cvent.SameID(id, q.ID) }) {
+		if !reusable(form.reusable, q) {
 			out.Sensitive = append(out.Sensitive, q.ID)
 			continue
 		}
@@ -154,6 +154,19 @@ var (
 	sensitiveCode = regexp.MustCompile(`(?i)(` +
 		strings.ReplaceAll(sensitiveTopics, `\b`, "") + `)`)
 )
+
+// reusable reports whether the event's configuration lists the question as
+// reusable.
+func reusable(ids []string, q cvent.Question) bool {
+	return slices.ContainsFunc(ids, func(id string) bool { return cvent.SameID(id, q.ID) })
+}
+
+// hiddenOnEdit reports whether the edit form hides the question's answer as
+// sensitive: it is not listed as reusable, or its text or code names a
+// sensitive topic.
+func hiddenOnEdit(ids []string, q cvent.Question) bool {
+	return !reusable(ids, q) || looksSensitive(q)
+}
 
 // looksSensitive reports whether a question's text or code names a
 // sensitive topic.

@@ -401,7 +401,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	wctx := context.WithoutCancel(ctx)
 
 	if cancelledID != "" {
-		return c.reaccept(ctx, wctx, logger, sel, contactID, cancelledID, answers)
+		return c.reaccept(ctx, wctx, logger, eventUID, sel, contactID, cancelledID, answers)
 	}
 	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
 		EventID:            sel.CventEventID,
@@ -446,21 +446,40 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 //
 // Cvent merges answers into the attendee's, so each question of the form the
 // person did not answer is sent cleared: an answer from the cancelled
-// registration must not carry over.
-func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, sel *Selection, contactID, attendeeID string,
-	answers []cvent.Answer) (*attempts.Attempt, error) {
-	err := c.r.cvent.ReacceptAttendee(wctx, cvent.Reacceptance{
-		AttendeeID:         attendeeID,
-		EventID:            sel.CventEventID,
-		ContactID:          contactID,
-		AdmissionItemID:    sel.Ticket.AdmissionItemID,
-		RegistrationTypeID: sel.Ticket.RegistrationTypeID,
-		Answers:            withCleared(sel.Questions, answers),
-	})
+// registration must not carry over. On LF's account Cvent refuses to clear
+// some questions (422, Dec 15), and its API does not show which, so when it
+// refuses the values the re-acceptance is sent again clearing only the
+// questions the edit form hides as sensitive, then clearing none (see
+// clearings). A refused write changed nothing, so sending again is safe.
+func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
+	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
+	// The event was checked as native before the attempt; without its
+	// configuration every question counts as sensitive.
+	event, _ := c.r.tickets.events.Native(eventUID)
+	tries := clearings(sel.Questions, event.ReusableQuestions(), answers)
+	var err error
+	var sent []cvent.Answer
+	for i, try := range tries {
+		sent = try
+		err = c.r.cvent.ReacceptAttendee(wctx, cvent.Reacceptance{
+			AttendeeID:         attendeeID,
+			EventID:            sel.CventEventID,
+			ContactID:          contactID,
+			AdmissionItemID:    sel.Ticket.AdmissionItemID,
+			RegistrationTypeID: sel.Ticket.RegistrationTypeID,
+			Answers:            try,
+		})
+		if i == len(tries)-1 || !valuesRefused(err) {
+			break
+		}
+		logger.WarnContext(ctx, "cvent refused the re-acceptance's cleared questions; sending it again clearing fewer",
+			"questions_cleared", len(try)-len(answers), "questions_to_clear", len(tries[i+1])-len(answers))
+	}
 	var a *attempts.Attempt
 	switch {
 	case err == nil:
-		logger.InfoContext(ctx, "cancelled cvent attendee registered again")
+		logger.InfoContext(ctx, "cancelled cvent attendee registered again",
+			"questions_cleared", len(sent)-len(answers), "questions_not_cleared", len(tries[0])-len(sent))
 		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
 	case writeNotProcessed(err):
 		code := refusalCode(err)
@@ -489,12 +508,28 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, sel *S
 	return a, nil
 }
 
+// clearings are the answer sets a re-acceptance tries, in order: the answers
+// with every other question of the form cleared; then with only the other
+// questions the edit form hides as sensitive cleared; then the answers alone.
+// A set that clears no fewer questions than the one before it is left out.
+func clearings(questions []cvent.Question, reusable []string, answers []cvent.Answer) [][]cvent.Answer {
+	all := withCleared(questions, answers, func(cvent.Question) bool { return true })
+	sensitive := withCleared(questions, answers, func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) })
+	out := [][]cvent.Answer{all}
+	for _, next := range [][]cvent.Answer{sensitive, answers} {
+		if len(next) < len(out[len(out)-1]) {
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
 // withCleared returns the answers, with every other question of the form
-// added with no values, which clears it.
-func withCleared(questions []cvent.Question, answers []cvent.Answer) []cvent.Answer {
+// that clear selects added with no values, which clears it.
+func withCleared(questions []cvent.Question, answers []cvent.Answer, clear func(cvent.Question) bool) []cvent.Answer {
 	out := slices.Clone(answers)
 	for _, q := range questions {
-		if !slices.ContainsFunc(answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, q.ID) }) {
+		if clear(q) && !slices.ContainsFunc(answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, q.ID) }) {
 			out = append(out, cvent.Answer{QuestionID: q.ID, Values: []string{}})
 		}
 	}

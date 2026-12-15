@@ -50,9 +50,12 @@ func main() {
 	vars := flag.String("vars", "bin/.vars", "sandbox Cvent credentials file, with -local")
 	linkCode := flag.String("link-code", "", "the event's Cvent web link code, to resolve it by (set with -local)")
 	unserved := flag.String("unserved", "", "Cvent event ID of an Active event not configured, to resolve as not_served")
+	editQuestion := flag.String("edit-question", "",
+		"ID of a one-line text question to edit (default: the first); Cvent may refuse free text for a question with a format rule")
 	flag.Parse()
 
-	r := &runner{base: strings.TrimRight(*base, "/"), event: *event, write: *write, linkCode: *linkCode, unserved: *unserved,
+	r := &runner{base: strings.TrimRight(*base, "/"), event: *event, write: *write,
+		linkCode: *linkCode, unserved: *unserved, editQuestion: *editQuestion,
 		token: os.Getenv("SMOKE_TOKEN"), webhookToken: os.Getenv("SMOKE_WEBHOOK_TOKEN"),
 		client: &http.Client{Timeout: 60 * time.Second}}
 	if *local {
@@ -89,7 +92,7 @@ type result struct {
 
 type runner struct {
 	base, event, token, webhookToken string
-	linkCode, unserved               string
+	linkCode, unserved, editQuestion string
 	write                            bool
 	client                           *http.Client
 	local                            *stack
@@ -287,10 +290,16 @@ func (r *runner) edit(reg string) {
 	}
 	var qid string
 	for _, q := range list(form, "questions") {
-		if q := q.(map[string]any); q["type"] == "OpenEndedTextOneLine" {
+		if q := q.(map[string]any); q["type"] == "OpenEndedTextOneLine" &&
+			(r.editQuestion == "" || strings.EqualFold(fmt.Sprint(q["id"]), r.editQuestion)) {
 			qid, _ = q["id"].(string)
 			break
 		}
+	}
+	if qid == "" && r.editQuestion != "" {
+		r.add("PUT /registrations/{registration_uid}", "-edit-question is a one-line text question of the form", false,
+			"not on the form")
+		return
 	}
 	if qid == "" {
 		r.skip("PUT /registrations/{registration_uid}", "no one-line text question to edit")

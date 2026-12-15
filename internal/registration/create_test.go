@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -108,7 +109,10 @@ type fakeWriter struct {
 	reacceptErr     error
 	reacceptApplied bool
 	reacceptLag     bool
-	calls           atomic.Int32
+	// reacceptRefusesClear lists questions Cvent refuses to clear, as LF's
+	// account does some: a re-acceptance clearing one is refused (422).
+	reacceptRefusesClear []string
+	calls                atomic.Int32
 }
 
 func newWriter() *fakeWriter {
@@ -362,6 +366,11 @@ func (f *fakeWriter) ReacceptAttendee(_ context.Context, x cvent.Reacceptance) e
 	defer f.mu.Unlock()
 	x.Answers = slices.Clone(x.Answers)
 	f.reaccepts = append(f.reaccepts, x)
+	if slices.ContainsFunc(x.Answers, func(a cvent.Answer) bool {
+		return len(a.Values) == 0 && slices.Contains(f.reacceptRefusesClear, a.QuestionID)
+	}) {
+		return &cvent.Error{Reason: cvent.ReasonRejected, Status: http.StatusUnprocessableEntity}
+	}
 	if f.reacceptErr != nil && !f.reacceptApplied {
 		return f.reacceptErr
 	}
