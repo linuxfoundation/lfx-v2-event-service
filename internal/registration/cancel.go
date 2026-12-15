@@ -149,7 +149,7 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 		return claimed, nil
 	case refused(err):
 		r.releaseCancel(ctx, logger, a.UID)
-		logger.ErrorContext(ctx, "cancellation refused by Cvent; the person is sent to Cvent", log.ErrKey, err)
+		logger.ErrorContext(ctx, "cancellation refused by Cvent; the person is sent to Cvent", deniedAttrs(err)...)
 		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	default:
 		// Not sent: an outage, or the request was refused before Cvent.

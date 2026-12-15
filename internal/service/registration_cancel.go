@@ -71,7 +71,7 @@ func (s *Service) CancelRegistration(ctx context.Context, p *svc.CancelRegistrat
 		return nil, errUpstreamUnavailable()
 	default:
 		// Cvent could not be read, or refused the cancellation.
-		slog.WarnContext(ctx, "registration cancellation failed", "registration_uid", p.RegistrationUID, log.ErrKey, err)
+		cventFailed(ctx, "registration cancellation failed", err, "registration_uid", p.RegistrationUID)
 		return nil, errUpstreamUnavailable()
 	}
 	action := actionNone

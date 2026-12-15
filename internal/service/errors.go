@@ -14,6 +14,7 @@ import (
 
 	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
@@ -95,4 +96,16 @@ func designedBody(err error) (any, bool) {
 		return svcsvr.NewResolveEventNotServedResponseBody(e), true
 	}
 	return nil, false
+}
+
+// cventFailed logs a Cvent call that failed a request. A refusal of the
+// service's own credentials is logged at ERROR, since only an operator can
+// fix it; any other failure may pass, so it is a WARN.
+func cventFailed(ctx context.Context, msg string, err error, attrs ...any) {
+	attrs = append(attrs, log.ErrKey, err)
+	if registration.AccessDenied(err) {
+		slog.ErrorContext(ctx, msg, append(attrs, "error_code", registration.CodeCventAccessDenied)...)
+		return
+	}
+	slog.WarnContext(ctx, msg, attrs...)
 }

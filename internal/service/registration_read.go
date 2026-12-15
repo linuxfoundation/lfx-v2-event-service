@@ -59,7 +59,7 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 	case errors.Is(err, registration.ErrNoAcceptedRegistration), errors.Is(err, config.ErrEventNotConfigured):
 		return nil, errRegistrationNotFound()
 	case errors.As(err, &upstream):
-		slog.WarnContext(ctx, "registration read unavailable: cvent read failed", "event_uid", p.EventUID, log.ErrKey, err)
+		cventFailed(ctx, "registration read unavailable: cvent read failed", err, "event_uid", p.EventUID)
 		return nil, errUpstreamUnavailable()
 	case err != nil:
 		slog.ErrorContext(ctx, "registration read failed", "event_uid", p.EventUID, log.ErrKey, err)

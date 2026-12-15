@@ -134,7 +134,7 @@ func (s *Service) formError(ctx context.Context, eventUID string, err error) err
 		errors.Is(err, config.ErrEventNotEnabled):
 		return errNotFound()
 	case errors.As(err, &upstream):
-		slog.WarnContext(ctx, "registration form unavailable: cvent read failed", "event_uid", eventUID, log.ErrKey, err)
+		cventFailed(ctx, "registration form unavailable: cvent read failed", err, "event_uid", eventUID)
 		return &svc.UpstreamUnavailableError{
 			Code:    "upstream_unavailable",
 			Message: "Registration data is temporarily unavailable. Try again.",
