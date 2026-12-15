@@ -137,13 +137,8 @@ func (s *Service) createError(ctx context.Context, eventUID string, err error) e
 	case errors.Is(err, attempts.ErrIdempotencyConflict):
 		return &svc.ConflictError{Code: "idempotency_conflict",
 			Message: "The Idempotency-Key was used for a different submission. Use a new key."}
-	case errors.As(err, &upstream) && registration.AccessDenied(err):
-		// The form's reads are refused too, so this is an operator's to fix.
-		slog.ErrorContext(ctx, "registration unavailable: cvent refused the service's credentials",
-			"event_uid", eventUID, log.ErrKey, err)
-		return errUpstreamUnavailable()
 	case errors.As(err, &upstream):
-		slog.WarnContext(ctx, "registration unavailable: cvent read failed", "event_uid", eventUID, log.ErrKey, err)
+		cventFailed(ctx, "registration unavailable: cvent read failed", err, "event_uid", eventUID)
 		return errUpstreamUnavailable()
 	case errors.As(err, &state):
 		slog.ErrorContext(ctx, "registration unavailable: state store failed", "event_uid", eventUID, log.ErrKey, err)

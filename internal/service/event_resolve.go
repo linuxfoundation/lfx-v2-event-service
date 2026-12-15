@@ -75,7 +75,7 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 	case errors.Is(err, registration.ErrEventNotServed):
 		return nil, errEventNotServed()
 	case errors.As(err, &upstream):
-		slog.WarnContext(ctx, "event not resolved: cvent read failed", log.ErrKey, err)
+		cventFailed(ctx, "event not resolved: cvent read failed", err)
 		return nil, &svc.UpstreamUnavailableError{Code: "upstream_unavailable",
 			Message: "The event cannot be found right now. Try again."}
 	case err != nil:

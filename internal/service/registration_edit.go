@@ -136,7 +136,7 @@ func (s *Service) editError(ctx context.Context, uid string, err error) error {
 		return errUpstreamUnavailable()
 	default:
 		// Cvent could not be read or written.
-		slog.WarnContext(ctx, "registration edit failed", "registration_uid", uid, log.ErrKey, err)
+		cventFailed(ctx, "registration edit failed", err, "registration_uid", uid)
 		return errUpstreamUnavailable()
 	}
 }

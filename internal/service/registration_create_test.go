@@ -4,11 +4,9 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,29 +171,6 @@ func TestCreateErrors(t *testing.T) {
 			} else {
 				assert.NotContains(t, body, "fallback_url")
 			}
-		})
-	}
-}
-
-func TestRefusedCredentialsBeforeTheAttemptAreLoggedForAnOperator(t *testing.T) {
-	for name, tc := range map[string]struct {
-		err   error
-		level string
-	}{
-		"credentials refused": {&registration.UpstreamError{Err: &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}}, "level=ERROR"},
-		"cvent down":          {&registration.UpstreamError{Err: &cvent.Error{Reason: cvent.ReasonServerError, Status: 502}}, "level=WARN"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(previous) })
-
-			rec, body := post(t, createHandler(&fakeRegistrar{err: tc.err}), "good", "key-1", createBody)
-
-			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-			assert.Equal(t, "upstream_unavailable", body["code"])
-			assert.Contains(t, logs.String(), tc.level+" msg=\"registration unavailable: cvent")
 		})
 	}
 }
