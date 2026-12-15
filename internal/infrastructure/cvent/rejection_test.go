@@ -119,11 +119,26 @@ func TestRejectedItemLogsTheFieldNotTheValue(t *testing.T) {
 	_, err := c.CreateContact(context.Background(), NewContact{Email: "o.brien@example.org", FirstName: "Obrien"})
 
 	assert.Equal(t, ReasonItemRejected, reason(t, err))
+	assert.Contains(t, logs.String(), "cvent_rejection_shape=wrapped")
 	assert.Contains(t, logs.String(), `cvent_codes="[Bad Argument 422]"`)
 	assert.Contains(t, logs.String(), "cvent_targets=[Contact]")
 	assert.Contains(t, logs.String(), `cvent_fields="[email emailAddress]"`)
 	assert.NotContains(t, logs.String(), "brien", "submitted values are not logged")
 	assert.NotContains(t, logs.String(), "Validation Failure", "messages are not logged")
+}
+
+func TestRejectedItemWithOnlyAMessageLogsTheField(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusMultiStatus, []any{map[string]any{"status": 400, "message": "firstName is required for Obrien"}})
+	})
+	logs := captureLogs(t)
+
+	_, err := c.CreateContact(context.Background(), NewContact{Email: "a@example.org", FirstName: "Obrien"})
+
+	assert.Equal(t, ReasonItemRejected, reason(t, err))
+	assert.Contains(t, logs.String(), "cvent_rejection_shape=object")
+	assert.Contains(t, logs.String(), "cvent_fields=[firstName]")
+	assert.NotContains(t, logs.String(), "Obrien", "submitted values are not logged")
 }
 
 func TestRefusedWriteLogsTheFieldNotTheValue(t *testing.T) {
@@ -157,3 +172,15 @@ func TestCreatedItemStillReturnsItsID(t *testing.T) {
 type rawJSON string
 
 func (r rawJSON) MarshalJSON() ([]byte, error) { return []byte(r), nil }
+
+func TestUnreadableItemIsLoggedAsSuch(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusMultiStatus, []any{"created"})
+	})
+	logs := captureLogs(t)
+
+	_, err := c.CreateContact(context.Background(), NewContact{Email: "a@example.org"})
+
+	assert.Equal(t, ReasonOutcomeUnknown, reason(t, err))
+	assert.Contains(t, logs.String(), "cvent write outcome unknown: item not readable")
+}

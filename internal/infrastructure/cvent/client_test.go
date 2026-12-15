@@ -412,6 +412,10 @@ func TestMultiStatusItemResults(t *testing.T) {
 			items: []any{map[string]any{"status": 201, "data": nil}},
 			want:  ReasonOutcomeUnknown,
 		},
+		"item that is not an object is not read": {
+			items: []any{"created"},
+			want:  ReasonOutcomeUnknown,
+		},
 		"item 500 may have been created": {
 			items: []any{map[string]any{"status": 500}},
 			want:  ReasonOutcomeUnknown,

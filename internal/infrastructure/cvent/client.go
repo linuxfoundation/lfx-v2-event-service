@@ -648,7 +648,9 @@ func (r itemResult) created() (id string, ok bool) {
 // may repeat submitted values in them: a rejection logs only what
 // rejectionAttrs allows.
 func (c *Client) createOne(ctx context.Context, path string, item any) (string, error) {
-	var results []itemResult
+	// Each item is kept raw too: a rejection is read from the whole item,
+	// whose own message may name the field.
+	var results []json.RawMessage
 	if err := c.write(ctx, http.MethodPost, path, []any{item}, &results); err != nil {
 		return "", err
 	}
@@ -657,7 +659,11 @@ func (c *Client) createOne(ctx context.Context, path string, item any) (string, 
 		log.ErrorContext(ctx, "cvent write outcome unknown: unexpected item count", "items", len(results))
 		return "", fail(ReasonOutcomeUnknown, 0)
 	}
-	r := results[0]
+	var r itemResult
+	if json.Unmarshal(results[0], &r) != nil {
+		log.ErrorContext(ctx, "cvent write outcome unknown: item not readable")
+		return "", fail(ReasonOutcomeUnknown, 0)
+	}
 	id, ok := r.created()
 	if !ok {
 		log.ErrorContext(ctx, "cvent write outcome unknown: item not readable", "item_status", r.Status)
@@ -667,7 +673,7 @@ func (c *Client) createOne(ctx context.Context, path string, item any) (string, 
 	case r.Status >= 200 && r.Status < 300 && IsID(id):
 		return id, nil
 	case r.Status >= 400 && r.Status < 500:
-		log.WarnContext(ctx, "cvent write item rejected", append([]any{"item_status", r.Status}, rejectionAttrs(r.Data)...)...)
+		log.WarnContext(ctx, "cvent write item rejected", append([]any{"item_status", r.Status}, rejectionAttrs(results[0])...)...)
 		return "", fail(ReasonItemRejected, r.Status)
 	default:
 		// A 2xx item without a usable id, a 5xx item or an unknown status
