@@ -45,7 +45,7 @@ var rejectionFields = []string{
 var (
 	rejectionCodes = []string{
 		"Bad Argument", "Bad Request", "Validation Failure", "Invalid Argument",
-		"Not Found", "Conflict", "Duplicate", "Forbidden", "Unauthorized",
+		"Not Found", "Conflict", "Duplicate", "Forbidden", "Unauthorized", "ServerError",
 	}
 	rejectionTargets = []string{
 		"Contact", "Attendee", "Event", "Answer", "Question",

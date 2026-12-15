@@ -56,6 +56,16 @@ func TestRejectionAttrs(t *testing.T) {
 				slog.Any("cvent_fields", []string{"countryCode"}),
 			},
 		},
+		"LF's refusal of an answer: a sentence as the target is other": {
+			raw: `{"status":422,"message":"Something went wrong while associating attendee to an event.","data":` +
+				`{"code":"ServerError","message":"An error has occurred.","target":"Invalid answer provided for the registration question."}}`,
+			want: []any{
+				shape("wrapped"),
+				slog.Any("cvent_codes", []string{"ServerError"}),
+				slog.Any("cvent_targets", []string{"other"}),
+				slog.Any("cvent_fields", []string{"event"}),
+			},
+		},
 		"wrapped: both levels are read": {
 			raw:  `{"code":"Conflict","data":{"code":"Bad Argument"}}`,
 			want: []any{shape("wrapped"), slog.Any("cvent_codes", []string{"Conflict", "Bad Argument"})},
