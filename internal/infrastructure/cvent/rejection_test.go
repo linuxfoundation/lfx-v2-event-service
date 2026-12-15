@@ -7,7 +7,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +22,7 @@ const (
 )
 
 func TestRejectionAttrs(t *testing.T) {
+	shape := func(s string) any { return slog.String("cvent_rejection_shape", s) }
 	cases := map[string]struct {
 		raw  string
 		want []any
@@ -30,6 +30,7 @@ func TestRejectionAttrs(t *testing.T) {
 		"details name the field": {
 			raw: rejectedEmail,
 			want: []any{
+				shape("object"),
 				slog.Any("cvent_codes", []string{"Bad Argument", "422"}),
 				slog.Any("cvent_targets", []string{"Contact"}),
 				// "The email '…' supplied for field 'emailAddress'": a listed
@@ -40,30 +41,64 @@ func TestRejectionAttrs(t *testing.T) {
 		"an unquoted value next to the field": {
 			raw: rejectedCountry,
 			want: []any{
+				shape("object"),
+				slog.Any("cvent_codes", []string{"Bad Argument"}),
+				slog.Any("cvent_targets", []string{"Contact"}),
+				slog.Any("cvent_fields", []string{"countryCode"}),
+			},
+		},
+		"wrapped as a multi-status item": {
+			raw: `{"status":400,"message":"Something went wrong while processing the entity.","data":` + rejectedCountry + `}`,
+			want: []any{
+				shape("wrapped"),
+				slog.Any("cvent_codes", []string{"Bad Argument"}),
+				slog.Any("cvent_targets", []string{"Contact"}),
+				slog.Any("cvent_fields", []string{"countryCode"}),
+			},
+		},
+		"wrapped: both levels are read": {
+			raw:  `{"code":"Conflict","data":{"code":"Bad Argument"}}`,
+			want: []any{shape("wrapped"), slog.Any("cvent_codes", []string{"Conflict", "Bad Argument"})},
+		},
+		"null data is not a wrapper": {
+			raw:  `{"code":"Conflict","data":null}`,
+			want: []any{shape("object"), slog.Any("cvent_codes", []string{"Conflict"})},
+		},
+		"an array of items: the first is read": {
+			raw: `[{"status":400,"data":` + rejectedCountry + `},{"status":400,"data":{"code":"Conflict"}}]`,
+			want: []any{
+				shape("array"),
 				slog.Any("cvent_codes", []string{"Bad Argument"}),
 				slog.Any("cvent_targets", []string{"Contact"}),
 				slog.Any("cvent_fields", []string{"countryCode"}),
 			},
 		},
 		"several fields in one message, each once": {
-			raw: `{"message":"firstName lastName and firstName are required"}`,
-			want: []any{
-				slog.Any("cvent_fields", []string{"firstName", "lastName"}),
-			},
+			raw:  `{"message":"firstName lastName and firstName are required"}`,
+			want: []any{shape("object"), slog.Any("cvent_fields", []string{"firstName", "lastName"})},
 		},
 		"a field name with a digit": {
 			raw:  `{"message":"address1 is too long"}`,
-			want: []any{slog.Any("cvent_fields", []string{"address1"})},
+			want: []any{shape("object"), slog.Any("cvent_fields", []string{"address1"})},
 		},
 		"a field name inside a longer word is not a mention": {
 			raw:  `{"message":"emails and sourceIds"}`,
-			want: nil,
+			want: []any{shape("object")},
 		},
-		"a code or target that is not a short identifier is left out": {
-			raw: `{"code":"o.brien@example.org","target":"` + strings.Repeat("a", 41) + `"}`,
+		"a code or target not listed is other, even shaped like a name or an id": {
+			raw: `{"code":"Jane Doe","target":"3f2c1e9a-8b7d-4c6e-9f10-2a3b4c5d6e7f",` +
+				`"details":[{"code":"4220","target":"Jane"},{"code":"Conflict","target":"sourceId"}]}`,
+			want: []any{
+				shape("object"),
+				slog.Any("cvent_codes", []string{"other", "Conflict"}),
+				slog.Any("cvent_targets", []string{"other", "sourceId"}),
+			},
 		},
-		"not a rejection": {raw: `["not", "an", "object"]`},
-		"empty":           {raw: ``},
+		"not a rejection":            {raw: `["not", "an", "object"]`, want: []any{shape("unparsed")}},
+		"an empty array":             {raw: `[]`, want: []any{shape("unparsed")}},
+		"a string":                   {raw: `"o.brien@example.org"`, want: []any{shape("unparsed")}},
+		"empty":                      {raw: ``, want: []any{shape("unparsed")}},
+		"data that is not an object": {raw: `{"status":400,"data":"Jane"}`, want: []any{shape("object")}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -101,6 +136,8 @@ func TestRefusedWriteLogsTheFieldNotTheValue(t *testing.T) {
 
 	assert.Equal(t, ReasonRejected, reason(t, err))
 	assert.Contains(t, logs.String(), "cvent refused a write")
+	assert.Contains(t, logs.String(), "cvent_rejection_shape=object")
+	assert.Contains(t, logs.String(), `cvent_codes="[Bad Argument]"`)
 	assert.Contains(t, logs.String(), "cvent_fields=[countryCode]")
 	assert.NotContains(t, logs.String(), "Obrienland", "submitted values are not logged")
 }

@@ -623,15 +623,23 @@ type itemResult struct {
 	Data   json.RawMessage `json:"data"`
 }
 
-// createdID returns the id of the entity an item created, if it holds one.
-func (r itemResult) createdID() string {
-	var created struct {
+// created returns the id of the entity an item created, if it holds one. ok
+// is false when data is neither absent, null nor an object with a string id:
+// such an item is not read, whatever its status.
+func (r itemResult) created() (id string, ok bool) {
+	if len(r.Data) == 0 {
+		return "", true
+	}
+	var created *struct {
 		ID string `json:"id"`
 	}
 	if json.Unmarshal(r.Data, &created) != nil {
-		return ""
+		return "", false
 	}
-	return created.ID
+	if created == nil {
+		return "", true
+	}
+	return created.ID, true
 }
 
 // createOne posts a one-item array and returns the created id. Cvent answers
@@ -650,9 +658,14 @@ func (c *Client) createOne(ctx context.Context, path string, item any) (string, 
 		return "", fail(ReasonOutcomeUnknown, 0)
 	}
 	r := results[0]
+	id, ok := r.created()
+	if !ok {
+		log.ErrorContext(ctx, "cvent write outcome unknown: item not readable", "item_status", r.Status)
+		return "", fail(ReasonOutcomeUnknown, r.Status)
+	}
 	switch {
-	case r.Status >= 200 && r.Status < 300 && IsID(r.createdID()):
-		return r.createdID(), nil
+	case r.Status >= 200 && r.Status < 300 && IsID(id):
+		return id, nil
 	case r.Status >= 400 && r.Status < 500:
 		log.WarnContext(ctx, "cvent write item rejected", append([]any{"item_status", r.Status}, rejectionAttrs(r.Data)...)...)
 		return "", fail(ReasonItemRejected, r.Status)

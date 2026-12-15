@@ -15,9 +15,9 @@ import (
 //
 // The messages repeat the submitted values, sometimes unquoted ("The value
 // ZZZ is not a known countryCode"), so no message is ever logged, even
-// redacted. What is logged is Cvent's codes and targets, when they are short
-// identifiers, and which of the field names below the messages mention: the
-// log can only ever hold words from that fixed list.
+// redacted. Codes and targets may hold values too. So the log gets only words
+// from fixed lists: the codes and targets below, any other as "other", and
+// which of the field names below the messages mention.
 type rejection struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -27,6 +27,8 @@ type rejection struct {
 		Message string `json:"message"`
 		Target  string `json:"target"`
 	} `json:"details"`
+	// Data holds the rejection when it is wrapped as a multi-status item is.
+	Data json.RawMessage `json:"data"`
 }
 
 // rejectionFields are the fields the service writes, under the names it sends
@@ -38,26 +40,43 @@ var rejectionFields = []string{
 	"answers", "question", "sendEmail", "referenceId", "status", "contactType",
 }
 
+// rejectionCodes and rejectionTargets are the codes and targets logged as they
+// are. A code of three digits is logged too: Cvent gives HTTP statuses there.
 var (
+	rejectionCodes = []string{
+		"Bad Argument", "Bad Request", "Validation Failure", "Invalid Argument",
+		"Not Found", "Conflict", "Duplicate", "Forbidden", "Unauthorized",
+	}
+	rejectionTargets = []string{
+		"Contact", "Attendee", "Event", "Answer", "Question",
+		"AdmissionItem", "RegistrationType", "RegistrationPath",
+	}
+	rejectionStatus = regexp.MustCompile(`^[0-9]{3}$`)
 	// rejectionWord splits a message into words: a field name counts only as
 	// a whole word, so "email" is not found inside "emailAddress".
 	rejectionWord = regexp.MustCompile(`[A-Za-z0-9_]+`)
-	// rejectionIdentifier is what a code or target must look like to be logged.
-	rejectionIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$`)
 )
 
 // rejectionAttrs reads a rejection and returns the log attributes it allows.
-// It returns none when raw is not a rejection.
+// cvent_rejection_shape tells how the body was read, so a body not understood
+// ("unparsed") is told apart from a rejection naming nothing.
 func rejectionAttrs(raw []byte) []any {
-	var r rejection
-	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil {
-		return nil
-	}
+	rejections, shape := parseRejection(raw)
 	var codes, targets, fields []string
-	add := func(list *[]string, s string) {
-		if rejectionIdentifier.MatchString(s) && !slices.Contains(*list, s) {
+	add := func(list *[]string, s string, known func(string) bool) {
+		if s == "" {
+			return
+		}
+		if !known(s) {
+			s = "other"
+		}
+		if !slices.Contains(*list, s) {
 			*list = append(*list, s)
 		}
+	}
+	knownCode := func(s string) bool { return slices.Contains(rejectionCodes, s) || rejectionStatus.MatchString(s) }
+	knownTarget := func(s string) bool {
+		return slices.Contains(rejectionTargets, s) || slices.Contains(rejectionFields, s)
 	}
 	mentioned := func(message string) {
 		for _, w := range rejectionWord.FindAllString(message, -1) {
@@ -66,15 +85,17 @@ func rejectionAttrs(raw []byte) []any {
 			}
 		}
 	}
-	add(&codes, r.Code)
-	add(&targets, r.Target)
-	mentioned(r.Message)
-	for _, d := range r.Details {
-		add(&codes, d.Code)
-		add(&targets, d.Target)
-		mentioned(d.Message)
+	for _, r := range rejections {
+		add(&codes, r.Code, knownCode)
+		add(&targets, r.Target, knownTarget)
+		mentioned(r.Message)
+		for _, d := range r.Details {
+			add(&codes, d.Code, knownCode)
+			add(&targets, d.Target, knownTarget)
+			mentioned(d.Message)
+		}
 	}
-	var attrs []any
+	attrs := []any{slog.String("cvent_rejection_shape", shape)}
 	if len(codes) > 0 {
 		attrs = append(attrs, slog.Any("cvent_codes", codes))
 	}
@@ -85,4 +106,30 @@ func rejectionAttrs(raw []byte) []any {
 		attrs = append(attrs, slog.Any("cvent_fields", fields))
 	}
 	return attrs
+}
+
+// parseRejection reads a rejection as an object, as an object wrapping it in
+// data (a multi-status item), or as an array of such items, of which the
+// first is read. It returns the levels read, outermost first, and the shape.
+func parseRejection(raw []byte) ([]rejection, string) {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) == nil {
+		if len(items) == 0 {
+			return nil, "unparsed"
+		}
+		rejections, shape := parseRejection(items[0])
+		if shape == "unparsed" {
+			return nil, shape
+		}
+		return rejections, "array"
+	}
+	var r rejection
+	if json.Unmarshal(raw, &r) != nil {
+		return nil, "unparsed"
+	}
+	var inner rejection
+	if len(r.Data) > 0 && string(r.Data) != "null" && json.Unmarshal(r.Data, &inner) == nil {
+		return []rejection{r, inner}, "wrapped"
+	}
+	return []rejection{r}, "object"
 }
