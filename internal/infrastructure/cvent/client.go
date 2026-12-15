@@ -336,9 +336,10 @@ func (c *Client) write(ctx context.Context, method, path string, body any, out a
 		log.ErrorContext(ctx, "cvent write outcome unknown", "status", status, "reason", ReasonOutcomeUnknown)
 		return fail(ReasonOutcomeUnknown, status)
 	case status >= 400:
+		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, maxDrainBytes))
 		drain(resp)
 		reason := clientErrorReason(status)
-		log.WarnContext(ctx, "cvent refused a write", "status", status, "reason", reason)
+		log.WarnContext(ctx, "cvent refused a write", append([]any{"status", status, "reason", reason}, rejectionAttrs(refusal)...)...)
 		return fail(reason, status)
 	default:
 		// A redirect or other unexpected status may follow a committed write,
@@ -615,18 +616,29 @@ func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]js
 	return nil, fail(ReasonBadResponse, 0)
 }
 
-// itemResult is one item of a multi-status (207) write response.
+// itemResult is one item of a multi-status (207) write response. Data holds
+// the created entity, or the rejection when the item failed.
 type itemResult struct {
-	Status int `json:"status"`
-	Data   *struct {
+	Status int             `json:"status"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// createdID returns the id of the entity an item created, if it holds one.
+func (r itemResult) createdID() string {
+	var created struct {
 		ID string `json:"id"`
-	} `json:"data"`
+	}
+	if json.Unmarshal(r.Data, &created) != nil {
+		return ""
+	}
+	return created.ID
 }
 
 // createOne posts a one-item array and returns the created id. Cvent answers
 // with a list of per-item results, so an HTTP 2xx or 207 is not success: the
 // item's own status decides. Item messages are never logged, because Cvent
-// may repeat submitted values in them.
+// may repeat submitted values in them: a rejection logs only what
+// rejectionAttrs allows.
 func (c *Client) createOne(ctx context.Context, path string, item any) (string, error) {
 	var results []itemResult
 	if err := c.write(ctx, http.MethodPost, path, []any{item}, &results); err != nil {
@@ -639,10 +651,10 @@ func (c *Client) createOne(ctx context.Context, path string, item any) (string, 
 	}
 	r := results[0]
 	switch {
-	case r.Status >= 200 && r.Status < 300 && r.Data != nil && IsID(r.Data.ID):
-		return r.Data.ID, nil
+	case r.Status >= 200 && r.Status < 300 && IsID(r.createdID()):
+		return r.createdID(), nil
 	case r.Status >= 400 && r.Status < 500:
-		log.WarnContext(ctx, "cvent write item rejected", "item_status", r.Status)
+		log.WarnContext(ctx, "cvent write item rejected", append([]any{"item_status", r.Status}, rejectionAttrs(r.Data)...)...)
 		return "", fail(ReasonItemRejected, r.Status)
 	default:
 		// A 2xx item without a usable id, a 5xx item or an unknown status
