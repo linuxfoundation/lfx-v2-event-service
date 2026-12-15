@@ -5,7 +5,9 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,10 +19,13 @@ import (
 )
 
 // cancelledInCvent gives the person's contact a cancelled attendee on the
-// event, as Cvent holds one after a cancellation: no admission item.
+// event, as Cvent holds one after a cancellation: no admission item, and the
+// reference of the earlier registration.
 func (h *harness) cancelledInCvent() {
 	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: email, SourceID: lfid, Named: true}}
-	a := h.inCvent(func(a *cvent.Attendee) { a.Status = "Cancelled"; a.AdmissionItemID = "" })
+	a := h.inCvent(func(a *cvent.Attendee) {
+		a.Status, a.AdmissionItemID, a.ReferenceID = "Cancelled", "", "utm_source=earlier"
+	})
 	h.writer.mu.Lock()
 	defer h.writer.mu.Unlock()
 	h.writer.attendees[contactID] = []cvent.Attendee{a}
@@ -33,6 +38,14 @@ func (h *harness) reconcileAfter(t *testing.T, d time.Duration) {
 	require.NoError(t, h.r.ReconcileUnsettled(context.Background()))
 }
 
+// failingAwaiting is the attempt store with MarkAwaiting failing, as when
+// the store is unavailable right after the Cvent write.
+type failingAwaiting struct{ *attempts.Store }
+
+func (failingAwaiting) MarkAwaiting(context.Context, string, string) (*attempts.Attempt, error) {
+	return nil, errors.New("state store unavailable")
+}
+
 func TestCancelledAttendeeIsAcceptedAgain(t *testing.T) {
 	h := newHarness(t)
 	h.cancelledInCvent()
@@ -41,18 +54,36 @@ func TestCancelledAttendeeIsAcceptedAgain(t *testing.T) {
 
 	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
 	assert.Equal(t, attendee, a.AttendeeID)
-	assert.False(t, a.ReacceptedAt.IsZero())
+	assert.Equal(t, attendee, a.ReacceptAttendeeID)
 	assert.Zero(t, h.writer.creates(), "Cvent refuses a second attendee for the contact")
-	require.Len(t, h.writer.reaccepts, 1)
-	assert.Equal(t, cvent.Reacceptance{AttendeeID: attendee, EventID: cventEventID, ContactID: contactID,
-		AdmissionItemID: itemID, RegistrationTypeID: attendeeType, Answers: h.request("").Submission.Answers},
-		h.writer.reaccepts[0])
 	assert.Empty(t, h.writer.contactCreates)
+	require.Len(t, h.writer.reaccepts, 1)
+	x := h.writer.reaccepts[0]
+	assert.Equal(t, cvent.Reacceptance{AttendeeID: attendee, EventID: cventEventID, ContactID: contactID,
+		AdmissionItemID: itemID, RegistrationTypeID: attendeeType, Answers: x.Answers}, x)
+	require.Len(t, x.Answers, 3)
+	assert.Equal(t, companyQ, x.Answers[0].QuestionID)
+	assert.Equal(t, dietQ, x.Answers[1].QuestionID)
+	assert.Equal(t, cvent.Answer{QuestionID: topicsQ, Values: []string{}}, x.Answers[2],
+		"an unanswered question is cleared: Cvent merges answers, so the cancelled registration's would stay")
 
 	h.pass(t)
 	got := h.attempt(t, a.UID)
 	assert.Equal(t, attempts.StateConfirmed, got.State)
 	assert.Equal(t, confirmation, got.ConfirmationNumber)
+}
+
+func TestTheOwnContactsAttendeeIsTheOneAcceptedAgain(t *testing.T) {
+	h := newHarness(t)
+	h.cancelledInCvent()
+	h.writer.contacts = append(h.writer.contacts, cvent.Contact{ID: otherID, Email: email, SourceID: "someone-else", Named: true})
+	h.writer.attendees[otherID] = []cvent.Attendee{{ID: "a77e0dee-0000-4000-8000-000000000002", Status: "Cancelled"}}
+
+	a := h.register(t, "key-1")
+
+	require.Len(t, h.writer.reaccepts, 1)
+	assert.Equal(t, attendee, h.writer.reaccepts[0].AttendeeID)
+	assert.Equal(t, contactID, a.ContactID)
 }
 
 func TestReacceptedAttendeeShownLateIsWaitedFor(t *testing.T) {
@@ -62,48 +93,104 @@ func TestReacceptedAttendeeShownLateIsWaitedFor(t *testing.T) {
 	a := h.register(t, "key-1")
 
 	h.reconcileAfter(t, time.Minute)
-	got := h.attempt(t, a.UID)
-	assert.Equal(t, attempts.StateAwaitingConfirmation, got.State, "still cancelled in Cvent: not escalated yet")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, h.attempt(t, a.UID).State,
+		"still cancelled in Cvent: not escalated as cancelled")
 
 	h.writer.showReacceptance(attendee)
 	h.reconcileAfter(t, 2*time.Minute)
 	assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
 }
 
-func TestReacceptedAttendeeStillCancelledAfterTheGraceGoesToAnOperator(t *testing.T) {
-	h := newHarness(t)
-	h.cancelledInCvent()
-	h.writer.reacceptLag = true
-	a := h.register(t, "key-1")
+func TestAReacceptanceNeverShownGoesToAnOperatorAndIsRechecked(t *testing.T) {
+	for name, writer := range map[string]func(*fakeWriter){
+		"applied but never shown": func(w *fakeWriter) { w.reacceptLag = true },
+		"outcome unknown, not applied": func(w *fakeWriter) {
+			w.reacceptErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.cancelledInCvent()
+			writer(h.writer)
+			a := h.register(t, "key-1")
+			require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
 
-	h.reconcileAfter(t, ReacceptGrace+time.Minute)
+			for range ReconcileEscalateAfter {
+				h.pass(t)
+			}
 
-	got := h.attempt(t, a.UID)
-	assert.Equal(t, attempts.StateFailedNeedsAttention, got.State)
-	assert.Equal(t, CodeAttendeeCancelled, got.ErrorCode)
+			got := h.attempt(t, a.UID)
+			assert.Equal(t, attempts.StateFailedNeedsAttention, got.State)
+			assert.Equal(t, CodeAttendeeNotAccepted, got.ErrorCode, "rechecked daily, unlike attendee_cancelled")
+			assert.True(t, recheckable[got.ErrorCode])
+
+			h.writer.showReacceptance(attendee)
+			h.advance(attempts.ConfirmedRecheck)
+			require.NoError(t, h.r.ReconcileAll(context.Background()))
+			assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State, "the daily recheck confirms it")
+		})
+	}
 }
 
-func TestAnAttendeeCancelledInCventIsStillEscalatedWithoutAReacceptance(t *testing.T) {
-	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation}, time.Now()))
-	at := time.Now()
-	assert.True(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation, ReacceptedAt: at},
-		at.Add(ReacceptGrace-time.Second)))
-	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation, ReacceptedAt: at},
-		at.Add(ReacceptGrace)))
-	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateConfirmed, ReacceptedAt: at}, at),
-		"a confirmed registration cancelled in Cvent is recorded at once")
+func TestAnInterruptedReacceptanceIsReadBack(t *testing.T) {
+	h := newHarness(t)
+	h.cancelledInCvent()
+	h.r.store = failingAwaiting{h.store}
+
+	a, err := h.r.Register(context.Background(), who, h.request("key-1"))
+	require.NoError(t, err)
+	require.Equal(t, attempts.StateCreatingInCvent, a.State, "the outcome was not recorded")
+	assert.Equal(t, attendee, a.ReacceptAttendeeID, "the attendee was recorded before the write")
+
+	h.r.store = h.store
+	h.pass(t)
+
+	got := h.attempt(t, a.UID)
+	assert.Equal(t, attempts.StateConfirmed, got.State, "read back, not looked for as a new attendee")
+	assert.Equal(t, attendee, got.AttendeeID)
+}
+
+func TestACancelledAttendeeIsStillEscalatedWithoutAReacceptance(t *testing.T) {
+	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation, AttendeeID: attendee}))
+	assert.True(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation, AttendeeID: attendee,
+		ReacceptAttendeeID: strings.ToUpper(attendee)}))
+	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateAwaitingConfirmation,
+		AttendeeID: "a77e0dee-0000-4000-8000-000000000009", ReacceptAttendeeID: attendee}))
+	assert.False(t, reaccepting(&attempts.Attempt{State: attempts.StateConfirmed, AttendeeID: attendee,
+		ReacceptAttendeeID: attendee}), "a confirmed registration cancelled in Cvent is recorded at once")
 }
 
 func TestRefusedReacceptanceRejectsTheAttempt(t *testing.T) {
-	h := newHarness(t)
-	h.cancelledInCvent()
-	h.writer.reacceptErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: http.StatusUnprocessableEntity}
+	for name, tc := range map[string]struct {
+		err  error
+		code string
+	}{
+		"its values: Cvent would refuse them again": {
+			err:  &cvent.Error{Reason: cvent.ReasonRejected, Status: http.StatusUnprocessableEntity},
+			code: CodeReregistrationRefused,
+		},
+		"not its values": {
+			err:  &cvent.Error{Reason: cvent.ReasonNotFound, Status: http.StatusNotFound},
+			code: CodeCventRejected,
+		},
+		"the service's credentials": {
+			err:  &cvent.Error{Reason: cvent.ReasonForbidden, Status: http.StatusForbidden},
+			code: CodeCventAccessDenied,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.cancelledInCvent()
+			h.writer.reacceptErr = tc.err
 
-	a := h.register(t, "key-1")
+			a := h.register(t, "key-1")
 
-	assert.Equal(t, attempts.StateRejected, a.State)
-	assert.Equal(t, CodeCventRejected, a.ErrorCode)
-	assert.Zero(t, h.writer.creates())
+			assert.Equal(t, attempts.StateRejected, a.State)
+			assert.Equal(t, tc.code, a.ErrorCode)
+			assert.Empty(t, a.AttendeeID)
+			assert.Zero(t, h.writer.creates())
+		})
+	}
 }
 
 func TestUncertainReacceptanceAwaitsTheAttendee(t *testing.T) {

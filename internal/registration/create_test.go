@@ -447,7 +447,6 @@ func newHarness(t *testing.T) *harness {
 	}))
 	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store,
 		WithProfiles(&fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}))
-	h.r.now = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
 	return h
 }
 

@@ -87,10 +87,10 @@ type Attempt struct {
 	UpdatedAt          time.Time
 	// LeaseExpires is when a started attempt stops holding the reservation.
 	LeaseExpires time.Time
-	// ReacceptedAt is set when the attempt registered the person's cancelled
-	// Cvent attendee again rather than creating one.
-	ReacceptedAt time.Time
-	Progress     Progress
+	// ReacceptAttendeeID is set when the attempt registers the person's
+	// cancelled Cvent attendee again rather than creating one.
+	ReacceptAttendeeID string
+	Progress           Progress
 }
 
 // Progress is the answer-free recovery and publication progress.

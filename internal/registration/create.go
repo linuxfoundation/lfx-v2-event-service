@@ -44,7 +44,7 @@ type Attempts interface {
 	RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*attempts.Attempt, error)
 	MarkCreating(ctx context.Context, uid, leaseToken string) (*attempts.Attempt, error)
 	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
-	MarkReaccepted(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
+	MarkReaccepting(ctx context.Context, uid, leaseToken, attendeeID string) (*attempts.Attempt, error)
 	Confirm(ctx context.Context, uid, confirmationNumber string) (*attempts.Attempt, error)
 	MarkCancelled(ctx context.Context, uid string) (*attempts.Attempt, error)
 	ClaimCancel(ctx context.Context, uid string) (*attempts.Attempt, bool, error)
@@ -108,6 +108,11 @@ const (
 	// per email refuse another, so the person registers on Cvent. Nothing was
 	// created.
 	CodeContactUnlinked = "contact_unlinked"
+	// CodeReregistrationRefused means Cvent refused to register the person's
+	// cancelled attendee again with the submission's values. Submitting the
+	// same again would be refused again, so the person registers on Cvent.
+	// Nothing was changed.
+	CodeReregistrationRefused = "reregistration_refused"
 )
 
 // errNoProfiles means the Registrar has no profile reader, so it cannot name
@@ -186,14 +191,12 @@ type Registrar struct {
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate
 	ownedQuota bool
-	// now is the clock the re-acceptance grace is measured by.
-	now func() time.Time
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}, ownedQuota: true, now: time.Now}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -385,14 +388,19 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
-	a, err = c.r.store.MarkCreating(ctx, c.uid, c.lease)
+	cancelledID := c.cancelled[strings.ToLower(contactID)]
+	if cancelledID != "" {
+		a, err = c.r.store.MarkReaccepting(ctx, c.uid, c.lease, cancelledID)
+	} else {
+		a, err = c.r.store.MarkCreating(ctx, c.uid, c.lease)
+	}
 	if err != nil {
 		return c.leaseOrStateError(ctx, err)
 	}
 	c.current = a
 	wctx := context.WithoutCancel(ctx)
 
-	if cancelledID := c.cancelled[strings.ToLower(contactID)]; cancelledID != "" {
+	if cancelledID != "" {
 		return c.reaccept(ctx, wctx, logger, sel, contactID, cancelledID, answers)
 	}
 	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
@@ -431,9 +439,14 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 }
 
 // reaccept registers the person's cancelled attendee again, since Cvent
-// refuses a second attendee for the contact. Its ID is known, so even when the
-// outcome is unknown the attempt awaits it: reconciliation reads it back, and
-// waits ReacceptGrace for Cvent to show it Accepted.
+// refuses a second attendee for the contact. The attempt recorded the
+// attendee before the write (MarkReaccepting), so even when the outcome is
+// unknown or not recorded, reconciliation reads it back; until Cvent shows it
+// Accepted, which takes seconds, the attempt waits.
+//
+// Cvent merges answers into the attendee's, so each question of the form the
+// person did not answer is sent cleared: an answer from the cancelled
+// registration must not carry over.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, sel *Selection, contactID, attendeeID string,
 	answers []cvent.Answer) (*attempts.Attempt, error) {
 	err := c.r.cvent.ReacceptAttendee(wctx, cvent.Reacceptance{
@@ -442,31 +455,50 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, sel *S
 		ContactID:          contactID,
 		AdmissionItemID:    sel.Ticket.AdmissionItemID,
 		RegistrationTypeID: sel.Ticket.RegistrationTypeID,
-		Answers:            answers,
+		Answers:            withCleared(sel.Questions, answers),
 	})
 	var a *attempts.Attempt
 	switch {
 	case err == nil:
 		logger.InfoContext(ctx, "cancelled cvent attendee registered again")
-		a, err = c.r.store.MarkReaccepted(wctx, c.uid, attendeeID)
+		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
 	case writeNotProcessed(err):
-		if AccessDenied(err) {
+		code := refusalCode(err)
+		switch {
+		case AccessDenied(err):
 			logger.ErrorContext(ctx, "cvent attendee re-acceptance refused: cvent refused the service's credentials",
 				deniedAttrs(err)...)
-		} else {
+		case valuesRefused(err):
+			code = CodeReregistrationRefused
+			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", "error_code", code, log.ErrKey, err)
+		default:
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", log.ErrKey, err)
 		}
-		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
+		a, err = c.r.store.Reject(wctx, c.uid, code)
 	default:
 		logger.ErrorContext(ctx, "cvent attendee re-acceptance outcome unknown; reconciliation reads it back",
 			log.ErrKey, err)
-		a, err = c.r.store.MarkReaccepted(wctx, c.uid, attendeeID)
+		a, err = c.r.store.MarkAwaiting(wctx, c.uid, attendeeID)
 	}
 	if err != nil {
+		// The attempt stays creating_in_cvent with the attendee recorded:
+		// reconciliation reads it back.
 		logger.ErrorContext(ctx, "registration outcome not recorded", log.ErrKey, err)
 		return c.current, nil
 	}
 	return a, nil
+}
+
+// withCleared returns the answers, with every other question of the form
+// added with no values, which clears it.
+func withCleared(questions []cvent.Question, answers []cvent.Answer) []cvent.Answer {
+	out := slices.Clone(answers)
+	for _, q := range questions {
+		if !slices.ContainsFunc(answers, func(a cvent.Answer) bool { return cvent.SameID(a.QuestionID, q.ID) }) {
+			out = append(out, cvent.Answer{QuestionID: q.ID, Values: []string{}})
+		}
+	}
+	return out
 }
 
 // contact returns the Cvent contact to register. When the attempt ends

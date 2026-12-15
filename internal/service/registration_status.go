@@ -97,9 +97,10 @@ func nextAction(a *attempts.Attempt) string {
 		case registration.CodeProfileIncomplete, registration.CodeContactIncomplete:
 			// Cvent needs a name LFX cannot supply; its own form asks for it.
 			return actionUseFallback
-		case registration.CodeContactUnlinked:
+		case registration.CodeContactUnlinked, registration.CodeReregistrationRefused:
 			// Cvent holds a contact with the email that is not linked to the
-			// person and refuses another; its own form uses that contact.
+			// person and refuses another, or refuses to register the person's
+			// cancelled attendee again with these values: its own form can.
 			return actionUseFallback
 		case registration.CodeCventAccessDenied:
 			// Cvent refuses the service's credentials: until an operator

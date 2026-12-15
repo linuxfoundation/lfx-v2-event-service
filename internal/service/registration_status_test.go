@@ -105,6 +105,11 @@ func TestStatusGuidesTheClientForEachState(t *testing.T) {
 			map[string]any{"status": "rejected", "error_code": "contact_unlinked", "next_action": "use_fallback",
 				"fallback_url": "https://cvent.me/example"},
 		},
+		"Cvent refuses to register the cancelled attendee again": {
+			attempts.Attempt{State: attempts.StateRejected, ErrorCode: registration.CodeReregistrationRefused},
+			map[string]any{"status": "rejected", "error_code": "reregistration_refused", "next_action": "use_fallback",
+				"fallback_url": "https://cvent.me/example"},
+		},
 		"Cvent refuses the service's credentials": {
 			attempts.Attempt{State: attempts.StateRejected, ErrorCode: registration.CodeCventAccessDenied},
 			map[string]any{"status": "rejected", "error_code": "cvent_access_denied", "next_action": "use_fallback",

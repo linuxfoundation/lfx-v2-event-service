@@ -413,6 +413,16 @@ var recheckable = map[string]bool{
 // settled yet; err means Cvent or the store could not be used.
 func (r *Registrar) pass(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) (*attempts.Attempt, string, error) {
 	a := p.Attempt
+	if a.ReacceptAttendeeID != "" && a.AttendeeID == "" &&
+		(a.State == attempts.StateCreatingInCvent || a.State == attempts.StateOutcomeUnknown) {
+		// The re-acceptance's outcome was not recorded. Its attendee is known:
+		// read it back rather than look for a new one.
+		if _, err := p.MarkAwaiting(ctx, a.ReacceptAttendeeID); err != nil {
+			return a, "", err
+		}
+		logger.WarnContext(ctx, "attendee re-acceptance interrupted; reading it back")
+		return r.verify(ctx, logger, eventID, p)
+	}
 	switch a.State {
 	case attempts.StateCreatingInCvent:
 		// The writer stopped before recording the create's outcome.
@@ -485,15 +495,10 @@ func (r *Registrar) findAttendee(ctx context.Context, logger *slog.Logger, event
 	}
 }
 
-// ReacceptGrace is how long an attempt that registered a cancelled attendee
-// again waits for Cvent to show it Accepted before the attendee, still
-// cancelled, is escalated (CodeAttendeeCancelled).
-const ReacceptGrace = 15 * time.Minute
-
-// reaccepting reports whether the attempt re-accepted its attendee less than
-// ReacceptGrace ago and is not yet confirmed.
-func reaccepting(a *attempts.Attempt, now time.Time) bool {
-	return a.State == attempts.StateAwaitingConfirmation && now.Sub(a.ReacceptedAt) < ReacceptGrace
+// reaccepting reports whether the attempt, not yet confirmed, registers its
+// attendee again: one cancelled before the attempt, not by it.
+func reaccepting(a *attempts.Attempt) bool {
+	return a.State != attempts.StateConfirmed && cvent.SameID(a.ReacceptAttendeeID, a.AttendeeID)
 }
 
 // verify confirms the attempt once Cvent shows its attendee Accepted, with a
@@ -516,8 +521,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	case !cvent.SameID(at.EventID, eventID) || (a.ContactID != "" && !cvent.SameID(at.ContactID, a.ContactID)):
 		return r.escalate(ctx, logger, p, CodeAttendeeMismatch)
 	case strings.EqualFold(at.Status, cancelledStatus):
-		if reaccepting(a, r.now()) {
-			// Cvent shows a re-accepted attendee Accepted only seconds later.
+		if reaccepting(a) {
+			// Cvent shows a re-accepted attendee Accepted only seconds
+			// later, and an uncertain write may not have been applied: wait,
+			// and escalate as not accepted, which is rechecked daily.
 			return a, CodeAttendeeNotAccepted, nil
 		}
 		return r.escalate(ctx, logger, p, CodeAttendeeCancelled)
