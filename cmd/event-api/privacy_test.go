@@ -639,10 +639,12 @@ func (h *harness) success(t *testing.T) {
 	assert.Equal(t, canaryGiven+" "+canaryFamily, mine["attendee_name"], "the owner reads their own name")
 
 	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	require.Equal(t, http.StatusOK, code, "read back and cancelled within the request: %v", res)
+	assert.Equal(t, "cancelled", res["status"])
 	assert.Equal(t, 1, h.cvent.count("PUT /attendees/", "Cancelled"), "the cancellation was sent")
 	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
-	require.Equal(t, http.StatusOK, code, "the repeat reads the cancellation back: %v", res)
+	require.Equal(t, http.StatusOK, code, "a repeat answers it cancelled: %v", res)
+	assert.Equal(t, 1, h.cvent.count("PUT /attendees/", "Cancelled"), "and sends nothing")
 	assert.Equal(t, "cancelled", h.status(t, p, uid)["status"])
 
 	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))

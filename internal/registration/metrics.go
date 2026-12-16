@@ -31,13 +31,16 @@ const (
 	opWebhookPass   = "webhook_pass"
 	// opConfirm is a read of a new registration's attendee within its
 	// request (confirmInRequest).
-	opConfirm      = "confirm"
-	opWebhookLink  = "webhook_link"
-	opCventSync    = "cvent_sync"
-	opContactCheck = "contact_check"
-	opCancel       = "cancel"
-	opEditForm     = "edit_form"
-	opEdit         = "edit"
+	opConfirm = "confirm"
+	// opCancelConfirm is a read of a cancelled attendee within the
+	// cancellation's request (confirmCancelInRequest).
+	opCancelConfirm = "cancel_confirm"
+	opWebhookLink   = "webhook_link"
+	opCventSync     = "cvent_sync"
+	opContactCheck  = "contact_check"
+	opCancel        = "cancel"
+	opEditForm      = "edit_form"
+	opEdit          = "edit"
 )
 
 type metrics struct {

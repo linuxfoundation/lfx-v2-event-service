@@ -26,6 +26,18 @@ var confirmDelays = []time.Duration{time.Second, 1500 * time.Millisecond, 2500 *
 // top of the submission's own calls.
 var confirmBudget = 10 * time.Second
 
+// cancelDelays are the waits, one before each read, with which a
+// cancellation Cvent accepted is read back before it is answered. Cvent
+// shows a cancellation in a read about 7 seconds after accepting it (sandbox,
+// Dec 8), later than a new attendee, so the reads come 1.5, 3.5, 6 and 9
+// seconds after it, one attendee read each. One Cvent has not shown by then
+// is answered pending and left to reconciliation.
+var cancelDelays = []time.Duration{1500 * time.Millisecond, 2 * time.Second, 2500 * time.Millisecond, 3 * time.Second}
+
+// cancelBudget bounds a cancellation's reads back, Cvent's answers
+// included, as confirmBudget does a submission's.
+var cancelBudget = 12 * time.Second
+
 // inRequest reports whether a submission in state s is read back before it
 // is answered: Cvent accepted the write, or did not answer it. A create is
 // never sent again; one whose outcome is unknown is looked for on the
@@ -37,18 +49,43 @@ func inRequest(s attempts.State) bool {
 // confirmInRequest reads back, within the request, the attendee a submission
 // wrote, and returns the attempt as last recorded: confirmed in the usual
 // case. Each read is a pass like a webhook's, with reconciliation's checks
-// (event, contact, Accepted, a confirmation number, nothing charged), so it
-// neither counts towards the schedule's backoff nor postpones it. It stops
-// as soon as the attempt is settled or escalated, when the Cvent quota is
-// paused or Cvent refuses the service's credentials, when the caller goes
-// away, or after confirmBudget; the attempt is then left to reconciliation.
+// (event, contact, Accepted, a confirmation number, nothing charged).
 func (r *Registrar) confirmInRequest(ctx context.Context, a *attempts.Attempt) *attempts.Attempt {
+	return r.readBackInRequest(ctx, a, opConfirm, r.confirmDelays, r.confirmBudget, inRequest,
+		func(a *attempts.Attempt) bool { return inRequest(a.State) })
+}
+
+// confirmCancelInRequest reads back, within the request, the attendee whose
+// cancellation Cvent accepted or did not answer, and returns the attempt as
+// last recorded: cancelled in the usual case. Cvent shows a cancellation
+// seconds after accepting it; each read is a pass over the confirmed
+// attempt, one attendee read, that records the cancellation it finds.
+func (r *Registrar) confirmCancelInRequest(ctx context.Context, a *attempts.Attempt) *attempts.Attempt {
+	// Within the request, a confirmed attempt is one whose cancellation is
+	// still pending: this request just claimed it.
+	return r.readBackInRequest(ctx, a, opCancelConfirm, r.cancelDelays, r.cancelBudget, isConfirmed,
+		func(a *attempts.Attempt) bool { return isConfirmed(a.State) })
+}
+
+func isConfirmed(s attempts.State) bool { return s == attempts.StateConfirmed }
+
+// readBackInRequest reads the attempt back from Cvent after each of
+// delays while waiting reports it unsettled, and returns it as last
+// recorded. Each read is a prompted pass (reconcileNow) over an attempt in a
+// state only accepts, so it neither counts towards the schedule's backoff
+// nor postpones it. It stops as soon as the attempt is settled or
+// escalated, when the Cvent quota is paused or Cvent refuses the service's
+// credentials, when the caller goes away, or after budget; the
+// attempt is then left to reconciliation.
+func (r *Registrar) readBackInRequest(ctx context.Context, a *attempts.Attempt, op string,
+	delays []time.Duration, budget time.Duration,
+	only func(attempts.State) bool, waiting func(*attempts.Attempt) bool) *attempts.Attempt {
 	if r.paused() {
 		return a
 	}
-	ctx, cancel := context.WithTimeout(ctx, r.confirmBudget)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	for _, d := range r.confirmDelays {
+	for _, d := range delays {
 		select {
 		case <-ctx.Done():
 			return a
@@ -58,18 +95,18 @@ func (r *Registrar) confirmInRequest(ctx context.Context, a *attempts.Attempt) *
 		// logs it), is read again after the next wait.
 		// A read that found Cvent's daily quota spent paused it: nothing
 		// more is read until the reset.
-		_, err := r.reconcileNow(ctx, a, opConfirm, inRequest)
+		_, err := r.reconcileNow(ctx, a, op, only)
 		if r.paused() || AccessDenied(err) {
 			return a
 		}
 		next, err := r.store.Get(ctx, a.UID)
 		if err != nil {
-			slog.WarnContext(ctx, "registration state not read after its confirmation read",
+			slog.WarnContext(ctx, "registration state not read after a read back",
 				"registration_uid", a.UID, log.ErrKey, err)
 			continue
 		}
 		a = next
-		if !inRequest(a.State) {
+		if !waiting(a) {
 			return a
 		}
 	}

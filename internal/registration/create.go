@@ -196,13 +196,19 @@ type Registrar struct {
 	// reconciliation.
 	confirmDelays []time.Duration
 	confirmBudget time.Duration
+	// cancelDelays are the waits before each read of a cancelled attendee
+	// within the cancellation's request (confirmCancelInRequest); none
+	// leaves it to reconciliation.
+	cancelDelays []time.Duration
+	cancelBudget time.Duration
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
 		quota: &cvent.LocalQuotaGate{}, ownedQuota: true,
-		confirmDelays: confirmDelays, confirmBudget: confirmBudget}
+		confirmDelays: confirmDelays, confirmBudget: confirmBudget,
+		cancelDelays: cancelDelays, cancelBudget: cancelBudget}
 	for _, opt := range opts {
 		opt(r)
 	}
