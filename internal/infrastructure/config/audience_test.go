@@ -39,10 +39,10 @@ func TestARestrictedEventAdmitsOnlyTheAllowedPrincipals(t *testing.T) {
 		"compared exactly":              {"restricted", "JDoe", false},
 		"no principal":                  {"restricted", "", false},
 		"an open event admits everyone": {"open", "someone", true},
-		// Refused as not served instead, so the restriction does not
-		// change that answer.
-		"an event not enabled":    {"restricted-off", "someone", true},
-		"an event not configured": {"unknown", "someone", true},
+		// The registration read serves disabled keys too.
+		"a key not enabled is still restricted": {"restricted-off", "someone", false},
+		"a key not enabled, allowed":            {"restricted-off", "jdoe", true},
+		"an event not configured":               {"unknown", "someone", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tc.want, regs.Admits(tc.event, tc.principal))
@@ -50,11 +50,13 @@ func TestARestrictedEventAdmitsOnlyTheAllowedPrincipals(t *testing.T) {
 	}
 }
 
-func TestWithNativeRegistrationOffTheRestrictionChangesNothing(t *testing.T) {
+func TestWithNativeRegistrationOffTheRestrictionStillHolds(t *testing.T) {
 	regs, err := ParseRegistrations(false, restrictedJSON)
 	require.NoError(t, err)
+	regs.WithAllowedPrincipals([]string{"jdoe"})
 
-	assert.True(t, regs.Admits("restricted", "someone"), "the event is refused as not served")
+	assert.False(t, regs.Admits("restricted", "someone"), "the registration read serves it still")
+	assert.True(t, regs.Admits("restricted", "jdoe"))
 }
 
 func TestARestrictedEventWithNoAllowedPrincipalsAdmitsNoOne(t *testing.T) {
@@ -80,7 +82,8 @@ func TestParseAllowedPrincipals(t *testing.T) {
 		})
 	}
 	for name, raw := range map[string]string{"a space inside": "j doe", "a line break": "jdoe\ntester2",
-		"a control character": "jdoe\x7f", "a zero-width space": "jdoe\u200b"} {
+		"a control character": "jdoe\x7f", "a zero-width space": "jdoe\u200b",
+		"a leading line break": "\njdoe", "a trailing tab": "jdoe\t", "only a line break": "\n"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseAllowedPrincipals(raw)
 			require.Error(t, err)

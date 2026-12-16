@@ -259,13 +259,19 @@ func (r *Registrations) LogValue() slog.Value {
 // An empty string allows no one.
 func ParseAllowedPrincipals(raw string) ([]string, error) {
 	var out []string
+	bad := fmt.Errorf("%s: a principal holds a space, control or format character", constants.EnvRegistrationAllowedPrincipals)
 	for _, p := range strings.Split(raw, ",") {
+		// Checked before trimming, which would drop a line break or tab
+		// around a principal without a word.
+		if strings.IndexFunc(p, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			return nil, bad
+		}
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
 		}
-		if strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
-			return nil, fmt.Errorf("%s: a principal holds a space, control or format character", constants.EnvRegistrationAllowedPrincipals)
+		if strings.IndexFunc(p, unicode.IsSpace) >= 0 {
+			return nil, bad
 		}
 		out = append(out, p)
 	}
@@ -282,14 +288,14 @@ func (r *Registrations) WithAllowedPrincipals(principals []string) *Registration
 	return r
 }
 
-// Admits reports whether the principal may register for the event: always,
-// unless the event is served natively and restricted, and then only for a
-// principal allowed by name (compared exactly, like a contact's sourceId).
-// An event not served natively is admitted, so it is refused as not served:
-// Native then returns no settings, which are not restricted. An empty
-// principal is never allowed, since the list skips empty entries.
+// Admits reports whether the principal may use the event: always, unless
+// its configured entry is restricted, and then only for a principal allowed
+// by name (compared exactly, like a contact's sourceId). The restriction
+// holds whether or not the key is enabled and native registration is on,
+// since the registration read serves disabled keys too. An empty principal
+// is never allowed, since the list skips empty entries.
 func (r *Registrations) Admits(eventUID, principal string) bool {
-	if event, _ := r.Native(eventUID); !event.Restricted {
+	if !r.events[eventUID].Restricted {
 		return true
 	}
 	return r.allowed[principal]

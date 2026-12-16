@@ -10,11 +10,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	goahttp "goa.design/goa/v3/http"
 
 	svcsvr "github.com/linuxfoundation/lfx-v2-event-service/gen/http/lfx_v2_event_service/server"
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
@@ -91,6 +93,27 @@ func TestARestrictedEventsRegistrationReadIsNotFoundWithoutReadingCvent(t *testi
 	assert.Equal(t, "not_found", body["code"])
 	assert.Zero(t, regs.calls, "a refused principal spends no Cvent read")
 
+	rec, _ = getRegistration(t, mux, "other")
+	assert.Equal(t, http.StatusOK, rec.Code, "an allowed principal reads their registration")
+}
+
+func TestADisabledRestrictedAliasRefusesTheRegistrationRead(t *testing.T) {
+	regs, err := config.ParseRegistrations(true, `{
+		"lfx-event-id": {"enabled": true, "cvent_event_id": "c", "restricted": true, "questions": {},
+			"tickets": [{"registration_type_id": "t", "admission_item_id": "i", "eligibility": "public"}]},
+		"lfx-event": {"enabled": false, "cvent_event_id": "c", "restricted": true, "alias_of": "lfx-event-id"}}`)
+	require.NoError(t, err)
+	regs.WithAllowedPrincipals([]string{"asmith"})
+	lookup := &fakeRegistrations{accepted: &registration.Accepted{ConfirmationNumber: "ABC123"}}
+	mux := goahttp.NewMuxer()
+	s := NewService(fakeAuth{}, nil, nil).WithAudience(regs)
+	s.WithRegistrations(lookup)
+	svcsvr.Mount(mux, svcsvr.New(svc.NewEndpoints(s), mux, goahttp.RequestDecoder, ResponseEncoder, nil, ErrorFormatter))
+
+	rec, _ := getRegistration(t, mux, "good") // GET /events/lfx-event/registration: the disabled alias
+
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Zero(t, lookup.calls, "a refused principal spends no Cvent read")
 	rec, _ = getRegistration(t, mux, "other")
 	assert.Equal(t, http.StatusOK, rec.Code, "an allowed principal reads their registration")
 }
