@@ -446,6 +446,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 				deniedAttrs(err)...)
 		} else {
 			logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
 		}
 		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
 	default:
@@ -516,6 +518,10 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", "error_code", code, log.ErrKey, err)
 		default:
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", log.ErrKey, err)
+		}
+		if !AccessDenied(err) {
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
 		}
 		a, err = c.r.store.Reject(wctx, c.uid, code)
 	default:

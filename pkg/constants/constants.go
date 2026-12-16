@@ -63,6 +63,10 @@ const (
 	// EnvRegistrationCancelEnabled turns on cancelling registrations through
 	// the API (#14). Off by default.
 	EnvRegistrationCancelEnabled = "REGISTRATION_CANCEL_ENABLED"
+	// EnvRegistrationFormReuse is how long an event's form read from Cvent
+	// is reused by form opens and submissions on every replica (Go
+	// duration); 0 reads Cvent every time.
+	EnvRegistrationFormReuse = "REGISTRATION_FORM_REUSE"
 	// EnvRegistrationEditEnabled turns on editing registrations' answers
 	// through the API (#14). Off by default.
 	EnvRegistrationEditEnabled = "REGISTRATION_EDIT_ENABLED"
@@ -103,6 +107,11 @@ const (
 	// the whole account (25/s on LF's Premium tier), shared with every replica
 	// and other integration on it.
 	DefaultCventRequestsPerSecond = 5.0
+	// DefaultRegistrationFormReuse covers filling in the form: a submission
+	// within it reuses the read the form was opened from.
+	DefaultRegistrationFormReuse = 5 * time.Minute
+	// MaxRegistrationFormReuse bounds how stale a reused form read can be.
+	MaxRegistrationFormReuse = time.Hour
 	// DefaultCventBackgroundRequestsPerSecond keeps background reads well
 	// below the user-facing ones.
 	DefaultCventBackgroundRequestsPerSecond = 1.0

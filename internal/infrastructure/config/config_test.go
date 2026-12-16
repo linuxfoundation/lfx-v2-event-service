@@ -298,3 +298,19 @@ func TestConfirmationEmailSettingsAreValidated(t *testing.T) {
 		})
 	}
 }
+
+func TestFormReuseDefaultsToFiveMinutes(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Minute, cfg.FormReuse)
+
+	for v, want := range map[string]time.Duration{"0": 0, "0s": 0, "90s": 90 * time.Second, "1h": time.Hour} {
+		cfg, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_FORM_REUSE": v}))
+		require.NoError(t, err, v)
+		assert.Equal(t, want, cfg.FormReuse, v)
+	}
+	for _, v := range []string{"-1s", "61m", "five minutes", "5"} {
+		_, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_FORM_REUSE": v}))
+		require.ErrorContains(t, err, "REGISTRATION_FORM_REUSE", v)
+	}
+}
