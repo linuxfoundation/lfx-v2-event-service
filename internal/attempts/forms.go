@@ -21,12 +21,14 @@ import (
 // replaced by each newer read.
 const formReadPrefix = "form-reads."
 
-// MaxFormRead bounds a stored form read, below the state bucket's value size
-// (64 KiB in the Helm chart) less the record's own fields.
-const MaxFormRead = 60 << 10
+// MaxFormRecord bounds a stored form-read record as written to the bucket,
+// its read base64 encoded in JSON, below the state bucket's value size (64
+// KiB in the Helm chart). A read of up to about 45 KiB fits.
+const MaxFormRecord = 60 << 10
 
-// ErrFormReadTooLarge means a form read is larger than MaxFormRead: it is
-// not kept, and the event's form is read from Cvent each time.
+// ErrFormReadTooLarge means a form read's record would be larger than
+// MaxFormRecord: it is not kept, and the event's form is read from Cvent
+// each time.
 var ErrFormReadTooLarge = errors.New("form read too large to keep")
 
 // formRead is a stored form read. Empty Data is a read forgotten at ReadAt.
@@ -76,41 +78,56 @@ func (s *Store) SaveForm(ctx context.Context, cventEventID string, data []byte, 
 	if len(data) == 0 {
 		return errors.New("empty form read")
 	}
-	if len(data) > MaxFormRead {
-		return ErrFormReadTooLarge
-	}
-	return s.putForm(ctx, cventEventID, formRead{ReadAt: readAt, Data: data})
+	return s.putForm(ctx, cventEventID, formRead{ReadAt: readAt, Data: data}, false)
 }
 
 // ForgetForm drops the event's form read, so the next one comes from Cvent.
-// A read begun before it, and saved after it, is not kept either.
+// It replaces whatever read is kept, even one dated ahead by another
+// replica's clock, taking the later of the two dates, so a read begun before
+// it and saved after it is not kept either.
 func (s *Store) ForgetForm(ctx context.Context, cventEventID string) error {
-	return s.putForm(ctx, cventEventID, formRead{ReadAt: s.now()})
+	return s.putForm(ctx, cventEventID, formRead{ReadAt: s.now()}, true)
 }
 
-func (s *Store) putForm(ctx context.Context, cventEventID string, f formRead) error {
+func (s *Store) putForm(ctx context.Context, cventEventID string, f formRead, forget bool) error {
 	key, err := formReadKey(cventEventID)
 	if err != nil {
 		return err
 	}
-	value, err := json.Marshal(f)
+	encode := func(f formRead) ([]byte, error) {
+		value, err := json.Marshal(f)
+		if err == nil && len(value) > MaxFormRecord {
+			return nil, ErrFormReadTooLarge
+		}
+		return value, err
+	}
+	value, err := encode(f)
 	if err != nil {
 		return err
 	}
 	for range casRetries {
+		v := value
 		e, err := s.kv.Get(ctx, key)
 		switch {
 		case errors.Is(err, jetstream.ErrKeyNotFound):
-			_, err = s.kv.Create(ctx, key, value)
+			_, err = s.kv.Create(ctx, key, v)
 		case err != nil:
 			return err
 		default:
 			var kept formRead
-			if json.Unmarshal(e.Value(), &kept) == nil && !kept.ReadAt.Before(f.ReadAt) {
+			known := json.Unmarshal(e.Value(), &kept) == nil
+			switch {
+			case forget && known && !kept.ReadAt.Before(f.ReadAt):
+				// Dated as the read it replaces, which a save must be newer
+				// than: saves begun before still lose.
+				if v, err = encode(formRead{ReadAt: kept.ReadAt}); err != nil {
+					return err
+				}
+			case known && !kept.ReadAt.Before(f.ReadAt):
 				// A newer read, or a later forget, is kept.
 				return nil
 			}
-			_, err = s.kv.Update(ctx, key, value, e.Revision())
+			_, err = s.kv.Update(ctx, key, v, e.Revision())
 		}
 		if err == nil {
 			return nil

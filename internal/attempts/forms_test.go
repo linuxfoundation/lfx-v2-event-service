@@ -6,10 +6,12 @@ package attempts
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,18 +107,66 @@ func TestForgettingAFormNeverReadIsKept(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound, "a read begun before the forget is not kept")
 }
 
-func TestATooLargeFormReadIsNotKept(t *testing.T) {
+// chartBucket is a bucket with the Helm chart's value size limit.
+func chartBucket(t *testing.T) *bucket {
+	t.Helper()
+	b := newBucket(t)()
+	kv, err := b.js.CreateOrUpdateKeyValue(context.Background(), jetstream.KeyValueConfig{
+		Bucket: "chart-limits", MaxValueSize: 64 << 10})
+	require.NoError(t, err)
+	stream, err := b.js.Stream(context.Background(), "KV_chart-limits")
+	require.NoError(t, err)
+	return &bucket{KeyValue: kv, stream: stream, js: b.js}
+}
+
+func TestTheLargestFormReadKeptFitsTheChartsBucket(t *testing.T) {
 	ctx := context.Background()
-	s := newStore(t, newBucket(t)(), nil)
+	s := newStore(t, chartBucket(t), nil)
 	at := time.Now()
-	require.NoError(t, s.SaveForm(ctx, formEvent, bytes.Repeat([]byte("a"), MaxFormRead), at), "the largest kept")
-	err := s.SaveForm(ctx, formEvent, bytes.Repeat([]byte("b"), MaxFormRead+1), at.Add(time.Second))
-	require.ErrorIs(t, err, ErrFormReadTooLarge)
+	// The largest read whose record fits, base64 encoded in JSON.
+	largest := 0
+	for n := MaxFormRecord; n > 0; n-- {
+		v, err := json.Marshal(formRead{ReadAt: at, Data: make([]byte, n)})
+		require.NoError(t, err)
+		if len(v) <= MaxFormRecord {
+			largest = n
+			break
+		}
+	}
+	require.Greater(t, largest, 40<<10, "a real form read fits")
+	require.NoError(t, s.SaveForm(ctx, formEvent, bytes.Repeat([]byte("a"), largest), at), "kept by the bucket")
 	data, _, err := s.LoadForm(ctx, formEvent)
+	require.NoError(t, err)
+	assert.Len(t, data, largest)
+
+	err = s.SaveForm(ctx, formEvent, bytes.Repeat([]byte("b"), largest+3), at.Add(time.Second))
+	require.ErrorIs(t, err, ErrFormReadTooLarge, "refused before the bucket would refuse it")
+	data, _, err = s.LoadForm(ctx, formEvent)
 	require.NoError(t, err)
 	assert.Equal(t, byte('a'), data[0], "the earlier read stays")
 
 	assert.Error(t, s.SaveForm(ctx, formEvent, nil, at.Add(2*time.Second)), "an empty read is refused")
+}
+
+func TestForgettingDropsAReadDatedAheadByAnotherReplica(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)}
+	connect := newBucket(t)
+	ahead := newStore(t, connect(), nil)
+	s := newStore(t, connect(), c)
+	require.NoError(t, ahead.SaveForm(ctx, formEvent, []byte("ahead"), c.Now().Add(30*time.Second)))
+
+	require.NoError(t, s.ForgetForm(ctx, formEvent))
+	_, _, err := s.LoadForm(ctx, formEvent)
+	require.ErrorIs(t, err, ErrNotFound, "dropped although dated ahead")
+
+	require.NoError(t, ahead.SaveForm(ctx, formEvent, []byte("in flight"), c.Now().Add(30*time.Second)))
+	_, _, err = s.LoadForm(ctx, formEvent)
+	require.ErrorIs(t, err, ErrNotFound, "a read begun before the forget is still not kept")
+
+	require.NoError(t, s.SaveForm(ctx, formEvent, []byte("later"), c.Now().Add(31*time.Second)))
+	_, _, err = s.LoadForm(ctx, formEvent)
+	require.NoError(t, err, "a read begun after it is kept")
 }
 
 func TestAFormReadKeyIsACventEventIDOnly(t *testing.T) {
