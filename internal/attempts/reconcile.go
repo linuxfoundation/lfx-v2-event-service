@@ -182,8 +182,8 @@ func (p *Pass) Unlink(ctx context.Context) error {
 	return p.s.Unlink(p.ctx(ctx), p.Attempt.UID)
 }
 
-// Prompted reports whether a webhook prompted the pass, outside the
-// schedule.
+// Prompted reports whether the pass ran outside the schedule: prompted by a
+// webhook, or read back within a new registration's request.
 func (p *Pass) Prompted() bool { return p.prompted }
 
 // ReadsBackCancel reports whether the pass reads back a cancellation sent

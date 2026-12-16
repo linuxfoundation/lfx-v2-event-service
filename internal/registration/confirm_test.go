@@ -131,6 +131,64 @@ func TestASubmissionThatClaimedNoAttemptIsNotReadBack(t *testing.T) {
 	assert.Equal(t, run(nil), run([]time.Duration{time.Millisecond}))
 }
 
+func TestTheReadsBackStopAtTheirBudget(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Hour}
+	h.r.confirmBudget = 100 * time.Millisecond
+	start := time.Now()
+	a := h.register(t, "key-1")
+	assert.Less(t, time.Since(start), 5*time.Second, "not held past the budget")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "left to reconciliation")
+}
+
+func TestCventRefusingTheCredentialsEndsTheReadsBack(t *testing.T) {
+	run := func(delays []time.Duration) int32 {
+		h := newHarness(t)
+		h.r.confirmDelays = delays
+		h.writer.onCreateAttendee = func() {
+			h.writer.mu.Lock()
+			h.writer.readErr = &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}
+			h.writer.mu.Unlock()
+		}
+		h.register(t, "key-1")
+		return h.writer.calls.Load()
+	}
+	assert.Equal(t, run(nil)+1, run([]time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}),
+		"one refused read, then no more")
+}
+
+func TestAQuotaSpentDuringTheReadsBackEndsThem(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Hour}
+	h.r.confirmBudget = time.Hour
+	h.writer.onCreateAttendee = func() {
+		h.writer.mu.Lock()
+		h.writer.readErr = &cvent.Error{Reason: cvent.ReasonQuotaExhausted, Status: 429}
+		h.writer.mu.Unlock()
+	}
+	done := make(chan *attempts.Attempt, 1)
+	go func() {
+		a, err := h.r.Register(context.Background(), who, h.request("key-1"))
+		assert.NoError(t, err)
+		done <- a
+	}()
+	select {
+	case a := <-done:
+		assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "left to reconciliation")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request was held after Cvent's daily quota was spent")
+	}
+}
+
+func TestAPausedQuotaIsCheckedBeforeTheFirstWait(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Hour}
+	h.r.quota.Pause(context.Background(), time.Now().Add(time.Hour))
+	start := time.Now()
+	h.register(t, "key-1")
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
 func TestASubmissionCventRefusedIsNotReadBack(t *testing.T) {
 	h := newHarness(t)
 	h.r.confirmDelays = []time.Duration{time.Millisecond}

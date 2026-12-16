@@ -195,12 +195,14 @@ type Registrar struct {
 	// attendee within its request (confirmInRequest); none leaves it to
 	// reconciliation.
 	confirmDelays []time.Duration
+	confirmBudget time.Duration
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}, ownedQuota: true, confirmDelays: confirmDelays}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true,
+		confirmDelays: confirmDelays, confirmBudget: confirmBudget}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -302,6 +304,9 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	start := time.Now()
 	a, uid, err := r.submit(ctx, who, req, areq)
 	calls := done()
+	// The state the submission returned is counted here; a read back that
+	// settles it counts its own (verify, escalate).
+	submitted := a
 	if a != nil && uid != "" && inRequest(a.State) {
 		// Cvent accepted the write, or did not answer: read it back now, so
 		// the person is answered confirmed rather than pending.
@@ -313,7 +318,7 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		// registration from the logs as well as from the metric.
 		state, code := "unrecorded", ""
 		if a != nil {
-			r.metrics.recordAttempt(ctx, a)
+			r.metrics.recordAttempt(ctx, submitted)
 			state, code = string(a.State), a.ErrorCode
 		}
 		slog.InfoContext(ctx, "registration submission finished",

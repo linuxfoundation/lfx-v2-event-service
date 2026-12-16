@@ -5,7 +5,6 @@ package registration
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -22,6 +21,11 @@ import (
 // has not shown by then is answered pending and left to reconciliation.
 var confirmDelays = []time.Duration{time.Second, 1500 * time.Millisecond, 2500 * time.Millisecond}
 
+// confirmBudget bounds the reads back, Cvent's answers included, so a slow
+// Cvent never holds the request near the server's write timeout (60 s) on
+// top of the submission's own calls.
+var confirmBudget = 10 * time.Second
+
 // inRequest reports whether a submission in state s is read back before it
 // is answered: Cvent accepted the write, or did not answer it. A create is
 // never sent again; one whose outcome is unknown is looked for on the
@@ -36,9 +40,14 @@ func inRequest(s attempts.State) bool {
 // (event, contact, Accepted, a confirmation number, nothing charged), so it
 // neither counts towards the schedule's backoff nor postpones it. It stops
 // as soon as the attempt is settled or escalated, when the Cvent quota is
-// paused, or when the caller goes away; the attempt is then left to
-// reconciliation.
+// paused or Cvent refuses the service's credentials, when the caller goes
+// away, or after confirmBudget; the attempt is then left to reconciliation.
 func (r *Registrar) confirmInRequest(ctx context.Context, a *attempts.Attempt) *attempts.Attempt {
+	if r.paused() {
+		return a
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.confirmBudget)
+	defer cancel()
 	for _, d := range r.confirmDelays {
 		select {
 		case <-ctx.Done():
@@ -47,8 +56,10 @@ func (r *Registrar) confirmInRequest(ctx context.Context, a *attempts.Attempt) *
 		}
 		// Another pass reading it now, or a Cvent read that failed (the pass
 		// logs it), is read again after the next wait.
+		// A read that found Cvent's daily quota spent paused it: nothing
+		// more is read until the reset.
 		_, err := r.reconcileNow(ctx, a, opConfirm)
-		if errors.Is(err, ErrQuotaPaused) {
+		if r.paused() || AccessDenied(err) {
 			return a
 		}
 		next, err := r.store.Get(ctx, a.UID)

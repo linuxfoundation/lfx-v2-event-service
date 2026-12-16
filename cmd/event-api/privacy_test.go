@@ -802,6 +802,65 @@ func (h *harness) timeout(t *testing.T) {
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
 	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"])
+
+	// Cvent applies a lost create only after the request ends: the request
+	// answers 202, and scheduled reconciliation confirms it.
+	late := h.person(t, "timeoutlate")
+	var sent []byte
+	hook = h.cvent.hook(true, route(http.MethodPost, "/attendees"),
+		func(_ http.ResponseWriter, r *http.Request, body []byte) {
+			sent = body
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * cventTimeout):
+			}
+		})
+	code, res = h.register(t, late, "timeout-2", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.Equal(t, "outcome_unknown", res["status"])
+	assert.Equal(t, "create_outcome_unknown", res["error_code"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+	uid, _ = res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+	require.NotEmpty(t, sent)
+	h.cvent.createAttendee(sent)
+
+	h.backdate(t, uid)
+	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
+	assert.Equal(t, "confirmed", h.status(t, late, uid)["status"], "reconciliation read the attendee back")
+	assert.Equal(t, 1, h.cvent.hits(hook), "the create is never sent again")
+}
+
+// backdate moves the attempt's last update an hour back, so the next
+// scheduled reconciliation pass is due without waiting for its backoff.
+func (h *harness) backdate(t *testing.T, uid string) {
+	t.Helper()
+	lister, err := h.kv.ListKeys(h.ctx)
+	require.NoError(t, err)
+	defer func() { _ = lister.Stop() }()
+	for key := range lister.Keys() {
+		if !strings.HasPrefix(key, "reservations.") {
+			continue
+		}
+		entry, err := h.kv.Get(h.ctx, key)
+		require.NoError(t, err)
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(entry.Value(), &rec))
+		list, _ := rec["attempts"].([]any)
+		for _, item := range list {
+			a, _ := item.(map[string]any)
+			if a["uid"] != uid {
+				continue
+			}
+			a["updated_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+			data, err := json.Marshal(rec)
+			require.NoError(t, err)
+			_, err = h.kv.Update(h.ctx, key, data, entry.Revision())
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatalf("attempt %s not found in the state", uid)
 }
 
 // retry: a rate-limited read is retried; a replayed Idempotency-Key does not
