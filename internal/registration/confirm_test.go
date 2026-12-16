@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,6 +81,25 @@ func TestARegistrationNotShownInTimeIsAnsweredPendingAndLeftToTheSchedule(t *tes
 	h.inCvent(nil)
 	h.pass(t)
 	assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+}
+
+func TestARegistrationSettledMeanwhileIsNotReadAgain(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, 300 * time.Millisecond}
+	var settled atomic.Int32
+	h.writer.onCreateAttendee = func() {
+		go func() {
+			// The schedule, or a webhook, confirms it during the wait.
+			time.Sleep(100 * time.Millisecond)
+			h.inCvent(nil)
+			h.pass(t)
+			settled.Store(h.writer.calls.Load())
+		}()
+	}
+	a := h.register(t, "key-1")
+	require.Equal(t, attempts.StateConfirmed, a.State)
+	require.NotZero(t, settled.Load())
+	assert.Equal(t, settled.Load(), h.writer.calls.Load(), "no Cvent read once it was confirmed")
 }
 
 func TestACreateWhoseOutcomeIsUnknownIsLookedForWithinItsRequest(t *testing.T) {

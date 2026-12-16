@@ -352,7 +352,7 @@ func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err er
 // cannot settle the attempt is not counted as a miss, so it never hastens
 // escalation.
 func (r *Registrar) runPass(ctx context.Context, p *attempts.Pass, now bool) (looked bool, err error) {
-	defer p.End(context.WithoutCancel(ctx))
+	defer endPass(ctx, p)
 	a, uid := p.Attempt, p.Attempt.UID
 	logger := slog.With("registration_uid", uid, "event_uid", a.EventUID)
 	eventID, configured := r.tickets.events.CventEventID(a.EventUID)
@@ -391,6 +391,18 @@ func (r *Registrar) runPass(ctx context.Context, p *attempts.Pass, now bool) (lo
 		return looked, err
 	}
 	return looked, nil
+}
+
+// passEndTimeout bounds releasing a pass's claim, which outlives the pass's
+// own context so a cancelled pass still releases it. A claim not released
+// in time expires after attempts.PassLease, so a slow state store never
+// holds a caller, such as a registration's request, for long.
+var passEndTimeout = 2 * time.Second
+
+func endPass(ctx context.Context, p *attempts.Pass) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), passEndTimeout)
+	defer cancel()
+	p.End(ctx)
 }
 
 func unsettled(s attempts.State) bool {

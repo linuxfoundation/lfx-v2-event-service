@@ -149,8 +149,10 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var background, apiRegistrar *registration.Registrar
 	if enabled {
 		forms = tickets
+		// It reads new registrations back within their request, so it
+		// follows the Cvent client's quota pause, which an operator can lift.
 		apiRegistrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
-			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
+			registration.WithProfiles(profile.NewReader(natsClient.Conn())), registration.WithQuotaGate(gate))
 		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
 	if recovery {

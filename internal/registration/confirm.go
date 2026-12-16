@@ -58,7 +58,7 @@ func (r *Registrar) confirmInRequest(ctx context.Context, a *attempts.Attempt) *
 		// logs it), is read again after the next wait.
 		// A read that found Cvent's daily quota spent paused it: nothing
 		// more is read until the reset.
-		_, err := r.reconcileNow(ctx, a, opConfirm)
+		_, err := r.reconcileNow(ctx, a, opConfirm, inRequest)
 		if r.paused() || AccessDenied(err) {
 			return a
 		}
