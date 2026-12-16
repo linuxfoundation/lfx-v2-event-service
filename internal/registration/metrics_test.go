@@ -382,3 +382,23 @@ func TestLoggedCventCallsMatchTheRequestsSent(t *testing.T) {
 	}
 	assert.Equal(t, sent, recorded, "the log and the metric agree")
 }
+
+func TestARegistrationConfirmedWithinItsRequestIsCountedOncePerState(t *testing.T) {
+	h := newHarness(t)
+	reader := sdkmetric.NewManualReader()
+	WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))(h.r)
+	h.r.confirmDelays = []time.Duration{time.Millisecond}
+	h.writer.onCreateAttendee = func() { h.inCvent(nil) }
+
+	require.Equal(t, attempts.StateConfirmed, h.register(t, "key-1").State)
+
+	got := collected(t, reader)
+	assert.Equal(t, map[attribute.Distinct]int64{
+		attrs(attribute.String("state", string(attempts.StateAwaitingConfirmation)), attribute.String("error_code", "")): 1,
+		attrs(attribute.String("state", string(attempts.StateConfirmed)), attribute.String("error_code", "")):            1,
+	}, got[MetricAttempts], "the submission as it returned from Cvent, then its confirmation")
+	assert.Equal(t, map[attribute.Distinct]int64{
+		attrs(attribute.String("operation", opSubmission)): 1,
+		attrs(attribute.String("operation", opConfirm)):    1,
+	}, got[MetricCventCalls])
+}

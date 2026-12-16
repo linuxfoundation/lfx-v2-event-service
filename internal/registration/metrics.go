@@ -29,12 +29,15 @@ const (
 	opSubmission    = "submission"
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
-	opWebhookLink   = "webhook_link"
-	opCventSync     = "cvent_sync"
-	opContactCheck  = "contact_check"
-	opCancel        = "cancel"
-	opEditForm      = "edit_form"
-	opEdit          = "edit"
+	// opConfirm is a read of a new registration's attendee within its
+	// request (confirmInRequest).
+	opConfirm      = "confirm"
+	opWebhookLink  = "webhook_link"
+	opCventSync    = "cvent_sync"
+	opContactCheck = "contact_check"
+	opCancel       = "cancel"
+	opEditForm     = "edit_form"
+	opEdit         = "edit"
 )
 
 type metrics struct {

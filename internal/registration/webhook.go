@@ -80,7 +80,7 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 		// Check-in changes no registration: no Cvent read is spent on it.
 		return WebhookSkipped, nil
 	}
-	outcome, err := r.reconcileNow(ctx, a)
+	outcome, err := r.reconcileNow(ctx, a, opWebhookPass, nil)
 	if err != nil || outcome != WebhookReconciled || item.Type == cancelledMessage {
 		return outcome, err
 	}
@@ -98,12 +98,16 @@ func (r *Registrar) HandleWebhook(ctx context.Context, item webhook.Item) (strin
 	return outcome, nil
 }
 
-// reconcileNow runs a reconciliation pass over the attempt at once.
-func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt) (string, error) {
+// reconcileNow runs a reconciliation pass over the attempt at once, its
+// Cvent calls counted under op. With only, the pass reads Cvent only while
+// the attempt, as claimed, is in a state only accepts: one another pass
+// settled meanwhile is released without a read.
+func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt, op string,
+	only func(attempts.State) bool) (string, error) {
 	if r.paused() {
 		return "", ErrQuotaPaused
 	}
-	ctx, done := r.metrics.measure(ctx, opWebhookPass)
+	ctx, done := r.metrics.measure(ctx, op)
 	ctx, cancel := context.WithTimeout(ctx, reconcilePassTimeout)
 	defer cancel()
 	p, ok, err := r.store.ClaimReconciliationNow(ctx, a.UID)
@@ -111,6 +115,10 @@ func (r *Registrar) reconcileNow(ctx context.Context, a *attempts.Attempt) (stri
 		return "", err
 	}
 	if !ok {
+		return WebhookSkipped, nil
+	}
+	if only != nil && !only(p.Attempt.State) {
+		endPass(ctx, p)
 		return WebhookSkipped, nil
 	}
 	defer done()
