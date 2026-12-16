@@ -1,0 +1,196 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+)
+
+// shownOnCreate makes the attendee readable as soon as Cvent takes the
+// create, as it is about a second after a real one.
+func (h *harness) shownOnCreate() {
+	h.writer.onCreateAttendee = func() { h.inCvent(nil) }
+}
+
+func TestRegistrationsAreReadBackWithinTheirRequestByDefault(t *testing.T) {
+	r := NewRegistrar(nil, nil, nil)
+	assert.Equal(t, confirmDelays, r.confirmDelays)
+	require.NotEmpty(t, confirmDelays)
+	assert.GreaterOrEqual(t, confirmDelays[0], time.Second, "Cvent shows a new attendee about a second later")
+	var total time.Duration
+	for _, d := range confirmDelays {
+		total += d
+	}
+	assert.LessOrEqual(t, total, 6*time.Second, "the request is held about 5 seconds at most")
+}
+
+func TestANewRegistrationIsConfirmedWithinItsRequest(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	h.shownOnCreate()
+
+	a := h.register(t, "key-1")
+	require.Equal(t, attempts.StateConfirmed, a.State, "answered confirmed, not pending")
+	assert.Equal(t, confirmation, h.attempt(t, a.UID).ConfirmationNumber)
+	assert.Zero(t, a.Progress.ReconcileCount, "the schedule is left as it was")
+	assert.Equal(t, 1, h.writer.creates(), "the read-back never writes to Cvent")
+	assert.Empty(t, h.unsettled(t), "nothing left to reconciliation")
+}
+
+func TestOneReadConfirmsTheUsualRegistration(t *testing.T) {
+	h := newHarness(t)
+	h.shownOnCreate()
+	h.r.confirmDelays = nil
+	h.register(t, "key-0")
+	without := h.writer.calls.Load()
+
+	h2 := newHarness(t)
+	h2.shownOnCreate()
+	h2.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	a := h2.register(t, "key-1")
+	require.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Equal(t, int32(2), h2.writer.calls.Load()-without, "the attendee and its orders, read once")
+}
+
+func TestARegistrationShownAfterTheFirstReadIsConfirmedByTheNext(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, 300 * time.Millisecond}
+	h.writer.onCreateAttendee = func() {
+		go func() { time.Sleep(100 * time.Millisecond); h.inCvent(nil) }()
+	}
+	a := h.register(t, "key-1")
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+}
+
+func TestARegistrationNotShownInTimeIsAnsweredPendingAndLeftToTheSchedule(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	a := h.register(t, "key-1")
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Zero(t, h.attempt(t, a.UID).Progress.Misses, "reads in the request never hasten escalation")
+	h.inCvent(nil)
+	h.pass(t)
+	assert.Equal(t, attempts.StateConfirmed, h.attempt(t, a.UID).State)
+}
+
+func TestACreateWhoseOutcomeIsUnknownIsLookedForWithinItsRequest(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.writer.onCreateAttendee = func() {
+		// Cvent took the create, but its answer was lost.
+		at := h.inCvent(nil)
+		h.writer.mu.Lock()
+		h.writer.attendees[contactID] = []cvent.Attendee{at}
+		h.writer.mu.Unlock()
+	}
+	a := h.register(t, "key-1")
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Equal(t, attendee, h.attempt(t, a.UID).AttendeeID)
+	assert.Equal(t, 1, h.writer.creates(), "the create is never sent again")
+}
+
+func TestAnEscalatedRegistrationIsNotReadAgainWithinItsRequest(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	h.writer.onCreateAttendee = func() {
+		h.inCvent(func(a *cvent.Attendee) { a.EventID = "00000000-0000-0000-0000-000000000000" })
+	}
+	before := h.writer.calls.Load()
+	a := h.register(t, "key-1")
+	require.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeAttendeeMismatch, a.ErrorCode)
+	h2 := newHarness(t)
+	h2.r.confirmDelays = nil
+	h2.register(t, "key-1")
+	assert.Equal(t, h2.writer.calls.Load()+1, h.writer.calls.Load()-before,
+		"stopped after the read that escalated it: one attendee read")
+}
+
+func TestASubmissionThatClaimedNoAttemptIsNotReadBack(t *testing.T) {
+	// Another key's attempt, still pending, holds the person's reservation:
+	// the submission reports it, and does not read it back.
+	run := func(delays []time.Duration) int32 {
+		h := newHarness(t)
+		h.register(t, "key-1")
+		h.r.confirmDelays = delays
+		before := h.writer.calls.Load()
+		a := h.register(t, "key-2")
+		require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+		return h.writer.calls.Load() - before
+	}
+	assert.Equal(t, run(nil), run([]time.Duration{time.Millisecond}))
+}
+
+func TestASubmissionCventRefusedIsNotReadBack(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{time.Millisecond}
+	h.writer.attendeeErr = &cvent.Error{Reason: cvent.ReasonItemRejected, Status: 400}
+	h2 := newHarness(t)
+	h2.writer.attendeeErr = h.writer.attendeeErr
+
+	a := h.register(t, "key-1")
+	h2.register(t, "key-1")
+	require.Equal(t, attempts.StateRejected, a.State)
+	assert.Equal(t, h2.writer.calls.Load(), h.writer.calls.Load(), "no Cvent read")
+}
+
+func TestAPausedQuotaSkipsTheReadBack(t *testing.T) {
+	h := newHarness(t)
+	h.shownOnCreate()
+	// Answered at once: nothing is read until the quota resets.
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Hour}
+	h.r.quota.Pause(context.Background(), time.Now().Add(time.Hour))
+	h2 := newHarness(t)
+
+	start := time.Now()
+	a := h.register(t, "key-1")
+	assert.Less(t, time.Since(start), 5*time.Second, "not held while the quota is paused")
+	h2.register(t, "key-1")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Equal(t, h2.writer.calls.Load(), h.writer.calls.Load(), "no Cvent read while the quota is paused")
+}
+
+func TestACallerThatGoesAwayEndsTheReadBack(t *testing.T) {
+	h := newHarness(t)
+	h.shownOnCreate()
+	h.r.confirmDelays = []time.Duration{time.Hour}
+	ctx, cancel := context.WithCancel(context.Background())
+	h.writer.onCreateAttendee = func() {
+		h.inCvent(nil)
+		go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	}
+	done := make(chan *attempts.Attempt, 1)
+	go func() {
+		a, err := h.r.Register(ctx, who, h.request("key-1"))
+		assert.NoError(t, err)
+		done <- a
+	}()
+	select {
+	case a := <-done:
+		require.NotNil(t, a)
+		assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "left to reconciliation")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request was held after its caller went away")
+	}
+}
+
+func TestTheLogsTimeTheSubmissionAndItsConfirmation(t *testing.T) {
+	h := newHarness(t)
+	logs := captureLogs(t)
+	h.shownOnCreate()
+	h.r.confirmDelays = []time.Duration{time.Millisecond}
+	h.register(t, "key-1")
+	assert.Regexp(t, `msg="registration confirmed".* prompted=true since_submission_ms=\d+`, logs.String())
+	assert.Regexp(t, `msg="registration submission finished".* state=confirmed .*cvent_calls=\d+ duration_ms=\d+`,
+		logs.String())
+}

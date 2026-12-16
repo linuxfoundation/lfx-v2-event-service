@@ -29,8 +29,9 @@ const (
 	opSubmission    = "submission"
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
-	// opReadBack is an early read-back of a new registration (ReadBacks).
-	opReadBack     = "read_back"
+	// opConfirm is a read of a new registration's attendee within its
+	// request (confirmInRequest).
+	opConfirm      = "confirm"
 	opWebhookLink  = "webhook_link"
 	opCventSync    = "cvent_sync"
 	opContactCheck = "contact_check"

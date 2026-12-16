@@ -47,9 +47,6 @@ type Container struct {
 	// IndexPublisher publishes registrations to the LFX index and FGA. It is
 	// set while index publishing is on and the registration state is open.
 	IndexPublisher *indexing.Publisher
-	// ReadBacks reads new registrations back from Cvent in their first
-	// seconds, with Registrar. It is set while native registration is on.
-	ReadBacks *registration.ReadBacks
 	// EmailSender sends the LFX confirmation emails of registrations made
 	// here (#17). It is nil while they are off.
 	EmailSender *confirmation.Sender
@@ -165,13 +162,6 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 		background = registration.NewRegistrar(backgroundTickets, backgroundClient, attemptStore, opts...)
 	}
-	// A new registration is read back early, by the background registrar,
-	// so it is confirmed in seconds rather than on the schedule.
-	var readBacks *registration.ReadBacks
-	if apiRegistrar != nil && background != nil {
-		readBacks = registration.NewReadBacks(background)
-		apiRegistrar.WithReadBacks(readBacks)
-	}
 
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
 	svcImpl.WithEventConfig(cfg.Registrations)
@@ -258,7 +248,6 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		WebhookWorker:  worker,
 		IndexPublisher: publisher,
 		EmailSender:    emails,
-		ReadBacks:      readBacks,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil

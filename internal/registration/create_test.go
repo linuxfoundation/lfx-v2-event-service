@@ -456,6 +456,8 @@ func newHarness(t *testing.T) *harness {
 	}))
 	h.r = NewRegistrar(newTickets(t, true, h.reader), h.writer, h.store,
 		WithProfiles(&fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}))
+	// Left to reconciliation unless a test confirms within the request.
+	h.r.confirmDelays = nil
 	return h
 }
 

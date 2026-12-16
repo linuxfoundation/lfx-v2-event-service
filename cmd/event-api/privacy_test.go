@@ -304,7 +304,6 @@ func newHarness(t *testing.T) *harness {
 	require.NotNil(t, h.cont.WebhookWorker)
 	require.NotNil(t, h.cont.IndexPublisher)
 	require.NotNil(t, h.cont.EmailSender)
-	require.NotNil(t, h.cont.ReadBacks)
 
 	apiSrv := httptest.NewServer(newHandler(cfg, svc.NewEndpoints(h.cont.Service)))
 	t.Cleanup(apiSrv.Close)
@@ -529,38 +528,6 @@ func (h *harness) submission(answers []map[string]any) map[string]any {
 	}
 }
 
-// backdate moves the attempt's last update an hour back, so the next
-// scheduled reconciliation pass is due without waiting for its backoff.
-func (h *harness) backdate(t *testing.T, uid string) {
-	t.Helper()
-	lister, err := h.kv.ListKeys(h.ctx)
-	require.NoError(t, err)
-	defer func() { _ = lister.Stop() }()
-	for key := range lister.Keys() {
-		if !strings.HasPrefix(key, "reservations.") {
-			continue
-		}
-		entry, err := h.kv.Get(h.ctx, key)
-		require.NoError(t, err)
-		var rec map[string]any
-		require.NoError(t, json.Unmarshal(entry.Value(), &rec))
-		list, _ := rec["attempts"].([]any)
-		for _, item := range list {
-			a, _ := item.(map[string]any)
-			if a["uid"] != uid {
-				continue
-			}
-			a["updated_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
-			data, err := json.Marshal(rec)
-			require.NoError(t, err)
-			_, err = h.kv.Update(h.ctx, key, data, entry.Revision())
-			require.NoError(t, err)
-			return
-		}
-	}
-	t.Fatalf("attempt %s not found in the state", uid)
-}
-
 func (h *harness) indexedFor(uid string) []string {
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
@@ -641,18 +608,15 @@ func (h *harness) success(t *testing.T) {
 	require.NotEmpty(t, h.revision)
 
 	code, res := h.register(t, p, "success-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
-	assert.Equal(t, "awaiting_confirmation", res["status"])
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, "confirmed", res["status"], "read back and confirmed within the request")
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
 	assert.Equal(t, 1, h.cvent.count("POST /attendees", canaryFreeText, canaryAccessibility),
 		"Cvent received the answers")
 	assert.Equal(t, 1, h.cvent.count("POST /contacts", p.email, canaryGiven, canaryOrg, canaryAddress1),
 		"Cvent received the contact from the profile")
-	assert.Equal(t, "awaiting_confirmation", h.status(t, p, uid)["status"])
 
-	h.backdate(t, uid)
-	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
 	st := h.status(t, p, uid)
 	require.Equal(t, "confirmed", st["status"])
 	assert.NotEmpty(t, st["confirmation_number"])
@@ -696,11 +660,9 @@ func (h *harness) edit(t *testing.T) {
 	ids := h.cvent.ids
 	p := h.person(t, "editor")
 	code, res := h.register(t, p, "edit-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	require.Equal(t, http.StatusOK, code, "%v", res)
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
-	h.backdate(t, uid)
-	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
 	require.Equal(t, "confirmed", h.status(t, p, uid)["status"])
 
 	code, form := h.call(t, http.MethodGet, "/registrations/"+uid+"/form", p.token, nil, nil)
@@ -831,17 +793,15 @@ func (h *harness) timeout(t *testing.T) {
 		})
 	start := time.Now()
 	code, res := h.register(t, p, "timeout-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
 	assert.GreaterOrEqual(t, time.Since(start), cventTimeout, "the create timed out")
-	assert.Equal(t, "outcome_unknown", res["status"])
-	assert.Equal(t, "create_outcome_unknown", res["error_code"])
+	// Cvent took the create although its answer was lost: the request finds
+	// the attendee on the contact, without sending the create again.
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, "confirmed", res["status"])
 	assert.Equal(t, 1, h.cvent.hits(hook))
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
-
-	h.backdate(t, uid)
-	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
-	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"], "reconciliation read the attendee back")
+	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"])
 }
 
 // retry: a rate-limited read is retried; a replayed Idempotency-Key does not
@@ -860,10 +820,10 @@ func (h *harness) retry(t *testing.T) {
 	assert.Equal(t, 1, h.cvent.hits(hook))
 
 	code, first := h.register(t, p, "retry-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", first)
+	require.Equal(t, http.StatusOK, code, "%v", first)
 	creates := h.cvent.count("POST /attendees")
 	code, replay := h.register(t, p, "retry-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", replay)
+	require.Equal(t, http.StatusOK, code, "%v", replay)
 	assert.Equal(t, first["registration_uid"], replay["registration_uid"])
 	assert.Equal(t, creates, h.cvent.count("POST /attendees"), "a replay writes nothing")
 
@@ -879,7 +839,7 @@ func (h *harness) retry(t *testing.T) {
 	assert.Equal(t, "submit_again", res["next_action"])
 	assert.Equal(t, 1, h.cvent.hits(hook))
 	code, res = h.register(t, limited, "limited-2", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "submitted again: %v", res)
+	require.Equal(t, http.StatusOK, code, "submitted again: %v", res)
 
 	invalid := h.person(t, "invalid")
 	ids := h.cvent.ids

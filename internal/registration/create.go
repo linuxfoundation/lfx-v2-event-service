@@ -191,23 +191,16 @@ type Registrar struct {
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate
 	ownedQuota bool
-	// readBacks reads a new registration back early; nil leaves it to the
-	// reconciliation schedule.
-	readBacks *ReadBacks
-}
-
-// WithReadBacks has each new registration whose outcome Cvent has yet to
-// show read back early by b, rather than only on the reconciliation
-// schedule.
-func (r *Registrar) WithReadBacks(b *ReadBacks) *Registrar {
-	r.readBacks = b
-	return r
+	// confirmDelays are the waits before each read of a new registration's
+	// attendee within its request (confirmInRequest); none leaves it to
+	// reconciliation.
+	confirmDelays []time.Duration
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}, ownedQuota: true}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true, confirmDelays: confirmDelays}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -309,10 +302,12 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	start := time.Now()
 	a, uid, err := r.submit(ctx, who, req, areq)
 	calls := done()
-	took := time.Since(start)
-	if a != nil && uid != "" && unsettled(a.State) && r.readBacks != nil {
-		r.readBacks.Soon(uid)
+	if a != nil && uid != "" && inRequest(a.State) {
+		// Cvent accepted the write, or did not answer: read it back now, so
+		// the person is answered confirmed rather than pending.
+		a = r.confirmInRequest(ctx, a)
 	}
+	took := time.Since(start)
 	if uid != "" {
 		// One line per new submission, so Cvent usage can be read per
 		// registration from the logs as well as from the metric.
