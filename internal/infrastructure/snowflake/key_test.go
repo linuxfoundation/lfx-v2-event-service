@@ -33,6 +33,10 @@ func TestAnRSAKeyIsReadInEachForm(t *testing.T) {
 		"base64 encoded":              base64.StdEncoding.EncodeToString([]byte(p8)),
 		"base64 encoded, wrapped":     wrap(base64.StdEncoding.EncodeToString([]byte(p8))),
 		"with surrounding whitespace": "\n  " + p8 + "\n",
+		"on one line, with \\n":       strings.ReplaceAll(p8, "\n", `\n`),
+		"base64 DER, PKCS #8":         base64.StdEncoding.EncodeToString(pkcs8),
+		"base64 DER, PKCS #1":         base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(key)),
+		"base64 DER, wrapped":         wrap(base64.StdEncoding.EncodeToString(pkcs8)),
 	} {
 		got, err := ParsePrivateKey(in)
 		require.NoError(t, err, name)
@@ -60,6 +64,7 @@ func TestAKeyThatIsNotAnUnencryptedRSAKeyIsRefusedWithoutQuotingIt(t *testing.T)
 		"a bad PKCS #8":  pemOf("PRIVATE KEY", []byte("junk")),
 		"a bad PKCS #1":  pemOf("RSA PRIVATE KEY", []byte("junk")),
 		"an EC key":      pemOf("PRIVATE KEY", ecDER),
+		"base64 EC DER":  base64.StdEncoding.EncodeToString(ecDER),
 		"encrypted":      pemOf("ENCRYPTED PRIVATE KEY", []byte("junk")),
 		"a public key":   pemOf("PUBLIC KEY", []byte("junk")),
 	} {

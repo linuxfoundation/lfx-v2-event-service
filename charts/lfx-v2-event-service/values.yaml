@@ -292,8 +292,9 @@ app:
     # SNOWFLAKE_PRIVATE_KEY configure the read-only Snowflake user the platform's event
     # table (FIVETRAN_INGEST.SFDC_CONNECTOR_PROD_PLATFORM.EVENT) is read with, every 15
     # minutes, to name the LFX event ID of a Cvent event not served here. Optional: set
-    # all five or none. The private key is an unencrypted RSA key in PEM, as is or base64
-    # encoded. Never set it as a plain value: reference the Kubernetes secret provisioned
+    # all five or none; an invalid setting turns the map off with a warning. The private
+    # key is an unencrypted RSA key (PEM, base64 PEM or base64 DER). Never set it as a
+    # plain value: reference the Kubernetes secret provisioned
     # by ExternalSecrets, for example
     #   SNOWFLAKE_PRIVATE_KEY:
     #     valueFrom:

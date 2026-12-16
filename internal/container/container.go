@@ -25,6 +25,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
 // Container holds all application dependencies.
@@ -189,6 +190,8 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	// table is not read.
 	var eventMap *registration.EventMap
 	switch {
+	case cfg.SnowflakeProblem != nil:
+		slog.WarnContext(ctx, "snowflake settings are invalid: the event map is off", log.ErrKey, cfg.SnowflakeProblem)
 	case cfg.Snowflake.Enabled() && cventClient == nil:
 		slog.WarnContext(ctx, "snowflake is configured but Cvent is not: the event map is not read")
 	case cfg.Snowflake.Enabled():

@@ -49,8 +49,13 @@ type Config struct {
 	// ConfirmationEmail configures the LFX confirmation email (#17).
 	ConfirmationEmail ConfirmationEmailConfig
 	// Snowflake configures the read of the platform's LFX to Cvent event
-	// mapping. It is off while its account is unset.
+	// mapping. It is off while its account is unset, and while its settings
+	// are invalid.
 	Snowflake SnowflakeConfig
+	// SnowflakeProblem says why Snowflake settings that were given are not
+	// used. The map is optional, so a bad setting turns it off rather than
+	// stopping the service. It never quotes a value.
+	SnowflakeProblem error
 
 	Registrations *Registrations
 }
@@ -75,6 +80,22 @@ func (c SnowflakeConfig) LogValue() slog.Value {
 		slog.Bool("private_key_set", c.PrivateKey != nil))
 }
 
+// accountIdentifier reduces an account given as its URL or host to the
+// account identifier, such as ORG-ACCOUNT.
+func accountIdentifier(s string) string {
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"https://", "http://"} {
+		if strings.HasPrefix(lower, prefix) {
+			s, lower = s[len(prefix):], lower[len(prefix):]
+		}
+	}
+	s, lower = strings.TrimRight(s, "/"), strings.TrimRight(lower, "/")
+	if strings.HasSuffix(lower, ".snowflakecomputing.com") {
+		s = s[:len(s)-len(".snowflakecomputing.com")]
+	}
+	return s
+}
+
 // snowflakeIdentifier matches the account and object names the Snowflake
 // settings hold.
 var snowflakeIdentifier = regexp.MustCompile(`^[A-Za-z0-9_$.-]{1,255}$`)
@@ -92,6 +113,7 @@ func loadSnowflake(getenv func(string) string) (SnowflakeConfig, []error) {
 			missing = append(missing, name)
 		}
 	}
+	values[0] = accountIdentifier(values[0])
 	switch len(missing) {
 	case len(names):
 		return SnowflakeConfig{}, nil
@@ -345,9 +367,11 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	}
 	errs = append(errs, cfg.ConfirmationEmail.validate()...)
 
-	var snowflakeErrs []error
-	cfg.Snowflake, snowflakeErrs = loadSnowflake(getenv)
-	errs = append(errs, snowflakeErrs...)
+	if sf, sfErrs := loadSnowflake(getenv); len(sfErrs) > 0 {
+		cfg.SnowflakeProblem = errors.Join(sfErrs...)
+	} else {
+		cfg.Snowflake = sf
+	}
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),

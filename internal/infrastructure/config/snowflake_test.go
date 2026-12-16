@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,9 +61,10 @@ func TestSnowflakeSettingsMustAllBeSetOrNone(t *testing.T) {
 		"SNOWFLAKE_PRIVATE_KEY"} {
 		env, _ := snowflakeEnv(t)
 		env[name] = "  "
-		_, err := loadFromEnv(getenv(env))
-		require.Error(t, err, name)
-		assert.ErrorContains(t, err, name+": set all of", name)
+		cfg, err := loadFromEnv(getenv(env))
+		require.NoError(t, err, "the map is optional: a bad setting turns it off, never stops the service")
+		assert.False(t, cfg.Snowflake.Enabled(), name)
+		assert.ErrorContains(t, cfg.SnowflakeProblem, name+": set all of", name)
 	}
 }
 
@@ -70,17 +72,45 @@ func TestASnowflakeSettingThatIsNotAnIdentifierIsRefused(t *testing.T) {
 	for _, name := range []string{"SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_ROLE", "SNOWFLAKE_WAREHOUSE"} {
 		env, _ := snowflakeEnv(t)
 		env[name] = "a b"
-		_, err := loadFromEnv(getenv(env))
-		assert.ErrorContains(t, err, name+" must be a Snowflake identifier", name)
+		cfg, err := loadFromEnv(getenv(env))
+		require.NoError(t, err, name)
+		assert.False(t, cfg.Snowflake.Enabled(), name)
+		assert.ErrorContains(t, cfg.SnowflakeProblem, name+" must be a Snowflake identifier", name)
 	}
 }
 
 func TestABadSnowflakeKeyIsRefusedWithoutQuotingIt(t *testing.T) {
 	env, _ := snowflakeEnv(t)
 	env["SNOWFLAKE_PRIVATE_KEY"] = "s3cr3t-not-a-key"
-	_, err := loadFromEnv(getenv(env))
-	require.ErrorContains(t, err, "SNOWFLAKE_PRIVATE_KEY:")
-	assert.NotContains(t, err.Error(), "s3cr3t")
+	cfg, err := loadFromEnv(getenv(env))
+	require.NoError(t, err)
+	assert.False(t, cfg.Snowflake.Enabled())
+	require.ErrorContains(t, cfg.SnowflakeProblem, "SNOWFLAKE_PRIVATE_KEY:")
+	assert.NotContains(t, cfg.SnowflakeProblem.Error(), "s3cr3t")
+}
+
+func TestValidSnowflakeSettingsHaveNoProblem(t *testing.T) {
+	env, _ := snowflakeEnv(t)
+	cfg, err := loadFromEnv(getenv(env))
+	require.NoError(t, err)
+	assert.NoError(t, cfg.SnowflakeProblem)
+	cfg, err = loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.NoError(t, cfg.SnowflakeProblem, "unset is not a problem")
+}
+
+func TestTheSnowflakeAccountMayBeGivenAsItsURLOrHost(t *testing.T) {
+	for _, account := range []string{
+		"JNMHVWD-XPB85243", "https://JNMHVWD-XPB85243.snowflakecomputing.com/",
+		"jnmhvwd-xpb85243.SnowflakeComputing.com", "http://JNMHVWD-XPB85243.snowflakecomputing.com",
+	} {
+		env, _ := snowflakeEnv(t)
+		env["SNOWFLAKE_ACCOUNT"] = account
+		cfg, err := loadFromEnv(getenv(env))
+		require.NoError(t, err, account)
+		require.NoError(t, cfg.SnowflakeProblem, account)
+		assert.Equal(t, "JNMHVWD-XPB85243", strings.ToUpper(cfg.Snowflake.Account), account)
+	}
 }
 
 func TestTheSnowflakeKeyIsNeverLogged(t *testing.T) {
