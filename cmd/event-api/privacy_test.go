@@ -304,6 +304,7 @@ func newHarness(t *testing.T) *harness {
 	require.NotNil(t, h.cont.WebhookWorker)
 	require.NotNil(t, h.cont.IndexPublisher)
 	require.NotNil(t, h.cont.EmailSender)
+	require.NotNil(t, h.cont.ReadBacks)
 
 	apiSrv := httptest.NewServer(newHandler(cfg, svc.NewEndpoints(h.cont.Service)))
 	t.Cleanup(apiSrv.Close)

@@ -564,7 +564,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	if err != nil {
 		return a, "", err
 	}
-	logger.InfoContext(ctx, "registration confirmed")
+	// How long after the submission it was confirmed, and whether by an
+	// early read-back or webhook (prompted) or the schedule.
+	logger.InfoContext(ctx, "registration confirmed", "prompted", p.Prompted(),
+		"since_submission_ms", time.Since(next.CreatedAt).Milliseconds())
 	r.metrics.recordAttempt(ctx, next)
 	return next, "", nil
 }

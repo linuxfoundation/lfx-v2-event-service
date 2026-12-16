@@ -29,12 +29,14 @@ const (
 	opSubmission    = "submission"
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
-	opWebhookLink   = "webhook_link"
-	opCventSync     = "cvent_sync"
-	opContactCheck  = "contact_check"
-	opCancel        = "cancel"
-	opEditForm      = "edit_form"
-	opEdit          = "edit"
+	// opReadBack is an early read-back of a new registration (ReadBacks).
+	opReadBack     = "read_back"
+	opWebhookLink  = "webhook_link"
+	opCventSync    = "cvent_sync"
+	opContactCheck = "contact_check"
+	opCancel       = "cancel"
+	opEditForm     = "edit_form"
+	opEdit         = "edit"
 )
 
 type metrics struct {

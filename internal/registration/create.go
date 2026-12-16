@@ -191,6 +191,17 @@ type Registrar struct {
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate
 	ownedQuota bool
+	// readBacks reads a new registration back early; nil leaves it to the
+	// reconciliation schedule.
+	readBacks *ReadBacks
+}
+
+// WithReadBacks has each new registration whose outcome Cvent has yet to
+// show read back early by b, rather than only on the reconciliation
+// schedule.
+func (r *Registrar) WithReadBacks(b *ReadBacks) *Registrar {
+	r.readBacks = b
+	return r
 }
 
 // NewRegistrar returns a Registrar.
@@ -295,8 +306,13 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	}
 
 	ctx, done := r.metrics.measure(ctx, opSubmission)
+	start := time.Now()
 	a, uid, err := r.submit(ctx, who, req, areq)
 	calls := done()
+	took := time.Since(start)
+	if a != nil && uid != "" && unsettled(a.State) && r.readBacks != nil {
+		r.readBacks.Soon(uid)
+	}
 	if uid != "" {
 		// One line per new submission, so Cvent usage can be read per
 		// registration from the logs as well as from the metric.
@@ -307,7 +323,8 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		}
 		slog.InfoContext(ctx, "registration submission finished",
 			"event_uid", req.EventUID, "registration_uid", uid,
-			"state", state, "error_code", code, "cvent_calls", calls)
+			"state", state, "error_code", code, "cvent_calls", calls,
+			"duration_ms", took.Milliseconds())
 	}
 	return a, err
 }
