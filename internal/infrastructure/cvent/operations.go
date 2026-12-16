@@ -288,11 +288,16 @@ func feeRegistrationTypes(raw json.RawMessage) ([]string, bool) {
 	return ids, true
 }
 
-// ListQuestions reads an event's registration questions and each question's
-// choices. A question whose choices answer 404 on the first page is returned
-// with ChoicesNotFound set rather than failing the read, because a type
-// without choices may answer that way; which types that is has not been
-// verified, so the caller decides. A failure on a later page fails the read.
+// textQuestionTypes are the question types whose answers are free text,
+// which have no choices to read.
+var textQuestionTypes = map[string]bool{"OpenEndedTextOneLine": true, "OpenEndedTextCommentBox": true}
+
+// ListQuestions reads an event's registration questions and the choices of
+// each question that is not a text question (textQuestionTypes). A question
+// whose choices answer 404 on the first page is returned with
+// ChoicesNotFound set rather than failing the read, because a type without
+// choices may answer that way; which types that is has not been verified,
+// so the caller decides. A failure on a later page fails the read.
 func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -317,6 +322,11 @@ func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question,
 	for i := range questions {
 		if !IsID(questions[i].ID) {
 			return nil, fail(ReasonBadResponse, 0)
+		}
+		if textQuestionTypes[questions[i].Type] {
+			// A text question has no choices: reading them spends a Cvent
+			// call for an empty list (LF's account, Dec 16).
+			continue
 		}
 		choices, err := c.list(ctx, "/event-questions/"+url.PathEscape(questions[i].ID)+"/choices", nil)
 		if IsReason(err, ReasonNotFound) {

@@ -614,7 +614,7 @@ func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
 		switch r.URL.Path {
 		case "/ea/event-questions":
 			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
-				map[string]any{"id": questionID, "text": "Company size", "type": "OpenEndedTextOneLine", "tag": "required"},
+				map[string]any{"id": questionID, "text": "Badge photo", "type": "FileUpload", "tag": "required"},
 				map[string]any{"id": choiceQ, "text": "Dietary", "type": "SingleChoice", "tag": []any{"unexpected"}},
 			}})
 		case "/ea/event-questions/" + questionID + "/choices":
@@ -636,6 +636,39 @@ func TestQuestionsCarryTheirObservedTagAndChoices(t *testing.T) {
 	assert.False(t, questions[1].ChoicesNotFound)
 	assert.Empty(t, questions[1].Tag, "an unexpected tag shape is ignored, not fatal")
 	assert.Equal(t, []Choice{{ID: "c-1", Text: "Vegan"}, {Text: "Other"}}, questions[1].Choices)
+}
+
+func TestTextQuestionsSpendNoChoicesRead(t *testing.T) {
+	const (
+		oneLine    = "33333333-3333-3333-3333-333333333333"
+		commentBox = "44444444-4444-4444-4444-444444444444"
+		choiceQ    = "55555555-5555-5555-5555-555555555555"
+	)
+	var choiceReads []string
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.URL.Path == "/ea/event-questions" {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": oneLine, "text": "Job title", "type": "OpenEndedTextOneLine"},
+				map[string]any{"id": commentBox, "text": "Anything else?", "type": "OpenEndedTextCommentBox"},
+				map[string]any{"id": choiceQ, "text": "Dietary", "type": "MultiChoice"},
+			}})
+			return
+		}
+		choiceReads = append(choiceReads, r.URL.Path)
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": "c-1", "text": "Vegan"}}})
+	})
+
+	questions, err := c.ListQuestions(context.Background(), eventID)
+
+	require.NoError(t, err)
+	require.Len(t, questions, 3)
+	assert.Equal(t, []string{"/ea/event-questions/" + choiceQ + "/choices"}, choiceReads,
+		"only the choice question's choices are read")
+	for _, q := range questions[:2] {
+		assert.Empty(t, q.Choices)
+		assert.False(t, q.ChoicesNotFound, "the same as the empty list Cvent answers, so the form revision is unchanged")
+	}
+	assert.Equal(t, []Choice{{ID: "c-1", Text: "Vegan"}}, questions[2].Choices)
 }
 
 func TestAttendeesForAnotherContactOrEventAreIgnored(t *testing.T) {
