@@ -25,6 +25,9 @@ type InCventError struct {
 	// RegistrationURL is the event's Cvent registration page, empty when
 	// Cvent has none.
 	RegistrationURL string
+	// EventUID is the LFX event ID the platform's event table maps the
+	// Cvent event to, empty when it maps none or the map is off.
+	EventUID string
 }
 
 func (e *InCventError) Error() string { return ErrEventNotServed.Error() }
@@ -100,6 +103,8 @@ type Resolver struct {
 	list eventList
 	// listRead is the event list read in flight.
 	listRead *eventListRead
+	// eventMap is the platform's LFX to Cvent event mapping; nil when off.
+	eventMap *EventMap
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -157,6 +162,13 @@ func (r *Resolver) ListWith(lister EventLister) *Resolver {
 	if lister != nil {
 		r.lister = lister
 	}
+	return r
+}
+
+// WithEventMap names the LFX event ID of an event not served, when the
+// platform's event table maps its Cvent event.
+func (r *Resolver) WithEventMap(m *EventMap) *Resolver {
+	r.eventMap = m
 	return r
 }
 
@@ -470,7 +482,8 @@ func (r *Resolver) fromList(e cvent.EventListing) (Identity, error) {
 	if e.Test || e.Status != activeEventStatus || r.configured(e.ID) {
 		return Identity{}, ErrEventNotServed
 	}
-	return Identity{}, &InCventError{CventEventID: e.ID, RegistrationURL: e.RegistrationURL}
+	uid, _ := r.eventMap.EventUID(e.ID)
+	return Identity{}, &InCventError{CventEventID: e.ID, RegistrationURL: e.RegistrationURL, EventUID: uid}
 }
 
 // errEventListUnread means the event list was never read and its last read

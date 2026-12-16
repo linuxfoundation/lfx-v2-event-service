@@ -895,6 +895,9 @@ type ResolveEventNotServedResponseBody struct {
 	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
 	// The event's Cvent registration page, with not_served, when Cvent has one
 	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
+	// The event's LFX event ID, with not_served, when the platform's event table
+	// maps its Cvent event to one LFX event that is not a test event
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
 }
 
 // ResolveEventInternalServerErrorResponseBody is the type of the
@@ -2051,6 +2054,7 @@ func NewResolveEventNotServedResponseBody(res *lfxv2eventservice.EventNotServedE
 		Message:         res.Message,
 		CventEventID:    res.CventEventID,
 		RegistrationURL: res.RegistrationURL,
+		EventUID:        res.EventUID,
 	}
 	return body
 }

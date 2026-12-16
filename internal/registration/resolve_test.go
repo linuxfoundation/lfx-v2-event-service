@@ -15,6 +15,7 @@ import (
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 )
 
 const (
@@ -865,4 +866,50 @@ func TestACodeSharedWithAConfiguredEventIsNotServed(t *testing.T) {
 		var upstream *UpstreamError
 		assert.NotErrorAs(t, err, &upstream)
 	})
+}
+
+func TestAnEventNotServedIsNamedByItsLFXEventIDWhenThePlatformMapsIt(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	h.r.WithEventMap(mappedEvents(t, []snowflake.EventMapping{
+		{EventUID: "lfUnservedD", CventEventID: "DDDDDDDD-0000-4000-8000-000000000004"},
+		{EventUID: "lfA", CventEventID: resolveA},
+		{EventUID: "lfTestE", CventEventID: testE},
+	}))
+	ctx := context.Background()
+	want := &InCventError{CventEventID: unservedD, RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W",
+		EventUID: "lfUnservedD"}
+
+	_, err := h.r.ByCventEventID(ctx, unservedD)
+	var inCvent *InCventError
+	require.ErrorAs(t, err, &inCvent)
+	assert.Equal(t, want, inCvent)
+	_, err = h.r.ByLinkCode(ctx, "d0d0d0")
+	require.ErrorAs(t, err, &inCvent)
+	assert.Equal(t, want, inCvent)
+
+	id, err := h.r.ByCventEventID(ctx, resolveA)
+	require.NoError(t, err)
+	assert.Equal(t, Identity{EventUID: "lfx-a", CventEventID: resolveA}, id,
+		"a configured event keeps its configured key")
+	_, err = h.r.ByCventEventID(ctx, testE)
+	assert.NotErrorAs(t, err, &inCvent, "a Cvent test event stays not found, mapped or not")
+	assert.ErrorIs(t, err, ErrEventNotServed)
+}
+
+func TestAnEventNotServedTheMapDoesNotHaveHasNoLFXEventID(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	h.r.WithEventMap(mappedEvents(t, nil))
+	_, err := h.r.ByCventEventID(context.Background(), unservedD)
+	var inCvent *InCventError
+	require.ErrorAs(t, err, &inCvent)
+	assert.Empty(t, inCvent.EventUID)
+}
+
+func mappedEvents(t *testing.T, rows []snowflake.EventMapping) *EventMap {
+	t.Helper()
+	m := NewEventMap(&mappingSource{rows: rows})
+	require.NoError(t, m.Refresh(t.Context()))
+	return m
 }

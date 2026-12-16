@@ -12,7 +12,8 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | LFID (principal) | The verified JWT; for an event restricted to named people, `REGISTRATION_ALLOWED_PRINCIPALS`, from a Secret | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. The allowed principals are held in memory only and never logged. |
 | Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints and, the confirmation number, the confirmation email | Encrypted in the state. |
 | Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. The attendee ID is also returned to its owner by `GET /events/{event_uid}/registration`, for the wallet pass. They name no one without Cvent credentials. |
-| Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
+| Bearer token, Cvent client secret and access token, webhook token, state key, Snowflake private key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
+| LFX to Cvent event mapping (event IDs and the test flag; no personal data) | Snowflake: the platform's event table, read every 15 minutes with a read-only user limited to that table | Resolve's `not_served` answer, as `event_uid` | In process memory only, replaced on each read. |
 
 ## Controls by sink
 
@@ -39,7 +40,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 ## Deployment controls in this chart
 
 - The pod runs as non-root (65532) with a read-only root filesystem, all capabilities dropped, the RuntimeDefault seccomp profile, no privilege escalation and no service-account token.
-- The Cvent client secret, the state key, the webhook token and the allowed principals must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
+- The Cvent client secret, the state key, the webhook token, the allowed principals and the Snowflake private key must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
   - a plain value;
   - a ConfigMap or other reference;
   - any of these names in `app.extraEnv`.

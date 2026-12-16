@@ -20,9 +20,11 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
 // Container holds all application dependencies.
@@ -50,6 +52,9 @@ type Container struct {
 	// EmailSender sends the LFX confirmation emails of registrations made
 	// here (#17). It is nil while they are off.
 	EmailSender *confirmation.Sender
+	// EventMap reads the platform's LFX to Cvent event mapping from
+	// Snowflake. It is nil while Snowflake is not configured.
+	EventMap *registration.EventMap
 
 	Service svc.Service
 
@@ -68,6 +73,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
 		"confirmation_email", cfg.ConfirmationEmail.Enabled,
+		"snowflake", cfg.Snowflake,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -177,6 +183,24 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if backgroundClient != nil {
 		resolver.ListWith(backgroundClient)
 	}
+	// The platform's event table names the LFX event ID of a Cvent event
+	// not served here, so the client can link to its LFX page. Such an
+	// event is only found in the Cvent event list, so without Cvent the
+	// table is not read.
+	var eventMap *registration.EventMap
+	switch {
+	case cfg.Snowflake.Enabled() && cventClient == nil:
+		slog.WarnContext(ctx, "snowflake is configured but Cvent is not: the event map is not read")
+	case cfg.Snowflake.Enabled():
+		sf := cfg.Snowflake
+		client, err := snowflake.New(snowflake.Config{Account: sf.Account, User: sf.User, Role: sf.Role,
+			Warehouse: sf.Warehouse, PrivateKey: sf.PrivateKey, Timeout: constants.DefaultSnowflakeTimeout})
+		if err != nil {
+			return fail(err)
+		}
+		eventMap = registration.NewEventMap(snowflake.NewEventTable(client))
+		resolver.WithEventMap(eventMap)
+	}
 	svcImpl.WithEventResolver(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
@@ -248,6 +272,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		WebhookWorker:  worker,
 		IndexPublisher: publisher,
 		EmailSender:    emails,
+		EventMap:       eventMap,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil

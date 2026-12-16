@@ -22,6 +22,7 @@ import (
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 )
 
@@ -246,6 +247,24 @@ func TestAQueryThatCannotBeDecodedIsRefused(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rec.Code, raw)
 		assert.Contains(t, rec.Body.String(), `"invalid_request"`, raw)
 	}
+}
+
+// eventMappings serves the platform's event table.
+type eventMappings []snowflake.EventMapping
+
+func (m eventMappings) EventMappings(context.Context) ([]snowflake.EventMapping, error) {
+	return m, nil
+}
+
+func TestAnEventNotServedCarriesItsLFXEventIDWhenThePlatformMapsIt(t *testing.T) {
+	m := registration.NewEventMap(eventMappings{{EventUID: "lfUnserved", CventEventID: unservedCventEvent}})
+	require.NoError(t, m.Refresh(t.Context()))
+	h := resolveHandler(t, realResolver(t, &linkCodes{}).WithEventMap(m))
+	code, out := resolve(t, h, url.Values{"link_code": {"u9u9u9"}}, "good")
+	assert.Equal(t, http.StatusNotFound, code)
+	assert.Equal(t, map[string]any{"code": "not_served", "message": "The event is not served here. Register on Cvent.",
+		"cvent_event_id": unservedCventEvent, "registration_url": "https://register.linuxfoundation.org/d/u9u9u9/4W",
+		"event_uid": "lfUnserved"}, out)
 }
 
 func TestAnEventOfTheAccountNotServedSendsThePersonToCvent(t *testing.T) {
