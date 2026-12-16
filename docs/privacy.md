@@ -9,7 +9,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | Question answers, including accessibility, diversity and allergy answers | The person's submission or edit | Cvent's attendee create or update, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. A sensitive answer is never read back from Cvent or prefilled; only the answers of questions configured as reusable are read back, to their owner's edit form ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)), and never one whose question's text or code names a sensitive topic, even if it is configured as reusable. A re-registration after a cancellation reuses the cancelled attendee, so every question left unanswered is sent cleared; if Cvent refuses a clear, the questions hidden on edit are still cleared, or failing that those naming a sensitive topic, and only the others may keep the earlier answer; if Cvent refuses those too, any question may. |
 | Email | The verified JWT (Heimdall's OIDC contextualizer); the Cvent contact, read when the confirmation email is sent | Cvent's contact lookup and create; the email service, as the confirmation email's recipient | Never. |
 | Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update; the first name, read from Cvent, in the confirmation email's greeting | Never. |
-| LFID (principal) | The verified JWT | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. |
+| LFID (principal) | The verified JWT; for an event restricted to named people, `REGISTRATION_ALLOWED_PRINCIPALS`, from a Secret | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. The allowed principals are held in memory only and never logged. |
 | Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints and, the confirmation number, the confirmation email | Encrypted in the state. |
 | Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. The attendee ID is also returned to its owner by `GET /events/{event_uid}/registration`, for the wallet pass. They name no one without Cvent credentials. |
 | Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
@@ -39,7 +39,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 ## Deployment controls in this chart
 
 - The pod runs as non-root (65532) with a read-only root filesystem, all capabilities dropped, the RuntimeDefault seccomp profile, no privilege escalation and no service-account token.
-- The Cvent client secret, the state key and the webhook token must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
+- The Cvent client secret, the state key, the webhook token and the allowed principals must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
   - a plain value;
   - a ConfigMap or other reference;
   - any of these names in `app.extraEnv`.

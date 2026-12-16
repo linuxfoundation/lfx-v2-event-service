@@ -70,7 +70,12 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 			},
 			Attribution: p.Attribution,
 			Contact:     contactDetails(p.Contact),
+			// Checked after a replay, which is answered from the store, so a
+			// recorded attempt can still be read back.
 			Admit: func() error {
+				if !s.admitted(ctx, p.EventUID, principal.Principal) {
+					return notAdmittedError{}
+				}
 				if allowed, retryAfter := s.submissions.allow(principal.Principal); !allowed {
 					return &svc.RateLimitedError{
 						Code:       "rate_limited",
@@ -115,6 +120,8 @@ func (s *Service) createError(ctx context.Context, eventUID string, err error) e
 		state       *registration.StateError
 	)
 	switch {
+	case errors.As(err, &notAdmittedError{}):
+		return refusedSubmission()
 	case errors.As(err, &rateLimited):
 		slog.InfoContext(ctx, "registration submission rate limited", "event_uid", eventUID)
 		return rateLimited

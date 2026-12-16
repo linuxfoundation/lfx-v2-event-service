@@ -9,12 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
 // Errors returned when an event cannot be registered for natively.
@@ -66,6 +70,10 @@ type EventRegistration struct {
 	// Cvent event belongs to the named event: webhooks and the daily sync
 	// link Cvent registrations to that event, not to the alias.
 	AliasOf string `json:"alias_of,omitempty"`
+	// Restricted limits registering for the event to the principals in
+	// REGISTRATION_ALLOWED_PRINCIPALS, as for a dry run or a soft launch;
+	// everyone else is told no ticket is eligible, before Cvent is read.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // Questions is an event's required-question configuration: an optional
@@ -235,6 +243,56 @@ func (e EventRegistration) QuestionLinks() map[string]string {
 type Registrations struct {
 	enabled bool
 	events  map[string]EventRegistration
+	// allowed holds the principals that may register for a restricted
+	// event. They are LFIDs, so the set is never logged (LogValue).
+	allowed map[string]bool
+}
+
+// LogValue keeps the allowed principals out of logs: only counts are shown.
+func (r *Registrations) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("enabled", r.enabled), slog.Int("events", len(r.events)),
+		slog.Int("allowed_principals", len(r.allowed)))
+}
+
+// ParseAllowedPrincipals reads REGISTRATION_ALLOWED_PRINCIPALS: principals
+// (LFID usernames) separated by commas, with spaces around them ignored.
+// An empty string allows no one.
+func ParseAllowedPrincipals(raw string) ([]string, error) {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if strings.IndexFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			return nil, fmt.Errorf("%s: a principal holds a space, control or format character", constants.EnvRegistrationAllowedPrincipals)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// WithAllowedPrincipals sets the principals that may register for a
+// restricted event, and returns r.
+func (r *Registrations) WithAllowedPrincipals(principals []string) *Registrations {
+	r.allowed = make(map[string]bool, len(principals))
+	for _, p := range principals {
+		r.allowed[p] = true
+	}
+	return r
+}
+
+// Admits reports whether the principal may register for the event: always,
+// unless the event is served natively and restricted, and then only for a
+// principal allowed by name (compared exactly, like a contact's sourceId).
+// An event not served natively is admitted, so it is refused as not served:
+// Native then returns no settings, which are not restricted. An empty
+// principal is never allowed, since the list skips empty entries.
+func (r *Registrations) Admits(eventUID, principal string) bool {
+	if event, _ := r.Native(eventUID); !event.Restricted {
+		return true
+	}
+	return r.allowed[principal]
 }
 
 // ParseRegistrations validates the per-event settings. raw is a JSON object
@@ -264,7 +322,49 @@ func ParseRegistrations(enabled bool, raw string) (*Registrations, error) {
 			return nil, err
 		}
 	}
+	if err := validateRestrictions(events); err != nil {
+		return nil, err
+	}
 	return &Registrations{enabled: enabled, events: events}, nil
+}
+
+// validateRestrictions checks that every key of a Cvent event, alias or not,
+// has the same restricted setting: otherwise an open key would be a way
+// around the restriction, registering on the same Cvent event.
+func validateRestrictions(events map[string]EventRegistration) error {
+	uids := slices.Sorted(maps.Keys(events))
+	restricted := map[string]string{}
+	for _, uid := range uids {
+		event := events[uid]
+		id := strings.ToLower(strings.TrimSpace(event.CventEventID))
+		if id == "" {
+			continue
+		}
+		first, seen := restricted[id]
+		if !seen {
+			restricted[id] = uid
+			continue
+		}
+		if events[first].Restricted != event.Restricted {
+			return fmt.Errorf("events %s and %s: keys of one Cvent event need the same restricted setting", first, uid)
+		}
+	}
+	return nil
+}
+
+// RestrictedWithNoOneAllowed returns the restricted events served natively
+// while no principal is allowed, which admit no one.
+func (r *Registrations) RestrictedWithNoOneAllowed() []string {
+	if len(r.allowed) > 0 {
+		return nil
+	}
+	var out []string
+	for _, uid := range slices.Sorted(maps.Keys(r.events)) {
+		if event, err := r.Native(uid); err == nil && event.Restricted {
+			out = append(out, uid)
+		}
+	}
+	return out
 }
 
 // validateAlias checks that an alias names another configured event, one

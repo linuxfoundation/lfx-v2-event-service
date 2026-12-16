@@ -43,6 +43,11 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 	if s.registrations == nil {
 		return nil, errRegistrationNotFound()
 	}
+	// Someone not allowed to register for a restricted event has no
+	// registration made here; the same not found keeps Cvent unread.
+	if !s.admitted(ctx, p.EventUID, principal.Principal) {
+		return nil, errRegistrationNotFound()
+	}
 	if allowed, retryAfter := s.formReads.allow(principal.Principal); !allowed {
 		slog.InfoContext(ctx, "registration read rate limited", "event_uid", p.EventUID)
 		return nil, &svc.RateLimitedError{

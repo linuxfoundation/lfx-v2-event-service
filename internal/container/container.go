@@ -165,6 +165,10 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
 	svcImpl.WithEventConfig(cfg.Registrations)
+	svcImpl.WithAudience(cfg.Registrations)
+	if uids := cfg.Registrations.RestrictedWithNoOneAllowed(); len(uids) > 0 {
+		slog.WarnContext(ctx, "restricted events admit no one: REGISTRATION_ALLOWED_PRINCIPALS is empty", "event_uids", uids)
+	}
 	// Link codes are read with the client of API requests; without one,
 	// only configured Cvent event IDs and keys are resolved. The event list,
 	// several requests, is read with the background client when there is

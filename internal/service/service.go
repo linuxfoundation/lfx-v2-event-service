@@ -60,6 +60,9 @@ type Service struct {
 	// resolver finds the event served for a Cvent event, link code or
 	// configured key; nil answers not found.
 	resolver EventResolver
+	// audience says who may register for a restricted event; nil admits
+	// everyone.
+	audience Audience
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
 	// submissions bounds how often one principal can submit a new registration.
