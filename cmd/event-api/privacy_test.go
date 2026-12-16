@@ -80,6 +80,7 @@ const (
 	canaryWebhookToken   = "zq7canary-webhook-token-0123456789abcdef"
 	canaryWrongToken     = "zq7canary-wrong-webhook-token-012345678"
 	canaryStateKey       = "zq7canary-state-key-32-bytes-xx!"
+	canaryAllowedLFID    = "zq7canary-allowed-lfid"
 	canaryBaggage        = "zq7canarybaggage"
 	canaryClientIP       = "203.0.113.77"
 	canaryRequestID      = "7a3cf00dbeef5eed0dd5ca1ab1e5afe07a3cf00dbeef5eed0dd5ca1ab1e5afe0" // a hex token
@@ -119,6 +120,7 @@ func TestPrivacyRegression(t *testing.T) {
 	t.Run("timeout", h.timeout)
 	t.Run("retry", h.retry)
 	t.Run("webhook_dead_letter", h.webhookDeadLetter)
+	t.Run("restricted", h.restricted)
 	h.checkSinks(t)
 }
 
@@ -256,6 +258,16 @@ func newHarness(t *testing.T) *harness {
 		}},
 		"fallback_url": "https://cvent.example.test/register",
 		"questions":    map[string]any{"required": []string{ids.qText}, "reusable": []string{ids.qChoice}},
+	}, restrictedEventUID: map[string]any{
+		// Restricted to the canary principal alone: everyone else is
+		// refused before Cvent is read, so it needs no Cvent event here.
+		"enabled":        true,
+		"restricted":     true,
+		"cvent_event_id": restrictedCventEvent,
+		"tickets": []map[string]string{{
+			"registration_type_id": ids.regType, "admission_item_id": ids.item, "eligibility": "public",
+		}},
+		"questions": map[string]any{},
 	}})
 	require.NoError(t, err)
 	stateKey := base64.StdEncoding.EncodeToString([]byte(canaryStateKey))
@@ -271,6 +283,7 @@ func newHarness(t *testing.T) *harness {
 		constants.EnvRegistrationEnabled:              "true",
 		constants.EnvEventRegistrationConfig:          string(eventConfig),
 		constants.EnvRegistrationStateKey:             stateKey,
+		constants.EnvRegistrationAllowedPrincipals:    canaryAllowedLFID,
 		constants.EnvCventWebhookToken:                canaryWebhookToken,
 		constants.EnvIndexPublishingEnabled:           "true",
 		constants.EnvRegistrationCancelEnabled:        "true",
@@ -302,6 +315,7 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("cvent access token", canaryAccessToken)
 	h.addCanary("webhook token", canaryWebhookToken)
 	h.addCanary("state key", canaryStateKey)
+	h.addCanary("allowed principal", canaryAllowedLFID)
 	h.addCanary("state key (base64)", stateKey)
 	h.addCanary("state key (hex)", hex.EncodeToString([]byte(canaryStateKey)))
 	h.addCanary("baggage", canaryBaggage)
@@ -585,6 +599,32 @@ func (h *harness) counter(name string, want map[string]string) int64 {
 		}
 	}
 	return total
+}
+
+// restrictedEventUID is an event restricted to the canary principal.
+const (
+	restrictedEventUID   = "privacy-restricted-event"
+	restrictedCventEvent = "0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f"
+)
+
+// restricted: someone not on a restricted event's list is refused its form
+// and a submission, by the production stack, before Cvent is read.
+func (h *harness) restricted(t *testing.T) {
+	p := h.person(t, "restricted")
+	code, body := h.call(t, http.MethodGet, "/events/"+restrictedEventUID+"/registration-form", p.token, nil, nil)
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, "no_eligible_ticket", body["reason"])
+	code, body = h.call(t, http.MethodPost, "/events/"+restrictedEventUID+"/registrations", p.token,
+		map[string]any{"registration_type_id": h.cvent.ids.regType, "admission_item_id": h.cvent.ids.item,
+			"form_revision": "any", "answers": []any{}},
+		map[string]string{"Idempotency-Key": "restricted-1"})
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, "no_eligible_ticket", body["reason"])
+	h.cvent.mu.Lock()
+	defer h.cvent.mu.Unlock()
+	for _, r := range h.cvent.requests {
+		assert.NotContains(t, r, restrictedCventEvent, "a refused principal spends no Cvent call")
+	}
 }
 
 // success: form, registration with answers, status, reconciliation to

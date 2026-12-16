@@ -49,6 +49,9 @@ func (s *Service) GetRegistrationForm(ctx context.Context, p *svc.GetRegistratio
 			RetryAfter: retryAfter,
 		}
 	}
+	if !s.admitted(ctx, p.EventUID, principal.Principal) {
+		return nil, refusedForm()
+	}
 	// The profile is read alongside the form, and is optional: once the
 	// form is ready it gets at most prefillWait more, so a slow auth service
 	// never holds a ready form.

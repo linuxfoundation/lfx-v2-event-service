@@ -42,6 +42,10 @@ const (
 	EnvRegistrationEnabled = "REGISTRATION_ENABLED"
 	// EnvEventRegistrationConfig holds the per-event registration settings as JSON.
 	EnvEventRegistrationConfig = "EVENT_REGISTRATION_CONFIG"
+	// EnvRegistrationAllowedPrincipals lists, separated by commas, the
+	// principals (LFIDs) that may register for an event configured as
+	// restricted. Set it from a Secret: it names people.
+	EnvRegistrationAllowedPrincipals = "REGISTRATION_ALLOWED_PRINCIPALS"
 	// EnvRegistrationStateBucket is the NATS KV bucket of registration attempts.
 	EnvRegistrationStateBucket = "REGISTRATION_STATE_BUCKET"
 	// EnvRegistrationStateKey is the base64 32-byte key protecting identity in
