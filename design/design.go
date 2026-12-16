@@ -235,9 +235,10 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Description("Cancel the signed-in user's confirmed registration (#14). Only its owner may " +
 			"cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent " +
 			"again without looking. Cvent sends whatever cancellation email the event is set up to send. " +
-			"Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, " +
-			"still confirmed with next_action check_status, and read back within minutes; poll the status. " +
-			"200 means it is cancelled, which releases the reservation. Cancelling a cancelled " +
+			"Cvent shows a cancellation seconds after accepting it, so one it accepts is read back within " +
+			"the request, for up to about 12 seconds, and usually answered 200 cancelled. One Cvent has not " +
+			"shown by then is answered 202, still confirmed with next_action check_status, and read back " +
+			"within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled " +
 			"registration answers 200 again. Only registrations made here are cancelled here; one made " +
 			"in Cvent may have been paid for and is cancelled there (cancel_in_cvent).")
 		dsl.Security(JWTAuth)
@@ -285,7 +286,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				})
 			})
 			dsl.Response(dsl.StatusAccepted, func() {
-				dsl.Description("Cvent accepted the cancellation; it is being read back")
+				dsl.Description("Cvent accepted the cancellation but did not show it within the request; it is read back, poll the status")
 			})
 			dsl.Response("BadRequest", dsl.StatusBadRequest)
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)

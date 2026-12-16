@@ -18,7 +18,9 @@ import (
 )
 
 // cancelCalls cancels a confirmed registration with the given read-back
-// delays and returns the attempt and the Cvent calls the cancellation made.
+// delays and returns the attempt and the Cvent calls the cancellation made:
+// writes and attendee reads, and the event and form reads, which the
+// harness serves from another fake.
 func cancelCalls(t *testing.T, delays []time.Duration, set func(h *harness)) (*attempts.Attempt, int32, *harness) {
 	t.Helper()
 	h := newHarness(t)
@@ -27,10 +29,10 @@ func cancelCalls(t *testing.T, delays []time.Duration, set func(h *harness)) (*a
 		set(h)
 	}
 	h.r.cancelDelays = delays
-	before := h.writer.calls.Load()
+	before := h.writer.calls.Load() + h.reader.reads.Load()
 	got, err := h.cancel(t, a.UID)
 	require.NoError(t, err)
-	return got, h.writer.calls.Load() - before, h
+	return got, h.writer.calls.Load() + h.reader.reads.Load() - before, h
 }
 
 var fastDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}

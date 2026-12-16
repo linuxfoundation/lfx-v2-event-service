@@ -46,8 +46,8 @@ var ErrCancelUnconfirmed = errors.New("cancellation not confirmed by Cvent")
 // claimed, so it is sent once: by one request, and not again during the
 // minute-by-minute read-back, when the attempt is returned as it is. After
 // that, a cancellation Cvent still does not show is sent again on request:
-// the first did not take, and Cvent treats a repeat as the same one. Cvent sends whatever
-// cancellation email the event is set up to send. Cvent shows a
+// the first did not take, and Cvent treats a repeat as the same one. Cvent
+// sends whatever cancellation email the event is set up to send. Cvent shows a
 // cancellation only seconds after accepting it, so a cancellation it
 // accepted, or whose outcome is unknown, is read back within the request
 // (confirmCancelInRequest), as a new registration is; one Cvent has not

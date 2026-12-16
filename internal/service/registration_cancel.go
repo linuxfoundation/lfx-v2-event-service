@@ -76,7 +76,8 @@ func (s *Service) CancelRegistration(ctx context.Context, p *svc.CancelRegistrat
 	}
 	action := actionNone
 	if a.State != attempts.StateCancelled {
-		// Cvent accepted it; reconciliation reads it back.
+		// Cvent accepted it but did not show it within the request;
+		// reconciliation reads it back.
 		action = actionCheckStatus
 	}
 	return &svc.RegistrationStatus{
