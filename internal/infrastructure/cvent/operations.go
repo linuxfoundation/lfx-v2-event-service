@@ -293,10 +293,11 @@ func feeRegistrationTypes(raw json.RawMessage) ([]string, bool) {
 var textQuestionTypes = map[string]bool{"OpenEndedTextOneLine": true, "OpenEndedTextCommentBox": true}
 
 // ListQuestions reads an event's registration questions and the choices of
-// each question that is not a text question (textQuestionTypes). A question whose choices answer 404 on the first page is returned
-// with ChoicesNotFound set rather than failing the read, because a type
-// without choices may answer that way; which types that is has not been
-// verified, so the caller decides. A failure on a later page fails the read.
+// each question that is not a text question (textQuestionTypes). A question
+// whose choices answer 404 on the first page is returned with
+// ChoicesNotFound set rather than failing the read, because a type without
+// choices may answer that way; which types that is has not been verified,
+// so the caller decides. A failure on a later page fails the read.
 func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
