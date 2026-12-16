@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -606,9 +607,13 @@ func (h *harness) success(t *testing.T) {
 	assert.Equal(t, canaryGiven, contact["first_name"], "the form is prefilled from the profile")
 	h.revision, _ = form["form_revision"].(string)
 	require.NotEmpty(t, h.revision)
+	formReads := h.cvent.count("GET /event-questions")
+	require.NotZero(t, formReads)
 
 	code, res := h.register(t, p, "success-key-1", h.submission(h.answers()))
 	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, formReads, h.cvent.count("GET /event-questions"),
+		"the submission reuses the form's read, kept in the state bucket")
 	assert.Equal(t, "confirmed", res["status"], "read back and confirmed within the request")
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
@@ -871,6 +876,7 @@ func (h *harness) backdate(t *testing.T, uid string) {
 func (h *harness) retry(t *testing.T) {
 	require.NotEmpty(t, h.revision, "needs the success scenario's form")
 	p := h.person(t, "retry")
+	h.forgetForm(t)
 	hook := h.cvent.hook(true, route(http.MethodGet, "/events/"+h.cvent.ids.event),
 		func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -1313,6 +1319,31 @@ func exemplars[N int64 | float64](ex []metricdata.Exemplar[N]) string {
 	return b.String()
 }
 
+// forgetForm drops the form read kept for reuse, so the next form open
+// reads Cvent.
+func (h *harness) forgetForm(t *testing.T) {
+	t.Helper()
+	require.NoError(t, h.kv.Delete(h.ctx, "form-reads."+strings.ToLower(h.cvent.ids.event)))
+}
+
+// formReadText is a kept form read decoded, so the sink check sees through
+// its compression.
+func formReadText(t *testing.T, value []byte) string {
+	t.Helper()
+	var f struct {
+		Data []byte `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(value, &f))
+	if len(f.Data) == 0 {
+		return ""
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(f.Data))
+	require.NoError(t, err)
+	plain, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	return string(plain)
+}
+
 func (h *harness) kvEntries(t *testing.T) []entry {
 	lister, err := h.kv.ListKeys(h.ctx)
 	require.NoError(t, err)
@@ -1323,7 +1354,11 @@ func (h *harness) kvEntries(t *testing.T) []entry {
 		if err != nil {
 			continue
 		}
-		out = append(out, entry{"key " + key, key + "\n" + string(e.Value())})
+		text := key + "\n" + string(e.Value())
+		if strings.HasPrefix(key, "form-reads.") {
+			text += "\n" + formReadText(t, e.Value())
+		}
+		out = append(out, entry{"key " + key, text})
 	}
 	return out
 }

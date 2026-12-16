@@ -162,9 +162,12 @@ func invalid(format string, args ...any) error {
 	return &InvalidRequestError{Message: fmt.Sprintf(format, args...)}
 }
 
-// CheckSubmission checks a submission against a fresh Cvent read before any
+// CheckSubmission checks a submission against a Cvent read before any
 // attendee write: the ticket is still approved, open and free, the form has
-// not changed, and every answer fits a current question. It returns the
+// not changed, and every answer fits a current question. The read is the
+// event's latest, from any replica, when it began less than the reuse window
+// ago (WithFormReuse), usually the read the form was opened from; otherwise
+// a new one. It returns the
 // selection and the answers to send to Cvent.
 //
 // A question the event's configuration requires must be answered. Cvent's

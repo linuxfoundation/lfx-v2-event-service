@@ -67,6 +67,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"index_publishing", cfg.IndexPublishing,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
+		"form_reuse", cfg.FormReuse,
 		"confirmation_email", cfg.ConfirmationEmail.Enabled,
 	)
 
@@ -131,6 +132,11 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	if enabled {
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+		if attemptStore != nil {
+			// Form opens and submissions on every replica reuse a recent
+			// form read, kept in the state bucket.
+			tickets.WithFormReuse(attemptStore, cfg.FormReuse)
+		}
 	}
 	if recovery {
 		// Background reads have their own, slower pace, so they cannot
