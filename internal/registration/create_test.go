@@ -85,6 +85,8 @@ type fakeWriter struct {
 	cancelErr     error
 	cancelApplied bool
 	cancelLag     bool
+	// onCancel runs before a cancellation is recorded.
+	onCancel func()
 	// answers are each attendee's answers, as an expanded read shows them.
 	// answerUpdates records updates; updateErr fails one, and
 	// updateApplied, with it, says whether Cvent applied it anyway. An
@@ -122,6 +124,9 @@ func newWriter() *fakeWriter {
 
 func (f *fakeWriter) CancelAttendee(_ context.Context, x cvent.Cancellation) error {
 	f.calls.Add(1)
+	if f.onCancel != nil {
+		f.onCancel()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cancels = append(f.cancels, x)
@@ -458,6 +463,7 @@ func newHarness(t *testing.T) *harness {
 		WithProfiles(&fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}))
 	// Left to reconciliation unless a test confirms within the request.
 	h.r.confirmDelays = nil
+	h.r.cancelDelays = nil
 	return h
 }
 

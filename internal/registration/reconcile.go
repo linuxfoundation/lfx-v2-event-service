@@ -623,15 +623,18 @@ func (r *Registrar) readAttendee(ctx context.Context, eventID string, a *attempt
 // until a week after its event ends.
 func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) error {
 	a := p.Attempt
-	ended, err := r.eventEnded(ctx, eventID)
-	if err != nil {
-		return err
-	}
-	if ended && !p.Prompted() && !p.ReadsBackCancel() {
-		// The daily check of a past event stops; a webhook still prompts
-		// one, so a link that is no longer the person's is still released,
-		// and a cancellation sent is still read back.
-		return nil
+	// The daily check of a past event stops; a prompted pass (a webhook, or a
+	// read back within a request) still runs, so a link that is no longer the
+	// person's is still released, and a cancellation sent is still read back.
+	// Neither reads the event's end, which would not change what they do.
+	if !p.Prompted() && !p.ReadsBackCancel() {
+		ended, err := r.eventEnded(ctx, eventID)
+		if err != nil {
+			return err
+		}
+		if ended {
+			return nil
+		}
 	}
 	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
 	var e *cvent.Error

@@ -42,12 +42,14 @@ type Service interface {
 	// cancel it, and not while impersonated. Cvent is read first, so a
 	// cancellation is never sent again without looking. Cvent sends whatever
 	// cancellation email the event is set up to send. Cvent shows a cancellation
-	// seconds after accepting it, so one it accepts is answered 202, still
-	// confirmed with next_action check_status, and read back within minutes; poll
-	// the status. 200 means it is cancelled, which releases the reservation.
-	// Cancelling a cancelled registration answers 200 again. Only registrations
-	// made here are cancelled here; one made in Cvent may have been paid for and
-	// is cancelled there (cancel_in_cvent).
+	// seconds after accepting it, so one it accepts is read back within the
+	// request, for up to about 12 seconds, and usually answered 200 cancelled. One
+	// Cvent has not shown by then is answered 202, still confirmed with
+	// next_action check_status, and read back within minutes; poll the status. 200
+	// means it is cancelled, which releases the reservation. Cancelling a
+	// cancelled registration answers 200 again. Only registrations made here are
+	// cancelled here; one made in Cvent may have been paid for and is cancelled
+	// there (cancel_in_cvent).
 	CancelRegistration(context.Context, *CancelRegistrationPayload) (res *RegistrationStatus, err error)
 	// Read the edit form of the signed-in user's confirmed registration (#14): the
 	// event's questions, read live from Cvent, and the current answers of the

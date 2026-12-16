@@ -46,12 +46,13 @@ var ErrCancelUnconfirmed = errors.New("cancellation not confirmed by Cvent")
 // claimed, so it is sent once: by one request, and not again during the
 // minute-by-minute read-back, when the attempt is returned as it is. After
 // that, a cancellation Cvent still does not show is sent again on request:
-// the first did not take, and Cvent treats a repeat as the same one. Cvent sends whatever
-// cancellation email the event is set up to send. Cvent shows a
+// the first did not take, and Cvent treats a repeat as the same one. Cvent
+// sends whatever cancellation email the event is set up to send. Cvent shows a
 // cancellation only seconds after accepting it, so a cancellation it
-// accepted, or whose outcome is unknown, is read back by reconciliation
-// every minute for 10 minutes, then daily; the registration stays confirmed
-// until then. Recording it cancelled releases the reservation and publishes
+// accepted, or whose outcome is unknown, is read back within the request
+// (confirmCancelInRequest), as a new registration is; one Cvent has not
+// shown by then is read back by reconciliation every minute for 10
+// minutes, then daily, and the registration stays confirmed until then. Recording it cancelled releases the reservation and publishes
 // the cancellation to the person's index.
 //
 // It returns the attempt: cancelled, or confirmed with its cancellation
@@ -60,22 +61,32 @@ var ErrCancelUnconfirmed = errors.New("cancellation not confirmed by Cvent")
 // in flight, a *StateError, or a Cvent error when Cvent could not
 // be read, nothing having been sent.
 func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempts.Attempt, error) {
-	a, err := r.Status(ctx, principal, uid)
+	a, sent, err := r.cancel(ctx, principal, uid)
+	if err != nil || !sent {
+		return a, err
+	}
+	return r.confirmCancelInRequest(ctx, a), nil
+}
+
+// cancel is Cancel up to sending the cancellation: sent reports that Cvent
+// accepted it or did not answer, so it is read back.
+func (r *Registrar) cancel(ctx context.Context, principal, uid string) (a *attempts.Attempt, sent bool, err error) {
+	a, err = r.Status(ctx, principal, uid)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switch {
 	case a.State == attempts.StateCancelled:
-		return a, nil
+		return a, false, nil
 	case a.Origin == attempts.OriginCvent:
-		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	case a.State != attempts.StateConfirmed || a.AttendeeID == "":
-		return nil, &CancelError{Code: CodeNotCancellable, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeNotCancellable, EventUID: a.EventUID}
 	}
 	eventID, ok := r.tickets.events.CventEventID(a.EventUID)
 	if !ok {
 		// Its event is no longer configured here.
-		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	}
 	ctx, done := r.metrics.measure(ctx, opCancel)
 	defer done()
@@ -85,55 +96,56 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 	if notFound(err) {
 		// A confirmed attendee is never assumed gone: nothing is recorded.
 		logger.WarnContext(ctx, "cancellation not sent: confirmed attendee not found in Cvent")
-		return nil, ErrCancelUnconfirmed
+		return nil, false, ErrCancelUnconfirmed
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !cvent.SameID(at.EventID, eventID) {
 		logger.WarnContext(ctx, "cancellation not sent: Cvent did not show the attendee's event")
-		return nil, ErrCancelUnconfirmed
+		return nil, false, ErrCancelUnconfirmed
 	}
 	if gone, reason := noLongerTheirs(a, at); gone {
-		return r.recordCancelled(ctx, logger, a, reason)
+		a, err = r.recordCancelled(ctx, logger, a, reason)
+		return a, false, err
 	}
 	if at.ContactID == "" {
 		// The registration cannot be shown to be still the person's.
 		logger.WarnContext(ctx, "cancellation not sent: Cvent did not show the attendee's contact")
-		return nil, ErrCancelUnconfirmed
+		return nil, false, ErrCancelUnconfirmed
 	}
 	if r.store.CancelPending(a) {
 		// Sent already, and being read back: nothing is rechecked or sent.
-		return a, nil
+		return a, false, nil
 	}
 	if !strings.EqualFold(at.Status, acceptedStatus) {
 		logger.WarnContext(ctx, "cancellation not sent: attendee is not accepted in Cvent", "cvent_status", at.Status)
-		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	}
 	if charged, err := r.charged(ctx, eventID, at.ID); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if charged {
 		// Only Cvent refunds.
 		logger.WarnContext(ctx, "cancellation not sent: the registration is charged in Cvent")
-		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	}
 	claimed, ok, err := r.store.ClaimCancel(ctx, a.UID)
 	switch {
 	case errors.Is(err, attempts.ErrInvalidTransition):
 		// Settled meanwhile, as by a cancellation read back.
 		if got, gerr := r.store.Get(ctx, a.UID); gerr == nil && got.State == attempts.StateCancelled {
-			return got, nil
+			return got, false, nil
 		}
-		return nil, &CancelError{Code: CodeNotCancellable, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeNotCancellable, EventUID: a.EventUID}
 	case errors.Is(err, attempts.ErrEditInProgress):
 		// An edit in flight sends the attendee as Accepted: the
 		// cancellation waits for it to end.
-		return nil, err
+		return nil, false, err
 	case err != nil:
-		return nil, &StateError{Err: err}
+		return nil, false, &StateError{Err: err}
 	case !ok:
 		// Sent already, and still read back every minute: not sent again yet.
-		return claimed, nil
+		return claimed, false, nil
 	}
 	err = r.cvent.CancelAttendee(ctx, cvent.Cancellation{
 		AttendeeID: a.AttendeeID, EventID: eventID, ContactID: at.ContactID,
@@ -143,19 +155,19 @@ func (r *Registrar) Cancel(ctx context.Context, principal, uid string) (*attempt
 	switch {
 	case err == nil:
 		logger.InfoContext(ctx, "cancellation sent to Cvent; reading it back")
-		return claimed, nil
+		return claimed, true, nil
 	case errors.As(err, &e) && e.Reason == cvent.ReasonOutcomeUnknown:
 		logger.WarnContext(ctx, "cancellation outcome unknown; reading it back")
-		return claimed, nil
+		return claimed, true, nil
 	case refused(err):
 		r.releaseCancel(ctx, logger, a.UID)
 		logger.ErrorContext(ctx, "cancellation refused by Cvent; the person is sent to Cvent", deniedAttrs(err)...)
-		return nil, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
+		return nil, false, &CancelError{Code: CodeCancelInCvent, EventUID: a.EventUID}
 	default:
 		// Not sent: an outage, or the request was refused before Cvent.
 		r.releaseCancel(ctx, logger, a.UID)
 		logger.WarnContext(ctx, "cancellation not sent", log.ErrKey, err)
-		return nil, err
+		return nil, false, err
 	}
 }
 
