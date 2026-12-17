@@ -455,3 +455,90 @@ func TestClearingsGoFromEveryQuestionToNone(t *testing.T) {
 		}
 	}
 }
+
+// answered records the cancelled attendee's answers as the screening lists
+// them: the questions holding one.
+func (h *harness) answered(questions ...string) {
+	h.writer.mu.Lock()
+	defer h.writer.mu.Unlock()
+	a := &h.writer.attendees[contactID][0]
+	a.AnswersRead, a.AnsweredQuestions = true, questions
+}
+
+func TestOnlyQuestionsHoldingAnAnswerAreCleared(t *testing.T) {
+	company := cvent.Answer{QuestionID: companyQ, Values: []string{"Acme"}}
+	diet := cvent.Answer{QuestionID: dietQ, Values: []string{}}
+	topics := cvent.Answer{QuestionID: topicsQ, Values: []string{}}
+	for name, tc := range map[string]struct {
+		answered []string
+		refused  []string
+		sent     [][]cvent.Answer
+	}{
+		"a blank question Cvent will not clear is not sent: one write, as on LF's test event": {
+			answered: []string{companyQ, strings.ToUpper(topicsQ)}, refused: []string{dietQ},
+			sent: [][]cvent.Answer{{company, topics}},
+		},
+		"no answer held counts as unknown: every question is cleared, stepping down": {
+			answered: nil, refused: []string{dietQ},
+			sent: [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+		},
+		"every question answered: each is cleared": {
+			answered: []string{companyQ, dietQ, topicsQ},
+			sent:     [][]cvent.Answer{{company, diet, topics}},
+		},
+		"an answer Cvent will not clear still steps down": {
+			answered: []string{dietQ, topicsQ}, refused: []string{dietQ},
+			sent: [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+		},
+		"an answer to a question no longer on the form is not sent": {
+			answered: []string{"99999999-9999-4999-8999-999999999999"},
+			sent:     [][]cvent.Answer{{company}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, req := clearingHarness(t)
+			h.answered(tc.answered...)
+			h.writer.reacceptRefusesClear = tc.refused
+
+			a, err := h.r.Register(context.Background(), who, req)
+
+			require.NoError(t, err)
+			assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+			var sent [][]cvent.Answer
+			for _, x := range h.writer.reaccepts {
+				sent = append(sent, x.Answers)
+			}
+			assert.Equal(t, tc.sent, sent)
+		})
+	}
+}
+
+func TestAnswersNotReadClearEveryUnansweredQuestion(t *testing.T) {
+	h, req := clearingHarness(t)
+	h.writer.mu.Lock()
+	h.writer.attendees[contactID][0].AnsweredQuestions = []string{topicsQ}
+	h.writer.mu.Unlock()
+
+	_, err := h.r.Register(context.Background(), who, req)
+
+	require.NoError(t, err)
+	require.Len(t, h.writer.reaccepts, 1)
+	assert.Equal(t, []cvent.Answer{
+		{QuestionID: companyQ, Values: []string{"Acme"}},
+		{QuestionID: dietQ, Values: []string{}},
+		{QuestionID: topicsQ, Values: []string{}},
+	}, h.writer.reaccepts[0].Answers, "without the answers, a question may hold one: each is cleared")
+}
+
+func TestToClear(t *testing.T) {
+	questions := []cvent.Question{{ID: companyQ}, {ID: dietQ}, {ID: topicsQ}}
+
+	assert.Equal(t, questions, toClear(questions, cvent.Attendee{}), "answers unknown: every question")
+	assert.Equal(t, questions, toClear(questions, cvent.Attendee{AnsweredQuestions: []string{dietQ}}),
+		"answers listed but not read: every question")
+	assert.Equal(t, questions, toClear(questions, cvent.Attendee{AnswersRead: true}),
+		"answers read with none held, as an empty list an account may return: every question")
+	got := toClear(questions, cvent.Attendee{AnswersRead: true, AnsweredQuestions: []string{strings.ToUpper(dietQ)}})
+	assert.Equal(t, []cvent.Question{{ID: dietQ}}, got)
+	assert.Equal(t, []cvent.Question{{ID: companyQ}, {ID: dietQ}, {ID: topicsQ}}, questions, "the form's questions are not changed")
+}
