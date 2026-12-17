@@ -52,6 +52,8 @@ type fakeWriter struct {
 	onScreen func()
 	// readTakes is how long each attendee read takes.
 	readTakes time.Duration
+	// attendeeReads counts GetAttendee calls.
+	attendeeReads atomic.Int32
 	// orIgnoresSourceID makes the combined contact lookup ignore its LFID
 	// clause, as a Cvent that dropped part of the filter would.
 	orIgnoresSourceID bool
@@ -226,6 +228,7 @@ func (f *fakeWriter) GetAttendeeAnswers(ctx context.Context, id string) (*cvent.
 
 func (f *fakeWriter) GetAttendee(_ context.Context, id string) (*cvent.Attendee, error) {
 	f.calls.Add(1)
+	f.attendeeReads.Add(1)
 	time.Sleep(f.readTakes)
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -287,14 +287,16 @@ func TestReadsAreDueFromTheStartNotPushedBackBySlowReads(t *testing.T) {
 	h := newHarness(t)
 	h.r.confirmDelays = []time.Duration{200 * time.Millisecond, 200 * time.Millisecond, 200 * time.Millisecond}
 	h.writer.readTakes = 150 * time.Millisecond
-	before := h.writer.calls.Load()
+	var created int32
+	var createdAt time.Time
+	h.writer.onCreateAttendee = func() { created, createdAt = h.writer.attendeeReads.Load(), time.Now() }
 
-	start := time.Now()
 	a := h.register(t, "key-1")
-	took := time.Since(start)
+	took := time.Since(createdAt)
 
 	require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "never shown: every read is made")
-	assert.GreaterOrEqual(t, h.writer.calls.Load()-before, int32(3), "three reads")
+	assert.Equal(t, int32(3), h.writer.attendeeReads.Load()-created, "three attendee reads after the create")
+	assert.GreaterOrEqual(t, took, 600*time.Millisecond, "the last read is due 600 ms after the read-back starts")
 	assert.Less(t, took, 900*time.Millisecond,
 		"reads due at 200, 400 and 600 ms end by about 750 ms; waits after each read would end at 1050 ms")
 }
