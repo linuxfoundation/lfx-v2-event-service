@@ -665,6 +665,15 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("venue", dsl.String, "Venue name, when Cvent has one")
 	dsl.Attribute("venue_city", dsl.String, "Venue city, when Cvent has one")
 	dsl.Attribute("venue_address", dsl.String, "Venue street address, when Cvent has one")
+	dsl.Attribute("registration_uid", dsl.String, "UID of the registration, when it was made here (or made in "+
+		"Cvent and linked to the person), is theirs and is confirmed: the one to cancel, edit or read the status of. "+
+		"Absent for a registration made in Cvent's own site and not linked, or while it is not confirmed here.", func() {
+		dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+	})
+	dsl.Attribute("can_cancel", dsl.Boolean, "Whether to offer cancelling the registration here (DELETE "+
+		"/registrations/{registration_uid}). Set with registration_uid: false when cancellation is off or the "+
+		"registration was made in Cvent, which cancels it. A paid registration is still answered cancel_in_cvent "+
+		"when cancelled.")
 	dsl.Required("status", "confirmation_number", "attendee_id", "event_name", "start_date", "end_date")
 })
 

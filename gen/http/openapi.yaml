@@ -932,6 +932,10 @@ definitions:
                 type: string
                 description: Name on the registration, when Cvent has one
                 example: Accusamus ut ea.
+            can_cancel:
+                type: boolean
+                description: 'Whether to offer cancelling the registration here (DELETE /registrations/{registration_uid}). Set with registration_uid: false when cancellation is off or the registration was made in Cvent, which cancels it. A paid registration is still answered cancel_in_cvent when cancelled.'
+                example: false
             confirmation_number:
                 type: string
                 description: 'Cvent confirmation number. It admits the person at check-in: clients must not log or share it.'
@@ -944,6 +948,10 @@ definitions:
                 type: string
                 description: Event name
                 example: Aliquam veritatis deleniti facilis sunt tenetur.
+            registration_uid:
+                type: string
+                description: 'UID of the registration, when it was made here (or made in Cvent and linked to the person), is theirs and is confirmed: the one to cancel, edit or read the status of. Absent for a registration made in Cvent''s own site and not linked, or while it is not confirmed here.'
+                example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
             start_date:
                 type: string
                 description: Event start, ISO 8601
@@ -977,9 +985,11 @@ definitions:
         example:
             attendee_id: Est doloremque consequatur quod labore consequuntur.
             attendee_name: Accusamus ut ea.
+            can_cancel: false
             confirmation_number: Perferendis ratione.
             end_date: "2027-02-03T03:00:00.000Z"
             event_name: Aliquam veritatis deleniti facilis sunt tenetur.
+            registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
             start_date: "2027-02-02T23:00:00.000Z"
             status: Accepted
             ticket_name: Dolorem vitae ad et asperiores eveniet.

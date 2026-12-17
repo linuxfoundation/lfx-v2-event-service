@@ -182,6 +182,16 @@ type AcceptedRegistration struct {
 	VenueCity *string
 	// Venue street address, when Cvent has one
 	VenueAddress *string
+	// UID of the registration, when it was made here (or made in Cvent and linked
+	// to the person), is theirs and is confirmed: the one to cancel, edit or read
+	// the status of. Absent for a registration made in Cvent's own site and not
+	// linked, or while it is not confirmed here.
+	RegistrationUID *string
+	// Whether to offer cancelling the registration here (DELETE
+	// /registrations/{registration_uid}). Set with registration_uid: false when
+	// cancellation is off or the registration was made in Cvent, which cancels it.
+	// A paid registration is still answered cancel_in_cvent when cancelled.
+	CanCancel *bool
 }
 
 type BadRequestError struct {
