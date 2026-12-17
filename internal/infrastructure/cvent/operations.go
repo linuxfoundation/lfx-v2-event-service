@@ -516,8 +516,8 @@ func (c *Client) UpdateAttendeeAnswers(ctx context.Context, u AnswerUpdate) erro
 }
 
 // GetAttendeeAnswers reads an attendee with its answers, which a plain read
-// leaves out in the sandbox (LF's account returns them in a plain read too). Answers are personal data: the caller never logs or stores
-// them.
+// leaves out in the sandbox (LF's account returns them in a plain read too).
+// Answers are personal data: the caller never logs or stores them.
 func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error) {
 	if !IsID(attendeeID) {
 		return nil, nil, fail(ReasonInvalidInput, 0)
