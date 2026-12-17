@@ -200,7 +200,8 @@ func (c *create) useContact(ctx context.Context, contact cvent.Contact) (string,
 // part of it changed, the address is written whole as submitted. A contact
 // missing a name gets the submitted one, which the person confirmed. Without
 // a readable profile no change can be told, and only missing names are
-// written.
+// written. A change Cvent already holds is left out: a detail the profile
+// lacks, typed in again at each registration, is written once (see held).
 func (c *create) changes(ctx context.Context, contact cvent.Contact) cvent.ContactUpdate {
 	var changed ContactDetails
 	submitted := *c.details
@@ -223,12 +224,43 @@ func (c *create) changes(ctx context.Context, contact cvent.Contact) cvent.Conta
 	if !contact.Named && !contact.HasLastName {
 		changed.LastName = submitted.LastName
 	}
-	update := changed.update()
+	update := held(changed.update(), contact.Details)
 	if update.WorkAddress != (cvent.Address{}) {
 		update.WorkAddress = submitted.update().WorkAddress
 		update.ReplaceWorkAddress = true
 	}
+	if update.ReplaceWorkAddress && sameAddress(update.WorkAddress, contact.Details.WorkAddress) {
+		update.WorkAddress, update.ReplaceWorkAddress = cvent.Address{}, false
+	}
 	return update
+}
+
+// held returns the update without the names, company and title the contact
+// already holds, compared without surrounding spaces. The address is compared
+// whole by the caller, since it is written whole.
+func held(u cvent.ContactUpdate, d cvent.Details) cvent.ContactUpdate {
+	for _, f := range []struct {
+		update *string
+		held   string
+	}{
+		{&u.FirstName, d.FirstName}, {&u.LastName, d.LastName}, {&u.Company, d.Company}, {&u.Title, d.Title},
+	} {
+		if *f.update == strings.TrimSpace(f.held) {
+			*f.update = ""
+		}
+	}
+	return u
+}
+
+// sameAddress reports whether writing the address whole would leave the held
+// one as it is: every field equal without surrounding spaces, the region and
+// country codes in any case, and a blank field blank in both.
+func sameAddress(a, held cvent.Address) bool {
+	same := func(x, y string) bool { return x == strings.TrimSpace(y) }
+	code := func(x, y string) bool { return strings.EqualFold(x, strings.TrimSpace(y)) }
+	return same(a.Address1, held.Address1) && same(a.Address2, held.Address2) && same(a.City, held.City) &&
+		code(a.RegionCode, held.RegionCode) && same(a.PostalCode, held.PostalCode) &&
+		code(a.CountryCode, held.CountryCode)
 }
 
 // shown returns the contact details the form prefilled from the profile.

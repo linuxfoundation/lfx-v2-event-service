@@ -1045,7 +1045,9 @@ func TestGetContact(t *testing.T) {
 		case 1:
 			assert.Equal(t, "/ea/contacts/"+contactID, r.URL.Path)
 			writeJSON(w, http.StatusOK, map[string]any{"id": contactID, "email": "jane@example.com",
-				"sourceId": "jdoe", "firstName": "Jane", "lastName": "Doe"})
+				"sourceId": "jdoe", "firstName": "Jane", "lastName": "Doe", "company": "Acme", "title": "CTO",
+				"workAddress": map[string]any{"address1": "1 Main St", "address2": "Suite 2", "city": "Springfield",
+					"regionCode": "IL", "postalCode": "62701", "countryCode": "US", "country": "United States"}})
 		case 2:
 			writeJSON(w, http.StatusOK, map[string]any{"id": attendeeID, "sourceId": "jdoe"})
 		default:
@@ -1056,7 +1058,10 @@ func TestGetContact(t *testing.T) {
 	got, err := c.GetContact(context.Background(), contactID)
 	require.NoError(t, err)
 	assert.Equal(t, &Contact{ID: contactID, Email: "jane@example.com", SourceID: "jdoe",
-		Named: true, HasFirstName: true, HasLastName: true}, got)
+		Named: true, HasFirstName: true, HasLastName: true,
+		Details: Details{FirstName: "Jane", LastName: "Doe", Company: "Acme", Title: "CTO",
+			WorkAddress: Address{Address1: "1 Main St", Address2: "Suite 2", City: "Springfield",
+				RegionCode: "IL", PostalCode: "62701", CountryCode: "US"}}}, got, "the details Cvent holds are kept")
 
 	_, err = c.GetContact(context.Background(), contactID)
 	assert.Equal(t, ReasonBadResponse, reason(t, err), "another contact is never taken for this one")
