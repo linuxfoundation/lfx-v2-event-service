@@ -214,6 +214,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	svcImpl.WithEventResolver(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
+		if apiRegistrar != nil {
+			svcImpl.WithRegistrationUIDs(apiRegistrar)
+		}
 	}
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)

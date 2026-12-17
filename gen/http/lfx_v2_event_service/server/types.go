@@ -260,6 +260,17 @@ type GetMyRegistrationResponseBody struct {
 	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
 	// Venue street address, when Cvent has one
 	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
+	// UID of the registration, when it was made here (or made in Cvent and linked
+	// to the person), is theirs and is confirmed: the one to cancel, edit or read
+	// the status of. Absent for a registration made in Cvent's own site and not
+	// linked, or while it is not confirmed here.
+	RegistrationUID *string `form:"registration_uid,omitempty" json:"registration_uid,omitempty" xml:"registration_uid,omitempty"`
+	// Whether to offer cancelling the registration here (DELETE
+	// /registrations/{registration_uid}). Set with registration_uid: false when
+	// cancellation is off, the registration was made in Cvent, which cancels it,
+	// or a cancellation already sent is being read back. A paid registration is
+	// still answered cancel_in_cvent when cancelled.
+	CanCancel *bool `form:"can_cancel,omitempty" json:"can_cancel,omitempty" xml:"can_cancel,omitempty"`
 }
 
 // GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
@@ -1393,6 +1404,8 @@ func NewGetMyRegistrationResponseBody(res *lfxv2eventservice.AcceptedRegistratio
 		Venue:              res.Venue,
 		VenueCity:          res.VenueCity,
 		VenueAddress:       res.VenueAddress,
+		RegistrationUID:    res.RegistrationUID,
+		CanCancel:          res.CanCancel,
 	}
 	return body
 }

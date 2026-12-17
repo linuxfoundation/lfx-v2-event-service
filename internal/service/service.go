@@ -47,6 +47,9 @@ type Service struct {
 	// registrations reads a person's accepted Cvent registration; nil
 	// answers not found.
 	registrations Registrations
+	// madeHere finds which of those registrations were made here, to give
+	// their UID; nil gives none.
+	madeHere MadeHere
 	// canceller cancels registrations; nil turns cancellation off.
 	canceller Canceller
 	// editor edits registrations' answers; nil turns editing off.
