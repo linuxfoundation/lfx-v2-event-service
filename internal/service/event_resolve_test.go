@@ -257,9 +257,9 @@ func (m eventMappings) EventMappings(context.Context) ([]snowflake.EventMapping,
 }
 
 func TestAnEventNotServedCarriesItsLFXEventIDWhenThePlatformMapsIt(t *testing.T) {
-	m := registration.NewEventMap(eventMappings{{EventUID: "lfUnserved", CventEventID: unservedCventEvent}})
-	require.NoError(t, m.Refresh(t.Context()))
-	h := resolveHandler(t, realResolver(t, &linkCodes{}).WithEventMap(m))
+	r := realResolver(t, &linkCodes{})
+	require.NoError(t, r.MapEvents(eventMappings{{EventUID: "lfUnserved", CventEventID: unservedCventEvent}}).Refresh(t.Context()))
+	h := resolveHandler(t, r)
 	code, out := resolve(t, h, url.Values{"link_code": {"u9u9u9"}}, "good")
 	assert.Equal(t, http.StatusNotFound, code)
 	assert.Equal(t, map[string]any{"code": "not_served", "message": "The event is not served here. Register on Cvent.",

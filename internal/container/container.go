@@ -209,8 +209,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		if err != nil {
 			return fail(err)
 		}
-		eventMap = registration.NewEventMap(snowflake.NewEventTable(client))
-		resolver.WithEventMap(eventMap)
+		eventMap = resolver.MapEvents(snowflake.NewEventTable(client))
 	}
 	svcImpl.WithEventResolver(resolver)
 	if lookup != nil {

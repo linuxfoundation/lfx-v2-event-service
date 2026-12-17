@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func (s *mappingSource) set(rows []snowflake.EventMapping, err error) {
 }
 
 func TestTheEventMapHoldsEachValidUnambiguousRealEvent(t *testing.T) {
-	m := NewEventMap(&mappingSource{rows: []snowflake.EventMapping{
+	m := newEventMap(&mappingSource{rows: []snowflake.EventMapping{
 		{EventUID: "lfmZSsBde09Nb7LMue", CventEventID: "6B0E14BF-42C2-4621-A35C-9D0B3EEB8042"},
 		{EventUID: "a0A2M00000UD2ueUAD", CventEventID: " b7f5cd4b-ec78-4216-ade9-56427f157689 "},
 		// A test event is left out.
@@ -110,7 +111,7 @@ func TestAFailedReadKeepsTheMapReadBefore(t *testing.T) {
 	src := &mappingSource{rows: []snowflake.EventMapping{
 		{EventUID: "lfA", CventEventID: "11111111-0000-4000-8000-000000000001"},
 	}}
-	m := NewEventMap(src)
+	m := newEventMap(src)
 	require.NoError(t, m.Refresh(t.Context()))
 	boom := errors.New("snowflake down")
 	src.set(nil, boom)
@@ -127,7 +128,7 @@ func TestAFailedReadKeepsTheMapReadBefore(t *testing.T) {
 
 func TestRunReadsAtOnceThenEveryIntervalAndRetriesAFailureSooner(t *testing.T) {
 	src := &mappingSource{err: errors.New("down"), read: make(chan struct{})}
-	m := NewEventMap(src)
+	m := newEventMap(src)
 	m.interval, m.retry = time.Hour, 10*time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -159,7 +160,7 @@ func TestRunReadsAtOnceThenEveryIntervalAndRetriesAFailureSooner(t *testing.T) {
 func TestRunStopsWhileAReadFailsAsItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	src := &cancellingSource{cancel: cancel}
-	m := NewEventMap(src)
+	m := newEventMap(src)
 	m.retry = time.Hour
 	done := make(chan struct{})
 	go func() { defer close(done); m.Run(ctx) }()
@@ -176,4 +177,23 @@ type cancellingSource struct{ cancel context.CancelFunc }
 func (s *cancellingSource) EventMappings(ctx context.Context) ([]snowflake.EventMapping, error) {
 	s.cancel()
 	return nil, ctx.Err()
+}
+
+func TestAChangedMapIsLoggedAtInfoEvenWithTheSameCount(t *testing.T) {
+	logs := captureLogs(t)
+	a := "11111111-0000-4000-8000-000000000001"
+	src := &mappingSource{rows: []snowflake.EventMapping{{EventUID: "lfA", CventEventID: a}}}
+	m := newEventMap(src)
+	reads := func() int { return strings.Count(logs.String(), `msg="event map read"`) }
+
+	require.NoError(t, m.Refresh(t.Context()))
+	assert.Equal(t, 1, reads(), "the first read")
+	require.NoError(t, m.Refresh(t.Context()))
+	assert.Equal(t, 1, reads(), "an unchanged map is logged at debug")
+	src.set([]snowflake.EventMapping{{EventUID: "lfB", CventEventID: a}}, nil)
+	require.NoError(t, m.Refresh(t.Context()))
+	assert.Equal(t, 2, reads(), "the same Cvent event mapped to another LFX event")
+	src.set([]snowflake.EventMapping{{EventUID: "lfB", CventEventID: "22222222-0000-4000-8000-000000000002"}}, nil)
+	require.NoError(t, m.Refresh(t.Context()))
+	assert.Equal(t, 3, reads(), "another Cvent event in its place")
 }

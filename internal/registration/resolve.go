@@ -165,11 +165,13 @@ func (r *Resolver) ListWith(lister EventLister) *Resolver {
 	return r
 }
 
-// WithEventMap names the LFX event ID of an event not served, when the
-// platform's event table maps its Cvent event.
-func (r *Resolver) WithEventMap(m *EventMap) *Resolver {
-	r.eventMap = m
-	return r
+// MapEvents names the LFX event ID of an event not served, when the
+// platform's event table, read from source, maps its Cvent event. It returns
+// the map, to be refreshed by the caller: the resolver creates the map it
+// uses, so a map that is read is always the one the resolver answers from.
+func (r *Resolver) MapEvents(source EventMappingSource) *EventMap {
+	r.eventMap = newEventMap(source)
+	return r.eventMap
 }
 
 // ByCventEventID resolves a Cvent event ID, in either case, from the

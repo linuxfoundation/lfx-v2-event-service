@@ -871,11 +871,11 @@ func TestACodeSharedWithAConfiguredEventIsNotServed(t *testing.T) {
 func TestAnEventNotServedIsNamedByItsLFXEventIDWhenThePlatformMapsIt(t *testing.T) {
 	h := newResolveHarness(t)
 	h.reader.setList(accountEvents(), nil)
-	h.r.WithEventMap(mappedEvents(t, []snowflake.EventMapping{
+	mappedEvents(t, h.r, []snowflake.EventMapping{
 		{EventUID: "lfUnservedD", CventEventID: "DDDDDDDD-0000-4000-8000-000000000004"},
 		{EventUID: "lfA", CventEventID: resolveA},
 		{EventUID: "lfTestE", CventEventID: testE},
-	}))
+	})
 	ctx := context.Background()
 	want := &InCventError{CventEventID: unservedD, RegistrationURL: "https://register.linuxfoundation.org/d/d0d0d0/4W",
 		EventUID: "lfUnservedD"}
@@ -900,16 +900,14 @@ func TestAnEventNotServedIsNamedByItsLFXEventIDWhenThePlatformMapsIt(t *testing.
 func TestAnEventNotServedTheMapDoesNotHaveHasNoLFXEventID(t *testing.T) {
 	h := newResolveHarness(t)
 	h.reader.setList(accountEvents(), nil)
-	h.r.WithEventMap(mappedEvents(t, nil))
+	mappedEvents(t, h.r, nil)
 	_, err := h.r.ByCventEventID(context.Background(), unservedD)
 	var inCvent *InCventError
 	require.ErrorAs(t, err, &inCvent)
 	assert.Empty(t, inCvent.EventUID)
 }
 
-func mappedEvents(t *testing.T, rows []snowflake.EventMapping) *EventMap {
+func mappedEvents(t *testing.T, r *Resolver, rows []snowflake.EventMapping) {
 	t.Helper()
-	m := NewEventMap(&mappingSource{rows: rows})
-	require.NoError(t, m.Refresh(t.Context()))
-	return m
+	require.NoError(t, r.MapEvents(&mappingSource{rows: rows}).Refresh(t.Context()))
 }

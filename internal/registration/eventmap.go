@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -56,8 +57,8 @@ type EventMap struct {
 	readAt time.Time
 }
 
-// NewEventMap returns an EventMap read from source once Run starts.
-func NewEventMap(source EventMappingSource) *EventMap {
+// newEventMap returns an EventMap read from source once Run starts.
+func newEventMap(source EventMappingSource) *EventMap {
 	return &EventMap{source: source, interval: EventMapInterval, retry: eventMapRetry, now: time.Now}
 }
 
@@ -111,7 +112,7 @@ func (m *EventMap) Refresh(ctx context.Context) error {
 	byCvent, report := buildEventMap(rows)
 	m.mu.Lock()
 	first := m.readAt.IsZero()
-	changed := len(byCvent) != len(m.byCvent)
+	changed := !maps.Equal(byCvent, m.byCvent)
 	m.byCvent, m.readAt = byCvent, m.now()
 	m.mu.Unlock()
 	level := slog.LevelDebug

@@ -14,7 +14,7 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. The attendee ID is also returned to its owner by `GET /events/{event_uid}/registration`, for the wallet pass. They name no one without Cvent credentials. |
 | An event's form as Cvent returns it: the event, registration types, admission items, fees, questions and choices | Cvent's form reads | The form response, and the submission check | The latest read per Cvent event, compressed, in the state bucket (`form-reads.<cvent event id>`), reused for `REGISTRATION_FORM_REUSE` (5 minutes) and replaced by the next read. It names no person and holds no answer, so it is neither encrypted nor purged. |
 | Bearer token, Cvent client secret and access token, webhook token, state key, Snowflake private key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
-| LFX to Cvent event mapping (event IDs and the test flag; no personal data) | Snowflake: the platform's event table, read every 15 minutes with a read-only user limited to that table | Resolve's `not_served` answer, as `event_uid` | In process memory only, replaced on each read. |
+| LFX to Cvent event mapping (event IDs and the test flag; no personal data) | Snowflake: the platform's event table, read every 15 minutes with a read-only user whose grant is meant to cover only that table (not yet checked: lfx-self-serve-ops#2465) | Resolve's `not_served` answer, as `event_uid` | In process memory only, replaced on each read. |
 
 ## Controls by sink
 
