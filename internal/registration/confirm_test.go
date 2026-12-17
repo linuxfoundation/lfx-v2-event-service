@@ -285,8 +285,8 @@ func TestTheLogsTimeTheSubmissionAndItsConfirmation(t *testing.T) {
 
 func TestReadsAreDueFromTheStartNotPushedBackBySlowReads(t *testing.T) {
 	h := newHarness(t)
-	h.r.confirmDelays = []time.Duration{100 * time.Millisecond, 100 * time.Millisecond, 100 * time.Millisecond}
-	h.writer.readTakes = 80 * time.Millisecond
+	h.r.confirmDelays = []time.Duration{200 * time.Millisecond, 200 * time.Millisecond, 200 * time.Millisecond}
+	h.writer.readTakes = 150 * time.Millisecond
 	before := h.writer.calls.Load()
 
 	start := time.Now()
@@ -295,6 +295,6 @@ func TestReadsAreDueFromTheStartNotPushedBackBySlowReads(t *testing.T) {
 
 	require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "never shown: every read is made")
 	assert.GreaterOrEqual(t, h.writer.calls.Load()-before, int32(3), "three reads")
-	assert.Less(t, took, 480*time.Millisecond,
-		"reads due at 100, 200 and 300 ms end by about 380 ms; waits after each read would end at 540 ms")
+	assert.Less(t, took, 900*time.Millisecond,
+		"reads due at 200, 400 and 600 ms end by about 750 ms; waits after each read would end at 1050 ms")
 }
