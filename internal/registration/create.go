@@ -22,6 +22,7 @@ import (
 // Writer is the part of the Cvent client that creating and reconciling a
 // registration use.
 type Writer interface {
+	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
 	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
@@ -613,7 +614,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.lookup(ctx)
+	contacts, err = c.lookupBeforeCreate(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -734,6 +735,29 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 		return contact, errProfileIncomplete
 	}
 	return contact, nil
+}
+
+// lookupBeforeCreate lists the contacts as lookup does, but by email and by
+// LFID in two requests: it is the last look before a contact is created, so
+// a contact carrying the LFID under an older email is found even if Cvent
+// ignored part of lookup's combined filter, rather than given a twin, which
+// would leave every later submission ambiguous.
+func (c *create) lookupBeforeCreate(ctx context.Context) ([]cvent.Contact, error) {
+	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
+	if err != nil {
+		return nil, err
+	}
+	byLFID, err := c.r.cvent.ListContactsBySourceID(ctx, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	contacts := byEmail
+	for _, contact := range byLFID {
+		if !slices.ContainsFunc(byEmail, func(e cvent.Contact) bool { return strings.EqualFold(e.ID, contact.ID) }) {
+			contacts = append(contacts, contact)
+		}
+	}
+	return contacts, nil
 }
 
 // readProfileEarly starts reading the person's profile while screening reads

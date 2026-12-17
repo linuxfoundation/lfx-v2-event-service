@@ -36,3 +36,15 @@ func TestContactsWithTheEmailAreScreenedFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []cvent.Contact{byEmail, byLFID}, got)
 }
+
+func TestTheLookupBeforeACreateFindsAContactTheCombinedOneMissed(t *testing.T) {
+	h := newHarness(t)
+	h.writer.contacts = []cvent.Contact{{ID: contactID, Email: "old@example.org", SourceID: lfid, Named: true}}
+	h.writer.orIgnoresSourceID = true
+
+	a := h.register(t, "key-1")
+
+	assert.Empty(t, h.writer.contactCreates, "the person's contact under an older email gets no twin")
+	assert.Equal(t, contactID, a.ContactID)
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+}

@@ -282,3 +282,19 @@ func TestTheLogsTimeTheSubmissionAndItsConfirmation(t *testing.T) {
 	assert.Regexp(t, `msg="registration submission finished".* state=confirmed .*cvent_calls=\d+ duration_ms=\d+`,
 		logs.String())
 }
+
+func TestReadsAreDueFromTheStartNotPushedBackBySlowReads(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{100 * time.Millisecond, 100 * time.Millisecond, 100 * time.Millisecond}
+	h.writer.readTakes = 80 * time.Millisecond
+	before := h.writer.calls.Load()
+
+	start := time.Now()
+	a := h.register(t, "key-1")
+	took := time.Since(start)
+
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "never shown: every read is made")
+	assert.GreaterOrEqual(t, h.writer.calls.Load()-before, int32(3), "three reads")
+	assert.Less(t, took, 480*time.Millisecond,
+		"reads due at 100, 200 and 300 ms end by about 380 ms; waits after each read would end at 540 ms")
+}
