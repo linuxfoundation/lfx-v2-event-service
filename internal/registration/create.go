@@ -393,7 +393,7 @@ type create struct {
 	createSent bool
 	// cancelled maps a screened contact's lower-cased ID to its cancelled
 	// attendee on the event, if it has one.
-	cancelled map[string]cvent.Attendee
+	cancelled map[string]string
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -411,8 +411,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
-	cancelled := c.cancelled[strings.ToLower(contactID)]
-	cancelledID := cancelled.ID
+	cancelledID := c.cancelled[strings.ToLower(contactID)]
 	if cancelledID != "" {
 		a, err = c.r.store.MarkReaccepting(ctx, c.uid, c.lease, cancelledID)
 	} else {
@@ -425,7 +424,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	wctx := context.WithoutCancel(ctx)
 
 	if cancelledID != "" {
-		return c.reaccept(ctx, wctx, logger, eventUID, sel, contactID, cancelled, answers)
+		return c.reaccept(ctx, wctx, logger, eventUID, sel, contactID, cancelledID, answers)
 	}
 	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
 		EventID:            sel.CventEventID,
@@ -472,21 +471,18 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 //
 // Cvent merges answers into the attendee's, so each question of the form the
 // person did not answer is sent cleared: an answer from the cancelled
-// registration must not carry over. When the screening listed the cancelled
-// attendee's answers, only the questions holding one are sent cleared, since
-// clearing a blank question changes nothing (see toClear). On LF's account
-// Cvent refuses to clear some questions (422, Dec 15), and its API does not
-// show which, so when it refuses the values the re-acceptance is sent again
-// clearing only the questions the edit form hides as sensitive, then only
-// those naming a sensitive topic, then clearing none (see clearings). A
-// refused write changed nothing, so sending again is safe.
+// registration must not carry over. On LF's account Cvent refuses to clear
+// some questions (422, Dec 15), and its API does not show which, so when it
+// refuses the values the re-acceptance is sent again clearing only the
+// questions the edit form hides as sensitive, then only those naming a
+// sensitive topic, then clearing none (see clearings). A refused write
+// changed nothing, so sending again is safe.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
-	contactID string, cancelled cvent.Attendee, answers []cvent.Answer) (*attempts.Attempt, error) {
-	attendeeID := cancelled.ID
+	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
 	// The event was checked as native before the attempt; without its
 	// configuration every question counts as sensitive.
 	event, _ := c.r.tickets.events.Native(eventUID)
-	tries := clearings(toClear(sel.Questions, cancelled), event.ReusableQuestions(), answers)
+	tries := clearings(sel.Questions, event.ReusableQuestions(), answers)
 	var err error
 	var sent []cvent.Answer
 	for i, try := range tries {
@@ -563,20 +559,6 @@ func clearings(questions []cvent.Question, reusable []string, answers []cvent.An
 		}
 	}
 	return out
-}
-
-// toClear returns the questions a re-acceptance of the cancelled attendee may
-// need to clear: those holding an answer, when its answers were read, or else
-// every question of the form. Answers read with none holding a value count as
-// unknown too: an account may list attendees with an empty answer list, and
-// an answer left uncleared would stay on the registration unseen.
-func toClear(questions []cvent.Question, cancelled cvent.Attendee) []cvent.Question {
-	if !cancelled.AnswersRead || len(cancelled.AnsweredQuestions) == 0 {
-		return questions
-	}
-	return slices.DeleteFunc(slices.Clone(questions), func(q cvent.Question) bool {
-		return !slices.ContainsFunc(cancelled.AnsweredQuestions, func(id string) bool { return cvent.SameID(id, q.ID) })
-	})
 }
 
 // withCleared returns the answers, with every other question of the form
@@ -784,7 +766,7 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 		if checked[strings.ToLower(contact.ID)] {
 			continue
 		}
-		registered, cancelled, err := c.registered(ctx, cventEventID, contact.ID)
+		registered, cancelledID, err := c.registered(ctx, cventEventID, contact.ID)
 		if err != nil {
 			id, a, err := c.stop(ctx, CodeUpstreamUnavailable, err)
 			return id, a, true, err
@@ -795,9 +777,9 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 		}
 		checked[strings.ToLower(contact.ID)] = true
 		if c.cancelled == nil {
-			c.cancelled = map[string]cvent.Attendee{}
+			c.cancelled = map[string]string{}
 		}
-		c.cancelled[strings.ToLower(contact.ID)] = cancelled
+		c.cancelled[strings.ToLower(contact.ID)] = cancelledID
 	}
 	return c.pick(ctx, contacts)
 }
@@ -828,24 +810,24 @@ func (c *create) owned(contacts []cvent.Contact) []cvent.Contact {
 }
 
 // registered reports whether the contact has a registration for the event
-// that is not cancelled, and otherwise its cancelled attendee on the event, if
-// any: one without an ID is ignored.
-func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, cvent.Attendee, error) {
+// that is not cancelled, and otherwise the ID of its cancelled attendee on the
+// event, if any.
+func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, string, error) {
 	attendees, err := c.r.cvent.ListAttendeesForContact(ctx, cventEventID, contactID)
 	if err != nil {
-		return false, cvent.Attendee{}, err
+		return false, "", err
 	}
-	var cancelled cvent.Attendee
+	cancelledID := ""
 	for _, a := range attendees {
 		if !strings.EqualFold(a.Status, cancelledStatus) {
-			return true, cvent.Attendee{}, nil
+			return true, "", nil
 		}
 		// Cvent holds at most one attendee per contact and event.
 		if cvent.IsID(a.ID) {
-			cancelled = a
+			cancelledID = a.ID
 		}
 	}
-	return false, cancelled, nil
+	return false, cancelledID, nil
 }
 
 // stop rejects the attempt before any attendee write, which releases the

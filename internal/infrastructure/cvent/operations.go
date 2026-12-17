@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 )
 
@@ -516,8 +515,9 @@ func (c *Client) UpdateAttendeeAnswers(ctx context.Context, u AnswerUpdate) erro
 }
 
 // GetAttendeeAnswers reads an attendee with its answers, which a plain read
-// leaves out in the sandbox (LF's account returns them in a plain read too).
-// Answers are personal data: the caller never logs or stores them.
+// leaves out in the sandbox (LF's account returns them in a plain read too,
+// except for a cancelled attendee, whose answers no read shows). Answers are
+// personal data: the caller never logs or stores them.
 func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error) {
 	if !IsID(attendeeID) {
 		return nil, nil, fail(ReasonInvalidInput, 0)
@@ -925,37 +925,7 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 		a.ContactID, a.FirstName, a.LastName = v.Contact.ID, v.Contact.FirstName, v.Contact.LastName
 		a.ContactSourceID = v.Contact.SourceID
 	}
-	a.AnswersRead, a.AnsweredQuestions = answeredQuestions(raw)
 	return a, true
-}
-
-// answeredQuestions returns whether the attendee's answers are readable, and
-// the ids of the questions holding a value that is not blank. Whether Cvent
-// returns the answers with the attendee in a plain read or a list depends on
-// the account: LF's does (Dec 17), the sandbox did not (Dec 9). An absent or
-// unreadable answer list leaves the answers unknown, never failing the read.
-func answeredQuestions(raw json.RawMessage) (bool, []string) {
-	var v struct {
-		Answers *[]struct {
-			Question *struct {
-				ID string `json:"id"`
-			} `json:"question"`
-			Value []string `json:"value"`
-		} `json:"answers"`
-	}
-	if err := json.Unmarshal(raw, &v); err != nil || v.Answers == nil {
-		return false, nil
-	}
-	var ids []string
-	for _, x := range *v.Answers {
-		if x.Question == nil || !IsID(x.Question.ID) {
-			return false, nil
-		}
-		if slices.ContainsFunc(x.Value, func(s string) bool { return strings.TrimSpace(s) != "" }) {
-			ids = append(ids, x.Question.ID)
-		}
-	}
-	return true, ids
 }
 
 // mapAll decodes each item into R and maps it, failing the whole list on the
