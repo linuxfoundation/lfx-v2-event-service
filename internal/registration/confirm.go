@@ -13,25 +13,34 @@ import (
 )
 
 // confirmDelays are the waits, one before each read, with which a submission
-// reads its attendee back before answering. Cvent's create answers with the
-// attendee's ID only, and shows it Accepted, with its confirmation number,
-// about a second later; it can answer 404 just after the create. The first
-// wait lets one read settle it in the usual case, about 2 Cvent calls (the
-// attendee and its orders). About 5 seconds in all: a registration Cvent
-// has not shown by then is answered pending and left to reconciliation.
-var confirmDelays = []time.Duration{time.Second, 1500 * time.Millisecond, 2500 * time.Millisecond}
+// reads its attendee back before answering; each read is due their sum so far
+// after the read-back starts, whatever the reads before it took. Cvent's create
+// answers with the attendee's ID only, and shows it Accepted, with its
+// confirmation number, about a second later; it can answer 404 just after the
+// create. The first wait lets one read settle it in the usual case, about 2
+// Cvent calls (the attendee and its orders): on prod (Dec 16 and 17) three of
+// four were shown to the read 1 second after the write. The fourth was shown
+// between 1.3 and 2.8 seconds after it, so the next reads follow 0.6 seconds
+// apart until 2.8 seconds, then further apart (1, 1.6, 2.2, 2.8, 3.8 and 5.3
+// seconds): one read each until Cvent shows it. About 5 seconds in all: a
+// registration Cvent has not shown by then is answered pending and left to
+// reconciliation.
+var confirmDelays = []time.Duration{
+	time.Second, 600 * time.Millisecond, 600 * time.Millisecond, 600 * time.Millisecond,
+	time.Second, 1500 * time.Millisecond,
+}
 
 // confirmBudget bounds the reads back, Cvent's answers included, so a slow
 // Cvent never holds the request near the server's write timeout (60 s) on
 // top of the submission's own calls.
 var confirmBudget = 10 * time.Second
 
-// cancelDelays are the waits, one before each read, with which a
-// cancellation Cvent accepted is read back before it is answered. Cvent
-// shows a cancellation in a read about 7 seconds after accepting it (sandbox,
-// Dec 8), later than a new attendee, so the reads come 1.5, 3.5, 6 and 9
-// seconds after it, one attendee read each. One Cvent has not shown by then
-// is answered pending and left to reconciliation.
+// cancelDelays are the waits, one before each read, with which a cancellation
+// Cvent accepted is read back before it is answered, due as confirmDelays are.
+// Cvent shows a cancellation in a read about 7 seconds after accepting it
+// (sandbox, Dec 8), later than a new attendee, so the reads come 1.5, 3.5, 6
+// and 9 seconds after it, one attendee read each. One Cvent has not shown by
+// then is answered pending and left to reconciliation.
 var cancelDelays = []time.Duration{1500 * time.Millisecond, 2 * time.Second, 2500 * time.Millisecond, 3 * time.Second}
 
 // cancelBudget bounds a cancellation's reads back, Cvent's answers
@@ -85,11 +94,17 @@ func (r *Registrar) readBackInRequest(ctx context.Context, a *attempts.Attempt, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	// Each read is due at a fixed time from the start, the sum of the waits
+	// so far, so a slow read does not push the later ones back; one due
+	// while a read ran follows it at once.
+	start := time.Now()
+	var due time.Duration
 	for _, d := range delays {
+		due += d
 		select {
 		case <-ctx.Done():
 			return a
-		case <-time.After(d):
+		case <-time.After(time.Until(start.Add(due))):
 		}
 		// Another pass reading it now, or a Cvent read that failed (the pass
 		// logs it), is read again after the next wait.

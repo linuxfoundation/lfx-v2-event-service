@@ -316,19 +316,19 @@ func TestSubmissionLoggedWhenTheStoreFailsAfterItsClaim(t *testing.T) {
 	assert.Contains(t, found, "cvent_calls")
 }
 
-// realLookupWriter is the fake writer, except that each LFID contact lookup
-// also sends one request through the real Cvent client with the caller's
-// context, so the client's own counting is what the submission measures.
+// realLookupWriter is the fake writer, except that each contact lookup also
+// sends one request through the real Cvent client with the caller's context,
+// so the client's own counting is what the submission measures.
 type realLookupWriter struct {
 	*fakeWriter
 	client *cvent.Client
 }
 
-func (w realLookupWriter) ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error) {
-	if _, err := w.client.ListContactsBySourceID(ctx, sourceID); err != nil {
+func (w realLookupWriter) ListContactsByEmailOrSourceID(ctx context.Context, e, sourceID string) ([]cvent.Contact, error) {
+	if _, err := w.client.ListContactsByEmailOrSourceID(ctx, e, sourceID); err != nil {
 		return nil, err
 	}
-	return w.fakeWriter.ListContactsBySourceID(ctx, sourceID)
+	return w.fakeWriter.ListContactsByEmailOrSourceID(ctx, e, sourceID)
 }
 
 func TestLoggedCventCallsMatchTheRequestsSent(t *testing.T) {

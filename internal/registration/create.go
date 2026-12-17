@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -23,6 +24,7 @@ import (
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
+	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
@@ -393,7 +395,10 @@ type create struct {
 	createSent bool
 	// cancelled maps a screened contact's lower-cased ID to its cancelled
 	// attendee on the event, if it has one.
-	cancelled map[string]cvent.Attendee
+	cancelled map[string]string
+	// profile reads the person's profile once, when the read was started
+	// early (readProfileEarly).
+	profile func() (profile.Profile, error)
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -411,8 +416,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
-	cancelled := c.cancelled[strings.ToLower(contactID)]
-	cancelledID := cancelled.ID
+	cancelledID := c.cancelled[strings.ToLower(contactID)]
 	if cancelledID != "" {
 		a, err = c.r.store.MarkReaccepting(ctx, c.uid, c.lease, cancelledID)
 	} else {
@@ -425,7 +429,7 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	wctx := context.WithoutCancel(ctx)
 
 	if cancelledID != "" {
-		return c.reaccept(ctx, wctx, logger, eventUID, sel, contactID, cancelled, answers)
+		return c.reaccept(ctx, wctx, logger, eventUID, sel, contactID, cancelledID, answers)
 	}
 	attendeeID, err := c.r.cvent.CreateAttendee(wctx, cvent.NewAttendee{
 		EventID:            sel.CventEventID,
@@ -472,21 +476,18 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 //
 // Cvent merges answers into the attendee's, so each question of the form the
 // person did not answer is sent cleared: an answer from the cancelled
-// registration must not carry over. When the screening listed the cancelled
-// attendee's answers, only the questions holding one are sent cleared, since
-// clearing a blank question changes nothing (see toClear). On LF's account
-// Cvent refuses to clear some questions (422, Dec 15), and its API does not
-// show which, so when it refuses the values the re-acceptance is sent again
-// clearing only the questions the edit form hides as sensitive, then only
-// those naming a sensitive topic, then clearing none (see clearings). A
-// refused write changed nothing, so sending again is safe.
+// registration must not carry over. On LF's account Cvent refuses to clear
+// some questions (422, Dec 15), and its API does not show which, so when it
+// refuses the values the re-acceptance is sent again clearing only the
+// questions the edit form hides as sensitive, then only those naming a
+// sensitive topic, then clearing none (see clearings). A refused write
+// changed nothing, so sending again is safe.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
-	contactID string, cancelled cvent.Attendee, answers []cvent.Answer) (*attempts.Attempt, error) {
-	attendeeID := cancelled.ID
+	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
 	// The event was checked as native before the attempt; without its
 	// configuration every question counts as sensitive.
 	event, _ := c.r.tickets.events.Native(eventUID)
-	tries := clearings(toClear(sel.Questions, cancelled), event.ReusableQuestions(), answers)
+	tries := clearings(sel.Questions, event.ReusableQuestions(), answers)
 	var err error
 	var sent []cvent.Answer
 	for i, try := range tries {
@@ -565,20 +566,6 @@ func clearings(questions []cvent.Question, reusable []string, answers []cvent.An
 	return out
 }
 
-// toClear returns the questions a re-acceptance of the cancelled attendee may
-// need to clear: those holding an answer, when its answers were read, or else
-// every question of the form. Answers read with none holding a value count as
-// unknown too: an account may list attendees with an empty answer list, and
-// an answer left uncleared would stay on the registration unseen.
-func toClear(questions []cvent.Question, cancelled cvent.Attendee) []cvent.Question {
-	if !cancelled.AnswersRead || len(cancelled.AnsweredQuestions) == 0 {
-		return questions
-	}
-	return slices.DeleteFunc(slices.Clone(questions), func(q cvent.Question) bool {
-		return !slices.ContainsFunc(cancelled.AnsweredQuestions, func(id string) bool { return cvent.SameID(id, q.ID) })
-	})
-}
-
 // withCleared returns the answers, with every other question of the form
 // that clear selects added with no values, which clears it.
 func withCleared(questions []cvent.Question, answers []cvent.Answer, clear func(cvent.Question) bool) []cvent.Answer {
@@ -614,6 +601,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
+	if c.details != nil && len(c.owned(contacts)) == 1 {
+		c.readProfileEarly(ctx)
+		defer c.awaitProfile()
+	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		return id, stop, err
 	}
@@ -623,7 +614,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.lookup(ctx)
+	contacts, err = c.lookupBeforeCreate(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -746,9 +737,12 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	return contact, nil
 }
 
-// lookup lists the contacts with the person's email and those carrying the
-// LFID, so a contact created before the person changed email is found too.
-func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+// lookupBeforeCreate lists the contacts as lookup does, but by email and by
+// LFID in two requests: it is the last look before a contact is created, so
+// a contact carrying the LFID under an older email is found even if Cvent
+// ignored part of lookup's combined filter, rather than given a twin, which
+// would leave every later submission ambiguous.
+func (c *create) lookupBeforeCreate(ctx context.Context) ([]cvent.Contact, error) {
 	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return nil, err
@@ -764,6 +758,40 @@ func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
 		}
 	}
 	return contacts, nil
+}
+
+// readProfileEarly starts reading the person's profile while screening reads
+// Cvent: the person submitted details and has a contact carrying their LFID,
+// so changes will compare the details with the profile. A person whose
+// contact is created from their details has no profile read.
+func (c *create) readProfileEarly(ctx context.Context) {
+	if c.r.profiles == nil {
+		return
+	}
+	c.profile = sync.OnceValues(func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) })
+	go func() { _, _ = c.profile() }()
+}
+
+// awaitProfile waits for a profile read started early, so none outlives the
+// contact lookup, as when screening ends the attempt.
+func (c *create) awaitProfile() {
+	if c.profile != nil {
+		_, _ = c.profile()
+	}
+}
+
+// lookup lists, in one Cvent request, the contacts with the person's email
+// and those carrying the LFID, so a contact created before the person changed
+// email is found too. Those with the email come first, as screening reads
+// them.
+func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+	contacts, err := c.r.cvent.ListContactsByEmailOrSourceID(ctx, c.who.Email, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	byEmail := func(contact cvent.Contact) bool { return strings.EqualFold(contact.Email, c.who.Email) }
+	return append(slices.DeleteFunc(slices.Clone(contacts), func(x cvent.Contact) bool { return !byEmail(x) }),
+		slices.DeleteFunc(contacts, byEmail)...), nil
 }
 
 // blocked rejects the attempt while a contact create whose outcome is unknown
@@ -784,7 +812,7 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 		if checked[strings.ToLower(contact.ID)] {
 			continue
 		}
-		registered, cancelled, err := c.registered(ctx, cventEventID, contact.ID)
+		registered, cancelledID, err := c.registered(ctx, cventEventID, contact.ID)
 		if err != nil {
 			id, a, err := c.stop(ctx, CodeUpstreamUnavailable, err)
 			return id, a, true, err
@@ -795,9 +823,9 @@ func (c *create) screen(ctx context.Context, cventEventID string, contacts []cve
 		}
 		checked[strings.ToLower(contact.ID)] = true
 		if c.cancelled == nil {
-			c.cancelled = map[string]cvent.Attendee{}
+			c.cancelled = map[string]string{}
 		}
-		c.cancelled[strings.ToLower(contact.ID)] = cancelled
+		c.cancelled[strings.ToLower(contact.ID)] = cancelledID
 	}
 	return c.pick(ctx, contacts)
 }
@@ -828,24 +856,24 @@ func (c *create) owned(contacts []cvent.Contact) []cvent.Contact {
 }
 
 // registered reports whether the contact has a registration for the event
-// that is not cancelled, and otherwise its cancelled attendee on the event, if
-// any: one without an ID is ignored.
-func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, cvent.Attendee, error) {
+// that is not cancelled, and otherwise the ID of its cancelled attendee on the
+// event, if any.
+func (c *create) registered(ctx context.Context, cventEventID, contactID string) (bool, string, error) {
 	attendees, err := c.r.cvent.ListAttendeesForContact(ctx, cventEventID, contactID)
 	if err != nil {
-		return false, cvent.Attendee{}, err
+		return false, "", err
 	}
-	var cancelled cvent.Attendee
+	cancelledID := ""
 	for _, a := range attendees {
 		if !strings.EqualFold(a.Status, cancelledStatus) {
-			return true, cvent.Attendee{}, nil
+			return true, "", nil
 		}
 		// Cvent holds at most one attendee per contact and event.
 		if cvent.IsID(a.ID) {
-			cancelled = a
+			cancelledID = a.ID
 		}
 	}
-	return false, cancelled, nil
+	return false, cancelledID, nil
 }
 
 // stop rejects the attempt before any attendee write, which releases the

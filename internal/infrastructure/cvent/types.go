@@ -316,11 +316,6 @@ type Attendee struct {
 	// its primary. Cvent leaves the sourceId out of a guest's contact when
 	// it returns the contact with the attendee.
 	Guest bool
-	// AnswersRead is whether Cvent returned the attendee's answers, and
-	// AnsweredQuestions the ids of the questions holding one. The answers
-	// themselves are not kept.
-	AnswersRead       bool
-	AnsweredQuestions []string
 }
 
 // Cancellation names the attendee to cancel. Cvent requires its event,
