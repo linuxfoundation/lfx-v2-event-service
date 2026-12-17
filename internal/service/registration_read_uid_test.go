@@ -88,7 +88,7 @@ func TestCancellingIsNotOfferedWhenItIsOffOrForARegistrationMadeInCvent(t *testi
 func TestARegistrationNotMadeHereIsReadWithoutAUID(t *testing.T) {
 	for name, m := range map[string]*fakeMadeHere{
 		"not made here":      {err: registration.ErrNotMadeHere},
-		"state store failed": {err: &registration.StateError{Err: errors.New("kv down")}},
+		"state store failed": {attempt: &attempts.Attempt{UID: "reg-1"}, err: &registration.StateError{Err: errors.New("kv down")}},
 		"no reader":          nil,
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -6,7 +6,6 @@ package registration
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 )
@@ -26,9 +25,6 @@ var ErrNotMadeHere = errors.New("no confirmed registration made here")
 // when the store cannot be read. A registration made in Cvent and linked to
 // the person is returned too; its Origin says it is cancelled in Cvent.
 func (r *Registrar) MadeHere(ctx context.Context, principal, eventUID, attendeeID string) (*attempts.Attempt, error) {
-	if principal == "" || strings.TrimSpace(attendeeID) == "" {
-		return nil, ErrNotMadeHere
-	}
 	a, err := r.store.ByAttendee(ctx, attendeeID)
 	if errors.Is(err, attempts.ErrNotFound) {
 		return nil, ErrNotMadeHere
@@ -36,6 +32,8 @@ func (r *Registrar) MadeHere(ctx context.Context, principal, eventUID, attendeeI
 	if err != nil {
 		return nil, &StateError{Err: err}
 	}
+	// A stored registration always has a principal, so an empty one matches
+	// none; a blank attendee ID is never indexed.
 	if a.Principal != principal || a.EventUID != eventUID || a.State != attempts.StateConfirmed {
 		return nil, ErrNotMadeHere
 	}

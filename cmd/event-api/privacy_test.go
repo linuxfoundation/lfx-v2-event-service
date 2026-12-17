@@ -659,6 +659,8 @@ func (h *harness) success(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, "%v", mine)
 	assert.Equal(t, st["confirmation_number"], mine["confirmation_number"])
 	assert.Equal(t, canaryGiven+" "+canaryFamily, mine["attendee_name"], "the owner reads their own name")
+	assert.Equal(t, uid, mine["registration_uid"], "the read gives the uid to cancel with")
+	assert.Equal(t, true, mine["can_cancel"])
 
 	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
 	require.Equal(t, http.StatusOK, code, "read back and cancelled within the request: %v", res)
