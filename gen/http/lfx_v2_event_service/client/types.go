@@ -267,8 +267,9 @@ type GetMyRegistrationResponseBody struct {
 	RegistrationUID *string `form:"registration_uid,omitempty" json:"registration_uid,omitempty" xml:"registration_uid,omitempty"`
 	// Whether to offer cancelling the registration here (DELETE
 	// /registrations/{registration_uid}). Set with registration_uid: false when
-	// cancellation is off or the registration was made in Cvent, which cancels it.
-	// A paid registration is still answered cancel_in_cvent when cancelled.
+	// cancellation is off, the registration was made in Cvent, which cancels it,
+	// or a cancellation already sent is being read back. A paid registration is
+	// still answered cancel_in_cvent when cancelled.
 	CanCancel *bool `form:"can_cancel,omitempty" json:"can_cancel,omitempty" xml:"can_cancel,omitempty"`
 }
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	goahttp "goa.design/goa/v3/http"
@@ -72,9 +73,15 @@ func TestCancellingIsNotOfferedWhenItIsOffOrForARegistrationMadeInCvent(t *testi
 		"cancellation off":                {"", false},
 		"made in Cvent and linked":        {attempts.OriginCvent, true},
 		"made in Cvent, cancellation off": {attempts.OriginCvent, false},
+		"cancellation already sent":       {"cancel-sent", true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			m := &fakeMadeHere{attempt: &attempts.Attempt{UID: "reg-1", Origin: tc.origin}}
+			a := &attempts.Attempt{UID: "reg-1", Origin: tc.origin}
+			if tc.origin == "cancel-sent" {
+				a.Origin = ""
+				a.Progress.CancelSentAt = time.Now()
+			}
+			m := &fakeMadeHere{attempt: a}
 
 			rec, body := getRegistration(t, uidReadHandler(m, tc.cancelOn), "good")
 

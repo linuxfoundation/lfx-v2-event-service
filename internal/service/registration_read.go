@@ -105,7 +105,8 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 
 // addRegistrationUID adds the UID of the person's registration when it was
 // made here, and whether it can be cancelled here: not when cancellation is
-// off, nor for a registration made in Cvent, which is cancelled there. A
+// off, nor for a registration made in Cvent, which is cancelled there, nor
+// while a cancellation already sent is read back. A
 // paid registration is found only when cancelled, which would cost a Cvent
 // read on every view. The state store alone is read: when it fails, the
 // registration is returned without them.
@@ -122,6 +123,7 @@ func (s *Service) addRegistrationUID(ctx context.Context, out *svc.AcceptedRegis
 		return
 	}
 	out.RegistrationUID = &a.UID
-	canCancel := s.canceller != nil && a.Origin != attempts.OriginCvent
+	// A cancellation already sent is being read back: it is not offered again.
+	canCancel := s.canceller != nil && a.Origin != attempts.OriginCvent && !a.Progress.CancelSent()
 	out.CanCancel = &canCancel
 }

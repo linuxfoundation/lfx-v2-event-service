@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 )
@@ -34,8 +35,20 @@ func (r *Registrar) MadeHere(ctx context.Context, principal, eventUID, attendeeI
 	}
 	// A stored registration always has a principal, so an empty one matches
 	// none; a blank attendee ID is never indexed.
-	if a.Principal != principal || a.EventUID != eventUID || a.State != attempts.StateConfirmed {
+	if a.Principal != principal || !r.sameEvent(a.EventUID, eventUID) || a.State != attempts.StateConfirmed {
 		return nil, ErrNotMadeHere
 	}
 	return a, nil
+}
+
+// sameEvent reports whether two event keys are the same event: the same key,
+// or two keys of one Cvent event, such as an event's slug and its LFX event ID
+// (alias_of). A registration is recorded under the key it was made with.
+func (r *Registrar) sameEvent(a, b string) bool {
+	if a == b {
+		return true
+	}
+	idA, okA := r.tickets.events.CventEventID(a)
+	idB, okB := r.tickets.events.CventEventID(b)
+	return okA && okB && strings.EqualFold(idA, idB)
 }

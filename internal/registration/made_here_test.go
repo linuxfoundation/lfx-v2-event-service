@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 )
 
 func TestTheConfirmedRegistrationMadeHereIsFoundByItsAttendee(t *testing.T) {
@@ -75,5 +76,25 @@ func TestARegistrationStillAwaitingCventIsNotFound(t *testing.T) {
 
 	_, err := h.r.MadeHere(context.Background(), lfid, a.EventUID, a.AttendeeID)
 
+	assert.ErrorIs(t, err, ErrNotMadeHere)
+}
+
+func TestARegistrationIsFoundThroughAnotherKeyOfItsCventEvent(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	regs, err := config.ParseRegistrations(false, `{
+		"`+eventUID+`": {"enabled": false, "cvent_event_id": "`+cventEventID+`"},
+		"lfx-event-slug": {"enabled": false, "cvent_event_id": "`+strings.ToUpper(cventEventID)+`", "alias_of": "`+eventUID+`"},
+		"another-event": {"enabled": false, "cvent_event_id": "0f0e0d0c-0b0a-4908-8706-050403020100"}}`)
+	require.NoError(t, err)
+	r := NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+
+	got, err := r.MadeHere(context.Background(), lfid, "lfx-event-slug", a.AttendeeID)
+	require.NoError(t, err, "the slug and the event ID are keys of one Cvent event")
+	assert.Equal(t, a.UID, got.UID)
+
+	_, err = r.MadeHere(context.Background(), lfid, "another-event", a.AttendeeID)
+	assert.ErrorIs(t, err, ErrNotMadeHere)
+	_, err = r.MadeHere(context.Background(), lfid, "not-configured", a.AttendeeID)
 	assert.ErrorIs(t, err, ErrNotMadeHere)
 }

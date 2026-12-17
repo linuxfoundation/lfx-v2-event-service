@@ -671,8 +671,8 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 		dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
 	})
 	dsl.Attribute("can_cancel", dsl.Boolean, "Whether to offer cancelling the registration here (DELETE "+
-		"/registrations/{registration_uid}). Set with registration_uid: false when cancellation is off or the "+
-		"registration was made in Cvent, which cancels it. A paid registration is still answered cancel_in_cvent "+
+		"/registrations/{registration_uid}). Set with registration_uid: false when cancellation is off, the "+
+		"registration was made in Cvent, which cancels it, or a cancellation already sent is being read back. A paid registration is still answered cancel_in_cvent "+
 		"when cancelled.")
 	dsl.Required("status", "confirmation_number", "attendee_id", "event_name", "start_date", "end_date")
 })
