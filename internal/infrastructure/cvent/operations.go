@@ -371,6 +371,25 @@ func (c *Client) ListContactsBySourceID(ctx context.Context, sourceID string) ([
 	})
 }
 
+// ListContactsByEmailOrSourceID returns, in one request, every contact with
+// this email or whose sourceId is exactly this one: what ListContactsByEmail
+// and ListContactsBySourceID return together, each contact once. Cvent's
+// filter takes "or" (LF's account, Dec 17). A returned contact matching
+// neither fails the lookup unless it has both fields, since one missing
+// could be how it matched.
+func (c *Client) ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]Contact, error) {
+	if email == "" || hasControlCharacter(email) || sourceID == "" || hasControlCharacter(sourceID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	return c.listContacts(ctx, "email eq "+Quote(email)+" or sourceId eq "+Quote(sourceID),
+		func(contact Contact) (bool, bool) {
+			if strings.EqualFold(contact.Email, email) || contact.SourceID == sourceID {
+				return true, true
+			}
+			return false, contact.Email != "" && contact.SourceID != ""
+		})
+}
+
 // listContacts lists the contacts matching filter. match re-checks each one,
 // so a filter Cvent ignored cannot return someone else; complete is false for
 // a record missing the filtered field. Deleted contacts are left out: Cvent

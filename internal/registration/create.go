@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -23,6 +24,7 @@ import (
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
+	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
@@ -394,6 +396,9 @@ type create struct {
 	// cancelled maps a screened contact's lower-cased ID to its cancelled
 	// attendee on the event, if it has one.
 	cancelled map[string]string
+	// profile reads the person's profile once, when the read was started
+	// early (readProfileEarly).
+	profile func() (profile.Profile, error)
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -596,6 +601,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
+	if c.details != nil && len(c.owned(contacts)) == 1 {
+		c.readProfileEarly(ctx)
+		defer c.awaitProfile()
+	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		return id, stop, err
 	}
@@ -605,7 +614,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.lookup(ctx)
+	contacts, err = c.lookupBeforeCreate(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -728,9 +737,12 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	return contact, nil
 }
 
-// lookup lists the contacts with the person's email and those carrying the
-// LFID, so a contact created before the person changed email is found too.
-func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+// lookupBeforeCreate lists the contacts as lookup does, but by email and by
+// LFID in two requests: it is the last look before a contact is created, so
+// a contact carrying the LFID under an older email is found even if Cvent
+// ignored part of lookup's combined filter, rather than given a twin, which
+// would leave every later submission ambiguous.
+func (c *create) lookupBeforeCreate(ctx context.Context) ([]cvent.Contact, error) {
 	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return nil, err
@@ -746,6 +758,40 @@ func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
 		}
 	}
 	return contacts, nil
+}
+
+// readProfileEarly starts reading the person's profile while screening reads
+// Cvent: the person submitted details and has a contact carrying their LFID,
+// so changes will compare the details with the profile. A person whose
+// contact is created from their details has no profile read.
+func (c *create) readProfileEarly(ctx context.Context) {
+	if c.r.profiles == nil {
+		return
+	}
+	c.profile = sync.OnceValues(func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) })
+	go func() { _, _ = c.profile() }()
+}
+
+// awaitProfile waits for a profile read started early, so none outlives the
+// contact lookup, as when screening ends the attempt.
+func (c *create) awaitProfile() {
+	if c.profile != nil {
+		_, _ = c.profile()
+	}
+}
+
+// lookup lists, in one Cvent request, the contacts with the person's email
+// and those carrying the LFID, so a contact created before the person changed
+// email is found too. Those with the email come first, as screening reads
+// them.
+func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+	contacts, err := c.r.cvent.ListContactsByEmailOrSourceID(ctx, c.who.Email, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	byEmail := func(contact cvent.Contact) bool { return strings.EqualFold(contact.Email, c.who.Email) }
+	return append(slices.DeleteFunc(slices.Clone(contacts), func(x cvent.Contact) bool { return !byEmail(x) }),
+		slices.DeleteFunc(contacts, byEmail)...), nil
 }
 
 // blocked rejects the attempt while a contact create whose outcome is unknown

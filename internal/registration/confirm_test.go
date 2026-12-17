@@ -32,6 +32,16 @@ func TestRegistrationsAreReadBackWithinTheirRequestByDefault(t *testing.T) {
 		total += d
 	}
 	assert.LessOrEqual(t, total, 6*time.Second, "the request is held about 5 seconds at most")
+	at := confirmDelays[0]
+	for _, d := range confirmDelays[1:] {
+		if at >= 2800*time.Millisecond {
+			break
+		}
+		assert.LessOrEqual(t, d, 600*time.Millisecond,
+			"Cvent showed one 1.3 to 2.8 seconds after the write: until then the reads follow closely")
+		at += d
+	}
+	assert.GreaterOrEqual(t, at, 2800*time.Millisecond, "the close reads reach 2.8 seconds")
 }
 
 func TestANewRegistrationIsConfirmedWithinItsRequest(t *testing.T) {
@@ -271,4 +281,22 @@ func TestTheLogsTimeTheSubmissionAndItsConfirmation(t *testing.T) {
 	assert.Regexp(t, `msg="registration confirmed".* prompted=true since_submission_ms=\d+`, logs.String())
 	assert.Regexp(t, `msg="registration submission finished".* state=confirmed .*cvent_calls=\d+ duration_ms=\d+`,
 		logs.String())
+}
+
+func TestReadsAreDueFromTheStartNotPushedBackBySlowReads(t *testing.T) {
+	h := newHarness(t)
+	h.r.confirmDelays = []time.Duration{200 * time.Millisecond, 200 * time.Millisecond, 200 * time.Millisecond}
+	h.writer.readTakes = 150 * time.Millisecond
+	var created int32
+	var createdAt time.Time
+	h.writer.onCreateAttendee = func() { created, createdAt = h.writer.attendeeReads.Load(), time.Now() }
+
+	a := h.register(t, "key-1")
+	took := time.Since(createdAt)
+
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "never shown: every read is made")
+	assert.Equal(t, int32(3), h.writer.attendeeReads.Load()-created, "three attendee reads after the create")
+	assert.GreaterOrEqual(t, took, 600*time.Millisecond, "the last read is due 600 ms after the read-back starts")
+	assert.Less(t, took, 900*time.Millisecond,
+		"reads due at 200, 400 and 600 ms end by about 750 ms; waits after each read would end at 1050 ms")
 }
