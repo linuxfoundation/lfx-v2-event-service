@@ -512,7 +512,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code " +
 			"no configured event has is looked up in the Cvent account's event list, read at most every 15 " +
 			"minutes: an Active event found there that is not a test event is answered not_served, with its Cvent " +
-			"event ID and registration page, so the client can send the person to Cvent. It says nothing about " +
+			"event ID and registration page, so the client can send the person to Cvent, and with its LFX event ID " +
+			"when the platform's event table, read from Snowflake every 15 minutes, maps it. It says nothing about " +
 			"the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent " +
 			"reads do not grow with requests.")
 		dsl.Security(JWTAuth)
@@ -917,6 +918,10 @@ var EventNotServedError = dsl.Type("EventNotServedError", func() {
 		"when Cvent has one", func() {
 		dsl.Format(dsl.FormatURI)
 		dsl.Example("https://register.linuxfoundation.org/d/5czt8h/4W")
+	})
+	dsl.Attribute("event_uid", dsl.String, "The event's LFX event ID, with not_served, when the platform's "+
+		"event table maps its Cvent event to one LFX event that is not a test event", func() {
+		dsl.Example("lfmZSsBde09Nb7LMue")
 	})
 	dsl.Required("code", "message")
 })

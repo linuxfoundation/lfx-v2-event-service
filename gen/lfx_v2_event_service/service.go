@@ -101,9 +101,10 @@ type Service interface {
 	// the Cvent account's event list, read at most every 15 minutes: an Active
 	// event found there that is not a test event is answered not_served, with its
 	// Cvent event ID and registration page, so the client can send the person to
-	// Cvent. It says nothing about the caller, so an impersonated session may use
-	// it, and it is not rate-limited, since its Cvent reads do not grow with
-	// requests.
+	// Cvent, and with its LFX event ID when the platform's event table, read from
+	// Snowflake every 15 minutes, maps it. It says nothing about the caller, so an
+	// impersonated session may use it, and it is not rate-limited, since its Cvent
+	// reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
@@ -317,6 +318,9 @@ type EventNotServedError struct {
 	CventEventID *string
 	// The event's Cvent registration page, with not_served, when Cvent has one
 	RegistrationURL *string
+	// The event's LFX event ID, with not_served, when the platform's event table
+	// maps its Cvent event to one LFX event that is not a test event
+	EventUID *string
 }
 
 // EventSettings is the result type of the lfx_v2_event_service service

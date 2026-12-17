@@ -9,9 +9,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
@@ -272,7 +274,19 @@ func newHarness(t *testing.T) *harness {
 	}})
 	require.NoError(t, err)
 	stateKey := base64.StdEncoding.EncodeToString([]byte(canaryStateKey))
+	// The Snowflake key is configured, so its handling at startup is
+	// covered; the event map's reads, a background worker, do not run here.
+	sfKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	sfDER, err := x509.MarshalPKCS8PrivateKey(sfKey)
+	require.NoError(t, err)
+	sfPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: sfDER}))
 	for k, v := range map[string]string{
+		constants.EnvSnowflakeAccount:                 "example-account",
+		constants.EnvSnowflakeUser:                    "LFX_EVENT_SERVICE_USER",
+		constants.EnvSnowflakeRole:                    "LFX_EVENT_SERVICE_USER",
+		constants.EnvSnowflakeWarehouse:               "LFX_EVENT_SERVICE_WH",
+		constants.EnvSnowflakePrivateKey:              sfPEM,
 		constants.EnvJWKSURL:                          jwksSrv.URL,
 		constants.EnvNATSURL:                          ns.ClientURL(),
 		constants.EnvCventBaseURL:                     cventSrv.URL,
@@ -319,6 +333,9 @@ func newHarness(t *testing.T) *harness {
 	h.addCanary("allowed principal", canaryAllowedLFID)
 	h.addCanary("state key (base64)", stateKey)
 	h.addCanary("state key (hex)", hex.EncodeToString([]byte(canaryStateKey)))
+	h.addCanary("snowflake private key", base64.StdEncoding.EncodeToString(sfDER)[64:128])
+	h.addCanary("snowflake private exponent", sfKey.D.String()[:40])
+	require.NotNil(t, h.cont.EventMap, "the event map is set up")
 	h.addCanary("baggage", canaryBaggage)
 	h.addCanary("client IP", canaryClientIP)
 	h.addCanary("request ID", canaryRequestID)

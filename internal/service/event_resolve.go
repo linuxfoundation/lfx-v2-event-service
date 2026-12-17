@@ -71,7 +71,8 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 		return nil, &svc.EventNotServedError{Code: "not_served",
 			Message:         "The event is not served here. Register on Cvent.",
 			CventEventID:    optional(inCvent.CventEventID),
-			RegistrationURL: optional(inCvent.RegistrationURL)}
+			RegistrationURL: optional(inCvent.RegistrationURL),
+			EventUID:        optional(inCvent.EventUID)}
 	case errors.Is(err, registration.ErrEventNotServed):
 		return nil, errEventNotServed()
 	case errors.As(err, &upstream):

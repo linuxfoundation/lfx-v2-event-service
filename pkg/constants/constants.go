@@ -84,6 +84,17 @@ const (
 	// EnvConfirmationEmailMyEventsURL is the https link to the person's
 	// registrations in the email. Required when the email is on.
 	EnvConfirmationEmailMyEventsURL = "CONFIRMATION_EMAIL_MY_EVENTS_URL"
+
+	// EnvSnowflakeAccount, EnvSnowflakeUser, EnvSnowflakeRole,
+	// EnvSnowflakeWarehouse and EnvSnowflakePrivateKey configure the
+	// read-only Snowflake user the platform's LFX to Cvent event mapping is
+	// read with. Unset turns the mapping off; the private key is an RSA key
+	// in PEM, given as is or base64 encoded.
+	EnvSnowflakeAccount    = "SNOWFLAKE_ACCOUNT"
+	EnvSnowflakeUser       = "SNOWFLAKE_USER"
+	EnvSnowflakeRole       = "SNOWFLAKE_ROLE"
+	EnvSnowflakeWarehouse  = "SNOWFLAKE_WAREHOUSE"
+	EnvSnowflakePrivateKey = "SNOWFLAKE_PRIVATE_KEY"
 )
 
 // Default values
@@ -118,6 +129,9 @@ const (
 
 	DefaultRegistrationStateBucket = "event-registrations"
 	DefaultCventWebhookStream      = "event-cvent-webhooks"
+
+	// DefaultSnowflakeTimeout bounds one read of the event mapping.
+	DefaultSnowflakeTimeout = time.Minute
 )
 
 // AuthUserMetadataSubject is the platform auth service's NATS request/reply
