@@ -478,9 +478,9 @@ func TestOnlyQuestionsHoldingAnAnswerAreCleared(t *testing.T) {
 			answered: []string{companyQ, strings.ToUpper(topicsQ)}, refused: []string{dietQ},
 			sent: [][]cvent.Answer{{company, topics}},
 		},
-		"no answer held: nothing to clear": {
-			answered: nil, refused: []string{dietQ, topicsQ},
-			sent: [][]cvent.Answer{{company}},
+		"no answer held counts as unknown: every question is cleared, stepping down": {
+			answered: nil, refused: []string{dietQ},
+			sent: [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
 		},
 		"every question answered: each is cleared": {
 			answered: []string{companyQ, dietQ, topicsQ},
@@ -536,7 +536,8 @@ func TestToClear(t *testing.T) {
 	assert.Equal(t, questions, toClear(questions, cvent.Attendee{}), "answers unknown: every question")
 	assert.Equal(t, questions, toClear(questions, cvent.Attendee{AnsweredQuestions: []string{dietQ}}),
 		"answers listed but not read: every question")
-	assert.Empty(t, toClear(questions, cvent.Attendee{AnswersRead: true}))
+	assert.Equal(t, questions, toClear(questions, cvent.Attendee{AnswersRead: true}),
+		"answers read with none held, as an empty list an account may return: every question")
 	got := toClear(questions, cvent.Attendee{AnswersRead: true, AnsweredQuestions: []string{strings.ToUpper(dietQ)}})
 	assert.Equal(t, []cvent.Question{{ID: dietQ}}, got)
 	assert.Equal(t, []cvent.Question{{ID: companyQ}, {ID: dietQ}, {ID: topicsQ}}, questions, "the form's questions are not changed")

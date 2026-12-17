@@ -98,7 +98,7 @@ func TestAttendeeAnsweredQuestions(t *testing.T) {
 	assert.Empty(t, a.AnsweredQuestions)
 
 	a = read()
-	assert.True(t, a.AnswersRead, "an empty list: no question holds an answer")
+	assert.True(t, a.AnswersRead, "an empty list is read as it is; the re-acceptance treats it as unknown")
 	assert.Empty(t, a.AnsweredQuestions)
 
 	for _, why := range []string{"an answer without a question id", "a value that is not text", "a list that is not one"} {

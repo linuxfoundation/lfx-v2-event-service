@@ -567,9 +567,11 @@ func clearings(questions []cvent.Question, reusable []string, answers []cvent.An
 
 // toClear returns the questions a re-acceptance of the cancelled attendee may
 // need to clear: those holding an answer, when its answers were read, or else
-// every question of the form.
+// every question of the form. Answers read with none holding a value count as
+// unknown too: an account may list attendees with an empty answer list, and
+// an answer left uncleared would stay on the registration unseen.
 func toClear(questions []cvent.Question, cancelled cvent.Attendee) []cvent.Question {
-	if !cancelled.AnswersRead {
+	if !cancelled.AnswersRead || len(cancelled.AnsweredQuestions) == 0 {
 		return questions
 	}
 	return slices.DeleteFunc(slices.Clone(questions), func(q cvent.Question) bool {

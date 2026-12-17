@@ -516,7 +516,7 @@ func (c *Client) UpdateAttendeeAnswers(ctx context.Context, u AnswerUpdate) erro
 }
 
 // GetAttendeeAnswers reads an attendee with its answers, which a plain read
-// leaves out. Answers are personal data: the caller never logs or stores
+// leaves out in the sandbox (LF's account returns them in a plain read too). Answers are personal data: the caller never logs or stores
 // them.
 func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error) {
 	if !IsID(attendeeID) {
@@ -930,9 +930,10 @@ func mapAttendee(raw json.RawMessage) (Attendee, bool) {
 }
 
 // answeredQuestions returns whether the attendee's answers are readable, and
-// the ids of the questions holding a value that is not blank. Cvent returns
-// the answers with the attendee in a read or a list. An absent or unreadable
-// answer list leaves the answers unknown, never failing the read.
+// the ids of the questions holding a value that is not blank. Whether Cvent
+// returns the answers with the attendee in a plain read or a list depends on
+// the account: LF's does (Dec 17), the sandbox did not (Dec 9). An absent or
+// unreadable answer list leaves the answers unknown, never failing the read.
 func answeredQuestions(raw json.RawMessage) (bool, []string) {
 	var v struct {
 		Answers *[]struct {
