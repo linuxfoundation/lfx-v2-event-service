@@ -268,7 +268,11 @@ func (c *create) shown(ctx context.Context) (ContactDetails, error) {
 	if c.r.profiles == nil {
 		return ContactDetails{}, errNoProfiles
 	}
-	p, err := c.r.profiles.Profile(ctx, c.who.Principal)
+	read := c.profile
+	if read == nil {
+		read = func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) }
+	}
+	p, err := read()
 	if err != nil {
 		return ContactDetails{}, err
 	}

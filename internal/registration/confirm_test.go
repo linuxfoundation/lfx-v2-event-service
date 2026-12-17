@@ -32,6 +32,16 @@ func TestRegistrationsAreReadBackWithinTheirRequestByDefault(t *testing.T) {
 		total += d
 	}
 	assert.LessOrEqual(t, total, 6*time.Second, "the request is held about 5 seconds at most")
+	at := confirmDelays[0]
+	for _, d := range confirmDelays[1:] {
+		if at >= 2800*time.Millisecond {
+			break
+		}
+		assert.LessOrEqual(t, d, 600*time.Millisecond,
+			"Cvent showed one 1.3 to 2.8 seconds after the write: until then the reads follow closely")
+		at += d
+	}
+	assert.GreaterOrEqual(t, at, 2800*time.Millisecond, "the close reads reach 2.8 seconds")
 }
 
 func TestANewRegistrationIsConfirmedWithinItsRequest(t *testing.T) {

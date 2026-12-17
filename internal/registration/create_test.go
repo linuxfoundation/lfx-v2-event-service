@@ -42,10 +42,15 @@ type fakeWriter struct {
 	contacts  []cvent.Contact
 	attendees map[string][]cvent.Attendee
 	listErr   error
-	// onList runs before each contact list answers; onSourceIDList before
-	// each list by LFID.
+	// contactLists counts the submissions' contact lookups.
+	contactLists int
+	// onList runs before each submission's contact lookup answers;
+	// onSourceIDList before each list by LFID alone, as the contact-create
+	// check makes.
 	onList         func()
 	onSourceIDList func()
+	// onScreen runs before each contact's attendees are listed.
+	onScreen func()
 	// createContactErr fails the contact create; created, when set, is
 	// still added, as Cvent may do before a lost response.
 	createContactErr error
@@ -261,19 +266,20 @@ func (f *fakeWriter) ListOrdersForAttendee(_ context.Context, _, id string) ([]c
 	return f.orders[id], nil
 }
 
-func (f *fakeWriter) ListContactsByEmail(_ context.Context, e string) ([]cvent.Contact, error) {
+func (f *fakeWriter) ListContactsByEmailOrSourceID(_ context.Context, e, sourceID string) ([]cvent.Contact, error) {
 	f.calls.Add(1)
 	if f.onList != nil {
 		f.onList()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.contactLists++
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	var out []cvent.Contact
 	for _, c := range f.contacts {
-		if strings.EqualFold(c.Email, e) {
+		if strings.EqualFold(c.Email, e) || c.SourceID == sourceID {
 			out = append(out, c)
 		}
 	}
@@ -343,6 +349,9 @@ func (f *fakeWriter) CreateContact(_ context.Context, c cvent.NewContact) (strin
 
 func (f *fakeWriter) ListAttendeesForContact(_ context.Context, _, id string) ([]cvent.Attendee, error) {
 	f.calls.Add(1)
+	if f.onScreen != nil {
+		f.onScreen()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := errors.Join(f.readErr, f.attendeesErr); err != nil {

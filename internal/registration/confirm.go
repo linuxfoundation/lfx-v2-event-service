@@ -17,9 +17,16 @@ import (
 // attendee's ID only, and shows it Accepted, with its confirmation number,
 // about a second later; it can answer 404 just after the create. The first
 // wait lets one read settle it in the usual case, about 2 Cvent calls (the
-// attendee and its orders). About 5 seconds in all: a registration Cvent
-// has not shown by then is answered pending and left to reconciliation.
-var confirmDelays = []time.Duration{time.Second, 1500 * time.Millisecond, 2500 * time.Millisecond}
+// attendee and its orders): on prod (Dec 16 and 17) three of four were shown
+// to the read 1 second after the write. The fourth was shown between 1.3 and
+// 2.8 seconds after it, so the next reads follow 0.6 seconds apart until 2.8
+// seconds, then further apart (1, 1.6, 2.2, 2.8, 3.8 and 5.3 seconds): one
+// read each until Cvent shows it. About 5 seconds in all: a registration
+// Cvent has not shown by then is answered pending and left to reconciliation.
+var confirmDelays = []time.Duration{
+	time.Second, 600 * time.Millisecond, 600 * time.Millisecond, 600 * time.Millisecond,
+	time.Second, 1500 * time.Millisecond,
+}
 
 // confirmBudget bounds the reads back, Cvent's answers included, so a slow
 // Cvent never holds the request near the server's write timeout (60 s) on
