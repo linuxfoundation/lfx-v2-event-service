@@ -46,6 +46,9 @@ type Config struct {
 	// RegistrationEdit turns on PUT /registrations/{registration_uid} and
 	// its form (#14). It needs native registration.
 	RegistrationEdit bool
+	// FormReuse is how long an event's form read from Cvent is reused by
+	// form opens and submissions on every replica; 0 reads Cvent every time.
+	FormReuse time.Duration
 	// ConfirmationEmail configures the LFX confirmation email (#17).
 	ConfirmationEmail ConfirmationEmailConfig
 	// Snowflake configures the read of the platform's LFX to Cvent event
@@ -358,6 +361,16 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
+	cfg.FormReuse = constants.DefaultRegistrationFormReuse
+	if v := getenv(constants.EnvRegistrationFormReuse); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 || d > constants.MaxRegistrationFormReuse {
+			errs = append(errs, fmt.Errorf("%s must be a duration from 0 to %s",
+				constants.EnvRegistrationFormReuse, constants.MaxRegistrationFormReuse))
+		} else {
+			cfg.FormReuse = d
+		}
+	}
 	cfg.ConfirmationEmail = ConfirmationEmailConfig{
 		Enabled:     boolean(constants.EnvConfirmationEmailEnabled),
 		From:        strings.TrimSpace(getenv(constants.EnvConfirmationEmailFrom)),

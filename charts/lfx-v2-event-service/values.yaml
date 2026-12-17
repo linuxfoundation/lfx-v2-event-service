@@ -241,6 +241,13 @@ app:
     CVENT_BACKGROUND_REQUESTS_PER_SECOND:
       value: '1'
 
+    # REGISTRATION_FORM_REUSE is how long an event's form read from Cvent (event, tickets,
+    # fees, questions and choices) is reused by form opens and submissions on every replica,
+    # kept in the state bucket (Go duration, 0 to 1h) - optional, defaults to 5m. 0 reads
+    # Cvent on every form open and submission.
+    REGISTRATION_FORM_REUSE:
+      value: 5m
+
     # REGISTRATION_STATE_KEY protects identity in the registration state: 32 random
     # bytes, base64 encoded (for example `openssl rand -base64 32`). Required when
     # eventRegistration.enabled is true. Changing it makes existing state unreadable.

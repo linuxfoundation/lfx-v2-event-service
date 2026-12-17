@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -545,38 +546,6 @@ func (h *harness) submission(answers []map[string]any) map[string]any {
 	}
 }
 
-// backdate moves the attempt's last update an hour back, so the next
-// scheduled reconciliation pass is due without waiting for its backoff.
-func (h *harness) backdate(t *testing.T, uid string) {
-	t.Helper()
-	lister, err := h.kv.ListKeys(h.ctx)
-	require.NoError(t, err)
-	defer func() { _ = lister.Stop() }()
-	for key := range lister.Keys() {
-		if !strings.HasPrefix(key, "reservations.") {
-			continue
-		}
-		entry, err := h.kv.Get(h.ctx, key)
-		require.NoError(t, err)
-		var rec map[string]any
-		require.NoError(t, json.Unmarshal(entry.Value(), &rec))
-		list, _ := rec["attempts"].([]any)
-		for _, item := range list {
-			a, _ := item.(map[string]any)
-			if a["uid"] != uid {
-				continue
-			}
-			a["updated_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
-			data, err := json.Marshal(rec)
-			require.NoError(t, err)
-			_, err = h.kv.Update(h.ctx, key, data, entry.Revision())
-			require.NoError(t, err)
-			return
-		}
-	}
-	t.Fatalf("attempt %s not found in the state", uid)
-}
-
 func (h *harness) indexedFor(uid string) []string {
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
@@ -655,20 +624,21 @@ func (h *harness) success(t *testing.T) {
 	assert.Equal(t, canaryGiven, contact["first_name"], "the form is prefilled from the profile")
 	h.revision, _ = form["form_revision"].(string)
 	require.NotEmpty(t, h.revision)
+	formReads := h.cvent.count("GET /event-questions")
+	require.NotZero(t, formReads)
 
 	code, res := h.register(t, p, "success-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
-	assert.Equal(t, "awaiting_confirmation", res["status"])
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, formReads, h.cvent.count("GET /event-questions"),
+		"the submission reuses the form's read, kept in the state bucket")
+	assert.Equal(t, "confirmed", res["status"], "read back and confirmed within the request")
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
 	assert.Equal(t, 1, h.cvent.count("POST /attendees", canaryFreeText, canaryAccessibility),
 		"Cvent received the answers")
 	assert.Equal(t, 1, h.cvent.count("POST /contacts", p.email, canaryGiven, canaryOrg, canaryAddress1),
 		"Cvent received the contact from the profile")
-	assert.Equal(t, "awaiting_confirmation", h.status(t, p, uid)["status"])
 
-	h.backdate(t, uid)
-	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
 	st := h.status(t, p, uid)
 	require.Equal(t, "confirmed", st["status"])
 	assert.NotEmpty(t, st["confirmation_number"])
@@ -691,10 +661,12 @@ func (h *harness) success(t *testing.T) {
 	assert.Equal(t, canaryGiven+" "+canaryFamily, mine["attendee_name"], "the owner reads their own name")
 
 	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	require.Equal(t, http.StatusOK, code, "read back and cancelled within the request: %v", res)
+	assert.Equal(t, "cancelled", res["status"])
 	assert.Equal(t, 1, h.cvent.count("PUT /attendees/", "Cancelled"), "the cancellation was sent")
 	code, res = h.call(t, http.MethodDelete, "/registrations/"+uid, p.token, nil, nil)
-	require.Equal(t, http.StatusOK, code, "the repeat reads the cancellation back: %v", res)
+	require.Equal(t, http.StatusOK, code, "a repeat answers it cancelled: %v", res)
+	assert.Equal(t, 1, h.cvent.count("PUT /attendees/", "Cancelled"), "and sends nothing")
 	assert.Equal(t, "cancelled", h.status(t, p, uid)["status"])
 
 	require.NoError(t, h.cont.IndexPublisher.PublishPending(h.ctx))
@@ -712,11 +684,9 @@ func (h *harness) edit(t *testing.T) {
 	ids := h.cvent.ids
 	p := h.person(t, "editor")
 	code, res := h.register(t, p, "edit-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	require.Equal(t, http.StatusOK, code, "%v", res)
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
-	h.backdate(t, uid)
-	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
 	require.Equal(t, "confirmed", h.status(t, p, uid)["status"])
 
 	code, form := h.call(t, http.MethodGet, "/registrations/"+uid+"/form", p.token, nil, nil)
@@ -847,17 +817,74 @@ func (h *harness) timeout(t *testing.T) {
 		})
 	start := time.Now()
 	code, res := h.register(t, p, "timeout-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", res)
 	assert.GreaterOrEqual(t, time.Since(start), cventTimeout, "the create timed out")
-	assert.Equal(t, "outcome_unknown", res["status"])
-	assert.Equal(t, "create_outcome_unknown", res["error_code"])
+	// Cvent took the create although its answer was lost: the request finds
+	// the attendee on the contact, without sending the create again.
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, "confirmed", res["status"])
 	assert.Equal(t, 1, h.cvent.hits(hook))
 	uid, _ := res["registration_uid"].(string)
 	require.NotEmpty(t, uid)
+	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"])
+
+	// Cvent applies a lost create only after the request ends: the request
+	// answers 202, and scheduled reconciliation confirms it.
+	late := h.person(t, "timeoutlate")
+	var sent []byte
+	hook = h.cvent.hook(true, route(http.MethodPost, "/attendees"),
+		func(_ http.ResponseWriter, r *http.Request, body []byte) {
+			sent = body
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * cventTimeout):
+			}
+		})
+	code, res = h.register(t, late, "timeout-2", h.submission(h.answers()))
+	require.Equal(t, http.StatusAccepted, code, "%v", res)
+	assert.Equal(t, "outcome_unknown", res["status"])
+	assert.Equal(t, "create_outcome_unknown", res["error_code"])
+	assert.Equal(t, 1, h.cvent.hits(hook))
+	uid, _ = res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+	require.NotEmpty(t, sent)
+	h.cvent.createAttendee(sent)
 
 	h.backdate(t, uid)
 	require.NoError(t, h.cont.Registrar.ReconcileUnsettled(h.ctx))
-	assert.Equal(t, "confirmed", h.status(t, p, uid)["status"], "reconciliation read the attendee back")
+	assert.Equal(t, "confirmed", h.status(t, late, uid)["status"], "reconciliation read the attendee back")
+	assert.Equal(t, 1, h.cvent.hits(hook), "the create is never sent again")
+}
+
+// backdate moves the attempt's last update an hour back, so the next
+// scheduled reconciliation pass is due without waiting for its backoff.
+func (h *harness) backdate(t *testing.T, uid string) {
+	t.Helper()
+	lister, err := h.kv.ListKeys(h.ctx)
+	require.NoError(t, err)
+	defer func() { _ = lister.Stop() }()
+	for key := range lister.Keys() {
+		if !strings.HasPrefix(key, "reservations.") {
+			continue
+		}
+		entry, err := h.kv.Get(h.ctx, key)
+		require.NoError(t, err)
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal(entry.Value(), &rec))
+		list, _ := rec["attempts"].([]any)
+		for _, item := range list {
+			a, _ := item.(map[string]any)
+			if a["uid"] != uid {
+				continue
+			}
+			a["updated_at"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+			data, err := json.Marshal(rec)
+			require.NoError(t, err)
+			_, err = h.kv.Update(h.ctx, key, data, entry.Revision())
+			require.NoError(t, err)
+			return
+		}
+	}
+	t.Fatalf("attempt %s not found in the state", uid)
 }
 
 // retry: a rate-limited read is retried; a replayed Idempotency-Key does not
@@ -866,6 +893,7 @@ func (h *harness) timeout(t *testing.T) {
 func (h *harness) retry(t *testing.T) {
 	require.NotEmpty(t, h.revision, "needs the success scenario's form")
 	p := h.person(t, "retry")
+	h.forgetForm(t)
 	hook := h.cvent.hook(true, route(http.MethodGet, "/events/"+h.cvent.ids.event),
 		func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -876,10 +904,10 @@ func (h *harness) retry(t *testing.T) {
 	assert.Equal(t, 1, h.cvent.hits(hook))
 
 	code, first := h.register(t, p, "retry-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", first)
+	require.Equal(t, http.StatusOK, code, "%v", first)
 	creates := h.cvent.count("POST /attendees")
 	code, replay := h.register(t, p, "retry-key-1", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "%v", replay)
+	require.Equal(t, http.StatusOK, code, "%v", replay)
 	assert.Equal(t, first["registration_uid"], replay["registration_uid"])
 	assert.Equal(t, creates, h.cvent.count("POST /attendees"), "a replay writes nothing")
 
@@ -895,7 +923,7 @@ func (h *harness) retry(t *testing.T) {
 	assert.Equal(t, "submit_again", res["next_action"])
 	assert.Equal(t, 1, h.cvent.hits(hook))
 	code, res = h.register(t, limited, "limited-2", h.submission(h.answers()))
-	require.Equal(t, http.StatusAccepted, code, "submitted again: %v", res)
+	require.Equal(t, http.StatusOK, code, "submitted again: %v", res)
 
 	invalid := h.person(t, "invalid")
 	ids := h.cvent.ids
@@ -1308,6 +1336,31 @@ func exemplars[N int64 | float64](ex []metricdata.Exemplar[N]) string {
 	return b.String()
 }
 
+// forgetForm drops the form read kept for reuse, so the next form open
+// reads Cvent.
+func (h *harness) forgetForm(t *testing.T) {
+	t.Helper()
+	require.NoError(t, h.kv.Delete(h.ctx, "form-reads."+strings.ToLower(h.cvent.ids.event)))
+}
+
+// formReadText is a kept form read decoded, so the sink check sees through
+// its compression.
+func formReadText(t *testing.T, value []byte) string {
+	t.Helper()
+	var f struct {
+		Data []byte `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(value, &f))
+	if len(f.Data) == 0 {
+		return ""
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(f.Data))
+	require.NoError(t, err)
+	plain, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	return string(plain)
+}
+
 func (h *harness) kvEntries(t *testing.T) []entry {
 	lister, err := h.kv.ListKeys(h.ctx)
 	require.NoError(t, err)
@@ -1318,7 +1371,11 @@ func (h *harness) kvEntries(t *testing.T) []entry {
 		if err != nil {
 			continue
 		}
-		out = append(out, entry{"key " + key, key + "\n" + string(e.Value())})
+		text := key + "\n" + string(e.Value())
+		if strings.HasPrefix(key, "form-reads.") {
+			text += "\n" + formReadText(t, e.Value())
+		}
+		out = append(out, entry{"key " + key, text})
 	}
 	return out
 }

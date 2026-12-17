@@ -475,3 +475,98 @@ func TestContactThisAttemptCreatedIsNotUpdated(t *testing.T) {
 	assert.Len(t, h.writer.contactCreates, 1)
 	assert.Empty(t, h.writer.contactUpdates, "the contact found holds what the create sent")
 }
+
+// holding is a harness whose person's profile has names only, as LF's often
+// do, and whose Cvent contact holds the details an earlier registration
+// wrote.
+func holding(t *testing.T, held cvent.Details) *harness {
+	t.Helper()
+	h := existing(t)
+	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}
+	h.writer.contacts[0].Details = held
+	return h
+}
+
+// typedAgain is what the person types again into a form the profile left
+// blank.
+var typedAgain = ContactDetails{FirstName: "Jane", LastName: "Doe", Company: "Acme", JobTitle: "Director",
+	Address1: "1 Main St", City: "Springfield", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"}
+
+// typedHeld is typedAgain as Cvent holds it.
+var typedHeld = cvent.Details{FirstName: "Jane", LastName: "Doe", Company: "Acme", Title: "Director",
+	WorkAddress: cvent.Address{Address1: "1 Main St", City: "Springfield", RegionCode: "CA", PostalCode: "90210",
+		CountryCode: "US"}}
+
+func TestDetailsCventHoldsAreNotWrittenAgain(t *testing.T) {
+	h := holding(t, typedHeld)
+
+	a := h.submit(t, "key-1", typedAgain)
+
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	assert.Empty(t, h.writer.contactUpdates, "typed again as Cvent holds them: nothing to write")
+
+	held := typedHeld
+	held.Company, held.Title = " Acme ", "Director "
+	held.WorkAddress.RegionCode, held.WorkAddress.CountryCode, held.WorkAddress.City = "ca", "us", " Springfield"
+	h = holding(t, held)
+	h.submit(t, "key-1", typedAgain)
+	assert.Empty(t, h.writer.contactUpdates, "surrounding spaces, and the case of a region or country code, change nothing")
+}
+
+func TestOnlyWhatCventDoesNotHoldIsWritten(t *testing.T) {
+	held := typedHeld
+	held.Title = "Engineer"
+	h := holding(t, held)
+
+	h.submit(t, "key-1", typedAgain)
+
+	assert.Equal(t, []cvent.ContactUpdate{{Title: "Director"}}, h.writer.contactUpdates,
+		"the company and address Cvent holds are left out")
+
+	held = typedHeld
+	held.Company, held.Title = "Initech", ""
+	h = holding(t, held)
+	h.submit(t, "key-1", typedAgain)
+	assert.Equal(t, []cvent.ContactUpdate{{Company: "Acme", Title: "Director"}}, h.writer.contactUpdates)
+}
+
+func TestAddressCventHoldsDifferentlyIsWrittenWhole(t *testing.T) {
+	for name, change := range map[string]func(*cvent.Address){
+		"another postal code":       func(a *cvent.Address) { a.PostalCode = "90211" },
+		"a second line Cvent holds": func(a *cvent.Address) { a.Address2 = "Suite 5" },
+		"no address":                func(a *cvent.Address) { *a = cvent.Address{} },
+		"another region":            func(a *cvent.Address) { a.RegionCode = "NY" },
+		"another country":           func(a *cvent.Address) { a.CountryCode = "GB" },
+		"another first line":        func(a *cvent.Address) { a.Address1 = "2 Main St" },
+		"another city":              func(a *cvent.Address) { a.City = "Shelbyville" },
+		"no postal code":            func(a *cvent.Address) { a.PostalCode = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := typedHeld
+			change(&held.WorkAddress)
+			h := holding(t, held)
+
+			h.submit(t, "key-1", typedAgain)
+
+			assert.Equal(t, []cvent.ContactUpdate{{WorkAddress: cvent.Address{Address1: "1 Main St",
+				City: "Springfield", RegionCode: "CA", PostalCode: "90210", CountryCode: "US"},
+				ReplaceWorkAddress: true}}, h.writer.contactUpdates,
+				"written whole as submitted, so no part Cvent holds is left behind")
+		})
+	}
+}
+
+func TestANameCventHoldsIsNotWrittenAgain(t *testing.T) {
+	h := holding(t, typedHeld)
+	h.r.profiles = &fakeProfiles{profile: profile.Profile{GivenName: "J", FamilyName: "D"}}
+
+	h.submit(t, "key-1", typedAgain)
+
+	assert.Empty(t, h.writer.contactUpdates, "names changed from the profile, but already Cvent's")
+
+	h = holding(t, typedHeld)
+	d := typedAgain
+	d.FirstName = "Janet"
+	h.submit(t, "key-1", d)
+	assert.Equal(t, []cvent.ContactUpdate{{FirstName: "Janet"}}, h.writer.contactUpdates)
+}

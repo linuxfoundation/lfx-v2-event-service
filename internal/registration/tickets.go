@@ -167,12 +167,18 @@ var supportedQuestionTypes = map[string]bool{
 }
 
 // Tickets decides which approved tickets an event offers natively, from
-// current Cvent data read on every call. Nothing is cached.
+// Cvent data read on every call or, with WithFormReuse, from a read of the
+// form at most the reuse window old.
 type Tickets struct {
 	events *config.Registrations
 	cvent  Reader
 	// readTimeout bounds a shared form read, which no single caller owns.
 	readTimeout time.Duration
+	// cache keeps form reads for reuse within reuse; nil, or zero reuse,
+	// reads Cvent every time.
+	cache FormCache
+	reuse time.Duration
+	now   func() time.Time
 
 	metrics *metrics
 
@@ -203,6 +209,7 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 		events:      events,
 		cvent:       reader,
 		readTimeout: formReadTimeout,
+		now:         time.Now,
 		metrics:     newMetrics(nil),
 		reads:       map[string]*sharedRead{},
 	}
@@ -210,15 +217,19 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 
 // Offer returns the event's eligible tickets. It fails with a config error
 // when the event is not native, an *UpstreamError when Cvent cannot be read,
-// and an *UnavailableError when nothing can be offered. Concurrent calls for
-// one event share a single Cvent read; the result is never kept afterwards.
+// and an *UnavailableError when nothing can be offered. A recent form read
+// kept for reuse is used without calling Cvent; otherwise concurrent calls
+// for one event share a single Cvent read, which is kept for reuse.
 func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
 	}
-	data, err := t.readShared(ctx, event.CventEventID)
-	if err != nil {
+	data := t.recent(ctx, event.CventEventID)
+	if data != nil {
+		// A form open served from a kept read costs no Cvent request.
+		t.metrics.recordCalls(ctx, opFormOpen, &atomic.Int64{})
+	} else if data, err = t.readShared(ctx, event.CventEventID); err != nil {
 		return nil, err
 	}
 	// Drift from the configuration is reported first, as at submission.
@@ -270,8 +281,8 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		Required: form.required, Links: form.links}, nil
 }
 
-// CheckSelection revalidates the selected ticket against a fresh Cvent read,
-// as at submission. A ticket that is not an approved public ticket fails with
+// CheckSelection revalidates the selected ticket against a Cvent read, as at
+// submission: a recent one kept for reuse, or a new one, then kept. A ticket that is not an approved public ticket fails with
 // ErrTicketNotOffered before Cvent is read.
 func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
 	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
@@ -297,9 +308,13 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	if approved == nil || approved.Eligibility != config.EligibilityPublic {
 		return nil, ErrTicketNotOffered
 	}
-	data, err := t.read(ctx, event.CventEventID)
-	if err != nil {
-		return nil, err
+	data := t.recent(ctx, event.CventEventID)
+	if data == nil {
+		readAt := t.now()
+		if data, err = t.read(ctx, event.CventEventID); err != nil {
+			return nil, err
+		}
+		t.remember(ctx, event.CventEventID, data, readAt)
 	}
 	// Drift from the configuration is reported before the form revision, so a
 	// submission gets the fallback rather than a reload that cannot help.
@@ -335,10 +350,11 @@ type cventData struct {
 	questions []cvent.Question
 }
 
-// readShared joins a read of the event already in flight, or starts one. It
-// is not a cache: once the read completes, the next call reads Cvent again.
-// The data is shared between callers, so it must not be modified. Submission
-// checks do not use it, so they never get a read that began before them.
+// readShared joins a read of the event already in flight, or starts one, and
+// keeps the read for reuse (WithFormReuse). The data is shared between
+// callers, so it must not be modified. Submission checks do not join it:
+// they use a kept read, begun at most the reuse window before them, or read
+// Cvent themselves.
 //
 // No caller owns the read: it has its own deadline, and it is cancelled as
 // soon as every caller waiting for it has given up.
@@ -356,7 +372,11 @@ func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventDa
 		r = &sharedRead{done: make(chan struct{}), cancel: cancel}
 		t.reads[cventEventID] = r
 		go func() {
+			readAt := t.now()
 			data, err := t.read(readCtx, cventEventID)
+			if err == nil {
+				t.remember(readCtx, cventEventID, data, readAt)
+			}
 			t.metrics.recordCalls(readCtx, opFormOpen, calls)
 			cancel()
 			t.mu.Lock()

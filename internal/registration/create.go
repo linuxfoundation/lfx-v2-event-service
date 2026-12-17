@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -23,6 +24,7 @@ import (
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
+	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
@@ -191,12 +193,24 @@ type Registrar struct {
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate
 	ownedQuota bool
+	// confirmDelays are the waits before each read of a new registration's
+	// attendee within its request (confirmInRequest); none leaves it to
+	// reconciliation.
+	confirmDelays []time.Duration
+	confirmBudget time.Duration
+	// cancelDelays are the waits before each read of a cancelled attendee
+	// within the cancellation's request (confirmCancelInRequest); none
+	// leaves it to reconciliation.
+	cancelDelays []time.Duration
+	cancelBudget time.Duration
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}, ownedQuota: true}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true,
+		confirmDelays: confirmDelays, confirmBudget: confirmBudget,
+		cancelDelays: cancelDelays, cancelBudget: cancelBudget}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -295,19 +309,30 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	}
 
 	ctx, done := r.metrics.measure(ctx, opSubmission)
+	start := time.Now()
 	a, uid, err := r.submit(ctx, who, req, areq)
 	calls := done()
+	// The state the submission returned is counted here; a read back that
+	// settles it counts its own (verify, escalate).
+	submitted := a
+	if a != nil && uid != "" && inRequest(a.State) {
+		// Cvent accepted the write, or did not answer: read it back now, so
+		// the person is answered confirmed rather than pending.
+		a = r.confirmInRequest(ctx, a)
+	}
+	took := time.Since(start)
 	if uid != "" {
 		// One line per new submission, so Cvent usage can be read per
 		// registration from the logs as well as from the metric.
 		state, code := "unrecorded", ""
 		if a != nil {
-			r.metrics.recordAttempt(ctx, a)
+			r.metrics.recordAttempt(ctx, submitted)
 			state, code = string(a.State), a.ErrorCode
 		}
 		slog.InfoContext(ctx, "registration submission finished",
 			"event_uid", req.EventUID, "registration_uid", uid,
-			"state", state, "error_code", code, "cvent_calls", calls)
+			"state", state, "error_code", code, "cvent_calls", calls,
+			"duration_ms", took.Milliseconds())
 	}
 	return a, err
 }
@@ -371,6 +396,9 @@ type create struct {
 	// cancelled maps a screened contact's lower-cased ID to its cancelled
 	// attendee on the event, if it has one.
 	cancelled map[string]string
+	// profile reads the person's profile once, when the read was started
+	// early (readProfileEarly).
+	profile func() (profile.Profile, error)
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -423,6 +451,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 				deniedAttrs(err)...)
 		} else {
 			logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
 		}
 		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
 	default:
@@ -493,6 +523,10 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", "error_code", code, log.ErrKey, err)
 		default:
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", log.ErrKey, err)
+		}
+		if !AccessDenied(err) {
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
 		}
 		a, err = c.r.store.Reject(wctx, c.uid, code)
 	default:
@@ -567,6 +601,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
+	if c.details != nil && len(c.owned(contacts)) == 1 {
+		c.readProfileEarly(ctx)
+		defer c.awaitProfile()
+	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		return id, stop, err
 	}
@@ -576,7 +614,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.lookup(ctx)
+	contacts, err = c.lookupBeforeCreate(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -699,9 +737,12 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	return contact, nil
 }
 
-// lookup lists the contacts with the person's email and those carrying the
-// LFID, so a contact created before the person changed email is found too.
-func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+// lookupBeforeCreate lists the contacts as lookup does, but by email and by
+// LFID in two requests: it is the last look before a contact is created, so
+// a contact carrying the LFID under an older email is found even if Cvent
+// ignored part of lookup's combined filter, rather than given a twin, which
+// would leave every later submission ambiguous.
+func (c *create) lookupBeforeCreate(ctx context.Context) ([]cvent.Contact, error) {
 	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return nil, err
@@ -717,6 +758,40 @@ func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
 		}
 	}
 	return contacts, nil
+}
+
+// readProfileEarly starts reading the person's profile while screening reads
+// Cvent: the person submitted details and has a contact carrying their LFID,
+// so changes will compare the details with the profile. A person whose
+// contact is created from their details has no profile read.
+func (c *create) readProfileEarly(ctx context.Context) {
+	if c.r.profiles == nil {
+		return
+	}
+	c.profile = sync.OnceValues(func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) })
+	go func() { _, _ = c.profile() }()
+}
+
+// awaitProfile waits for a profile read started early, so none outlives the
+// contact lookup, as when screening ends the attempt.
+func (c *create) awaitProfile() {
+	if c.profile != nil {
+		_, _ = c.profile()
+	}
+}
+
+// lookup lists, in one Cvent request, the contacts with the person's email
+// and those carrying the LFID, so a contact created before the person changed
+// email is found too. Those with the email come first, as screening reads
+// them.
+func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+	contacts, err := c.r.cvent.ListContactsByEmailOrSourceID(ctx, c.who.Email, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	byEmail := func(contact cvent.Contact) bool { return strings.EqualFold(contact.Email, c.who.Email) }
+	return append(slices.DeleteFunc(slices.Clone(contacts), func(x cvent.Contact) bool { return !byEmail(x) }),
+		slices.DeleteFunc(contacts, byEmail)...), nil
 }
 
 // blocked rejects the attempt while a contact create whose outcome is unknown

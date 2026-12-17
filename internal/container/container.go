@@ -73,6 +73,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"index_publishing", cfg.IndexPublishing,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
+		"form_reuse", cfg.FormReuse,
 		"confirmation_email", cfg.ConfirmationEmail.Enabled,
 		"snowflake", cfg.Snowflake,
 	)
@@ -138,6 +139,11 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	if enabled {
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+		if attemptStore != nil {
+			// Form opens and submissions on every replica reuse a recent
+			// form read, kept in the state bucket.
+			tickets.WithFormReuse(attemptStore, cfg.FormReuse)
+		}
 	}
 	if recovery {
 		// Background reads have their own, slower pace, so they cannot
@@ -156,8 +162,10 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var background, apiRegistrar *registration.Registrar
 	if enabled {
 		forms = tickets
+		// It reads new registrations back within their request, so it
+		// follows the Cvent client's quota pause, which an operator can lift.
 		apiRegistrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
-			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
+			registration.WithProfiles(profile.NewReader(natsClient.Conn())), registration.WithQuotaGate(gate))
 		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
 	if recovery {
