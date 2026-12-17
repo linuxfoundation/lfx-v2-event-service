@@ -98,3 +98,16 @@ func TestARegistrationIsFoundThroughAnotherKeyOfItsCventEvent(t *testing.T) {
 	_, err = r.MadeHere(context.Background(), lfid, "not-configured", a.AttendeeID)
 	assert.ErrorIs(t, err, ErrNotMadeHere)
 }
+
+func TestTwoKeysWithoutACventEventAreNotTheSameEvent(t *testing.T) {
+	h := newHarness(t)
+	a := h.confirmedRegistration(t)
+	// The registration's event is no longer configured, and neither is the one asked for.
+	regs, err := config.ParseRegistrations(false, `{"another-event": {"enabled": false, "cvent_event_id": "0f0e0d0c-0b0a-4908-8706-050403020100"}}`)
+	require.NoError(t, err)
+	r := NewRegistrar(NewTickets(regs, h.reader), h.writer, h.store)
+
+	_, err = r.MadeHere(context.Background(), lfid, "not-configured", a.AttendeeID)
+
+	assert.ErrorIs(t, err, ErrNotMadeHere)
+}
