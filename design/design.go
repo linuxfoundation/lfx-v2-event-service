@@ -655,7 +655,7 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("attendee_id", dsl.String, "Cvent attendee ID of the registration, for the wallet pass. "+
 		"It names no one without Cvent credentials.")
 	dsl.Attribute("attendee_name", dsl.String, "Name on the registration, when Cvent has one")
-	dsl.Attribute("ticket_name", dsl.String, "Ticket (admission item or registration type) name, when Cvent has one")
+	dsl.Attribute("ticket_name", dsl.String, "Name of the ticket picked: its registration type, as the form names it, or else its admission item, when Cvent has one")
 	dsl.Attribute("event_name", dsl.String, "Event name")
 	dsl.Attribute("start_date", dsl.String, "Event start, ISO 8601", func() { dsl.Example("2027-02-02T23:00:00.000Z") })
 	dsl.Attribute("end_date", dsl.String, "Event end, ISO 8601", func() { dsl.Example("2027-02-03T03:00:00.000Z") })
