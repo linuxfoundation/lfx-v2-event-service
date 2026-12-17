@@ -5,6 +5,7 @@ package cvent
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -300,7 +301,7 @@ type Attendee struct {
 	AdmissionItemID    string
 	RegistrationTypeID string
 	// AdmissionItemName and RegistrationTypeName name the ticket, when Cvent
-	// returns them.
+	// returns them; TicketName picks the one shown.
 	AdmissionItemName    string
 	RegistrationTypeName string
 	// FirstName and LastName are the registered contact's, when Cvent returns
@@ -316,6 +317,18 @@ type Attendee struct {
 	// its primary. Cvent leaves the sourceId out of a guest's contact when
 	// it returns the contact with the attendee.
 	Guest bool
+}
+
+// TicketName is the name of the ticket the person picked: the registration
+// type, which the registration form names each ticket by, or the admission
+// item when Cvent returns no registration type name. Several tickets can
+// share one admission item, such as "Event Registration", so it is only the
+// fallback.
+func (a Attendee) TicketName() string {
+	if name := strings.TrimSpace(a.RegistrationTypeName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(a.AdmissionItemName)
 }
 
 // Cancellation names the attendee to cancel. Cvent requires its event,

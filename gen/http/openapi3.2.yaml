@@ -1339,7 +1339,7 @@ components:
                         - Accepted
                 ticket_name:
                     type: string
-                    description: Ticket (admission item or registration type) name, when Cvent has one
+                    description: 'Name of the ticket picked: its registration type, as the form names it, or else its admission item, when Cvent has one'
                     example: Dolorem vitae ad et asperiores eveniet.
                 timezone:
                     type: string

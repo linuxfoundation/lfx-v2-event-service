@@ -750,7 +750,7 @@ Every replica looks for registrations to publish every 30 seconds. The work is m
 
 With `CONFIRMATION_EMAIL_ENABLED=true`, each registration made here gets one LFX confirmation email once Cvent confirms it, wherever that happens: in the submission, reconciliation or a webhook ([#17](https://github.com/linuxfoundation/lfx-v2-event-service/issues/17)). Cvent sends none, since attendees are created with `sendEmail: false`. Registrations made in Cvent get Cvent's own email, not this one.
 
-The email is sent through [lfx-v2-email-service](https://github.com/linuxfoundation/lfx-v2-email-service) (`lfx.email-service.send_email`). It shows the event's name, its dates in the event's time zone, the venue, the ticket, the confirmation number and a link to My Events (`CONFIRMATION_EMAIL_MY_EVENTS_URL`), and greets the person by first name. The address and first name are read from Cvent's contact and attendee when sending, and are never stored or logged. Richer content (travel, hotel, visa letter, accessibility, wallet passes) is planned in lfx-self-serve#6534.
+The email is sent through [lfx-v2-email-service](https://github.com/linuxfoundation/lfx-v2-email-service) (`lfx.email-service.send_email`). It shows the event's name, its dates in the event's time zone, the venue, the ticket picked (named as on the form), the confirmation number and a link to My Events (`CONFIRMATION_EMAIL_MY_EVENTS_URL`), and greets the person by first name. The address and first name are read from Cvent's contact and attendee when sending, and are never stored or logged. Richer content (travel, hotel, visa letter, accessibility, wallet passes) is planned in lfx-self-serve#6534.
 
 Each email is sent at most once:
 

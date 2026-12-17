@@ -243,7 +243,8 @@ type GetMyRegistrationResponseBody struct {
 	AttendeeID *string `form:"attendee_id,omitempty" json:"attendee_id,omitempty" xml:"attendee_id,omitempty"`
 	// Name on the registration, when Cvent has one
 	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
-	// Ticket (admission item or registration type) name, when Cvent has one
+	// Name of the ticket picked: its registration type, as the form names it, or
+	// else its admission item, when Cvent has one
 	TicketName *string `form:"ticket_name,omitempty" json:"ticket_name,omitempty" xml:"ticket_name,omitempty"`
 	// Event name
 	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`

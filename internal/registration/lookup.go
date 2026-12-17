@@ -162,15 +162,11 @@ func (m *match) check(ctx context.Context, contacts []cvent.Contact) (*cvent.Att
 }
 
 func accepted(a cvent.Attendee, event *cvent.Event) *Accepted {
-	ticket := a.AdmissionItemName
-	if ticket == "" {
-		ticket = a.RegistrationTypeName
-	}
 	return &Accepted{
 		AttendeeID:         a.ID,
 		ConfirmationNumber: a.ConfirmationNumber,
 		AttendeeName:       strings.TrimSpace(strings.TrimSpace(a.FirstName) + " " + strings.TrimSpace(a.LastName)),
-		TicketName:         ticket,
+		TicketName:         a.TicketName(),
 		Event:              *event,
 	}
 }

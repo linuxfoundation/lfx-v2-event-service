@@ -29,12 +29,9 @@ func newDetails(event *cvent.Event, attendee *cvent.Attendee, confirmationNumber
 		FirstName:          strings.TrimSpace(attendee.FirstName),
 		EventName:          oneLine(event.Name),
 		Dates:              eventDates(event),
-		Ticket:             strings.TrimSpace(attendee.AdmissionItemName),
+		Ticket:             attendee.TicketName(),
 		ConfirmationNumber: confirmationNumber,
 		MyEventsURL:        myEvents,
-	}
-	if d.Ticket == "" {
-		d.Ticket = strings.TrimSpace(attendee.RegistrationTypeName)
 	}
 	for _, line := range []string{event.Venue.Name, event.Venue.Address1, event.Venue.City} {
 		if line = strings.TrimSpace(line); line != "" {

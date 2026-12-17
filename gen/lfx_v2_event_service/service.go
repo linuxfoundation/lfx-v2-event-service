@@ -165,7 +165,8 @@ type AcceptedRegistration struct {
 	AttendeeID string
 	// Name on the registration, when Cvent has one
 	AttendeeName *string
-	// Ticket (admission item or registration type) name, when Cvent has one
+	// Name of the ticket picked: its registration type, as the form names it, or
+	// else its admission item, when Cvent has one
 	TicketName *string
 	// Event name
 	EventName string
