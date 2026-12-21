@@ -87,7 +87,9 @@ type Service interface {
 	// only once the identity provider verified it; a token without an email
 	// matches by LFID only. Contacts are checked newest first, at most 5. Only an
 	// Accepted registration with a confirmation number is returned; anything else
-	// is not found.
+	// is not found, including a registration made here whose discount code is not
+	// settled (Cvent may show it Accepted at full price before the discount and
+	// its refund are done), even when native registration is off.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
 	// Read which registration features the service offers for an event, so the
 	// client knows what to show before it asks for more. It reads the service's

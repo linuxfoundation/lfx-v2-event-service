@@ -69,3 +69,22 @@ func (r *Registrar) sameEvent(a, b string) bool {
 	idB, okB := r.tickets.events.CventEventID(b)
 	return okA && okB && strings.EqualFold(idA, idB)
 }
+
+// UnsettledOnly is the Registrar as a MadeHere for a deployment where native
+// registration is off: it says only whether a registration waits on an
+// unsettled discount (ErrDiscountUnsettled), so recovery-only mode never has
+// Cvent's full-price Accepted shown as confirmed, and gives no UID or
+// cancellation for any other registration.
+func (r *Registrar) UnsettledOnly() UnsettledOnly { return UnsettledOnly{r} }
+
+// UnsettledOnly is the result of Registrar.UnsettledOnly.
+type UnsettledOnly struct{ r *Registrar }
+
+// MadeHere fails with ErrDiscountUnsettled for a registration that waits on a
+// discount, and with ErrNotMadeHere for anything else.
+func (u UnsettledOnly) MadeHere(ctx context.Context, principal, eventUID, attendeeID string) (*attempts.Attempt, error) {
+	if _, err := u.r.MadeHere(ctx, principal, eventUID, attendeeID); errors.Is(err, ErrDiscountUnsettled) {
+		return nil, err
+	}
+	return nil, ErrNotMadeHere
+}

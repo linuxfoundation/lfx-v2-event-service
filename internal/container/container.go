@@ -219,8 +219,13 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	svcImpl.WithEventResolver(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
-		if apiRegistrar != nil {
+		switch {
+		case apiRegistrar != nil:
 			svcImpl.WithRegistrationUIDs(apiRegistrar)
+		case background != nil:
+			// Native registration is off, but an attempt may still wait on its
+			// discount: Cvent's full-price Accepted is not shown as confirmed.
+			svcImpl.WithRegistrationUIDs(background.UnsettledOnly())
 		}
 	}
 	if prefiller != nil {

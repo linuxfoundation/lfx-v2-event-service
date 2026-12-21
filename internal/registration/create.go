@@ -373,6 +373,7 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 
 	// The code the event spells, when it brings the price to zero here.
 	areq.DiscountSend = selection.DiscountCode
+	areq.DiscountPriceMinor, areq.DiscountCurrency = selection.DiscountPriceMinor, selection.DiscountCurrency
 	claim, err := r.store.Claim(ctx, areq)
 	var busy *attempts.BusyError
 	switch {

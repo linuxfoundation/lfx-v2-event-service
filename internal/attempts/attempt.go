@@ -144,6 +144,11 @@ type DiscountProgress struct {
 	Step DiscountStep `json:"step,omitempty"`
 	// ItemID is the order item the code is applied to, once read.
 	ItemID string `json:"item_id,omitempty"`
+	// PriceMinor and Currency are the ticket price the code was validated
+	// against, in minor units: the discount is sent only while the live order
+	// item still shows it. Empty for an attempt recorded before they were kept.
+	PriceMinor int64  `json:"price_minor,omitempty"`
+	Currency   string `json:"currency,omitempty"`
 	// SentAt is when the write of the current step was last sent.
 	SentAt time.Time `json:"sent_at,omitzero"`
 	// Tries counts the sends of the current step.
@@ -240,6 +245,10 @@ type Request struct {
 	// when the submission's code brings a paid ticket to zero; empty
 	// otherwise, whatever DiscountCode says. It is stored sealed.
 	DiscountSend string
+	// DiscountPriceMinor and DiscountCurrency are the price DiscountSend was
+	// validated against.
+	DiscountPriceMinor int64
+	DiscountCurrency   string
 }
 
 // Claim is the result of claiming the reservation.
