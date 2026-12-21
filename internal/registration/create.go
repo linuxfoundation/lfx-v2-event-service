@@ -478,10 +478,10 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // person did not answer is sent cleared: an answer from the cancelled
 // registration must not carry over. On LF's account Cvent refuses to clear
 // some questions (422, Dec 15), and its API does not show which, so when it
-// refuses the values the re-acceptance is sent again clearing only the
-// questions the edit form hides as sensitive, then only those naming a
-// sensitive topic, then clearing none (see clearings). A refused write
-// changed nothing, so sending again is safe.
+// refuses the values the re-acceptance is sent again clearing fewer: first
+// keeping the sensitive questions and the checkbox questions (opt-ins among
+// them) cleared, then each kind alone, then none (see clearings). A refused
+// write changed nothing, so sending again is safe.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
 	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
 	// The event was checked as native before the attempt; without its
@@ -544,26 +544,47 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 }
 
 // clearings are the answer sets a re-acceptance tries, in order: the answers
-// with every other question of the form cleared; then with only the other
-// questions the edit form hides as sensitive cleared; then only those whose
-// text or code names a sensitive topic; then the answers alone. A set that
-// clears no fewer questions than the one before it is left out.
+// with every other question of the form cleared; then with the other
+// questions the edit form hides as sensitive, and the checkbox questions,
+// cleared; then those naming a sensitive topic and the checkbox questions;
+// then the hidden ones alone, those naming a sensitive topic alone, and the
+// checkbox questions alone; then the answers alone. A set equal to one tried
+// before it is left out.
 //
-// Counting is enough to tell: each set clears a subset of the questions the
-// one before it clears, since a question naming a sensitive topic is always
-// hidden on edit (hiddenOnEdit), so a set of the same length is the same set.
+// A checkbox (MultiChoice) question the person left blank is cleared in every
+// set it can be: an empty one is how a person says no, so a marketing opt-in
+// from the cancelled registration is not kept when they did not tick it again
+// (lfx-self-serve#7587). The question Cvent refused to clear on LF's account
+// is a single choice ("Test").
 func clearings(questions []cvent.Question, reusable []string, answers []cvent.Answer) [][]cvent.Answer {
+	hidden := func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) }
+	either := func(a, b func(cvent.Question) bool) func(cvent.Question) bool {
+		return func(q cvent.Question) bool { return a(q) || b(q) }
+	}
 	out := [][]cvent.Answer{withCleared(questions, answers, func(cvent.Question) bool { return true })}
-	for _, next := range [][]cvent.Answer{
-		withCleared(questions, answers, func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) }),
-		withCleared(questions, answers, looksSensitive),
-		answers,
+	for _, clear := range []func(cvent.Question) bool{
+		either(hidden, isCheckbox),
+		either(looksSensitive, isCheckbox),
+		hidden,
+		looksSensitive,
+		isCheckbox,
+		func(cvent.Question) bool { return false },
 	} {
-		if len(next) < len(out[len(out)-1]) {
+		next := withCleared(questions, answers, clear)
+		if !slices.ContainsFunc(out, func(tried []cvent.Answer) bool { return sameClears(tried, next) }) {
 			out = append(out, next)
 		}
 	}
 	return out
+}
+
+// isCheckbox reports whether a question is answered with checkboxes.
+func isCheckbox(q cvent.Question) bool { return q.Type == "MultiChoice" }
+
+// sameClears reports whether two answer sets clear the same questions. Both
+// hold the same answers first, then the cleared questions in form order.
+func sameClears(a, b []cvent.Answer) bool {
+	return slices.EqualFunc(a, b, func(x, y cvent.Answer) bool { return cvent.SameID(x.QuestionID, y.QuestionID) })
 }
 
 // withCleared returns the answers, with every other question of the form
