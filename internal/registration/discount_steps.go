@@ -249,10 +249,14 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 		return discountStop, "", err
 	}
 	if d.Currency != "" {
-		// The refund returns what was paid, which is the whole price the code
-		// was validated against; anything else is not for this code to refund.
-		if paid, ok := minorUnits(o.AmountPaid, d.Currency); !ok || paid != d.PriceMinor {
-			logger.ErrorContext(ctx, "the order was not paid the price the discount was validated against; not refunding it")
+		// The refund returns the overpayment, so the order must have been paid
+		// at least the item's price from before the discount: the price the
+		// apply step required the live item to show (PriceMinor). Tax or a
+		// fee on the order makes it more, which is refunded with it, not an
+		// escalation; less than the price is a payment this code does not
+		// account for.
+		if paid, ok := minorUnits(o.AmountPaid, d.Currency); !ok || paid < d.PriceMinor {
+			logger.ErrorContext(ctx, "the order was paid less than the item's price before the discount; not refunding it")
 			_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
 			return discountStop, "", err
 		}

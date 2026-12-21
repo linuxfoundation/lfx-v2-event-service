@@ -213,7 +213,7 @@ func TestGrantedScopesComeFromTheTokenResponse(t *testing.T) {
 	c, fake, _ := newTestClient(t, func(http.ResponseWriter, *http.Request, int) {})
 	fake.tokenBody = func(w http.ResponseWriter) {
 		writeJSON(w, http.StatusOK, map[string]any{"access_token": "t", "expires_in": 3600,
-			"scope": "event/discounts:read event/orders:read"})
+			"scope": "event/event-discounts:read event/orders:read"})
 	}
 
 	scopes, known, err := c.GrantedScopes(context.Background())

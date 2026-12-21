@@ -822,18 +822,18 @@ func TestACodeIsNotAppliedToAnItemBookedAtAnotherPrice(t *testing.T) {
 	assert.Empty(t, h.writer.disc.refunds)
 }
 
-func TestAnOrderNotPaidTheValidatedPriceIsNotRefunded(t *testing.T) {
+func TestAnOrderPaidLessThanTheItemsPriceIsNotRefunded(t *testing.T) {
 	h := newDiscountHarness(t)
 	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
 	a := h.stuck(t)
 	require.Len(t, h.writer.disc.refunds, 1)
 
-	// More is now shown paid than the price the code was validated against.
+	// Less is now shown paid than the item's price before the discount.
 	h.writer.disc.refundErr = nil
 	h.writer.mu.Lock()
 	for id, orders := range h.writer.orders {
 		for i := range orders {
-			orders[i].AmountPaid = 20
+			orders[i].AmountPaid = 5
 		}
 		h.writer.orders[id] = orders
 	}
@@ -843,6 +843,28 @@ func TestAnOrderNotPaidTheValidatedPriceIsNotRefunded(t *testing.T) {
 	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
 	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
 	assert.Len(t, h.writer.disc.refunds, 1, "no further refund")
+}
+
+func TestATaxedOrderIsRefundedWhatWasPaid(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	// The order was paid $11 for the $10 item: $1 of tax or a fee.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountPaid = 11
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.NotEqual(t, CodeDiscountIncomplete, a.ErrorCode, "paid more than the item is not an escalation")
+	assert.Len(t, h.writer.disc.refunds, 2, "the refund is sent")
 }
 
 func TestRecoveryOnlyModeStillWithholdsAnUnsettledDiscount(t *testing.T) {

@@ -27,10 +27,10 @@ import (
 // production app is assumed not to. The exact strings are to be confirmed
 // against the Cvent app's scope list.
 var RequiredDiscountScopes = []string{
-	"event/discounts:read",     // GET /events/{id}/discounts
-	"event/orders:read",        // orders and their items
-	"event/discounts:write",    // PUT .../items/{itemId}/discounts/{code}
-	"event/transactions:write", // POST /events/{id}/transactions (refund)
+	"event/event-discounts:read", // GET /events/{id}/discounts
+	"event/orders:read",          // orders and their items
+	"event/discounts:write",      // PUT .../items/{itemId}/discounts/{code}
+	"event/transactions:write",   // POST /events/{id}/transactions (refund)
 }
 
 // DiscountKind is how a discount takes its value off a price.
