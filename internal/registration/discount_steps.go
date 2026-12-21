@@ -156,8 +156,10 @@ func (r *Registrar) applyDiscount(ctx context.Context, logger *slog.Logger, even
 	if _, err := p.RecordDiscount(ctx, attempts.DiscountApplying, item.ID, true); err != nil {
 		return discountWait, "", err
 	}
-	err = r.cvent.ApplyDiscount(wctx(ctx), cvent.DiscountApplication{EventID: eventID, OrderID: o.ID, ItemID: item.ID,
+	wctx, cancel := writeCtx(ctx)
+	err = r.cvent.ApplyDiscount(wctx, cvent.DiscountApplication{EventID: eventID, OrderID: o.ID, ItemID: item.ID,
 		Code: code, AmountOrdered: 0})
+	cancel()
 	switch {
 	case err == nil:
 		logger.InfoContext(ctx, "discount applied", "code_hint", CodeHint(code))
@@ -165,8 +167,8 @@ func (r *Registrar) applyDiscount(ctx context.Context, logger *slog.Logger, even
 			return discountWait, "", err
 		}
 		return r.refundDiscount(ctx, logger, eventID, p, at, o, now)
-	case throttled(err):
-		// Not processed, and safe to send again.
+	case notSent(err):
+		// Not sent, or not processed, and safe to send again.
 		if _, cerr := p.ClearDiscountSend(ctx); cerr != nil {
 			return discountWait, "", cerr
 		}
@@ -202,11 +204,27 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 		_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
 		return discountStop, "", err
 	}
+	// The order may have changed since the discount was applied, or since an
+	// earlier pass: the refund returns the whole overpayment, so it is sent
+	// only for the one line the discount was applied to, still at zero.
+	item, err := r.orderItem(ctx, eventID, o.ID)
+	switch {
+	case badResponse(err):
+		return discountWait, CodeDiscountPending, nil
+	case err != nil:
+		return discountWait, "", err
+	case item == nil || (d.ItemID != "" && !cvent.SameID(item.ID, d.ItemID)) || item.AmountOrdered != 0:
+		logger.ErrorContext(ctx, "the order changed after the discount was applied; not refunding it")
+		_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
+		return discountStop, "", err
+	}
 	if _, err := p.RecordDiscount(ctx, attempts.DiscountRefunding, "", true); err != nil {
 		return discountWait, "", err
 	}
-	err := r.cvent.RefundOverpayment(wctx(ctx), cvent.Refund{EventID: eventID, AttendeeID: at.ID, Date: now,
+	wctx, cancel := writeCtx(ctx)
+	err = r.cvent.RefundOverpayment(wctx, cvent.Refund{EventID: eventID, AttendeeID: at.ID, Date: now,
 		Note: "LFX discount code"})
+	cancel()
 	switch {
 	case err == nil:
 		logger.InfoContext(ctx, "discount overpayment refunded")
@@ -214,8 +232,8 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 			return discountWait, "", err
 		}
 		return discountWait, CodeDiscountPending, nil
-	case throttled(err):
-		// Not processed, and safe to send again.
+	case notSent(err):
+		// Not sent, or not processed, and safe to send again.
 		if _, cerr := p.ClearDiscountSend(ctx); cerr != nil {
 			return discountWait, "", cerr
 		}
@@ -229,13 +247,30 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 	return discountWait, CodeDiscountPending, nil
 }
 
-// throttled reports whether Cvent did not process a write only because of its
-// rate or quota, which says nothing against the write.
-func throttled(err error) bool {
+// notSent reports whether a write failed before Cvent could judge it, or only
+// because of its rate or quota, which says nothing against the write: the rate
+// limiter or the token request failed (network, a server error from the token
+// endpoint), or Cvent answered 429. A write that reached Cvent and failed is
+// an outcome unknown, never one of these.
+func notSent(err error) bool {
 	var e *cvent.Error
-	return errors.As(err, &e) && (e.Reason == cvent.ReasonRateLimited || e.Reason == cvent.ReasonQuotaExhausted)
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Reason {
+	case cvent.ReasonRateLimited, cvent.ReasonQuotaExhausted, cvent.ReasonNetwork, cvent.ReasonServerError:
+		return true
+	}
+	return false
 }
 
-// wctx lets a discount write finish even if the caller goes away, as an
-// attendee write does.
-func wctx(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
+// discountWriteTimeout bounds one discount write, the wait for Cvent's rate
+// limiter included, so a slow limiter or Cvent never holds a pass past its
+// lease (attempts.PassLease) or a request past its budget by much.
+const discountWriteTimeout = 30 * time.Second
+
+// writeCtx lets a discount write finish even if the caller goes away, as an
+// attendee write does, but only within discountWriteTimeout.
+func writeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), discountWriteTimeout)
+}

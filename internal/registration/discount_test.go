@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,9 @@ type discountSim struct {
 	orderLag bool
 	// paid is what the order was paid, whatever the discount.
 	paid float64
+	// bounded records, for each discount write, whether its context had a
+	// deadline.
+	bounded []bool
 }
 
 // ListOrderItems is the one lookup that is not verified against Cvent yet.
@@ -58,9 +62,11 @@ func (f *fakeWriter) ListOrderItems(_ context.Context, _, order string) ([]cvent
 	return append([]cvent.OrderItem(nil), f.disc.items[order]...), nil
 }
 
-func (f *fakeWriter) ApplyDiscount(_ context.Context, a cvent.DiscountApplication) error {
+func (f *fakeWriter) ApplyDiscount(ctx context.Context, a cvent.DiscountApplication) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	_, hasDeadline := ctx.Deadline()
+	f.disc.bounded = append(f.disc.bounded, hasDeadline)
 	f.disc.applies = append(f.disc.applies, a)
 	if f.disc.applyErr != nil && !f.disc.applyTakes {
 		return f.disc.applyErr
@@ -74,9 +80,11 @@ func (f *fakeWriter) ApplyDiscount(_ context.Context, a cvent.DiscountApplicatio
 	return f.disc.applyErr
 }
 
-func (f *fakeWriter) RefundOverpayment(_ context.Context, r cvent.Refund) error {
+func (f *fakeWriter) RefundOverpayment(ctx context.Context, r cvent.Refund) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	_, hasDeadline := ctx.Deadline()
+	f.disc.bounded = append(f.disc.bounded, hasDeadline)
 	f.disc.refunds = append(f.disc.refunds, r)
 	if f.disc.refundErr != nil && !f.disc.refundTakes {
 		return f.disc.refundErr
@@ -612,4 +620,90 @@ func TestCodeHintShowsAtMostTheLastTwoCharacters(t *testing.T) {
 	assert.Equal(t, "***00", CodeHint("LFXTEST100"))
 	assert.Equal(t, "***", CodeHint("ABCD"))
 	assert.Equal(t, "***", CodeHint(""))
+}
+
+func TestAnOrderChangedAfterTheDiscountIsNotRefunded(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1, "the first was not processed")
+
+	// A line is added before the refund is sent again: the refund would
+	// return the whole overpayment, for lines the discount was not for.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	h.writer.disc.items[orderID] = append(h.writer.disc.items[orderID], cvent.OrderItem{ID: "i2", AmountOrdered: 5})
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+	assert.Len(t, h.writer.disc.refunds, 1, "no further refund")
+}
+
+func TestAWriteThatNeverLeftIsRetriedNotEscalated(t *testing.T) {
+	for name, reasonOf := range map[string]cvent.Reason{
+		"network (the limiter or the token request)": cvent.ReasonNetwork,
+		"a server error from the token endpoint":     cvent.ReasonServerError,
+	} {
+		t.Run(name+", discount", func(t *testing.T) {
+			h := newDiscountHarness(t)
+			h.writer.disc.applyErr = &cvent.Error{Reason: reasonOf}
+			a := h.stuck(t)
+			require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "not refused for good")
+
+			h.writer.disc.applyErr = nil
+			a = h.passNow(t, a.UID)
+			a = h.passNow(t, a.UID)
+
+			assert.Equal(t, attempts.StateConfirmed, a.State)
+			assert.Len(t, h.writer.disc.applies, 2)
+			assert.Len(t, h.writer.disc.refunds, 1)
+		})
+		t.Run(name+", refund", func(t *testing.T) {
+			h := newDiscountHarness(t)
+			h.writer.disc.refundErr = &cvent.Error{Reason: reasonOf}
+			a := h.stuck(t)
+			require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+
+			h.writer.disc.refundErr = nil
+			a = h.passNow(t, a.UID)
+			a = h.passNow(t, a.UID)
+
+			assert.Equal(t, attempts.StateConfirmed, a.State)
+			assert.Len(t, h.writer.disc.applies, 1)
+			assert.Len(t, h.writer.disc.refunds, 2)
+		})
+	}
+}
+
+func TestDiscountWritesAreBoundedInTime(t *testing.T) {
+	h := newDiscountHarness(t)
+
+	a := h.registerWith(t, "k1", codeFree)
+
+	require.Equal(t, attempts.StateConfirmed, a.State)
+	require.Len(t, h.writer.disc.bounded, 2, "one discount write and one refund")
+	assert.Equal(t, []bool{true, true}, h.writer.disc.bounded, "detached from the caller, not from a deadline")
+}
+
+func TestConcurrentChecksOfOneEventShareOneRead(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.reader.discountBlock = make(chan struct{})
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+			assert.NoError(t, err)
+			assert.True(t, res.Valid)
+		}()
+	}
+	require.Eventually(t, func() bool { return h.reader.discountReads.Load() >= 1 }, 2*time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	close(h.reader.discountBlock)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), h.reader.discountReads.Load(), "five checks at once cost Cvent one read")
 }

@@ -15,6 +15,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 )
@@ -49,10 +51,12 @@ type discountList struct {
 	readAt time.Time
 }
 
-// discountCache holds the discount codes read, by Cvent event ID.
+// discountCache holds the discount codes read, by Cvent event ID, and shares
+// a read in flight between the callers that need it.
 type discountCache struct {
-	mu sync.Mutex
-	by map[string]discountList
+	mu     sync.Mutex
+	by     map[string]discountList
+	flight singleflight.Group
 }
 
 // NormalizeCode returns the code as compared and recorded: trimmed and in
@@ -279,16 +283,26 @@ func (t *Tickets) discountList(ctx context.Context, cventEventID string) ([]cven
 	if ok && t.reuse > 0 && t.now().Sub(cached.readAt) < t.reuse {
 		return cached.items, nil
 	}
-	readAt := t.now()
-	items, err := t.discounts.ListDiscounts(ctx, cventEventID)
+	// Concurrent checks of one event, whoever makes them, share one read, so
+	// they cannot multiply Cvent's paginated calls.
+	v, err, _ := t.codes.flight.Do(cventEventID, func() (any, error) {
+		readAt := t.now()
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formReadTimeout)
+		defer cancel()
+		items, err := t.discounts.ListDiscounts(readCtx, cventEventID)
+		if err != nil {
+			return nil, err
+		}
+		t.codes.mu.Lock()
+		if t.codes.by == nil {
+			t.codes.by = map[string]discountList{}
+		}
+		t.codes.by[cventEventID] = discountList{items: items, readAt: readAt}
+		t.codes.mu.Unlock()
+		return items, nil
+	})
 	if err != nil {
 		return nil, &UpstreamError{Err: err}
 	}
-	t.codes.mu.Lock()
-	if t.codes.by == nil {
-		t.codes.by = map[string]discountList{}
-	}
-	t.codes.by[cventEventID] = discountList{items: items, readAt: readAt}
-	t.codes.mu.Unlock()
-	return items, nil
+	return v.([]cvent.Discount), nil
 }

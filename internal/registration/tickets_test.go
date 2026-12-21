@@ -50,10 +50,15 @@ type fakeCvent struct {
 	discounts     []cvent.Discount
 	discountsErr  error
 	discountReads atomic.Int32
+	// discountBlock, when set, holds the discount read until it is closed.
+	discountBlock chan struct{}
 }
 
 func (f *fakeCvent) ListDiscounts(context.Context, string) ([]cvent.Discount, error) {
 	f.discountReads.Add(1)
+	if f.discountBlock != nil {
+		<-f.discountBlock
+	}
 	return f.discounts, f.discountsErr
 }
 
