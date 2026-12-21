@@ -732,3 +732,27 @@ func TestACancelledCheckStopsWaitingForTheSharedRead(t *testing.T) {
 		t.Fatal("the check kept waiting for the shared read")
 	}
 }
+
+func TestZeroTotalsDoNotSettleAnOrderWithAChangedItem(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+
+	// The order totals still read zero (they lag), but the line now carries a
+	// charge.
+	h.writer.mu.Lock()
+	h.writer.disc.items[orderID][0].AmountOrdered = 5
+	h.writer.disc.refundErr = nil
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountOrdered, orders[i].AmountPaid, orders[i].AmountDue = 0, 0, 0
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+}

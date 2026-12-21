@@ -100,6 +100,19 @@ func (r *Registrar) discountPass(ctx context.Context, logger *slog.Logger, event
 	o := live[0]
 	d := p.Attempt.Progress.Discount
 	if d.Step.AtLeast(attempts.DiscountApplied) && o.AmountOrdered == 0 && o.AmountPaid == 0 && o.AmountDue == 0 {
+		// The totals may lag an item changed after the refund: settle only
+		// when the one line is still the discounted one, at zero.
+		item, err := r.orderItem(ctx, eventID, o.ID)
+		switch {
+		case badResponse(err):
+			return discountWait, CodeDiscountPending, nil
+		case err != nil:
+			return discountWait, "", err
+		case item == nil || (d.ItemID != "" && !cvent.SameID(item.ID, d.ItemID)) || item.AmountOrdered != 0:
+			logger.ErrorContext(ctx, "the order changed after the discount was applied; not settling it")
+			_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
+			return discountStop, "", err
+		}
 		return discountDone, "", nil
 	}
 	now := r.now()
