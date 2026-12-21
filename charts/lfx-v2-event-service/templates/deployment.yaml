@@ -86,6 +86,8 @@ spec:
             value: {{ .Values.registrationCancel.enabled | toString | quote }}
           - name: REGISTRATION_EDIT_ENABLED
             value: {{ .Values.registrationEdit.enabled | toString | quote }}
+          - name: REGISTRATION_DISCOUNTS_ENABLED
+            value: {{ .Values.registrationDiscounts.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_ENABLED
             value: {{ .Values.confirmationEmail.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_FROM

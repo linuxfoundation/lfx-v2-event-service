@@ -108,3 +108,12 @@ func TestARegistrationNotMadeHereIsReadWithoutAUID(t *testing.T) {
 		})
 	}
 }
+
+func TestARegistrationWithAnUnsettledDiscountIsNotReadAsConfirmed(t *testing.T) {
+	m := &fakeMadeHere{err: registration.ErrDiscountUnsettled}
+
+	rec, body := getRegistration(t, uidReadHandler(m, true), "good")
+
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.NotContains(t, body, "confirmation_number")
+}

@@ -111,6 +111,139 @@ paths:
                                 message: Registration data is temporarily unavailable. Try again.
             security:
                 - jwt_header_Authorization: []
+    /events/{event_uid}/registration-discount-check:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: check-registration-discount lfx_v2_event_service
+            description: 'Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.'
+            operationId: lfx_v2_event_service#check-registration-discount
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  schema:
+                    type: string
+                    description: LFX event UID
+                    example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                    minLength: 1
+                  example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+            requestBody:
+                description: Request body for check-registration-discount.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CheckRegistrationDiscountRequestBody'
+                        example:
+                            admission_item_id: 3p
+                            discount_code: fb
+                            registration_type_id: sqs
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DiscountCheckResult'
+                            example:
+                                fallback_code: Dolorem eius et voluptatem ut.
+                                fallback_url: https://cvent.me/example
+                                price_after:
+                                    amount_minor: 0
+                                    currency: USD
+                                price_before:
+                                    amount_minor: 0
+                                    currency: USD
+                                reason: unknown_code
+                                route: cvent
+                                valid: false
+                "400":
+                    description: 'BadRequest: The code is malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "403":
+                    description: 'Forbidden: The ticket is not offered to this user, or the session impersonates the user'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ForbiddenError'
+                            example:
+                                code: forbidden
+                                message: This ticket is not available to you.
+                "404":
+                    description: 'NotFound: Discount codes or native registration are off, or the event is not configured or enabled for it'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "409":
+                    description: 'Conflict: The event or ticket cannot be registered for natively right now'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ConflictError'
+                            example:
+                                code: form_changed
+                                fallback_url: https://cvent.me/example
+                                message: The registration form changed. Reload it and try again.
+                                reason: ticket_unavailable
+                "429":
+                    description: 'RateLimited: Too many checks by this caller; retry after the given delay'
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            schema:
+                                type: integer
+                                description: Seconds to wait before retrying
+                                example: 6
+                                format: int64
+                            example: 6
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RateLimitedError'
+                            example:
+                                code: rate_limited
+                                message: Too many requests. Try again later.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+                "503":
+                    description: 'UpstreamUnavailable: Cvent could not be read; retry later'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpstreamUnavailableError'
+                            example:
+                                code: upstream_unavailable
+                                message: Registration data is temporarily unavailable. Try again.
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/registration-form:
         get:
             tags:
@@ -322,6 +455,7 @@ paths:
                                 last_name: Doe
                                 postal_code: "94105"
                                 region_code: CA
+                            discount_code: zod
                             form_revision: x2
                             registration_type_id: mv
             responses:
@@ -1406,6 +1540,34 @@ components:
             required:
                 - code
                 - message
+        CheckRegistrationDiscountRequestBody:
+            type: object
+            properties:
+                admission_item_id:
+                    type: string
+                    description: Admission item ID of the chosen ticket
+                    example: 3p
+                    minLength: 1
+                discount_code:
+                    type: string
+                    description: The code the person entered, typed or from ?code=
+                    example: fb
+                    minLength: 1
+                    maxLength: 64
+                registration_type_id:
+                    type: string
+                    description: Registration type ID of the chosen ticket
+                    example: sqs
+                    minLength: 1
+            description: Request body for check-registration-discount.
+            example:
+                admission_item_id: 3p
+                discount_code: fb
+                registration_type_id: sqs
+            required:
+                - registration_type_id
+                - admission_item_id
+                - discount_code
         ConflictError:
             type: object
             properties:
@@ -1542,6 +1704,11 @@ components:
                     maxProperties: 20
                 contact:
                     $ref: '#/components/schemas/ContactDetails'
+                discount_code:
+                    type: string
+                    description: A discount code the person entered. Only when discount codes are on, and only a code that brings a paid ticket to zero is registered for here; one that does not apply is 400 invalid_request, and one that leaves a price above zero is 409 registration_unavailable (check it first with the discount check). Never stored in the clear, logged or sent to analytics.
+                    example: zod
+                    maxLength: 64
                 form_revision:
                     type: string
                     description: form_revision of the form the answers were given on
@@ -1580,6 +1747,7 @@ components:
                     last_name: Doe
                     postal_code: "94105"
                     region_code: CA
+                discount_code: zod
                 form_revision: x2
                 registration_type_id: mv
             required:
@@ -1587,6 +1755,62 @@ components:
                 - admission_item_id
                 - form_revision
                 - answers
+        DiscountCheckResult:
+            type: object
+            properties:
+                fallback_code:
+                    type: string
+                    description: The code to enter on Cvent, for route cvent with a valid code
+                    example: Dolorem eius et voluptatem ut.
+                fallback_url:
+                    type: string
+                    description: 'The Cvent page where the ticket is bought, for route cvent when one is configured. It carries no code: Cvent''s link parameter for one is not confirmed.'
+                    example: https://cvent.me/example
+                    format: uri
+                price_after:
+                    $ref: '#/components/schemas/TicketFee'
+                price_before:
+                    $ref: '#/components/schemas/TicketFee'
+                reason:
+                    type: string
+                    description: Why the code does not apply, when it does not
+                    example: unknown_code
+                    enum:
+                        - unknown_code
+                        - inactive
+                        - not_applicable
+                        - auto_applied
+                        - not_needed
+                        - price_unknown
+                route:
+                    type: string
+                    description: 'Where the person registers with this code: native, here, when the price after is zero; cvent otherwise (also when the code does not apply and the ticket is paid)'
+                    example: cvent
+                    enum:
+                        - native
+                        - cvent
+                valid:
+                    type: boolean
+                    description: Whether the code applies to the ticket
+                    example: false
+            description: Whether a discount code applies to a ticket, and its price before and after.
+            example:
+                fallback_code: Dolorem eius et voluptatem ut.
+                fallback_url: https://cvent.me/example
+                price_after:
+                    amount_minor: 0
+                    currency: USD
+                price_before:
+                    amount_minor: 0
+                    currency: USD
+                reason: unknown_code
+                route: cvent
+                valid: false
+            required:
+                - valid
+                - price_before
+                - price_after
+                - route
         EditAnswer:
             type: object
             properties:
@@ -2303,7 +2527,7 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/FormTicket'
-                    description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free.'
+                    description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are on: then a paid ticket alone is offered, since a code may bring it to zero.'
                     example:
                         - admission_item_id: Eaque velit.
                           fee:

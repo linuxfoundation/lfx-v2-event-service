@@ -50,6 +50,11 @@ type Service struct {
 	// madeHere finds which of those registrations were made here, to give
 	// their UID; nil gives none.
 	madeHere MadeHere
+	// discounts checks discount codes; nil turns them off.
+	discounts DiscountChecker
+	// discountChecks bounds how often one principal can try codes, which are
+	// guessable.
+	discountChecks *principalLimiter
 	// canceller cancels registrations; nil turns cancellation off.
 	canceller Canceller
 	// editor edits registrations' answers; nil turns editing off.
@@ -90,6 +95,8 @@ func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ..
 		registrar:   registrar,
 		formReads:   newPrincipalLimiter(formReadInterval, formReadBurst),
 		submissions: newPrincipalLimiter(submissionInterval, submissionBurst),
+
+		discountChecks: newPrincipalLimiter(discountCheckInterval, discountCheckBurst),
 	}
 }
 

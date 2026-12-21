@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -71,6 +72,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"state", cfg.State,
 		"webhook", cfg.Webhook,
 		"index_publishing", cfg.IndexPublishing,
+		"registration_discounts", cfg.RegistrationDiscounts,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
 		"form_reuse", cfg.FormReuse,
@@ -143,6 +145,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			// Form opens and submissions on every replica reuse a recent
 			// form read, kept in the state bucket.
 			tickets.WithFormReuse(attemptStore, cfg.FormReuse)
+		}
+		if cfg.RegistrationDiscounts {
+			tickets.WithDiscounts(cventClient)
 		}
 	}
 	if recovery {
@@ -220,6 +225,17 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)
+	}
+	switch {
+	case cfg.RegistrationDiscounts && apiRegistrar != nil:
+		svcImpl.WithDiscounts(apiRegistrar)
+		if scopes, ok := cventClient.(interface {
+			GrantedScopes(ctx context.Context) ([]string, bool, error)
+		}); ok {
+			warnDiscountScopes(ctx, scopes)
+		}
+	case cfg.RegistrationDiscounts:
+		slog.WarnContext(ctx, "discount codes are on but native registration is off; they stay off")
 	}
 	switch {
 	case cfg.RegistrationCancel && apiRegistrar != nil:
@@ -350,4 +366,33 @@ func openAttempts(ctx context.Context, natsClient *nats.Client, state config.Sta
 		opts = append(opts, attempts.WithConfirmationEmails())
 	}
 	return attempts.Open(ctx, js, state.Bucket, state.Key, opts...)
+}
+
+// warnDiscountScopes warns, without waiting for it, when the Cvent app does
+// not show the scopes discount codes need: the production app is assumed to
+// lack them (lfx-self-serve#6555). A token response that names no scopes
+// cannot be checked, which is said too. Nothing secret is logged: only scope
+// names.
+func warnDiscountScopes(ctx context.Context, client interface {
+	GrantedScopes(ctx context.Context) ([]string, bool, error)
+}) {
+	required := cvent.RequiredDiscountScopes
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		granted, known, err := client.GrantedScopes(ctx)
+		switch {
+		case err != nil:
+			slog.WarnContext(ctx, "discount codes are on; could not check the Cvent app's scopes",
+				"required_scopes", required, "reason", cvent.ReasonOf(err))
+		case !known:
+			slog.WarnContext(ctx, "discount codes are on; Cvent's token response does not list scopes, so confirm "+
+				"the Cvent app has them or discount codes will fail", "required_scopes", required)
+		default:
+			if missing := cvent.MissingScopes(granted, required); len(missing) > 0 {
+				slog.WarnContext(ctx, "discount codes are on but the Cvent app lacks scopes they need; "+
+					"discount checks and applies will fail until they are added", "missing_scopes", missing)
+			}
+		}
+	}()
 }

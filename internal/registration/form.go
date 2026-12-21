@@ -140,6 +140,9 @@ type Submission struct {
 	AdmissionItemID    string
 	FormRevision       string
 	Answers            []cvent.Answer
+	// DiscountCode is a person-entered discount code, empty for none. Only a
+	// code that brings a paid ticket to zero is registered for here.
+	DiscountCode string
 }
 
 // maxAnswerValueLength bounds one answer value, in characters. Cvent's own
@@ -182,7 +185,11 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	// The revision is compared after the configuration drift check, which
 	// offers the fallback, and before the availability checks, so a question
 	// that changed to an unsupported type reports a changed form.
-	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID,
+	code, err := NormalizeCode(sub.DiscountCode)
+	if err != nil {
+		return nil, nil, err
+	}
+	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID, code,
 		func(d *cventData, form formConfig) error {
 			if Revision(d.questions, form.required, form.links) != sub.FormRevision {
 				return ErrFormChanged

@@ -120,6 +120,13 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Key(func() { dsl.MaxLength(40) })
 				dsl.Elem(func() { dsl.MaxLength(200) })
 			})
+			dsl.Attribute("discount_code", dsl.String, "A discount code the person entered. Only when discount "+
+				"codes are on, and only a code that brings a paid ticket to zero is registered for here; one "+
+				"that does not apply is 400 invalid_request, and one that leaves a price above zero is "+
+				"409 registration_unavailable (check it first with the discount check). Never stored in "+
+				"the clear, logged or sent to analytics.", func() {
+				dsl.MaxLength(64)
+			})
 			dsl.Attribute("contact", ContactDetails, "The contact details the person confirmed or edited, "+
 				"starting from the form's contact. first_name and last_name are required; a value Cvent would "+
 				"refuse gets 400 invalid_request naming the field. Used to create the person's Cvent contact "+
@@ -156,6 +163,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Attribute("form_revision")
 				dsl.Attribute("answers")
 				dsl.Attribute("attribution")
+				dsl.Attribute("discount_code")
 				dsl.Attribute("contact")
 				dsl.Required("registration_type_id", "admission_item_id", "form_revision", "answers")
 			})
@@ -188,6 +196,65 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("NotFound", dsl.StatusNotFound)
 			dsl.Response("Conflict", dsl.StatusConflict)
 			dsl.Response("RegistrationRejected", dsl.StatusUnprocessableEntity)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
+	dsl.Method("check-registration-discount", func() {
+		dsl.Description("Check a discount code against a ticket before submitting: whether it applies and what " +
+			"the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); " +
+			"404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is " +
+			"registered for here (route native); one that leaves a price above zero is bought on Cvent (route " +
+			"cvent, with fallback_url and the code to enter there). Nothing is written.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("registration_type_id", dsl.String, "Registration type ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("admission_item_id", dsl.String, "Admission item ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("discount_code", dsl.String, "The code the person entered, typed or from ?code=", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(64)
+			})
+			dsl.Required("event_uid", "registration_type_id", "admission_item_id", "discount_code")
+		})
+		dsl.Result(DiscountCheckResult)
+		dsl.Error("BadRequest", BadRequestError, "The code is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered to this user, or the session impersonates the user")
+		dsl.Error("NotFound", NotFoundError, "Discount codes or native registration are off, or the event is not configured or enabled for it")
+		dsl.Error("Conflict", ConflictError, "The event or ticket cannot be registered for natively right now")
+		dsl.Error("RateLimited", RateLimitedError, "Too many checks by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent could not be read; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/registration-discount-check")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Body(func() {
+				dsl.Attribute("registration_type_id")
+				dsl.Attribute("admission_item_id")
+				dsl.Attribute("discount_code")
+				dsl.Required("registration_type_id", "admission_item_id", "discount_code")
+			})
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
 			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
 				dsl.Header("retry_after:Retry-After")
 			})
@@ -786,7 +853,8 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices, required questions and question links. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open: free ones, "+
-		"registered for here, and paid ones, bought on Cvent. At least one is free.")
+		"registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are "+
+		"on: then a paid ticket alone is offered, since a code may bring it to zero.")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
 	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+
@@ -849,6 +917,28 @@ var FormTicket = dsl.Type("FormTicket", func() {
 		dsl.Example("https://cvent.example.com/event/register")
 	})
 	dsl.Required("registration_type_id", "admission_item_id", "name", "fee", "registration")
+})
+
+// DiscountCheckResult is what a discount code does to a ticket's price.
+var DiscountCheckResult = dsl.Type("DiscountCheckResult", func() {
+	dsl.Description("Whether a discount code applies to a ticket, and its price before and after.")
+	dsl.Attribute("valid", dsl.Boolean, "Whether the code applies to the ticket")
+	dsl.Attribute("reason", dsl.String, "Why the code does not apply, when it does not", func() {
+		dsl.Enum("unknown_code", "inactive", "not_applicable", "auto_applied", "not_needed", "price_unknown")
+	})
+	dsl.Attribute("price_before", TicketFee, "The ticket's price before the code")
+	dsl.Attribute("price_after", TicketFee, "The ticket's price after the code; equal to price_before when the code does not apply")
+	dsl.Attribute("route", dsl.String, "Where the person registers with this code: native, here, when the price "+
+		"after is zero; cvent otherwise (also when the code does not apply and the ticket is paid)", func() {
+		dsl.Enum("native", "cvent")
+	})
+	dsl.Attribute("fallback_url", dsl.String, "The Cvent page where the ticket is bought, for route cvent when one "+
+		"is configured. It carries no code: Cvent's link parameter for one is not confirmed.", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://cvent.me/example")
+	})
+	dsl.Attribute("fallback_code", dsl.String, "The code to enter on Cvent, for route cvent with a valid code")
+	dsl.Required("valid", "price_before", "price_after", "route")
 })
 
 // TicketFee is a fee in integer minor units.

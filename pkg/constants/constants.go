@@ -63,6 +63,10 @@ const (
 	// EnvRegistrationCancelEnabled turns on cancelling registrations through
 	// the API (#14). Off by default.
 	EnvRegistrationCancelEnabled = "REGISTRATION_CANCEL_ENABLED"
+	// EnvRegistrationDiscountsEnabled turns on discount codes in native
+	// registration (lfx-self-serve#6555). Off by default. It needs a Cvent
+	// app with extra scopes; see the README.
+	EnvRegistrationDiscountsEnabled = "REGISTRATION_DISCOUNTS_ENABLED"
 	// EnvRegistrationFormReuse is how long an event's form read from Cvent
 	// is reused by form opens and submissions on every replica (Go
 	// duration); 0 reads Cvent every time.

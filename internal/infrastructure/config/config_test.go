@@ -314,3 +314,16 @@ func TestFormReuseDefaultsToFiveMinutes(t *testing.T) {
 		require.ErrorContains(t, err, "REGISTRATION_FORM_REUSE", v)
 	}
 }
+
+func TestRegistrationDiscountsAreOffUnlessSwitchedOn(t *testing.T) {
+	cfg, err := loadFromEnv(getenv(nil))
+	require.NoError(t, err)
+	assert.False(t, cfg.RegistrationDiscounts)
+
+	cfg, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_DISCOUNTS_ENABLED": "true"}))
+	require.NoError(t, err)
+	assert.True(t, cfg.RegistrationDiscounts)
+
+	_, err = loadFromEnv(getenv(map[string]string{"REGISTRATION_DISCOUNTS_ENABLED": "maybe"}))
+	require.ErrorContains(t, err, "REGISTRATION_DISCOUNTS_ENABLED")
+}

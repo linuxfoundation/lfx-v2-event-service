@@ -15,10 +15,20 @@ import (
 // the attendee for the event.
 var ErrNotMadeHere = errors.New("no confirmed registration made here")
 
+// ErrDiscountUnsettled means the attendee is recorded here by a registration
+// whose discount has not been settled: Cvent may show it Accepted, at full
+// price, before the discount and its refund are done, or whatever the
+// outcome of an escalated one. It is not yet a confirmed registration.
+var ErrDiscountUnsettled = errors.New("registration with an unsettled discount")
+
 // MadeHere returns the person's confirmed registration for the event that
 // recorded the Cvent attendee, so the reader of their accepted registration
 // can be given its UID, to cancel or edit it. It reads the state store only,
 // never Cvent: the attendee comes from the Cvent read already made.
+//
+// It fails with ErrDiscountUnsettled when the attendee's registration here is
+// the person's own, for this event, and waits on a discount that is not
+// settled, so Cvent's Accepted is not reported as a registration yet.
 //
 // It fails with ErrNotMadeHere when the attendee was never recorded here, or
 // its newest registration is another person's, another event's or not
@@ -35,7 +45,14 @@ func (r *Registrar) MadeHere(ctx context.Context, principal, eventUID, attendeeI
 	}
 	// A stored registration always has a principal, so an empty one matches
 	// none; a blank attendee ID is never indexed.
-	if a.Principal != principal || !r.sameEvent(a.EventUID, eventUID) || a.State != attempts.StateConfirmed {
+	if a.Principal != principal || !r.sameEvent(a.EventUID, eventUID) {
+		return nil, ErrNotMadeHere
+	}
+	if a.State != attempts.StateConfirmed {
+		if a.Progress.Discount.Step != "" &&
+			(a.State == attempts.StateAwaitingConfirmation || a.State == attempts.StateFailedNeedsAttention) {
+			return nil, ErrDiscountUnsettled
+		}
 		return nil, ErrNotMadeHere
 	}
 	return a, nil

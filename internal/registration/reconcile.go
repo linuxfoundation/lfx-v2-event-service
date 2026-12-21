@@ -418,7 +418,7 @@ func unsettled(s attempts.State) bool {
 var recheckable = map[string]bool{
 	CodeCreateOutcomeUnknown: true, CodeAttendeeNotFound: true, CodeAttendeeUnverified: true,
 	CodeAttendeeNotAccepted: true, CodeBalanceUnknown: true, CodeConfirmationMissing: true,
-	CodeEventNotConfigured: true,
+	CodeEventNotConfigured: true, CodeDiscountPending: true,
 }
 
 // pass establishes what it can about the attempt. code is why it is not
@@ -550,6 +550,20 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	}
 	if err != nil {
 		return a, "", err
+	}
+	if a.Progress.Discount.Step != "" {
+		// A discounted registration is charged in full first: take its
+		// discount to the end before judging the balance.
+		outcome, code, err := r.discountPass(ctx, logger, eventID, p, at, orders)
+		switch {
+		case err != nil:
+			return p.Attempt, "", err
+		case outcome == discountStop:
+			return p.Attempt, "", nil
+		case outcome == discountWait:
+			return p.Attempt, code, nil
+		}
+		a = p.Attempt
 	}
 	open := 0
 	for _, o := range orders {

@@ -46,6 +46,11 @@ type Config struct {
 	// RegistrationEdit turns on PUT /registrations/{registration_uid} and
 	// its form (#14). It needs native registration.
 	RegistrationEdit bool
+	// RegistrationDiscounts turns on discount codes in native registration
+	// (lfx-self-serve#6555): POST .../discount-check and the discount_code
+	// of a submission. Needs native registration and Cvent scopes the
+	// registration app may lack (README).
+	RegistrationDiscounts bool
 	// FormReuse is how long an event's form read from Cvent is reused by
 	// form opens and submissions on every replica; 0 reads Cvent every time.
 	FormReuse time.Duration
@@ -361,6 +366,7 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
+	cfg.RegistrationDiscounts = boolean(constants.EnvRegistrationDiscountsEnabled)
 	cfg.FormReuse = constants.DefaultRegistrationFormReuse
 	if v := getenv(constants.EnvRegistrationFormReuse); v != "" {
 		d, err := time.ParseDuration(v)

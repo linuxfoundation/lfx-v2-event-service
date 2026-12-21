@@ -85,6 +85,9 @@ type Selection struct {
 	Ticket       Ticket
 	Questions    []cvent.Question
 	Required     []string
+	// DiscountCode is the code, as the event spells it, that brings the
+	// ticket's price to zero; empty for a free ticket.
+	DiscountCode string
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -113,6 +116,8 @@ const (
 	// ReasonUnsupportedTicket means the type is the default type or has no
 	// registration path; neither is a verified free path.
 	ReasonUnsupportedTicket Reason = "unsupported_ticket"
+	// ReasonDiscountsOff means discount codes are not turned on.
+	ReasonDiscountsOff Reason = "discounts_off"
 	// ReasonFormConfigMismatch means a configured required question is not
 	// on the live Cvent form, or a template slot's question is no longer a
 	// choice question. The configuration must be brought back in line.
@@ -181,6 +186,10 @@ type Tickets struct {
 	now   func() time.Time
 
 	metrics *metrics
+
+	// discounts reads an event's discount codes; nil is discount codes off.
+	discounts DiscountReader
+	codes     discountCache
 
 	mu sync.Mutex
 	// reads are the form reads in flight, by Cvent event ID.
@@ -272,7 +281,9 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	}
 	// The form is for registering here: an event with only paid tickets
 	// sends the person to Cvent, as one with none does.
-	if native == 0 {
+	// With discount codes on, a paid ticket is offered too: a code may bring
+	// it to $0, and the form carries what a submission needs.
+	if native == 0 && !(t.DiscountsOn() && len(tickets) > 0) {
 		err := &UnavailableError{Reason: ReasonNoEligibleTicket}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
@@ -285,13 +296,13 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 // submission: a recent one kept for reuse, or a new one, then kept. A ticket that is not an approved public ticket fails with
 // ErrTicketNotOffered before Cvent is read.
 func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
-	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
+	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, "", nil)
 }
 
 // checkSelection is CheckSelection with a hook that sees the fresh read after
 // the configuration drift check and before the availability checks, so a
 // submission can detect a changed form first.
-func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
+func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID, code string,
 	beforeChecks func(d *cventData, form formConfig) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
@@ -333,12 +344,49 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		return nil, err
 	}
 	ticket, reason := data.evaluate(*approved)
+	discountCode := ""
+	if reason == ReasonNotFree && code != "" {
+		// A paid ticket is registered for here only when the person's code
+		// brings it to zero. Anything else is bought on Cvent.
+		ticket, discountCode, reason, err = t.discounted(ctx, eventUID, event, *approved, data, code)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if reason != "" {
 		err := &UnavailableError{Reason: reason}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required}, nil
+	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required,
+		DiscountCode: discountCode}, nil
+}
+
+// discounted applies a person's code to a paid ticket at submission. It
+// returns the ticket, the code as the event spells it and no reason when the
+// code brings the price to zero; ReasonNotFree when it applies but leaves a
+// price above zero; an *InvalidRequestError naming why when it does not
+// apply, which never repeats the code.
+func (t *Tickets) discounted(ctx context.Context, eventUID string, event config.EventRegistration, approved config.Ticket,
+	data *cventData, code string) (Ticket, string, Reason, error) {
+	if !t.DiscountsOn() {
+		return Ticket{}, "", ReasonNotFree, nil
+	}
+	check, err := t.checkCode(ctx, eventUID, event, approved, data, code)
+	if err != nil {
+		return Ticket{}, "", "", err
+	}
+	switch {
+	case !check.Valid:
+		return Ticket{}, "", "", invalid("the discount code does not apply: %s", check.Reason)
+	case !check.Native:
+		return Ticket{}, "", ReasonNotFree, nil
+	}
+	ticket, reason := data.paidTicket(approved, "")
+	if reason != "" {
+		return Ticket{}, "", reason, nil
+	}
+	return ticket, check.Code, "", nil
 }
 
 // cventData is one complete read of what ticket checks need.
