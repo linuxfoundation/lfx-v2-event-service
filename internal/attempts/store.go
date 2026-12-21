@@ -322,6 +322,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		var progress Progress
 		if req.DiscountSend != "" {
 			progress.Discount.Step = DiscountPlanned
+			progress.Discount.PriceMinor, progress.Discount.Currency = req.DiscountPriceMinor, req.DiscountCurrency
 		}
 		token := uuid.NewString()
 		rec.Attempts = append(rec.Attempts, stored{

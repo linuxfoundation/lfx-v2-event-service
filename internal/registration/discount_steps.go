@@ -165,6 +165,15 @@ func (r *Registrar) applyDiscount(ctx context.Context, logger *slog.Logger, even
 		_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
 		return discountStop, "", err
 	}
+	if d.Currency != "" {
+		// Zero is the price after the code only for the price it was validated
+		// against: a $10 code on a ticket now booked at $20 leaves $10.
+		if live, ok := minorUnits(item.AmountOrdered, d.Currency); !ok || live != d.PriceMinor {
+			logger.ErrorContext(ctx, "the order item's price is not the one the discount was validated against; not applying it")
+			_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
+			return discountStop, "", err
+		}
+	}
 	code := p.Attempt.DiscountCode
 	if code == "" {
 		// Sealed code lost: nothing to apply, and nothing safe to do.
@@ -238,6 +247,15 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 		logger.ErrorContext(ctx, "the order changed after the discount was applied; not refunding it")
 		_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
 		return discountStop, "", err
+	}
+	if d.Currency != "" {
+		// The refund returns what was paid, which is the whole price the code
+		// was validated against; anything else is not for this code to refund.
+		if paid, ok := minorUnits(o.AmountPaid, d.Currency); !ok || paid != d.PriceMinor {
+			logger.ErrorContext(ctx, "the order was not paid the price the discount was validated against; not refunding it")
+			_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
+			return discountStop, "", err
+		}
 	}
 	if _, err := p.RecordDiscount(ctx, attempts.DiscountRefunding, "", true); err != nil {
 		return discountWait, "", err

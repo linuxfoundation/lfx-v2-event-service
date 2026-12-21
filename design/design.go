@@ -505,7 +505,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall " +
 			"includes only once the identity provider verified it; a token without an email matches by LFID " +
 			"only. Contacts are checked newest first, at most 5. Only an " +
-			"Accepted registration with a confirmation number is returned; anything else is not found.")
+			"Accepted registration with a confirmation number is returned; anything else is not found, including a registration made here whose discount code is not settled (" +
+			"Cvent may show it Accepted at full price before the discount and its refund are done), even " +
+			"when native registration is off.")
 		dsl.Security(JWTAuth)
 		dsl.Payload(func() {
 			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {

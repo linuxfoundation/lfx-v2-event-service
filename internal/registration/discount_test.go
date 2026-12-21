@@ -801,3 +801,63 @@ func TestAnUnsettledDiscountedRegistrationIsNotReadAsMadeHere(t *testing.T) {
 	require.NoError(t, err, "found once the discount is settled")
 	assert.Equal(t, a.UID, got.UID)
 }
+
+func TestACodeIsNotAppliedToAnItemBookedAtAnotherPrice(t *testing.T) {
+	h := newDiscountHarness(t)
+	// Cvent books the ticket at $20 now; the code was validated against $10.
+	h.writer.onCreateAttendee = func() {
+		h.chargedInFull()
+		h.writer.mu.Lock()
+		h.writer.disc.items[orderID][0].AmountOrdered = 20
+		h.writer.mu.Unlock()
+	}
+
+	a := h.registerWith(t, "k1", codeFree)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+	assert.Empty(t, h.writer.disc.applies, "zero is not sent for a price it was not validated against")
+	assert.Empty(t, h.writer.disc.refunds)
+}
+
+func TestAnOrderNotPaidTheValidatedPriceIsNotRefunded(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	// More is now shown paid than the price the code was validated against.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountPaid = 20
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+	assert.Len(t, h.writer.disc.refunds, 1, "no further refund")
+}
+
+func TestRecoveryOnlyModeStillWithholdsAnUnsettledDiscount(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	m := h.r.UnsettledOnly()
+
+	_, err := m.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+	assert.ErrorIs(t, err, ErrDiscountUnsettled)
+
+	h.writer.disc.refundErr = nil
+	a = h.passNow(t, a.UID)
+	a = h.passNow(t, a.UID)
+	require.Equal(t, attempts.StateConfirmed, a.State)
+	got, err := m.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+	assert.ErrorIs(t, err, ErrNotMadeHere, "no UID is given in this mode once settled")
+	assert.Nil(t, got)
+}

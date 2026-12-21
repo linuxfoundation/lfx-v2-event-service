@@ -88,6 +88,11 @@ type Selection struct {
 	// DiscountCode is the code, as the event spells it, that brings the
 	// ticket's price to zero; empty for a free ticket.
 	DiscountCode string
+	// DiscountPriceMinor and DiscountCurrency are the price the code was
+	// validated against, kept to check the live order item before the code is
+	// applied.
+	DiscountPriceMinor int64
+	DiscountCurrency   string
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -345,12 +350,16 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	}
 	ticket, reason := data.evaluate(*approved)
 	discountCode := ""
+	var priced *DiscountCheck
 	if reason == ReasonNotFree && code != "" {
 		// A paid ticket is registered for here only when the person's code
 		// brings it to zero. Anything else is bought on Cvent.
-		ticket, discountCode, reason, err = t.discounted(ctx, eventUID, event, *approved, data, code)
+		ticket, priced, reason, err = t.discounted(ctx, eventUID, event, *approved, data, code)
 		if err != nil {
 			return nil, err
+		}
+		if priced != nil {
+			discountCode = priced.Code
 		}
 	}
 	if reason != "" {
@@ -358,8 +367,12 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required,
-		DiscountCode: discountCode}, nil
+	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required,
+		DiscountCode: discountCode}
+	if priced != nil {
+		sel.DiscountPriceMinor, sel.DiscountCurrency = priced.PriceBeforeMinor, priced.Currency
+	}
+	return sel, nil
 }
 
 // discounted applies a person's code to a paid ticket at submission. It
@@ -368,25 +381,25 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 // price above zero; an *InvalidRequestError naming why when it does not
 // apply, which never repeats the code.
 func (t *Tickets) discounted(ctx context.Context, eventUID string, event config.EventRegistration, approved config.Ticket,
-	data *cventData, code string) (Ticket, string, Reason, error) {
+	data *cventData, code string) (Ticket, *DiscountCheck, Reason, error) {
 	if !t.DiscountsOn() {
-		return Ticket{}, "", ReasonNotFree, nil
+		return Ticket{}, nil, ReasonNotFree, nil
 	}
 	check, err := t.checkCode(ctx, eventUID, event, approved, data, code)
 	if err != nil {
-		return Ticket{}, "", "", err
+		return Ticket{}, nil, "", err
 	}
 	switch {
 	case !check.Valid:
-		return Ticket{}, "", "", invalid("the discount code does not apply: %s", check.Reason)
+		return Ticket{}, nil, "", invalid("the discount code does not apply: %s", check.Reason)
 	case !check.Native:
-		return Ticket{}, "", ReasonNotFree, nil
+		return Ticket{}, nil, ReasonNotFree, nil
 	}
 	ticket, reason := data.paidTicket(approved, "")
 	if reason != "" {
-		return Ticket{}, "", reason, nil
+		return Ticket{}, nil, reason, nil
 	}
-	return ticket, check.Code, "", nil
+	return ticket, check, "", nil
 }
 
 // cventData is one complete read of what ticket checks need.
