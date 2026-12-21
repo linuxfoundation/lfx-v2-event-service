@@ -241,6 +241,13 @@ app:
     CVENT_BACKGROUND_REQUESTS_PER_SECOND:
       value: '1'
 
+    # REGISTRATION_FORM_REUSE is how long an event's form read from Cvent (event, tickets,
+    # fees, questions and choices) is reused by form opens and submissions on every replica,
+    # kept in the state bucket (Go duration, 0 to 1h) - optional, defaults to 5m. 0 reads
+    # Cvent on every form open and submission.
+    REGISTRATION_FORM_REUSE:
+      value: 5m
+
     # REGISTRATION_STATE_KEY protects identity in the registration state: 32 random
     # bytes, base64 encoded (for example `openssl rand -base64 32`). Required when
     # eventRegistration.enabled is true. Changing it makes existing state unreadable.
@@ -287,6 +294,20 @@ app:
     #       secretKeyRef:
     #         name: lfx-v2-event-service-cvent
     #         key: webhook_token
+
+    # SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER, SNOWFLAKE_ROLE, SNOWFLAKE_WAREHOUSE and
+    # SNOWFLAKE_PRIVATE_KEY configure the read-only Snowflake user the platform's event
+    # table (FIVETRAN_INGEST.SFDC_CONNECTOR_PROD_PLATFORM.EVENT) is read with, every 15
+    # minutes, to name the LFX event ID of a Cvent event not served here. Optional: set
+    # all five or none; an invalid setting turns the map off with a warning. The private
+    # key is an unencrypted RSA key (PEM, base64 PEM or base64 DER). Never set it as a
+    # plain value: reference the Kubernetes secret provisioned
+    # by ExternalSecrets, for example
+    #   SNOWFLAKE_PRIVATE_KEY:
+    #     valueFrom:
+    #       secretKeyRef:
+    #         name: lfx-v2-event-service-secrets
+    #         key: snowflake_private_key
 
 # cventWebhook configures the Cvent webhook endpoints: GET /webhooks/cvent, Cvent's
 # check of the endpoint, and POST /webhooks/cvent, its deliveries (also accepted at
@@ -337,6 +358,14 @@ indexPublishing:
 # Cvent sends whatever cancellation email the event is set up to send. It needs native
 # registration.
 registrationCancel:
+  enabled: false
+
+# registrationDiscounts lets a person enter a Cvent discount code that brings a paid ticket
+# to $0 and register natively (REGISTRATION_DISCOUNTS_ENABLED; see the README). The Cvent app
+# needs extra scopes (event discounts read, orders read, order-item discounts write,
+# transactions write); the service warns at startup when it cannot see them. It needs native
+# registration. Off by default.
+registrationDiscounts:
   enabled: false
 
 # registrationEdit lets a person change the answers of their confirmed registration made

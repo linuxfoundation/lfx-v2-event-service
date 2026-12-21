@@ -85,6 +85,14 @@ type Selection struct {
 	Ticket       Ticket
 	Questions    []cvent.Question
 	Required     []string
+	// DiscountCode is the code, as the event spells it, that brings the
+	// ticket's price to zero; empty for a free ticket.
+	DiscountCode string
+	// DiscountPriceMinor and DiscountCurrency are the price the code was
+	// validated against, kept to check the live order item before the code is
+	// applied.
+	DiscountPriceMinor int64
+	DiscountCurrency   string
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -113,6 +121,8 @@ const (
 	// ReasonUnsupportedTicket means the type is the default type or has no
 	// registration path; neither is a verified free path.
 	ReasonUnsupportedTicket Reason = "unsupported_ticket"
+	// ReasonDiscountsOff means discount codes are not turned on.
+	ReasonDiscountsOff Reason = "discounts_off"
 	// ReasonFormConfigMismatch means a configured required question is not
 	// on the live Cvent form, or a template slot's question is no longer a
 	// choice question. The configuration must be brought back in line.
@@ -167,14 +177,24 @@ var supportedQuestionTypes = map[string]bool{
 }
 
 // Tickets decides which approved tickets an event offers natively, from
-// current Cvent data read on every call. Nothing is cached.
+// Cvent data read on every call or, with WithFormReuse, from a read of the
+// form at most the reuse window old.
 type Tickets struct {
 	events *config.Registrations
 	cvent  Reader
 	// readTimeout bounds a shared form read, which no single caller owns.
 	readTimeout time.Duration
+	// cache keeps form reads for reuse within reuse; nil, or zero reuse,
+	// reads Cvent every time.
+	cache FormCache
+	reuse time.Duration
+	now   func() time.Time
 
 	metrics *metrics
+
+	// discounts reads an event's discount codes; nil is discount codes off.
+	discounts DiscountReader
+	codes     discountCache
 
 	mu sync.Mutex
 	// reads are the form reads in flight, by Cvent event ID.
@@ -203,6 +223,7 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 		events:      events,
 		cvent:       reader,
 		readTimeout: formReadTimeout,
+		now:         time.Now,
 		metrics:     newMetrics(nil),
 		reads:       map[string]*sharedRead{},
 	}
@@ -210,15 +231,19 @@ func NewTickets(events *config.Registrations, reader Reader) *Tickets {
 
 // Offer returns the event's eligible tickets. It fails with a config error
 // when the event is not native, an *UpstreamError when Cvent cannot be read,
-// and an *UnavailableError when nothing can be offered. Concurrent calls for
-// one event share a single Cvent read; the result is never kept afterwards.
+// and an *UnavailableError when nothing can be offered. A recent form read
+// kept for reuse is used without calling Cvent; otherwise concurrent calls
+// for one event share a single Cvent read, which is kept for reuse.
 func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
 		return nil, err
 	}
-	data, err := t.readShared(ctx, event.CventEventID)
-	if err != nil {
+	data := t.recent(ctx, event.CventEventID)
+	if data != nil {
+		// A form open served from a kept read costs no Cvent request.
+		t.metrics.recordCalls(ctx, opFormOpen, &atomic.Int64{})
+	} else if data, err = t.readShared(ctx, event.CventEventID); err != nil {
 		return nil, err
 	}
 	// Drift from the configuration is reported first, as at submission.
@@ -261,7 +286,9 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	}
 	// The form is for registering here: an event with only paid tickets
 	// sends the person to Cvent, as one with none does.
-	if native == 0 {
+	// With discount codes on, a paid ticket is offered too: a code may bring
+	// it to $0, and the form carries what a submission needs.
+	if native == 0 && !(t.DiscountsOn() && len(tickets) > 0) {
 		err := &UnavailableError{Reason: ReasonNoEligibleTicket}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
@@ -270,17 +297,17 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		Required: form.required, Links: form.links}, nil
 }
 
-// CheckSelection revalidates the selected ticket against a fresh Cvent read,
-// as at submission. A ticket that is not an approved public ticket fails with
+// CheckSelection revalidates the selected ticket against a Cvent read, as at
+// submission: a recent one kept for reuse, or a new one, then kept. A ticket that is not an approved public ticket fails with
 // ErrTicketNotOffered before Cvent is read.
 func (t *Tickets) CheckSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string) (*Selection, error) {
-	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, nil)
+	return t.checkSelection(ctx, eventUID, registrationTypeID, admissionItemID, "", nil)
 }
 
 // checkSelection is CheckSelection with a hook that sees the fresh read after
 // the configuration drift check and before the availability checks, so a
 // submission can detect a changed form first.
-func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID string,
+func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationTypeID, admissionItemID, code string,
 	beforeChecks func(d *cventData, form formConfig) error) (*Selection, error) {
 	event, err := t.events.Native(eventUID)
 	if err != nil {
@@ -297,9 +324,13 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 	if approved == nil || approved.Eligibility != config.EligibilityPublic {
 		return nil, ErrTicketNotOffered
 	}
-	data, err := t.read(ctx, event.CventEventID)
-	if err != nil {
-		return nil, err
+	data := t.recent(ctx, event.CventEventID)
+	if data == nil {
+		readAt := t.now()
+		if data, err = t.read(ctx, event.CventEventID); err != nil {
+			return nil, err
+		}
+		t.remember(ctx, event.CventEventID, data, readAt)
 	}
 	// Drift from the configuration is reported before the form revision, so a
 	// submission gets the fallback rather than a reload that cannot help.
@@ -318,12 +349,57 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		return nil, err
 	}
 	ticket, reason := data.evaluate(*approved)
+	discountCode := ""
+	var priced *DiscountCheck
+	if reason == ReasonNotFree && code != "" {
+		// A paid ticket is registered for here only when the person's code
+		// brings it to zero. Anything else is bought on Cvent.
+		ticket, priced, reason, err = t.discounted(ctx, eventUID, event, *approved, data, code)
+		if err != nil {
+			return nil, err
+		}
+		if priced != nil {
+			discountCode = priced.Code
+		}
+	}
 	if reason != "" {
 		err := &UnavailableError{Reason: reason}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required}, nil
+	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required,
+		DiscountCode: discountCode}
+	if priced != nil {
+		sel.DiscountPriceMinor, sel.DiscountCurrency = priced.PriceBeforeMinor, priced.Currency
+	}
+	return sel, nil
+}
+
+// discounted applies a person's code to a paid ticket at submission. It
+// returns the ticket, the code as the event spells it and no reason when the
+// code brings the price to zero; ReasonNotFree when it applies but leaves a
+// price above zero; an *InvalidRequestError naming why when it does not
+// apply, which never repeats the code.
+func (t *Tickets) discounted(ctx context.Context, eventUID string, event config.EventRegistration, approved config.Ticket,
+	data *cventData, code string) (Ticket, *DiscountCheck, Reason, error) {
+	if !t.DiscountsOn() {
+		return Ticket{}, nil, ReasonNotFree, nil
+	}
+	check, err := t.checkCode(ctx, eventUID, event, approved, data, code)
+	if err != nil {
+		return Ticket{}, nil, "", err
+	}
+	switch {
+	case !check.Valid:
+		return Ticket{}, nil, "", invalid("the discount code does not apply: %s", check.Reason)
+	case !check.Native:
+		return Ticket{}, nil, ReasonNotFree, nil
+	}
+	ticket, reason := data.paidTicket(approved, "")
+	if reason != "" {
+		return Ticket{}, nil, reason, nil
+	}
+	return ticket, check, "", nil
 }
 
 // cventData is one complete read of what ticket checks need.
@@ -335,10 +411,11 @@ type cventData struct {
 	questions []cvent.Question
 }
 
-// readShared joins a read of the event already in flight, or starts one. It
-// is not a cache: once the read completes, the next call reads Cvent again.
-// The data is shared between callers, so it must not be modified. Submission
-// checks do not use it, so they never get a read that began before them.
+// readShared joins a read of the event already in flight, or starts one, and
+// keeps the read for reuse (WithFormReuse). The data is shared between
+// callers, so it must not be modified. Submission checks do not join it:
+// they use a kept read, begun at most the reuse window before them, or read
+// Cvent themselves.
 //
 // No caller owns the read: it has its own deadline, and it is cancelled as
 // soon as every caller waiting for it has given up.
@@ -356,7 +433,11 @@ func (t *Tickets) readShared(ctx context.Context, cventEventID string) (*cventDa
 		r = &sharedRead{done: make(chan struct{}), cancel: cancel}
 		t.reads[cventEventID] = r
 		go func() {
+			readAt := t.now()
 			data, err := t.read(readCtx, cventEventID)
+			if err == nil {
+				t.remember(readCtx, cventEventID, data, readAt)
+			}
 			t.metrics.recordCalls(readCtx, opFormOpen, calls)
 			cancel()
 			t.mu.Lock()

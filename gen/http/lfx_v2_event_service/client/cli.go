@@ -57,7 +57,7 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 		}
 		err = json.Unmarshal([]byte(*lfxV2EventServiceCreateRegistrationBody), &body)
 		if err != nil {
-			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }'")
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"discount_code\": \"zod\",\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }'")
 		}
 		if body.Answers == nil {
 			err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
@@ -90,6 +90,11 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 			}
 			if utf8.RuneCountInString(v) > 200 {
 				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
+			}
+		}
+		if body.DiscountCode != nil {
+			if utf8.RuneCountInString(*body.DiscountCode) > 64 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.discount_code", *body.DiscountCode, utf8.RuneCountInString(*body.DiscountCode), 64, false))
 			}
 		}
 		if err != nil {
@@ -135,6 +140,7 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 		RegistrationTypeID: body.RegistrationTypeID,
 		AdmissionItemID:    body.AdmissionItemID,
 		FormRevision:       body.FormRevision,
+		DiscountCode:       body.DiscountCode,
 	}
 	if body.Answers != nil {
 		v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
@@ -162,6 +168,65 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 	v.EventUID = eventUID
 	v.BearerToken = bearerToken
 	v.IdempotencyKey = idempotencyKey
+
+	return v, nil
+}
+
+// BuildCheckRegistrationDiscountPayload builds the payload for the
+// lfx_v2_event_service check-registration-discount endpoint from CLI flags.
+func BuildCheckRegistrationDiscountPayload(lfxV2EventServiceCheckRegistrationDiscountBody *string, lfxV2EventServiceCheckRegistrationDiscountEventUID *string, lfxV2EventServiceCheckRegistrationDiscountBearerToken *string) (*lfxv2eventservice.CheckRegistrationDiscountPayload, error) {
+	var err error
+	var body CheckRegistrationDiscountRequestBody
+	{
+		if lfxV2EventServiceCheckRegistrationDiscountBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*lfxV2EventServiceCheckRegistrationDiscountBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"3p\",\n      \"discount_code\": \"fb\",\n      \"registration_type_id\": \"sqs\"\n   }'")
+		}
+		if utf8.RuneCountInString(body.RegistrationTypeID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", body.RegistrationTypeID, utf8.RuneCountInString(body.RegistrationTypeID), 1, true))
+		}
+		if utf8.RuneCountInString(body.AdmissionItemID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_id", body.AdmissionItemID, utf8.RuneCountInString(body.AdmissionItemID), 1, true))
+		}
+		if utf8.RuneCountInString(body.DiscountCode) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.discount_code", body.DiscountCode, utf8.RuneCountInString(body.DiscountCode), 1, true))
+		}
+		if utf8.RuneCountInString(body.DiscountCode) > 64 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.discount_code", body.DiscountCode, utf8.RuneCountInString(body.DiscountCode), 64, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var eventUID string
+	{
+		if lfxV2EventServiceCheckRegistrationDiscountEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceCheckRegistrationDiscountEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceCheckRegistrationDiscountBearerToken != nil {
+			bearerToken = lfxV2EventServiceCheckRegistrationDiscountBearerToken
+		}
+	}
+	v := &lfxv2eventservice.CheckRegistrationDiscountPayload{
+		RegistrationTypeID: body.RegistrationTypeID,
+		AdmissionItemID:    body.AdmissionItemID,
+		DiscountCode:       body.DiscountCode,
+	}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
 
 	return v, nil
 }

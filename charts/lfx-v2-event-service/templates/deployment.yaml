@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 {{- /* The secrets come from a Secret, never a plain value or a ConfigMap,
      whichever way they are given. */}}
-{{- $secrets := list "CVENT_CLIENT_SECRET" "REGISTRATION_STATE_KEY" "CVENT_WEBHOOK_TOKEN" "REGISTRATION_ALLOWED_PRINCIPALS" }}
+{{- $secrets := list "CVENT_CLIENT_SECRET" "REGISTRATION_STATE_KEY" "CVENT_WEBHOOK_TOKEN" "REGISTRATION_ALLOWED_PRINCIPALS" "SNOWFLAKE_PRIVATE_KEY" }}
 {{- range $name := $secrets }}
 {{- with index $.Values.app.environment $name }}
 {{- if or .value (not (and .valueFrom .valueFrom.secretKeyRef)) (gt (len .valueFrom) 1) }}
@@ -86,6 +86,8 @@ spec:
             value: {{ .Values.registrationCancel.enabled | toString | quote }}
           - name: REGISTRATION_EDIT_ENABLED
             value: {{ .Values.registrationEdit.enabled | toString | quote }}
+          - name: REGISTRATION_DISCOUNTS_ENABLED
+            value: {{ .Values.registrationDiscounts.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_ENABLED
             value: {{ .Values.confirmationEmail.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_FROM

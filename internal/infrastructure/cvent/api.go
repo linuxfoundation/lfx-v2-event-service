@@ -21,6 +21,7 @@ type API interface {
 
 	ListContactsByEmail(ctx context.Context, email string) ([]Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]Contact, error)
+	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]Contact, error)
 	GetContact(ctx context.Context, contactID string) (*Contact, error)
 	CreateContact(ctx context.Context, contact NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update ContactUpdate) error
@@ -34,4 +35,9 @@ type API interface {
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]Attendee, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]Order, error)
 	ListEventAttendees(ctx context.Context, eventID string) ([]Attendee, error)
+
+	ListDiscounts(ctx context.Context, eventID string) ([]Discount, error)
+	ListOrderItems(ctx context.Context, eventID, orderID string) ([]OrderItem, error)
+	ApplyDiscount(ctx context.Context, application DiscountApplication) error
+	RefundOverpayment(ctx context.Context, refund Refund) error
 }

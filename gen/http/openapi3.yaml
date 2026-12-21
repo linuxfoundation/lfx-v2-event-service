@@ -11,7 +11,7 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: get-my-registration lfx_v2_event_service
-            description: 'Read the signed-in user''s accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event''s details. It is read from Cvent, so it also finds a registration made on Cvent''s own site. The person is matched by their LFID on the contact''s sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.'
+            description: 'Read the signed-in user''s accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event''s details. It is read from Cvent, so it also finds a registration made on Cvent''s own site. The person is matched by their LFID on the contact''s sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found, including a registration made here whose discount code is not settled (Cvent may show it Accepted at full price before the discount and its refund are done), even when native registration is off.'
             operationId: lfx_v2_event_service#get-my-registration
             parameters:
                 - name: event_uid
@@ -34,9 +34,11 @@ paths:
                             example:
                                 attendee_id: Est doloremque consequatur quod labore consequuntur.
                                 attendee_name: Accusamus ut ea.
+                                can_cancel: false
                                 confirmation_number: Perferendis ratione.
                                 end_date: "2027-02-03T03:00:00.000Z"
                                 event_name: Aliquam veritatis deleniti facilis sunt tenetur.
+                                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                                 start_date: "2027-02-02T23:00:00.000Z"
                                 status: Accepted
                                 ticket_name: Dolorem vitae ad et asperiores eveniet.
@@ -73,6 +75,139 @@ paths:
                                 message: The event does not offer native registration.
                 "429":
                     description: 'RateLimited: Too many Cvent reads by this caller; retry after the given delay'
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            schema:
+                                type: integer
+                                description: Seconds to wait before retrying
+                                example: 6
+                                format: int64
+                            example: 6
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RateLimitedError'
+                            example:
+                                code: rate_limited
+                                message: Too many requests. Try again later.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+                "503":
+                    description: 'UpstreamUnavailable: Cvent could not be read; retry later'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpstreamUnavailableError'
+                            example:
+                                code: upstream_unavailable
+                                message: Registration data is temporarily unavailable. Try again.
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/registration-discount-check:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: check-registration-discount lfx_v2_event_service
+            description: 'Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.'
+            operationId: lfx_v2_event_service#check-registration-discount
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  schema:
+                    type: string
+                    description: LFX event UID
+                    example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                    minLength: 1
+                  example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+            requestBody:
+                description: Request body for check-registration-discount.
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CheckRegistrationDiscountRequestBody'
+                        example:
+                            admission_item_id: 3p
+                            discount_code: fb
+                            registration_type_id: sqs
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DiscountCheckResult'
+                            example:
+                                fallback_code: Dolorem eius et voluptatem ut.
+                                fallback_url: https://cvent.me/example
+                                price_after:
+                                    amount_minor: 0
+                                    currency: USD
+                                price_before:
+                                    amount_minor: 0
+                                    currency: USD
+                                reason: unknown_code
+                                route: cvent
+                                valid: false
+                "400":
+                    description: 'BadRequest: The code is malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "403":
+                    description: 'Forbidden: The ticket is not offered to this user, or the session impersonates the user'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ForbiddenError'
+                            example:
+                                code: forbidden
+                                message: This ticket is not available to you.
+                "404":
+                    description: 'NotFound: Discount codes or native registration are off, or the event is not configured or enabled for it'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "409":
+                    description: 'Conflict: The event or ticket cannot be registered for natively right now'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ConflictError'
+                            example:
+                                code: form_changed
+                                fallback_url: https://cvent.me/example
+                                message: The registration form changed. Reload it and try again.
+                                reason: ticket_unavailable
+                "429":
+                    description: 'RateLimited: Too many checks by this caller; retry after the given delay'
                     headers:
                         Retry-After:
                             description: Seconds to wait before retrying
@@ -320,16 +455,18 @@ paths:
                                 last_name: Doe
                                 postal_code: "94105"
                                 region_code: CA
+                            discount_code: zod
                             form_revision: x2
                             registration_type_id: mv
             responses:
                 "200":
-                    description: A confirmed registration, on replay
+                    description: A confirmed registration, with its confirmation number
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/LfxV2EventServicecreateRegistrationResponseBody'
                             example:
+                                confirmation_number: R8XKQ2M4P7N
                                 next_action: none
                                 registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                                 status: confirmed
@@ -504,7 +641,7 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: resolve-event lfx_v2_event_service
-            description: 'Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event''s Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event''s slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event''s link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account''s event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.'
+            description: 'Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event''s Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event''s slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event''s link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account''s event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent, and with its LFX event ID when the platform''s event table, read from Snowflake every 15 minutes, maps it. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.'
             operationId: lfx_v2_event_service#resolve-event
             parameters:
                 - name: cvent_event_id
@@ -574,6 +711,7 @@ paths:
                             example:
                                 code: not_served
                                 cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                event_uid: lfmZSsBde09Nb7LMue
                                 message: The event is not served here. Register on Cvent.
                                 registration_url: https://register.linuxfoundation.org/d/5czt8h/4W
                 "500":
@@ -601,7 +739,7 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: cancel-registration lfx_v2_event_service
-            description: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).
+            description: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is read back within the request, for up to about 12 seconds, and usually answered 200 cancelled. One Cvent has not shown by then is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).
             operationId: lfx_v2_event_service#cancel-registration
             parameters:
                 - name: registration_uid
@@ -627,7 +765,7 @@ paths:
                                 registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                                 status: cancelled
                 "202":
-                    description: Cvent accepted the cancellation; it is being read back
+                    description: Cvent accepted the cancellation but did not show it within the request; it is read back, poll the status
                     content:
                         application/json:
                             schema:
@@ -1313,6 +1451,10 @@ components:
                     type: string
                     description: Name on the registration, when Cvent has one
                     example: Accusamus ut ea.
+                can_cancel:
+                    type: boolean
+                    description: 'Whether to offer cancelling the registration here (DELETE /registrations/{registration_uid}). Set with registration_uid: false when cancellation is off, the registration was made in Cvent, which cancels it, or a cancellation already sent is being read back. A paid registration is still answered cancel_in_cvent when cancelled.'
+                    example: false
                 confirmation_number:
                     type: string
                     description: 'Cvent confirmation number. It admits the person at check-in: clients must not log or share it.'
@@ -1325,6 +1467,10 @@ components:
                     type: string
                     description: Event name
                     example: Aliquam veritatis deleniti facilis sunt tenetur.
+                registration_uid:
+                    type: string
+                    description: 'UID of the registration, when it was made here (or made in Cvent and linked to the person), is theirs and is confirmed: the one to cancel, edit or read the status of. Absent for a registration made in Cvent''s own site and not linked, or while it is not confirmed here.'
+                    example: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 start_date:
                     type: string
                     description: Event start, ISO 8601
@@ -1337,7 +1483,7 @@ components:
                         - Accepted
                 ticket_name:
                     type: string
-                    description: Ticket (admission item or registration type) name, when Cvent has one
+                    description: 'Name of the ticket picked: its registration type, as the form names it, or else its admission item, when Cvent has one'
                     example: Dolorem vitae ad et asperiores eveniet.
                 timezone:
                     type: string
@@ -1358,9 +1504,11 @@ components:
             example:
                 attendee_id: Est doloremque consequatur quod labore consequuntur.
                 attendee_name: Accusamus ut ea.
+                can_cancel: false
                 confirmation_number: Perferendis ratione.
                 end_date: "2027-02-03T03:00:00.000Z"
                 event_name: Aliquam veritatis deleniti facilis sunt tenetur.
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 start_date: "2027-02-02T23:00:00.000Z"
                 status: Accepted
                 ticket_name: Dolorem vitae ad et asperiores eveniet.
@@ -1392,6 +1540,34 @@ components:
             required:
                 - code
                 - message
+        CheckRegistrationDiscountRequestBody:
+            type: object
+            properties:
+                admission_item_id:
+                    type: string
+                    description: Admission item ID of the chosen ticket
+                    example: 3p
+                    minLength: 1
+                discount_code:
+                    type: string
+                    description: The code the person entered, typed or from ?code=
+                    example: fb
+                    minLength: 1
+                    maxLength: 64
+                registration_type_id:
+                    type: string
+                    description: Registration type ID of the chosen ticket
+                    example: sqs
+                    minLength: 1
+            description: Request body for check-registration-discount.
+            example:
+                admission_item_id: 3p
+                discount_code: fb
+                registration_type_id: sqs
+            required:
+                - registration_type_id
+                - admission_item_id
+                - discount_code
         ConflictError:
             type: object
             properties:
@@ -1528,6 +1704,11 @@ components:
                     maxProperties: 20
                 contact:
                     $ref: '#/components/schemas/ContactDetails'
+                discount_code:
+                    type: string
+                    description: A discount code the person entered. Only when discount codes are on, and only a code that brings a paid ticket to zero is registered for here; one that does not apply is 400 invalid_request, and one that leaves a price above zero is 409 registration_unavailable (check it first with the discount check). Never stored in the clear, logged or sent to analytics.
+                    example: zod
+                    maxLength: 64
                 form_revision:
                     type: string
                     description: form_revision of the form the answers were given on
@@ -1566,6 +1747,7 @@ components:
                     last_name: Doe
                     postal_code: "94105"
                     region_code: CA
+                discount_code: zod
                 form_revision: x2
                 registration_type_id: mv
             required:
@@ -1573,6 +1755,62 @@ components:
                 - admission_item_id
                 - form_revision
                 - answers
+        DiscountCheckResult:
+            type: object
+            properties:
+                fallback_code:
+                    type: string
+                    description: The code to enter on Cvent, for route cvent with a valid code
+                    example: Dolorem eius et voluptatem ut.
+                fallback_url:
+                    type: string
+                    description: 'The Cvent page where the ticket is bought, for route cvent when one is configured. It carries no code: Cvent''s link parameter for one is not confirmed.'
+                    example: https://cvent.me/example
+                    format: uri
+                price_after:
+                    $ref: '#/components/schemas/TicketFee'
+                price_before:
+                    $ref: '#/components/schemas/TicketFee'
+                reason:
+                    type: string
+                    description: Why the code does not apply, when it does not
+                    example: unknown_code
+                    enum:
+                        - unknown_code
+                        - inactive
+                        - not_applicable
+                        - auto_applied
+                        - not_needed
+                        - price_unknown
+                route:
+                    type: string
+                    description: 'Where the person registers with this code: native, here, when the price after is zero; cvent otherwise (also when the code does not apply and the ticket is paid)'
+                    example: cvent
+                    enum:
+                        - native
+                        - cvent
+                valid:
+                    type: boolean
+                    description: Whether the code applies to the ticket
+                    example: false
+            description: Whether a discount code applies to a ticket, and its price before and after.
+            example:
+                fallback_code: Dolorem eius et voluptatem ut.
+                fallback_url: https://cvent.me/example
+                price_after:
+                    amount_minor: 0
+                    currency: USD
+                price_before:
+                    amount_minor: 0
+                    currency: USD
+                reason: unknown_code
+                route: cvent
+                valid: false
+            required:
+                - valid
+                - price_before
+                - price_after
+                - route
         EditAnswer:
             type: object
             properties:
@@ -1674,6 +1912,10 @@ components:
                     type: string
                     description: The event's Cvent event ID, with not_served
                     example: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                event_uid:
+                    type: string
+                    description: The event's LFX event ID, with not_served, when the platform's event table maps its Cvent event to one LFX event that is not a test event
+                    example: lfmZSsBde09Nb7LMue
                 message:
                     type: string
                     description: Error message
@@ -1686,6 +1928,7 @@ components:
             example:
                 code: not_served
                 cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                event_uid: lfmZSsBde09Nb7LMue
                 message: The event is not served here. Register on Cvent.
                 registration_url: https://register.linuxfoundation.org/d/5czt8h/4W
             required:
@@ -1915,6 +2158,10 @@ components:
         LfxV2EventServicecreateRegistrationResponseBody:
             type: object
             properties:
+                confirmation_number:
+                    type: string
+                    description: 'Cvent confirmation number, only once confirmed, so the confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.'
+                    example: Omnis ut id voluptatibus.
                 error_code:
                     type: string
                     description: Safe reason, when the status has one
@@ -1952,6 +2199,7 @@ components:
                         - failed_needs_attention
                         - cancelled
             example:
+                confirmation_number: R8XKQ2M4P7N
                 next_action: none
                 registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 status: confirmed
@@ -2038,6 +2286,10 @@ components:
         RegistrationAttempt:
             type: object
             properties:
+                confirmation_number:
+                    type: string
+                    description: 'Cvent confirmation number, only once confirmed, so the confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.'
+                    example: Vel animi aperiam doloribus soluta fugit.
                 error_code:
                     type: string
                     description: Safe reason, when the status has one
@@ -2275,7 +2527,7 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/FormTicket'
-                    description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free.'
+                    description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are on: then a paid ticket alone is offered, since a code may bring it to zero.'
                     example:
                         - admission_item_id: Eaque velit.
                           fee:

@@ -107,7 +107,7 @@ func TestAcceptedRegistrationIsFoundByLFIDFirst(t *testing.T) {
 	assert.Equal(t, []string{contactID}, f.checked, "the LFID's contact first")
 	assert.False(t, f.emailLookup, "the email is not looked up once the LFID's contact has the registration, so its failure cannot hide it")
 	assert.Equal(t, &Accepted{AttendeeID: attendee, ConfirmationNumber: "CONF-1", AttendeeName: "Jane Doe",
-		TicketName: "General Admission", Event: f.event}, got)
+		TicketName: "Attendee", Event: f.event}, got)
 }
 
 func TestAcceptedRegistrationFallsBackToTheEmailNewestFirst(t *testing.T) {
@@ -148,16 +148,16 @@ func TestOnlyAnAcceptedRegistrationWithAConfirmationNumberCounts(t *testing.T) {
 	}
 }
 
-func TestTicketFallsBackToTheRegistrationType(t *testing.T) {
+func TestTicketFallsBackToTheAdmissionItem(t *testing.T) {
 	a := acceptedAttendee(contactID)
-	a.AdmissionItemName = ""
+	a.RegistrationTypeName = ""
 	f := &lookupFake{bySource: []cvent.Contact{{ID: contactID, SourceID: lfid}},
 		attendees: map[string][]cvent.Attendee{contactID: {a}}}
 
 	got, err := newLookup(t, f).Accepted(context.Background(), who, eventUID)
 
 	require.NoError(t, err)
-	assert.Equal(t, "Attendee", got.TicketName)
+	assert.Equal(t, "General Admission", got.TicketName)
 }
 
 func TestLookupChecksAtMostFiveContacts(t *testing.T) {

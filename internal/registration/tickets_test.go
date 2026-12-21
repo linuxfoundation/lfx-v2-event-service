@@ -46,6 +46,20 @@ type fakeCvent struct {
 	block     chan struct{}
 	cancelled atomic.Int32
 	reads     atomic.Int32
+	// discounts are the event's discount codes; discountsErr fails the read.
+	discounts     []cvent.Discount
+	discountsErr  error
+	discountReads atomic.Int32
+	// discountBlock, when set, holds the discount read until it is closed.
+	discountBlock chan struct{}
+}
+
+func (f *fakeCvent) ListDiscounts(context.Context, string) ([]cvent.Discount, error) {
+	f.discountReads.Add(1)
+	if f.discountBlock != nil {
+		<-f.discountBlock
+	}
+	return f.discounts, f.discountsErr
 }
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
@@ -23,6 +24,7 @@ import (
 type Writer interface {
 	ListContactsByEmail(ctx context.Context, email string) ([]cvent.Contact, error)
 	ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error)
+	ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]cvent.Contact, error)
 	CreateContact(ctx context.Context, contact cvent.NewContact) (string, error)
 	UpdateContact(ctx context.Context, id string, update cvent.ContactUpdate) error
 	ListAttendeesForContact(ctx context.Context, eventID, contactID string) ([]cvent.Attendee, error)
@@ -34,6 +36,10 @@ type Writer interface {
 	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*cvent.Attendee, []cvent.Answer, error)
 	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
+	// The discount calls are used only by an attempt that carries a code.
+	ListOrderItems(ctx context.Context, eventID, orderID string) ([]cvent.OrderItem, error)
+	ApplyDiscount(ctx context.Context, application cvent.DiscountApplication) error
+	RefundOverpayment(ctx context.Context, refund cvent.Refund) error
 }
 
 // Attempts is the attempt store that creating a registration uses.
@@ -191,12 +197,26 @@ type Registrar struct {
 	// the registrar's own unless WithQuotaGate shares its client's.
 	quota      cvent.QuotaGate
 	ownedQuota bool
+	// confirmDelays are the waits before each read of a new registration's
+	// attendee within its request (confirmInRequest); none leaves it to
+	// reconciliation.
+	confirmDelays []time.Duration
+	confirmBudget time.Duration
+	// cancelDelays are the waits before each read of a cancelled attendee
+	// within the cancellation's request (confirmCancelInRequest); none
+	// leaves it to reconciliation.
+	cancelDelays []time.Duration
+	cancelBudget time.Duration
+	// now is the clock the discount steps' windows count by.
+	now func() time.Time
 }
 
 // NewRegistrar returns a Registrar.
 func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Option) *Registrar {
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
-		quota: &cvent.LocalQuotaGate{}, ownedQuota: true}
+		quota: &cvent.LocalQuotaGate{}, ownedQuota: true,
+		confirmDelays: confirmDelays, confirmBudget: confirmBudget,
+		cancelDelays: cancelDelays, cancelBudget: cancelBudget, now: time.Now}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -221,6 +241,12 @@ type Profiles interface {
 // job title and work address from their LFX profile.
 func WithProfiles(p Profiles) Option {
 	return func(r *Registrar) { r.profiles = p }
+}
+
+// CheckDiscount says what a discount code does to a ticket's price; see
+// Tickets.CheckDiscount.
+func (r *Registrar) CheckDiscount(ctx context.Context, eventUID, registrationTypeID, admissionItemID, code string) (*DiscountCheck, error) {
+	return r.tickets.CheckDiscount(ctx, eventUID, registrationTypeID, admissionItemID, code)
 }
 
 // FallbackURL returns the event's configured Cvent registration page.
@@ -262,7 +288,12 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	if strings.TrimSpace(who.Email) == "" {
 		return nil, ErrNoEmail
 	}
+	code, err := NormalizeCode(req.Submission.DiscountCode)
+	if err != nil {
+		return nil, err
+	}
 	areq := attempts.Request{
+		DiscountCode:       code,
 		Principal:          who.Principal,
 		EventUID:           req.EventUID,
 		IdempotencyKey:     req.IdempotencyKey,
@@ -295,19 +326,30 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	}
 
 	ctx, done := r.metrics.measure(ctx, opSubmission)
+	start := time.Now()
 	a, uid, err := r.submit(ctx, who, req, areq)
 	calls := done()
+	// The state the submission returned is counted here; a read back that
+	// settles it counts its own (verify, escalate).
+	submitted := a
+	if a != nil && uid != "" && inRequest(a.State) {
+		// Cvent accepted the write, or did not answer: read it back now, so
+		// the person is answered confirmed rather than pending.
+		a = r.confirmInRequest(ctx, a)
+	}
+	took := time.Since(start)
 	if uid != "" {
 		// One line per new submission, so Cvent usage can be read per
 		// registration from the logs as well as from the metric.
 		state, code := "unrecorded", ""
 		if a != nil {
-			r.metrics.recordAttempt(ctx, a)
+			r.metrics.recordAttempt(ctx, submitted)
 			state, code = string(a.State), a.ErrorCode
 		}
 		slog.InfoContext(ctx, "registration submission finished",
 			"event_uid", req.EventUID, "registration_uid", uid,
-			"state", state, "error_code", code, "cvent_calls", calls)
+			"state", state, "error_code", code, "cvent_calls", calls,
+			"duration_ms", took.Milliseconds())
 	}
 	return a, err
 }
@@ -329,6 +371,9 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		return nil, "", err
 	}
 
+	// The code the event spells, when it brings the price to zero here.
+	areq.DiscountSend = selection.DiscountCode
+	areq.DiscountPriceMinor, areq.DiscountCurrency = selection.DiscountPriceMinor, selection.DiscountCurrency
 	claim, err := r.store.Claim(ctx, areq)
 	var busy *attempts.BusyError
 	switch {
@@ -371,6 +416,9 @@ type create struct {
 	// cancelled maps a screened contact's lower-cased ID to its cancelled
 	// attendee on the event, if it has one.
 	cancelled map[string]string
+	// profile reads the person's profile once, when the read was started
+	// early (readProfileEarly).
+	profile func() (profile.Profile, error)
 }
 
 func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answers []cvent.Answer, referenceID string) (*attempts.Attempt, error) {
@@ -423,6 +471,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 				deniedAttrs(err)...)
 		} else {
 			logger.WarnContext(ctx, "cvent attendee create refused", log.ErrKey, err)
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
 		}
 		a, err = c.r.store.Reject(wctx, c.uid, refusalCode(err))
 	default:
@@ -448,10 +498,10 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 // person did not answer is sent cleared: an answer from the cancelled
 // registration must not carry over. On LF's account Cvent refuses to clear
 // some questions (422, Dec 15), and its API does not show which, so when it
-// refuses the values the re-acceptance is sent again clearing only the
-// questions the edit form hides as sensitive, then only those naming a
-// sensitive topic, then clearing none (see clearings). A refused write
-// changed nothing, so sending again is safe.
+// refuses the values the re-acceptance is sent again clearing fewer: first
+// keeping the sensitive questions and the checkbox questions (opt-ins among
+// them) cleared, then each kind alone, then none (see clearings). A refused
+// write changed nothing, so sending again is safe.
 func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventUID string, sel *Selection,
 	contactID, attendeeID string, answers []cvent.Answer) (*attempts.Attempt, error) {
 	// The event was checked as native before the attempt; without its
@@ -494,6 +544,10 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 		default:
 			logger.WarnContext(ctx, "cvent attendee re-acceptance refused", log.ErrKey, err)
 		}
+		if !AccessDenied(err) {
+			// The form it was checked against may have changed in Cvent.
+			c.r.tickets.Forget(ctx, sel.CventEventID)
+		}
 		a, err = c.r.store.Reject(wctx, c.uid, code)
 	default:
 		logger.ErrorContext(ctx, "cvent attendee re-acceptance outcome unknown; reconciliation reads it back",
@@ -510,26 +564,47 @@ func (c *create) reaccept(ctx, wctx context.Context, logger *slog.Logger, eventU
 }
 
 // clearings are the answer sets a re-acceptance tries, in order: the answers
-// with every other question of the form cleared; then with only the other
-// questions the edit form hides as sensitive cleared; then only those whose
-// text or code names a sensitive topic; then the answers alone. A set that
-// clears no fewer questions than the one before it is left out.
+// with every other question of the form cleared; then with the other
+// questions the edit form hides as sensitive, and the checkbox questions,
+// cleared; then those naming a sensitive topic and the checkbox questions;
+// then the hidden ones alone, those naming a sensitive topic alone, and the
+// checkbox questions alone; then the answers alone. A set equal to one tried
+// before it is left out.
 //
-// Counting is enough to tell: each set clears a subset of the questions the
-// one before it clears, since a question naming a sensitive topic is always
-// hidden on edit (hiddenOnEdit), so a set of the same length is the same set.
+// A checkbox (MultiChoice) question the person left blank is cleared in every
+// set it can be: an empty one is how a person says no, so a marketing opt-in
+// from the cancelled registration is not kept when they did not tick it again
+// (lfx-self-serve#7587). The question Cvent refused to clear on LF's account
+// is a single choice ("Test").
 func clearings(questions []cvent.Question, reusable []string, answers []cvent.Answer) [][]cvent.Answer {
+	hidden := func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) }
+	either := func(a, b func(cvent.Question) bool) func(cvent.Question) bool {
+		return func(q cvent.Question) bool { return a(q) || b(q) }
+	}
 	out := [][]cvent.Answer{withCleared(questions, answers, func(cvent.Question) bool { return true })}
-	for _, next := range [][]cvent.Answer{
-		withCleared(questions, answers, func(q cvent.Question) bool { return hiddenOnEdit(reusable, q) }),
-		withCleared(questions, answers, looksSensitive),
-		answers,
+	for _, clear := range []func(cvent.Question) bool{
+		either(hidden, isCheckbox),
+		either(looksSensitive, isCheckbox),
+		hidden,
+		looksSensitive,
+		isCheckbox,
+		func(cvent.Question) bool { return false },
 	} {
-		if len(next) < len(out[len(out)-1]) {
+		next := withCleared(questions, answers, clear)
+		if !slices.ContainsFunc(out, func(tried []cvent.Answer) bool { return sameClears(tried, next) }) {
 			out = append(out, next)
 		}
 	}
 	return out
+}
+
+// isCheckbox reports whether a question is answered with checkboxes.
+func isCheckbox(q cvent.Question) bool { return q.Type == "MultiChoice" }
+
+// sameClears reports whether two answer sets clear the same questions. Both
+// hold the same answers first, then the cleared questions in form order.
+func sameClears(a, b []cvent.Answer) bool {
+	return slices.EqualFunc(a, b, func(x, y cvent.Answer) bool { return cvent.SameID(x.QuestionID, y.QuestionID) })
 }
 
 // withCleared returns the answers, with every other question of the form
@@ -567,6 +642,10 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
+	if c.details != nil && len(c.owned(contacts)) == 1 {
+		c.readProfileEarly(ctx)
+		defer c.awaitProfile()
+	}
 	if id, stop, done, err := c.screen(ctx, cventEventID, contacts); done {
 		return id, stop, err
 	}
@@ -576,7 +655,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
 	defer lock.Release(context.WithoutCancel(ctx))
-	contacts, err = c.lookup(ctx)
+	contacts, err = c.lookupBeforeCreate(ctx)
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
@@ -699,9 +778,12 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	return contact, nil
 }
 
-// lookup lists the contacts with the person's email and those carrying the
-// LFID, so a contact created before the person changed email is found too.
-func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+// lookupBeforeCreate lists the contacts as lookup does, but by email and by
+// LFID in two requests: it is the last look before a contact is created, so
+// a contact carrying the LFID under an older email is found even if Cvent
+// ignored part of lookup's combined filter, rather than given a twin, which
+// would leave every later submission ambiguous.
+func (c *create) lookupBeforeCreate(ctx context.Context) ([]cvent.Contact, error) {
 	byEmail, err := c.r.cvent.ListContactsByEmail(ctx, c.who.Email)
 	if err != nil {
 		return nil, err
@@ -717,6 +799,40 @@ func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
 		}
 	}
 	return contacts, nil
+}
+
+// readProfileEarly starts reading the person's profile while screening reads
+// Cvent: the person submitted details and has a contact carrying their LFID,
+// so changes will compare the details with the profile. A person whose
+// contact is created from their details has no profile read.
+func (c *create) readProfileEarly(ctx context.Context) {
+	if c.r.profiles == nil {
+		return
+	}
+	c.profile = sync.OnceValues(func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) })
+	go func() { _, _ = c.profile() }()
+}
+
+// awaitProfile waits for a profile read started early, so none outlives the
+// contact lookup, as when screening ends the attempt.
+func (c *create) awaitProfile() {
+	if c.profile != nil {
+		_, _ = c.profile()
+	}
+}
+
+// lookup lists, in one Cvent request, the contacts with the person's email
+// and those carrying the LFID, so a contact created before the person changed
+// email is found too. Those with the email come first, as screening reads
+// them.
+func (c *create) lookup(ctx context.Context) ([]cvent.Contact, error) {
+	contacts, err := c.r.cvent.ListContactsByEmailOrSourceID(ctx, c.who.Email, c.who.Principal)
+	if err != nil {
+		return nil, err
+	}
+	byEmail := func(contact cvent.Contact) bool { return strings.EqualFold(contact.Email, c.who.Email) }
+	return append(slices.DeleteFunc(slices.Clone(contacts), func(x cvent.Contact) bool { return !byEmail(x) }),
+		slices.DeleteFunc(contacts, byEmail)...), nil
 }
 
 // blocked rejects the attempt while a contact create whose outcome is unknown

@@ -120,6 +120,13 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Key(func() { dsl.MaxLength(40) })
 				dsl.Elem(func() { dsl.MaxLength(200) })
 			})
+			dsl.Attribute("discount_code", dsl.String, "A discount code the person entered. Only when discount "+
+				"codes are on, and only a code that brings a paid ticket to zero is registered for here; one "+
+				"that does not apply is 400 invalid_request, and one that leaves a price above zero is "+
+				"409 registration_unavailable (check it first with the discount check). Never stored in "+
+				"the clear, logged or sent to analytics.", func() {
+				dsl.MaxLength(64)
+			})
 			dsl.Attribute("contact", ContactDetails, "The contact details the person confirmed or edited, "+
 				"starting from the form's contact. first_name and last_name are required; a value Cvent would "+
 				"refuse gets 400 invalid_request naming the field. Used to create the person's Cvent contact "+
@@ -156,11 +163,12 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Attribute("form_revision")
 				dsl.Attribute("answers")
 				dsl.Attribute("attribution")
+				dsl.Attribute("discount_code")
 				dsl.Attribute("contact")
 				dsl.Required("registration_type_id", "admission_item_id", "form_revision", "answers")
 			})
 			dsl.Response(dsl.StatusOK, func() {
-				dsl.Description("A confirmed registration, on replay")
+				dsl.Description("A confirmed registration, with its confirmation number")
 				dsl.Tag("status", "confirmed")
 				// A tag is left out of the body unless the body lists it.
 				dsl.Body(func() {
@@ -169,11 +177,13 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 					dsl.Attribute("error_code")
 					dsl.Attribute("next_action")
 					dsl.Attribute("fallback_url")
+					dsl.Attribute("confirmation_number")
 					dsl.Required("registration_uid", "status", "next_action")
 					dsl.Example("Confirmed", map[string]any{
-						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
-						"status":           "confirmed",
-						"next_action":      "none",
+						"registration_uid":    "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":              "confirmed",
+						"next_action":         "none",
+						"confirmation_number": "R8XKQ2M4P7N",
 					})
 				})
 			})
@@ -186,6 +196,65 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Response("NotFound", dsl.StatusNotFound)
 			dsl.Response("Conflict", dsl.StatusConflict)
 			dsl.Response("RegistrationRejected", dsl.StatusUnprocessableEntity)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
+	dsl.Method("check-registration-discount", func() {
+		dsl.Description("Check a discount code against a ticket before submitting: whether it applies and what " +
+			"the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); " +
+			"404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is " +
+			"registered for here (route native); one that leaves a price above zero is bought on Cvent (route " +
+			"cvent, with fallback_url and the code to enter there). Nothing is written.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("registration_type_id", dsl.String, "Registration type ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("admission_item_id", dsl.String, "Admission item ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("discount_code", dsl.String, "The code the person entered, typed or from ?code=", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(64)
+			})
+			dsl.Required("event_uid", "registration_type_id", "admission_item_id", "discount_code")
+		})
+		dsl.Result(DiscountCheckResult)
+		dsl.Error("BadRequest", BadRequestError, "The code is malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered to this user, or the session impersonates the user")
+		dsl.Error("NotFound", NotFoundError, "Discount codes or native registration are off, or the event is not configured or enabled for it")
+		dsl.Error("Conflict", ConflictError, "The event or ticket cannot be registered for natively right now")
+		dsl.Error("RateLimited", RateLimitedError, "Too many checks by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent could not be read; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/registration-discount-check")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Body(func() {
+				dsl.Attribute("registration_type_id")
+				dsl.Attribute("admission_item_id")
+				dsl.Attribute("discount_code")
+				dsl.Required("registration_type_id", "admission_item_id", "discount_code")
+			})
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
 			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
 				dsl.Header("retry_after:Retry-After")
 			})
@@ -235,9 +304,10 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Description("Cancel the signed-in user's confirmed registration (#14). Only its owner may " +
 			"cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent " +
 			"again without looking. Cvent sends whatever cancellation email the event is set up to send. " +
-			"Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, " +
-			"still confirmed with next_action check_status, and read back within minutes; poll the status. " +
-			"200 means it is cancelled, which releases the reservation. Cancelling a cancelled " +
+			"Cvent shows a cancellation seconds after accepting it, so one it accepts is read back within " +
+			"the request, for up to about 12 seconds, and usually answered 200 cancelled. One Cvent has not " +
+			"shown by then is answered 202, still confirmed with next_action check_status, and read back " +
+			"within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled " +
 			"registration answers 200 again. Only registrations made here are cancelled here; one made " +
 			"in Cvent may have been paid for and is cancelled there (cancel_in_cvent).")
 		dsl.Security(JWTAuth)
@@ -285,7 +355,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				})
 			})
 			dsl.Response(dsl.StatusAccepted, func() {
-				dsl.Description("Cvent accepted the cancellation; it is being read back")
+				dsl.Description("Cvent accepted the cancellation but did not show it within the request; it is read back, poll the status")
 			})
 			dsl.Response("BadRequest", dsl.StatusBadRequest)
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
@@ -435,7 +505,9 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall " +
 			"includes only once the identity provider verified it; a token without an email matches by LFID " +
 			"only. Contacts are checked newest first, at most 5. Only an " +
-			"Accepted registration with a confirmation number is returned; anything else is not found.")
+			"Accepted registration with a confirmation number is returned; anything else is not found, including a registration made here whose discount code is not settled (" +
+			"Cvent may show it Accepted at full price before the discount and its refund are done), even " +
+			"when native registration is off.")
 		dsl.Security(JWTAuth)
 		dsl.Payload(func() {
 			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
@@ -511,7 +583,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code " +
 			"no configured event has is looked up in the Cvent account's event list, read at most every 15 " +
 			"minutes: an Active event found there that is not a test event is answered not_served, with its Cvent " +
-			"event ID and registration page, so the client can send the person to Cvent. It says nothing about " +
+			"event ID and registration page, so the client can send the person to Cvent, and with its LFX event ID " +
+			"when the platform's event table, read from Snowflake every 15 minutes, maps it. It says nothing about " +
 			"the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent " +
 			"reads do not grow with requests.")
 		dsl.Security(JWTAuth)
@@ -653,7 +726,7 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("attendee_id", dsl.String, "Cvent attendee ID of the registration, for the wallet pass. "+
 		"It names no one without Cvent credentials.")
 	dsl.Attribute("attendee_name", dsl.String, "Name on the registration, when Cvent has one")
-	dsl.Attribute("ticket_name", dsl.String, "Ticket (admission item or registration type) name, when Cvent has one")
+	dsl.Attribute("ticket_name", dsl.String, "Name of the ticket picked: its registration type, as the form names it, or else its admission item, when Cvent has one")
 	dsl.Attribute("event_name", dsl.String, "Event name")
 	dsl.Attribute("start_date", dsl.String, "Event start, ISO 8601", func() { dsl.Example("2027-02-02T23:00:00.000Z") })
 	dsl.Attribute("end_date", dsl.String, "Event end, ISO 8601", func() { dsl.Example("2027-02-03T03:00:00.000Z") })
@@ -663,6 +736,15 @@ var AcceptedRegistration = dsl.Type("AcceptedRegistration", func() {
 	dsl.Attribute("venue", dsl.String, "Venue name, when Cvent has one")
 	dsl.Attribute("venue_city", dsl.String, "Venue city, when Cvent has one")
 	dsl.Attribute("venue_address", dsl.String, "Venue street address, when Cvent has one")
+	dsl.Attribute("registration_uid", dsl.String, "UID of the registration, when it was made here (or made in "+
+		"Cvent and linked to the person), is theirs and is confirmed: the one to cancel, edit or read the status of. "+
+		"Absent for a registration made in Cvent's own site and not linked, or while it is not confirmed here.", func() {
+		dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+	})
+	dsl.Attribute("can_cancel", dsl.Boolean, "Whether to offer cancelling the registration here (DELETE "+
+		"/registrations/{registration_uid}). Set with registration_uid: false when cancellation is off, the "+
+		"registration was made in Cvent, which cancels it, or a cancellation already sent is being read back. A paid registration is still answered cancel_in_cvent "+
+		"when cancelled.")
 	dsl.Required("status", "confirmation_number", "attendee_id", "event_name", "start_date", "end_date")
 })
 
@@ -711,6 +793,8 @@ var RegistrationAttempt = dsl.Type("RegistrationAttempt", func() {
 	})
 	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
 	nextActionAttributes()
+	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number, only once confirmed, so the "+
+		"confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.")
 	dsl.Required("registration_uid", "status", "next_action")
 	dsl.Example("Awaiting confirmation", map[string]any{
 		"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
@@ -771,7 +855,8 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices, required questions and question links. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open: free ones, "+
-		"registered for here, and paid ones, bought on Cvent. At least one is free.")
+		"registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are "+
+		"on: then a paid ticket alone is offered, since a code may bring it to zero.")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
 	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+
@@ -834,6 +919,28 @@ var FormTicket = dsl.Type("FormTicket", func() {
 		dsl.Example("https://cvent.example.com/event/register")
 	})
 	dsl.Required("registration_type_id", "admission_item_id", "name", "fee", "registration")
+})
+
+// DiscountCheckResult is what a discount code does to a ticket's price.
+var DiscountCheckResult = dsl.Type("DiscountCheckResult", func() {
+	dsl.Description("Whether a discount code applies to a ticket, and its price before and after.")
+	dsl.Attribute("valid", dsl.Boolean, "Whether the code applies to the ticket")
+	dsl.Attribute("reason", dsl.String, "Why the code does not apply, when it does not", func() {
+		dsl.Enum("unknown_code", "inactive", "not_applicable", "auto_applied", "not_needed", "price_unknown")
+	})
+	dsl.Attribute("price_before", TicketFee, "The ticket's price before the code")
+	dsl.Attribute("price_after", TicketFee, "The ticket's price after the code; equal to price_before when the code does not apply")
+	dsl.Attribute("route", dsl.String, "Where the person registers with this code: native, here, when the price "+
+		"after is zero; cvent otherwise (also when the code does not apply and the ticket is paid)", func() {
+		dsl.Enum("native", "cvent")
+	})
+	dsl.Attribute("fallback_url", dsl.String, "The Cvent page where the ticket is bought, for route cvent when one "+
+		"is configured. It carries no code: Cvent's link parameter for one is not confirmed.", func() {
+		dsl.Format(dsl.FormatURI)
+		dsl.Example("https://cvent.me/example")
+	})
+	dsl.Attribute("fallback_code", dsl.String, "The code to enter on Cvent, for route cvent with a valid code")
+	dsl.Required("valid", "price_before", "price_after", "route")
 })
 
 // TicketFee is a fee in integer minor units.
@@ -916,6 +1023,10 @@ var EventNotServedError = dsl.Type("EventNotServedError", func() {
 		"when Cvent has one", func() {
 		dsl.Format(dsl.FormatURI)
 		dsl.Example("https://register.linuxfoundation.org/d/5czt8h/4W")
+	})
+	dsl.Attribute("event_uid", dsl.String, "The event's LFX event ID, with not_served, when the platform's "+
+		"event table maps its Cvent event to one LFX event that is not a test event", func() {
+		dsl.Example("lfmZSsBde09Nb7LMue")
 	})
 	dsl.Required("code", "message")
 })

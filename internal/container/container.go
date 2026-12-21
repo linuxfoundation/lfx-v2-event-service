@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -20,9 +21,12 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
 // Container holds all application dependencies.
@@ -50,6 +54,9 @@ type Container struct {
 	// EmailSender sends the LFX confirmation emails of registrations made
 	// here (#17). It is nil while they are off.
 	EmailSender *confirmation.Sender
+	// EventMap reads the platform's LFX to Cvent event mapping from
+	// Snowflake. It is nil while Snowflake is not configured.
+	EventMap *registration.EventMap
 
 	Service svc.Service
 
@@ -65,9 +72,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"state", cfg.State,
 		"webhook", cfg.Webhook,
 		"index_publishing", cfg.IndexPublishing,
+		"registration_discounts", cfg.RegistrationDiscounts,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
+		"form_reuse", cfg.FormReuse,
 		"confirmation_email", cfg.ConfirmationEmail.Enabled,
+		"snowflake", cfg.Snowflake,
 	)
 
 	jwtAuth, err := auth.NewJWTAuth(cfg.JWT)
@@ -131,6 +141,14 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	if enabled {
 		tickets = registration.NewTickets(cfg.Registrations, cventClient)
+		if attemptStore != nil {
+			// Form opens and submissions on every replica reuse a recent
+			// form read, kept in the state bucket.
+			tickets.WithFormReuse(attemptStore, cfg.FormReuse)
+		}
+		if cfg.RegistrationDiscounts {
+			tickets.WithDiscounts(cventClient)
+		}
 	}
 	if recovery {
 		// Background reads have their own, slower pace, so they cannot
@@ -149,8 +167,10 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	var background, apiRegistrar *registration.Registrar
 	if enabled {
 		forms = tickets
+		// It reads new registrations back within their request, so it
+		// follows the Cvent client's quota pause, which an operator can lift.
 		apiRegistrar = registration.NewRegistrar(tickets, cventClient, attemptStore,
-			registration.WithProfiles(profile.NewReader(natsClient.Conn())))
+			registration.WithProfiles(profile.NewReader(natsClient.Conn())), registration.WithQuotaGate(gate))
 		registrar, prefiller = apiRegistrar, apiRegistrar
 	}
 	if recovery {
@@ -177,12 +197,50 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if backgroundClient != nil {
 		resolver.ListWith(backgroundClient)
 	}
+	// The platform's event table names the LFX event ID of a Cvent event
+	// not served here, so the client can link to its LFX page. Such an
+	// event is only found in the Cvent event list, so without Cvent the
+	// table is not read.
+	var eventMap *registration.EventMap
+	switch {
+	case cfg.SnowflakeProblem != nil:
+		slog.WarnContext(ctx, "snowflake settings are invalid: the event map is off", log.ErrKey, cfg.SnowflakeProblem)
+	case cfg.Snowflake.Enabled() && cventClient == nil:
+		slog.WarnContext(ctx, "snowflake is configured but Cvent is not: the event map is not read")
+	case cfg.Snowflake.Enabled():
+		sf := cfg.Snowflake
+		client, err := snowflake.New(snowflake.Config{Account: sf.Account, User: sf.User, Role: sf.Role,
+			Warehouse: sf.Warehouse, PrivateKey: sf.PrivateKey, Timeout: constants.DefaultSnowflakeTimeout})
+		if err != nil {
+			return fail(err)
+		}
+		eventMap = resolver.MapEvents(snowflake.NewEventTable(client))
+	}
 	svcImpl.WithEventResolver(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
+		switch {
+		case apiRegistrar != nil:
+			svcImpl.WithRegistrationUIDs(apiRegistrar)
+		case background != nil:
+			// Native registration is off, but an attempt may still wait on its
+			// discount: Cvent's full-price Accepted is not shown as confirmed.
+			svcImpl.WithRegistrationUIDs(background.UnsettledOnly())
+		}
 	}
 	if prefiller != nil {
 		svcImpl.WithPrefill(prefiller)
+	}
+	switch {
+	case cfg.RegistrationDiscounts && apiRegistrar != nil:
+		svcImpl.WithDiscounts(apiRegistrar)
+		if scopes, ok := cventClient.(interface {
+			GrantedScopes(ctx context.Context) ([]string, bool, error)
+		}); ok {
+			warnDiscountScopes(ctx, scopes)
+		}
+	case cfg.RegistrationDiscounts:
+		slog.WarnContext(ctx, "discount codes are on but native registration is off; they stay off")
 	}
 	switch {
 	case cfg.RegistrationCancel && apiRegistrar != nil:
@@ -248,6 +306,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		WebhookWorker:  worker,
 		IndexPublisher: publisher,
 		EmailSender:    emails,
+		EventMap:       eventMap,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil
@@ -312,4 +371,33 @@ func openAttempts(ctx context.Context, natsClient *nats.Client, state config.Sta
 		opts = append(opts, attempts.WithConfirmationEmails())
 	}
 	return attempts.Open(ctx, js, state.Bucket, state.Key, opts...)
+}
+
+// warnDiscountScopes warns, without waiting for it, when the Cvent app does
+// not show the scopes discount codes need: the production app is assumed to
+// lack them (lfx-self-serve#6555). A token response that names no scopes
+// cannot be checked, which is said too. Nothing secret is logged: only scope
+// names.
+func warnDiscountScopes(ctx context.Context, client interface {
+	GrantedScopes(ctx context.Context) ([]string, bool, error)
+}) {
+	required := cvent.RequiredDiscountScopes
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		granted, known, err := client.GrantedScopes(ctx)
+		switch {
+		case err != nil:
+			slog.WarnContext(ctx, "discount codes are on; could not check the Cvent app's scopes",
+				"required_scopes", required, "reason", cvent.ReasonOf(err))
+		case !known:
+			slog.WarnContext(ctx, "discount codes are on; Cvent's token response does not list scopes, so confirm "+
+				"the Cvent app has them or discount codes will fail", "required_scopes", required)
+		default:
+			if missing := cvent.MissingScopes(granted, required); len(missing) > 0 {
+				slog.WarnContext(ctx, "discount codes are on but the Cvent app lacks scopes they need; "+
+					"discount checks and applies will fail until they are added", "missing_scopes", missing)
+			}
+		}
+	}()
 }

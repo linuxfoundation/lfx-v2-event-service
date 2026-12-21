@@ -67,6 +67,7 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 				AdmissionItemID:    p.AdmissionItemID,
 				FormRevision:       p.FormRevision,
 				Answers:            answers,
+				DiscountCode:       deref(p.DiscountCode),
 			},
 			Attribution: p.Attribution,
 			Contact:     contactDetails(p.Contact),
@@ -103,13 +104,19 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 			FallbackURL:     fallback,
 		}
 	}
-	return &svc.RegistrationAttempt{
+	out := &svc.RegistrationAttempt{
 		RegistrationUID: attempt.UID,
 		Status:          string(attempt.State),
 		ErrorCode:       optional(attempt.ErrorCode),
 		NextAction:      action,
 		FallbackURL:     fallback,
-	}, nil
+	}
+	if attempt.State == attempts.StateConfirmed {
+		// With the number, the client shows the confirmation at once instead
+		// of reading the status for it.
+		out.ConfirmationNumber = optional(attempt.ConfirmationNumber)
+	}
+	return out, nil
 }
 
 func (s *Service) createError(ctx context.Context, eventUID string, err error) error {

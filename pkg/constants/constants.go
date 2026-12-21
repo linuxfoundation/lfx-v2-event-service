@@ -63,6 +63,14 @@ const (
 	// EnvRegistrationCancelEnabled turns on cancelling registrations through
 	// the API (#14). Off by default.
 	EnvRegistrationCancelEnabled = "REGISTRATION_CANCEL_ENABLED"
+	// EnvRegistrationDiscountsEnabled turns on discount codes in native
+	// registration (lfx-self-serve#6555). Off by default. It needs a Cvent
+	// app with extra scopes; see the README.
+	EnvRegistrationDiscountsEnabled = "REGISTRATION_DISCOUNTS_ENABLED"
+	// EnvRegistrationFormReuse is how long an event's form read from Cvent
+	// is reused by form opens and submissions on every replica (Go
+	// duration); 0 reads Cvent every time.
+	EnvRegistrationFormReuse = "REGISTRATION_FORM_REUSE"
 	// EnvRegistrationEditEnabled turns on editing registrations' answers
 	// through the API (#14). Off by default.
 	EnvRegistrationEditEnabled = "REGISTRATION_EDIT_ENABLED"
@@ -80,6 +88,17 @@ const (
 	// EnvConfirmationEmailMyEventsURL is the https link to the person's
 	// registrations in the email. Required when the email is on.
 	EnvConfirmationEmailMyEventsURL = "CONFIRMATION_EMAIL_MY_EVENTS_URL"
+
+	// EnvSnowflakeAccount, EnvSnowflakeUser, EnvSnowflakeRole,
+	// EnvSnowflakeWarehouse and EnvSnowflakePrivateKey configure the
+	// read-only Snowflake user the platform's LFX to Cvent event mapping is
+	// read with. Unset turns the mapping off; the private key is an RSA key
+	// in PEM, given as is or base64 encoded.
+	EnvSnowflakeAccount    = "SNOWFLAKE_ACCOUNT"
+	EnvSnowflakeUser       = "SNOWFLAKE_USER"
+	EnvSnowflakeRole       = "SNOWFLAKE_ROLE"
+	EnvSnowflakeWarehouse  = "SNOWFLAKE_WAREHOUSE"
+	EnvSnowflakePrivateKey = "SNOWFLAKE_PRIVATE_KEY"
 )
 
 // Default values
@@ -103,12 +122,20 @@ const (
 	// the whole account (25/s on LF's Premium tier), shared with every replica
 	// and other integration on it.
 	DefaultCventRequestsPerSecond = 5.0
+	// DefaultRegistrationFormReuse covers filling in the form: a submission
+	// within it reuses the read the form was opened from.
+	DefaultRegistrationFormReuse = 5 * time.Minute
+	// MaxRegistrationFormReuse bounds how stale a reused form read can be.
+	MaxRegistrationFormReuse = time.Hour
 	// DefaultCventBackgroundRequestsPerSecond keeps background reads well
 	// below the user-facing ones.
 	DefaultCventBackgroundRequestsPerSecond = 1.0
 
 	DefaultRegistrationStateBucket = "event-registrations"
 	DefaultCventWebhookStream      = "event-cvent-webhooks"
+
+	// DefaultSnowflakeTimeout bounds one read of the event mapping.
+	DefaultSnowflakeTimeout = time.Minute
 )
 
 // AuthUserMetadataSubject is the platform auth service's NATS request/reply

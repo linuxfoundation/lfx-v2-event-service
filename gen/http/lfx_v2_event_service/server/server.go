@@ -23,6 +23,7 @@ type Server struct {
 	Readyz                    http.Handler
 	GetRegistrationForm       http.Handler
 	CreateRegistration        http.Handler
+	CheckRegistrationDiscount http.Handler
 	GetRegistrationStatus     http.Handler
 	CancelRegistration        http.Handler
 	GetRegistrationEditForm   http.Handler
@@ -66,6 +67,7 @@ func New(
 			{"Readyz", "GET", "/readyz"},
 			{"GetRegistrationForm", "GET", "/events/{event_uid}/registration-form"},
 			{"CreateRegistration", "POST", "/events/{event_uid}/registrations"},
+			{"CheckRegistrationDiscount", "POST", "/events/{event_uid}/registration-discount-check"},
 			{"GetRegistrationStatus", "GET", "/registrations/{registration_uid}/status"},
 			{"CancelRegistration", "DELETE", "/registrations/{registration_uid}"},
 			{"GetRegistrationEditForm", "GET", "/registrations/{registration_uid}/form"},
@@ -81,6 +83,7 @@ func New(
 		Readyz:                    NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
 		GetRegistrationForm:       NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
 		CreateRegistration:        NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
+		CheckRegistrationDiscount: NewCheckRegistrationDiscountHandler(e.CheckRegistrationDiscount, mux, decoder, encoder, errhandler, formatter),
 		GetRegistrationStatus:     NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
 		CancelRegistration:        NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
 		GetRegistrationEditForm:   NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
@@ -103,6 +106,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.Readyz = m(s.Readyz)
 	s.GetRegistrationForm = m(s.GetRegistrationForm)
 	s.CreateRegistration = m(s.CreateRegistration)
+	s.CheckRegistrationDiscount = m(s.CheckRegistrationDiscount)
 	s.GetRegistrationStatus = m(s.GetRegistrationStatus)
 	s.CancelRegistration = m(s.CancelRegistration)
 	s.GetRegistrationEditForm = m(s.GetRegistrationEditForm)
@@ -124,6 +128,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountReadyzHandler(mux, h.Readyz)
 	MountGetRegistrationFormHandler(mux, h.GetRegistrationForm)
 	MountCreateRegistrationHandler(mux, h.CreateRegistration)
+	MountCheckRegistrationDiscountHandler(mux, h.CheckRegistrationDiscount)
 	MountGetRegistrationStatusHandler(mux, h.GetRegistrationStatus)
 	MountCancelRegistrationHandler(mux, h.CancelRegistration)
 	MountGetRegistrationEditFormHandler(mux, h.GetRegistrationEditForm)
@@ -318,6 +323,60 @@ func NewCreateRegistrationHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "create-registration")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountCheckRegistrationDiscountHandler configures the mux to serve the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint.
+func MountCheckRegistrationDiscountHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/events/{event_uid}/registration-discount-check", f)
+}
+
+// NewCheckRegistrationDiscountHandler creates a HTTP handler which loads the
+// HTTP request and calls the "lfx_v2_event_service" service
+// "check-registration-discount" endpoint.
+func NewCheckRegistrationDiscountHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeCheckRegistrationDiscountRequest(mux, decoder)
+		encodeResponse = EncodeCheckRegistrationDiscountResponse(encoder)
+		encodeError    = EncodeCheckRegistrationDiscountError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "check-registration-discount")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

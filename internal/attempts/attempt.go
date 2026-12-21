@@ -90,7 +90,69 @@ type Attempt struct {
 	// ReacceptAttendeeID is set when the attempt registers the person's
 	// cancelled Cvent attendee again rather than creating one.
 	ReacceptAttendeeID string
-	Progress           Progress
+	// DiscountCode is the discount code the submission carried, normalized,
+	// until the registration is confirmed. Protect it like identity: never
+	// log it in full.
+	DiscountCode string
+	Progress     Progress
+}
+
+// DiscountStep is how far an attempt's discount has got in Cvent.
+type DiscountStep string
+
+// Discount steps, in order. The attempt stays awaiting_confirmation through
+// all of them: only a read of the order showing it balanced confirms it.
+const (
+	// DiscountPlanned means the attempt carries a code and nothing has been
+	// written for it.
+	DiscountPlanned DiscountStep = "planned"
+	// DiscountApplying is recorded before the code is applied to the order
+	// item: the write may have been sent.
+	DiscountApplying DiscountStep = "applying"
+	// DiscountApplied means the order item shows the discounted amount.
+	DiscountApplied DiscountStep = "applied"
+	// DiscountRefunding is recorded before the refund of the overpayment is
+	// sent: it may have been sent, and is never sent twice.
+	DiscountRefunding DiscountStep = "refunding"
+	// DiscountRefunded means the refund was accepted.
+	DiscountRefunded DiscountStep = "refunded"
+)
+
+// rank orders the steps; an unknown step ranks first.
+func (d DiscountStep) rank() int {
+	switch d {
+	case DiscountPlanned:
+		return 1
+	case DiscountApplying:
+		return 2
+	case DiscountApplied:
+		return 3
+	case DiscountRefunding:
+		return 4
+	case DiscountRefunded:
+		return 5
+	}
+	return 0
+}
+
+// AtLeast reports whether d is s or a later step.
+func (d DiscountStep) AtLeast(s DiscountStep) bool { return d.rank() >= s.rank() }
+
+// DiscountProgress is the recovery progress of an attempt's discount.
+type DiscountProgress struct {
+	// Step is empty for an attempt without a code.
+	Step DiscountStep `json:"step,omitempty"`
+	// ItemID is the order item the code is applied to, once read.
+	ItemID string `json:"item_id,omitempty"`
+	// PriceMinor and Currency are the ticket price the code was validated
+	// against, in minor units: the discount is sent only while the live order
+	// item still shows it. Empty for an attempt recorded before they were kept.
+	PriceMinor int64  `json:"price_minor,omitempty"`
+	Currency   string `json:"currency,omitempty"`
+	// SentAt is when the write of the current step was last sent.
+	SentAt time.Time `json:"sent_at,omitzero"`
+	// Tries counts the sends of the current step.
+	Tries int `json:"tries,omitempty"`
 }
 
 // Progress is the answer-free recovery and publication progress.
@@ -143,6 +205,8 @@ type Progress struct {
 	EmailUnsure bool `json:"email_unsure,omitempty"`
 	// EmailResult is how the email ended: EmailSent, or why none will be.
 	EmailResult string `json:"email_result,omitempty"`
+	// Discount is the progress of the attempt's discount code, if it has one.
+	Discount DiscountProgress `json:"discount,omitzero"`
 }
 
 // editing reports whether an answer edit holds the attempt at now.
@@ -174,6 +238,17 @@ type Request struct {
 	FormRevision       string
 	// ReferenceID is the compact marketing attribution sent to Cvent.
 	ReferenceID string
+	// DiscountCode is the normalized discount code, empty for none. It is
+	// part of what a replay must repeat.
+	DiscountCode string
+	// DiscountSend is the code to apply in Cvent, as the event spells it,
+	// when the submission's code brings a paid ticket to zero; empty
+	// otherwise, whatever DiscountCode says. It is stored sealed.
+	DiscountSend string
+	// DiscountPriceMinor and DiscountCurrency are the price DiscountSend was
+	// validated against.
+	DiscountPriceMinor int64
+	DiscountCurrency   string
 }
 
 // Claim is the result of claiming the reservation.

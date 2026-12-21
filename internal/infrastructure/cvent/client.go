@@ -520,6 +520,7 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	var body struct {
 		AccessToken string   `json:"access_token"`
 		ExpiresIn   *float64 `json:"expires_in"`
+		Scope       string   `json:"scope"`
 	}
 	if err := decode(resp, &body); err != nil || body.AccessToken == "" {
 		// A token that cannot be read is a failure of Cvent's token service,
@@ -537,7 +538,7 @@ func (c *Client) fetchToken(ctx context.Context) (Token, error) {
 	}
 	// A short-lived token keeps half its lifetime rather than none.
 	lifetime -= min(tokenExpiryBuffer, lifetime/2)
-	token := Token{Value: body.AccessToken, ExpiresAt: c.now().Add(lifetime)}
+	token := Token{Value: body.AccessToken, ExpiresAt: c.now().Add(lifetime), Scope: body.Scope}
 	if err := c.tokens.Put(ctx, token); err != nil {
 		slog.WarnContext(ctx, "cvent token could not be cached")
 	}

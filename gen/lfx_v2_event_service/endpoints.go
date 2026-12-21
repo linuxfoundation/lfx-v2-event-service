@@ -21,6 +21,7 @@ type Endpoints struct {
 	Readyz                    goa.Endpoint
 	GetRegistrationForm       goa.Endpoint
 	CreateRegistration        goa.Endpoint
+	CheckRegistrationDiscount goa.Endpoint
 	GetRegistrationStatus     goa.Endpoint
 	CancelRegistration        goa.Endpoint
 	GetRegistrationEditForm   goa.Endpoint
@@ -61,6 +62,7 @@ func NewEndpoints(s Service) *Endpoints {
 		Readyz:                    NewReadyzEndpoint(s),
 		GetRegistrationForm:       NewGetRegistrationFormEndpoint(s, a.JWTAuth),
 		CreateRegistration:        NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		CheckRegistrationDiscount: NewCheckRegistrationDiscountEndpoint(s, a.JWTAuth),
 		GetRegistrationStatus:     NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
 		CancelRegistration:        NewCancelRegistrationEndpoint(s, a.JWTAuth),
 		GetRegistrationEditForm:   NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
@@ -81,6 +83,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.Readyz = m(e.Readyz)
 	e.GetRegistrationForm = m(e.GetRegistrationForm)
 	e.CreateRegistration = m(e.CreateRegistration)
+	e.CheckRegistrationDiscount = m(e.CheckRegistrationDiscount)
 	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
 	e.CancelRegistration = m(e.CancelRegistration)
 	e.GetRegistrationEditForm = m(e.GetRegistrationEditForm)
@@ -152,6 +155,29 @@ func NewCreateRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) go
 			return nil, err
 		}
 		return s.CreateRegistration(ctx, p)
+	}
+}
+
+// NewCheckRegistrationDiscountEndpoint returns an endpoint function that calls
+// the method "check-registration-discount" of service "lfx_v2_event_service".
+func NewCheckRegistrationDiscountEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CheckRegistrationDiscountPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.CheckRegistrationDiscount(ctx, p)
 	}
 }
 

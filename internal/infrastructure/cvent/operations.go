@@ -288,11 +288,16 @@ func feeRegistrationTypes(raw json.RawMessage) ([]string, bool) {
 	return ids, true
 }
 
-// ListQuestions reads an event's registration questions and each question's
-// choices. A question whose choices answer 404 on the first page is returned
-// with ChoicesNotFound set rather than failing the read, because a type
-// without choices may answer that way; which types that is has not been
-// verified, so the caller decides. A failure on a later page fails the read.
+// textQuestionTypes are the question types whose answers are free text,
+// which have no choices to read.
+var textQuestionTypes = map[string]bool{"OpenEndedTextOneLine": true, "OpenEndedTextCommentBox": true}
+
+// ListQuestions reads an event's registration questions and the choices of
+// each question that is not a text question (textQuestionTypes). A question
+// whose choices answer 404 on the first page is returned with
+// ChoicesNotFound set rather than failing the read, because a type without
+// choices may answer that way; which types that is has not been verified,
+// so the caller decides. A failure on a later page fails the read.
 func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -317,6 +322,11 @@ func (c *Client) ListQuestions(ctx context.Context, eventID string) ([]Question,
 	for i := range questions {
 		if !IsID(questions[i].ID) {
 			return nil, fail(ReasonBadResponse, 0)
+		}
+		if textQuestionTypes[questions[i].Type] {
+			// A text question has no choices: reading them spends a Cvent
+			// call for an empty list (LF's account, Dec 16).
+			continue
 		}
 		choices, err := c.list(ctx, "/event-questions/"+url.PathEscape(questions[i].ID)+"/choices", nil)
 		if IsReason(err, ReasonNotFound) {
@@ -359,6 +369,25 @@ func (c *Client) ListContactsBySourceID(ctx context.Context, sourceID string) ([
 	return c.listContacts(ctx, "sourceId eq "+Quote(sourceID), func(contact Contact) (bool, bool) {
 		return contact.SourceID == sourceID, contact.SourceID != ""
 	})
+}
+
+// ListContactsByEmailOrSourceID returns, in one request, every contact with
+// this email or whose sourceId is exactly this one: what ListContactsByEmail
+// and ListContactsBySourceID return together, each contact once. Cvent's
+// filter takes "or" (LF's account, Dec 17). A returned contact matching
+// neither fails the lookup unless it has both fields, since one missing
+// could be how it matched.
+func (c *Client) ListContactsByEmailOrSourceID(ctx context.Context, email, sourceID string) ([]Contact, error) {
+	if email == "" || hasControlCharacter(email) || sourceID == "" || hasControlCharacter(sourceID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	return c.listContacts(ctx, "email eq "+Quote(email)+" or sourceId eq "+Quote(sourceID),
+		func(contact Contact) (bool, bool) {
+			if strings.EqualFold(contact.Email, email) || contact.SourceID == sourceID {
+				return true, true
+			}
+			return false, contact.Email != "" && contact.SourceID != ""
+		})
 }
 
 // listContacts lists the contacts matching filter. match re-checks each one,
@@ -505,8 +534,9 @@ func (c *Client) UpdateAttendeeAnswers(ctx context.Context, u AnswerUpdate) erro
 }
 
 // GetAttendeeAnswers reads an attendee with its answers, which a plain read
-// leaves out. Answers are personal data: the caller never logs or stores
-// them.
+// leaves out in the sandbox (LF's account returns them in a plain read too,
+// except for a cancelled attendee, whose answers no read shows). Answers are
+// personal data: the caller never logs or stores them.
 func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*Attendee, []Answer, error) {
 	if !IsID(attendeeID) {
 		return nil, nil, fail(ReasonInvalidInput, 0)
@@ -540,8 +570,7 @@ func (c *Client) GetAttendeeAnswers(ctx context.Context, attendeeID string) (*At
 	return &a, answers, nil
 }
 
-// GetContact reads a contact by id. Only its identity and whether it is named
-// are kept; names and other details are not.
+// GetContact reads a contact by id, with the details it holds.
 func (c *Client) GetContact(ctx context.Context, contactID string) (*Contact, error) {
 	if !IsID(contactID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -565,14 +594,29 @@ func mapContact(raw json.RawMessage) (Contact, bool) {
 		LastModified string `json:"lastModified"`
 		FirstName    string `json:"firstName"`
 		LastName     string `json:"lastName"`
+		Company      string `json:"company"`
+		Title        string `json:"title"`
 		Deleted      bool   `json:"deleted"`
+		WorkAddress  *struct {
+			Address1    string `json:"address1"`
+			Address2    string `json:"address2"`
+			City        string `json:"city"`
+			RegionCode  string `json:"regionCode"`
+			PostalCode  string `json:"postalCode"`
+			CountryCode string `json:"countryCode"`
+		} `json:"workAddress"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil || v.ID == "" {
 		return Contact{}, false
 	}
 	contact := Contact{ID: v.ID, Email: v.Email, SourceID: v.SourceID, LastModified: v.LastModified,
 		HasFirstName: strings.TrimSpace(v.FirstName) != "", HasLastName: strings.TrimSpace(v.LastName) != "",
-		Deleted: v.Deleted}
+		Deleted: v.Deleted,
+		Details: Details{FirstName: v.FirstName, LastName: v.LastName, Company: v.Company, Title: v.Title}}
+	if a := v.WorkAddress; a != nil {
+		contact.Details.WorkAddress = Address{Address1: a.Address1, Address2: a.Address2, City: a.City,
+			RegionCode: a.RegionCode, PostalCode: a.PostalCode, CountryCode: a.CountryCode}
+	}
 	contact.Named = contact.HasFirstName && contact.HasLastName
 	return contact, true
 }
