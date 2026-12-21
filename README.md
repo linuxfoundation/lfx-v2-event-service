@@ -700,7 +700,7 @@ Behind `REGISTRATION_DISCOUNTS_ENABLED` (off by default; [lfx-self-serve#6555](h
 
 | Scope | Used for |
 |-------|----------|
-| `event/discounts:read` | `GET /events/{id}/discounts` |
+| `event/event-discounts:read` | `GET /events/{id}/discounts` |
 | `event/orders:read` | the order and its items |
 | `event/discounts:write` | `PUT /events/{id}/orders/{orderId}/items/{itemId}/discounts/{code}` |
 | `event/transactions:write` | `POST /events/{id}/transactions` (the refund) |

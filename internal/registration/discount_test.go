@@ -6,7 +6,9 @@ package registration
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -820,18 +822,18 @@ func TestACodeIsNotAppliedToAnItemBookedAtAnotherPrice(t *testing.T) {
 	assert.Empty(t, h.writer.disc.refunds)
 }
 
-func TestAnOrderNotPaidTheValidatedPriceIsNotRefunded(t *testing.T) {
+func TestAnOrderPaidLessThanTheItemsPriceIsNotRefunded(t *testing.T) {
 	h := newDiscountHarness(t)
 	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
 	a := h.stuck(t)
 	require.Len(t, h.writer.disc.refunds, 1)
 
-	// More is now shown paid than the price the code was validated against.
+	// Less is now shown paid than the item's price before the discount.
 	h.writer.disc.refundErr = nil
 	h.writer.mu.Lock()
 	for id, orders := range h.writer.orders {
 		for i := range orders {
-			orders[i].AmountPaid = 20
+			orders[i].AmountPaid = 5
 		}
 		h.writer.orders[id] = orders
 	}
@@ -841,6 +843,28 @@ func TestAnOrderNotPaidTheValidatedPriceIsNotRefunded(t *testing.T) {
 	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
 	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
 	assert.Len(t, h.writer.disc.refunds, 1, "no further refund")
+}
+
+func TestATaxedOrderIsRefundedWhatWasPaid(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	// The order was paid $11 for the $10 item: $1 of tax or a fee.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountPaid = 11
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.NotEqual(t, CodeDiscountIncomplete, a.ErrorCode, "paid more than the item is not an escalation")
+	assert.Len(t, h.writer.disc.refunds, 2, "the refund is sent")
 }
 
 func TestRecoveryOnlyModeStillWithholdsAnUnsettledDiscount(t *testing.T) {
@@ -860,4 +884,60 @@ func TestRecoveryOnlyModeStillWithholdsAnUnsettledDiscount(t *testing.T) {
 	got, err := m.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
 	assert.ErrorIs(t, err, ErrNotMadeHere, "no UID is given in this mode once settled")
 	assert.Nil(t, got)
+}
+
+func TestAnAttemptWithoutAKeptPriceIsNotCheckedAgainstOne(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	// An attempt recorded before the price was kept: it has none.
+	ctx := context.Background()
+	ptr, err := h.kv.Get(ctx, "registrations."+a.UID)
+	require.NoError(t, err)
+	rec, err := h.kv.Get(ctx, string(ptr.Value()))
+	require.NoError(t, err)
+	body := string(rec.Value())
+	require.Contains(t, body, `"price_minor":1000`, "the price was kept")
+	body = regexp.MustCompile(`,"(price_minor|currency)":("[A-Z]+"|\d+)`).ReplaceAllString(body, "")
+	require.NotContains(t, body, "price_minor")
+	require.NotContains(t, body, `"currency"`)
+	_, err = h.kv.Update(ctx, string(ptr.Value()), []byte(body), rec.Revision())
+	require.NoError(t, err)
+
+	// Cvent now shows more paid than the old price: with none kept, the refund
+	// is sent as before, not escalated.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountPaid = 20
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.NotEqual(t, CodeDiscountIncomplete, a.ErrorCode, "no kept price, no escalation")
+	assert.Len(t, h.writer.disc.refunds, 2, "the refund is sent again after the cleared send")
+}
+
+func TestRecoveryOnlyModePassesOnAStateFailure(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	// A store that cannot be read: the reader logs it, as in the other mode.
+	h.r.store = failingByAttendee{h.r.store}
+
+	_, err := h.r.UnsettledOnly().MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+
+	var stateErr *StateError
+	assert.ErrorAs(t, err, &stateErr)
+}
+
+type failingByAttendee struct{ Attempts }
+
+func (failingByAttendee) ByAttendee(context.Context, string) (*attempts.Attempt, error) {
+	return nil, errors.New("kv down")
 }
