@@ -160,7 +160,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Required("registration_type_id", "admission_item_id", "form_revision", "answers")
 			})
 			dsl.Response(dsl.StatusOK, func() {
-				dsl.Description("A confirmed registration, on replay")
+				dsl.Description("A confirmed registration, with its confirmation number")
 				dsl.Tag("status", "confirmed")
 				// A tag is left out of the body unless the body lists it.
 				dsl.Body(func() {
@@ -169,11 +169,13 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 					dsl.Attribute("error_code")
 					dsl.Attribute("next_action")
 					dsl.Attribute("fallback_url")
+					dsl.Attribute("confirmation_number")
 					dsl.Required("registration_uid", "status", "next_action")
 					dsl.Example("Confirmed", map[string]any{
-						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
-						"status":           "confirmed",
-						"next_action":      "none",
+						"registration_uid":    "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":              "confirmed",
+						"next_action":         "none",
+						"confirmation_number": "R8XKQ2M4P7N",
 					})
 				})
 			})
@@ -722,6 +724,8 @@ var RegistrationAttempt = dsl.Type("RegistrationAttempt", func() {
 	})
 	dsl.Attribute("error_code", dsl.String, "Safe reason, when the status has one")
 	nextActionAttributes()
+	dsl.Attribute("confirmation_number", dsl.String, "Cvent confirmation number, only once confirmed, so the "+
+		"confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.")
 	dsl.Required("registration_uid", "status", "next_action")
 	dsl.Example("Awaiting confirmation", map[string]any{
 		"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
