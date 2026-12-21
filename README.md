@@ -380,7 +380,7 @@ Responses:
 
 | Response                          | Meaning                                                    | Do                                                                                           |
 |-----------------------------------|------------------------------------------------------------|----------------------------------------------------------------------------------------------|
-| `200`, `status: confirmed`        | Registered.                                                | Show the confirmation (step 5). Store `registration_uid`.                                     |
+| `200`, `status: confirmed`        | Registered. Carries `confirmation_number`.                 | Show the confirmation (step 5) at once, without a status read. Store `registration_uid`.      |
 | `202`                             | Recorded; Cvent's outcome is being established.            | Store `registration_uid`; show "Confirming your registration…" and poll (step 4).            |
 | `422 registration_rejected`       | Nothing was created. Body has `registration_uid`, `error_code`, `next_action`. | Act on `next_action` (step 4).                                         |
 | `400 invalid_request`             | The submission does not fit the form; the message names at most a question ID or contact field. | Show the error on that field; let them fix and submit with a **new** key. |

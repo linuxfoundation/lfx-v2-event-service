@@ -107,12 +107,16 @@ func TestCreateStatusFollowsTheAttemptState(t *testing.T) {
 		status  int
 		body    map[string]any
 	}{
-		"confirmed replay": {
+		"confirmed, with its confirmation number": {
+			attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed, ConfirmationNumber: "N1"}, http.StatusOK,
+			map[string]any{"registration_uid": "uid-1", "status": "confirmed", "next_action": "none", "confirmation_number": "N1"},
+		},
+		"confirmed replay without a number yet": {
 			attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed}, http.StatusOK,
 			map[string]any{"registration_uid": "uid-1", "status": "confirmed", "next_action": "none"},
 		},
-		"uncertain": {
-			attempts.Attempt{UID: "uid-1", State: attempts.StateOutcomeUnknown, ErrorCode: "create_outcome_unknown"},
+		"uncertain, never with a number": {
+			attempts.Attempt{UID: "uid-1", State: attempts.StateOutcomeUnknown, ErrorCode: "create_outcome_unknown", ConfirmationNumber: "N1"},
 			http.StatusAccepted,
 			map[string]any{"registration_uid": "uid-1", "status": "outcome_unknown", "error_code": "create_outcome_unknown",
 				"next_action": "check_status"},

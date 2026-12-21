@@ -198,7 +198,7 @@ paths:
                         - answers
             responses:
                 "200":
-                    description: A confirmed registration, on replay
+                    description: A confirmed registration, with its confirmation number
                     schema:
                         $ref: '#/definitions/LfxV2EventServiceCreateRegistrationOKResponseBody'
                         required:
@@ -1437,6 +1437,10 @@ definitions:
         title: LfxV2EventServiceCreateRegistrationOKResponseBody
         type: object
         properties:
+            confirmation_number:
+                type: string
+                description: 'Cvent confirmation number, only once confirmed, so the confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.'
+                example: Omnis ut id voluptatibus.
             error_code:
                 type: string
                 description: Safe reason, when the status has one
@@ -1474,6 +1478,7 @@ definitions:
                     - failed_needs_attention
                     - cancelled
         example:
+            confirmation_number: R8XKQ2M4P7N
             next_action: none
             registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
             status: confirmed
@@ -1736,6 +1741,10 @@ definitions:
         title: RegistrationAttempt
         type: object
         properties:
+            confirmation_number:
+                type: string
+                description: 'Cvent confirmation number, only once confirmed, so the confirmation can be shown without a status read. It admits the person at check-in: do not log or share it.'
+                example: Vel animi aperiam doloribus soluta fugit.
             error_code:
                 type: string
                 description: Safe reason, when the status has one

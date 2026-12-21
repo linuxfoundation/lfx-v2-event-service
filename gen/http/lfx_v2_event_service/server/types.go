@@ -95,6 +95,10 @@ type CreateRegistrationOKResponseBody struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
 // CreateRegistrationAcceptedResponseBody is the type of the
@@ -117,6 +121,10 @@ type CreateRegistrationAcceptedResponseBody struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
 // GetRegistrationStatusResponseBody is the type of the "lfx_v2_event_service"
@@ -1262,11 +1270,12 @@ func NewGetRegistrationFormResponseBody(res *lfxv2eventservice.RegistrationForm)
 // service.
 func NewCreateRegistrationOKResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationOKResponseBody {
 	body := &CreateRegistrationOKResponseBody{
-		RegistrationUID: res.RegistrationUID,
-		Status:          res.Status,
-		ErrorCode:       res.ErrorCode,
-		NextAction:      res.NextAction,
-		FallbackURL:     res.FallbackURL,
+		RegistrationUID:    res.RegistrationUID,
+		Status:             res.Status,
+		ErrorCode:          res.ErrorCode,
+		NextAction:         res.NextAction,
+		FallbackURL:        res.FallbackURL,
+		ConfirmationNumber: res.ConfirmationNumber,
 	}
 	return body
 }
@@ -1276,11 +1285,12 @@ func NewCreateRegistrationOKResponseBody(res *lfxv2eventservice.RegistrationAtte
 // "lfx_v2_event_service" service.
 func NewCreateRegistrationAcceptedResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationAcceptedResponseBody {
 	body := &CreateRegistrationAcceptedResponseBody{
-		RegistrationUID: res.RegistrationUID,
-		Status:          res.Status,
-		ErrorCode:       res.ErrorCode,
-		NextAction:      res.NextAction,
-		FallbackURL:     res.FallbackURL,
+		RegistrationUID:    res.RegistrationUID,
+		Status:             res.Status,
+		ErrorCode:          res.ErrorCode,
+		NextAction:         res.NextAction,
+		FallbackURL:        res.FallbackURL,
+		ConfirmationNumber: res.ConfirmationNumber,
 	}
 	return body
 }

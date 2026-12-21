@@ -521,6 +521,10 @@ type RegistrationAttempt struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string
 }
 
 // RegistrationEditForm is the result type of the lfx_v2_event_service service
