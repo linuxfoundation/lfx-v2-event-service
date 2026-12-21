@@ -756,3 +756,28 @@ func TestZeroTotalsDoNotSettleAnOrderWithAChangedItem(t *testing.T) {
 	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
 	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
 }
+
+func TestAReplacementItemIsNotTakenForTheDiscountedOne(t *testing.T) {
+	for name, amount := range map[string]float64{"charged": 5, "free": 0} {
+		t.Run(name, func(t *testing.T) {
+			h := newDiscountHarness(t)
+			h.writer.disc.applyErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+			h.writer.disc.applyTakes = false
+			a := h.stuck(t)
+			require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+			sent := len(h.writer.disc.applies)
+
+			// The line the code was sent for is replaced by another one.
+			h.writer.mu.Lock()
+			h.writer.disc.items[orderID] = []cvent.OrderItem{{ID: "replacement", AmountOrdered: amount}}
+			h.writer.mu.Unlock()
+			h.writer.disc.applyErr = nil
+			a = h.passNow(t, a.UID)
+
+			assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+			assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+			assert.Len(t, h.writer.disc.applies, sent, "the code is not sent against the replacement")
+			assert.Empty(t, h.writer.disc.refunds)
+		})
+	}
+}

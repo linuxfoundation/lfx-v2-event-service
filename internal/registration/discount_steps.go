@@ -137,6 +137,13 @@ func (r *Registrar) applyDiscount(ctx context.Context, logger *slog.Logger, even
 		return discountStop, "", err
 	}
 	d := p.Attempt.Progress.Discount
+	if d.ItemID != "" && !cvent.SameID(item.ID, d.ItemID) {
+		// A line other than the one the discount was sent for: never judge,
+		// record or send the code against it.
+		logger.ErrorContext(ctx, "the order item is not the one the discount was sent for")
+		_, _, err := r.escalate(ctx, logger, p, CodeDiscountIncomplete)
+		return discountStop, "", err
+	}
 	charged := o.AmountOrdered != 0 || o.AmountPaid != 0 || o.AmountDue != 0
 	if item.AmountOrdered == 0 && (charged || d.Step == attempts.DiscountApplying) {
 		// The item shows the discounted amount: applied, whoever sent it.
