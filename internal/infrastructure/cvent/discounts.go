@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Discount codes (lfx-self-serve#6555). What is proven on the Cvent test
@@ -162,7 +163,7 @@ func (c *Client) ListOrderItems(ctx context.Context, eventID, orderID string) ([
 // read the item back and never rely on sending it again.
 func (c *Client) ApplyDiscount(ctx context.Context, a DiscountApplication) error {
 	if !IsID(a.EventID) || !IsID(a.OrderID) || !IsID(a.ItemID) || strings.TrimSpace(a.Code) == "" ||
-		len(a.Code) > 64 || hasControlCharacter(a.Code) || a.AmountOrdered < 0 || math.IsNaN(a.AmountOrdered) ||
+		utf8.RuneCountInString(a.Code) > 64 || hasControlCharacter(a.Code) || a.AmountOrdered < 0 || math.IsNaN(a.AmountOrdered) ||
 		math.IsInf(a.AmountOrdered, 0) {
 		return fail(ReasonInvalidInput, 0)
 	}

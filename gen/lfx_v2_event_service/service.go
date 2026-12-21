@@ -611,7 +611,9 @@ type RegistrationForm struct {
 	// changed and must be reloaded.
 	FormRevision string
 	// Approved tickets that Cvent currently shows open: free ones, registered for
-	// here, and paid ones, bought on Cvent. At least one is free.
+	// here, and paid ones, bought on Cvent. At least one is free, unless discount
+	// codes are on: then a paid ticket alone is offered, since a code may bring it
+	// to zero.
 	Tickets []*FormTicket
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.

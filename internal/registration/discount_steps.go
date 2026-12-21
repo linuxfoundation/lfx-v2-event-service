@@ -191,8 +191,9 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 		// Nothing left to refund: the order total may still be catching up.
 		return discountWait, CodeDiscountPending, nil
 	}
-	if d.Step.AtLeast(attempts.DiscountRefunding) {
-		// A refund was sent: never send it again. Wait for the order to show
+	if d.Step.AtLeast(attempts.DiscountRefunding) && !d.SentAt.IsZero() {
+		// A refund was sent (a send Cvent did not process is cleared, and sent
+		// again): never send it again. Wait for the order to show
 		// it, and after the window hand it to an operator.
 		if now.Before(d.SentAt.Add(discountWriteWindow)) {
 			return discountWait, CodeDiscountPending, nil

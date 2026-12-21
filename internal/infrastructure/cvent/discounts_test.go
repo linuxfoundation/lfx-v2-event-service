@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,19 @@ func TestApplyDiscountStatuses(t *testing.T) {
 		assert.Equal(t, want, reason(t, err), "status %d", status)
 		assert.NotContains(t, logs.String(), secret, "status %d", status)
 	}
+}
+
+func TestACodeIsLimitedInCharactersNotBytes(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusCreated, map[string]any{})
+	})
+	apply := func(code string) error {
+		return c.ApplyDiscount(context.Background(), DiscountApplication{EventID: eventID, OrderID: orderID,
+			ItemID: orderItem, Code: code})
+	}
+
+	assert.NoError(t, apply(strings.Repeat("é", 64)), "64 characters is within the limit the API and NormalizeCode allow")
+	assert.Equal(t, ReasonInvalidInput, reason(t, apply(strings.Repeat("é", 65))))
 }
 
 func TestApplyDiscountRefusesWhatCannotBeSent(t *testing.T) {

@@ -112,8 +112,9 @@ type DiscountCheck struct {
 	// PriceBeforeMinor and PriceAfterMinor are in the currency's minor units.
 	PriceBeforeMinor int64
 	PriceAfterMinor  int64
-	// Native says the price after the code is zero, so the person registers
-	// here. Otherwise they register on Cvent, at FallbackURL.
+	// Native says the person registers here: the price after the code is zero,
+	// or the ticket is free and needs no code. Otherwise they register on
+	// Cvent, at FallbackURL.
 	Native      bool
 	FallbackURL string
 }
@@ -159,7 +160,8 @@ func (t *Tickets) checkCode(ctx context.Context, eventUID string, event config.E
 	data *cventData, code string) (*DiscountCheck, error) {
 	ticket, reason := data.evaluate(approved)
 	if reason == "" {
-		return &DiscountCheck{Reason: DiscountNotNeeded, Currency: ticket.Fee.Currency}, nil
+		// Free already: the person registers here, and the code is not applied.
+		return &DiscountCheck{Reason: DiscountNotNeeded, Currency: ticket.Fee.Currency, Native: true}, nil
 	}
 	if reason != ReasonNotFree {
 		return nil, &UnavailableError{Reason: reason}
@@ -167,7 +169,8 @@ func (t *Tickets) checkCode(ctx context.Context, eventUID string, event config.E
 	fallback := cmp.Or(approved.RegistrationURL, event.FallbackURL)
 	paid, reason := data.paidTicket(approved, fallback)
 	if reason != "" {
-		return &DiscountCheck{Reason: DiscountPriceUnknown, FallbackURL: fallback}, nil
+		// Without a certain price there is nothing to show before or after.
+		return nil, &UnavailableError{Reason: reason}
 	}
 	discounts, err := t.discountList(ctx, event.CventEventID)
 	if err != nil {

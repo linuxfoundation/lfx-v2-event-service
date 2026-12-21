@@ -2173,7 +2173,7 @@ definitions:
                 type: array
                 items:
                     $ref: '#/definitions/FormTicket'
-                description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free.'
+                description: 'Approved tickets that Cvent currently shows open: free ones, registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are on: then a paid ticket alone is offered, since a code may bring it to zero.'
                 example:
                     - admission_item_id: Eaque velit.
                       fee:

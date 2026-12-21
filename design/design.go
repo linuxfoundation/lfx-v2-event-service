@@ -853,7 +853,8 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, choices, required questions and question links. "+
 		"Send it back on submit; a different current revision means the form changed and must be reloaded.")
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open: free ones, "+
-		"registered for here, and paid ones, bought on Cvent. At least one is free.")
+		"registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are "+
+		"on: then a paid ticket alone is offered, since a code may bring it to zero.")
 	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
 	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+

@@ -100,6 +100,18 @@ func TestADiscountCheckOfACodeThatDoesNotApplyReturnsTheReasonAndNoCode(t *testi
 	assert.Equal(t, "cvent", body["route"])
 }
 
+func TestADiscountCheckOfAFreeTicketKeepsTheNativeRoute(t *testing.T) {
+	d := &fakeDiscounts{check: &registration.DiscountCheck{Reason: registration.DiscountNotNeeded, Currency: "USD",
+		Native: true}}
+
+	rec, body := postDiscount(t, discountHandler(d), "good", discountBody)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, false, body["valid"])
+	assert.Equal(t, "not_needed", body["reason"])
+	assert.Equal(t, "native", body["route"], "a code typed on a free ticket does not send the person to Cvent")
+}
+
 func TestADiscountCheckIsOffUnlessTurnedOn(t *testing.T) {
 	rec, body := postDiscount(t, discountHandler(nil), "good", discountBody)
 

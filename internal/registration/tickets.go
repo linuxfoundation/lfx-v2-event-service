@@ -281,7 +281,9 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 	}
 	// The form is for registering here: an event with only paid tickets
 	// sends the person to Cvent, as one with none does.
-	if native == 0 {
+	// With discount codes on, a paid ticket is offered too: a code may bring
+	// it to $0, and the form carries what a submission needs.
+	if native == 0 && !(t.DiscountsOn() && len(tickets) > 0) {
 		err := &UnavailableError{Reason: ReasonNoEligibleTicket}
 		logUnavailable(ctx, eventUID, err)
 		return nil, err

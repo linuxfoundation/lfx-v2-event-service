@@ -262,8 +262,40 @@ func TestAFreeTicketNeedsNoCode(t *testing.T) {
 	tickets := paidTickets(t, h.reader, fallback, "", false).WithDiscounts(h.reader)
 	res, err := tickets.CheckDiscount(context.Background(), eventUID, attendeeType, itemID, codeFree)
 	require.NoError(t, err)
-	assert.False(t, res.Valid)
+	assert.False(t, res.Valid, "no discount is applied")
 	assert.Equal(t, DiscountNotNeeded, res.Reason)
+	assert.True(t, res.Native, "a free ticket is registered for here, with or without a code")
+}
+
+func TestAPriceThatIsNotCertainIsUnavailableNotZero(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.reader.fees = append(h.reader.fees, cvent.FeeItem{ID: "f3", Amount: 20, Currency: "USD", ProductID: itemID,
+		Active: ptr(true), RegistrationTypeIDs: []string{sponsorType}})
+
+	res, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+
+	assert.Nil(t, res, "no zero-valued prices are answered")
+	assert.Equal(t, ReasonFeeUnknown, reason(t, err))
+}
+
+func TestAnEventOfOnlyPaidTicketsHasAFormWhenCodesAreOn(t *testing.T) {
+	h := newDiscountHarness(t)
+
+	offer, err := h.r.tickets.Offer(context.Background(), eventUID)
+	require.NoError(t, err)
+	require.Len(t, offer.Tickets, 1)
+	assert.False(t, offer.Tickets[0].Native(), "the ticket is paid: a code may bring it to zero")
+
+	form, err := h.r.tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err, "the form carries the questions and the revision a submission needs")
+	sub := h.discounted("k", codeFree).Submission
+	sub.FormRevision = form.Revision
+	_, _, err = h.r.tickets.CheckSubmission(context.Background(), eventUID, sub)
+	require.NoError(t, err)
+
+	off := paidTickets(t, h.reader, fallback, "", true)
+	_, err = off.Offer(context.Background(), eventUID)
+	assert.Equal(t, ReasonNoEligibleTicket, reason(t, err), "without codes an event of only paid tickets is bought on Cvent")
 }
 
 func TestSubmissionsWithACodeAreChecked(t *testing.T) {
@@ -429,6 +461,22 @@ func TestARefundCventRefusedLeavesAnOverpaidOrderForAnOperator(t *testing.T) {
 	assert.Equal(t, CodeDiscountRefused, a.ErrorCode)
 	assert.Len(t, h.writer.disc.applies, 1)
 	assert.Empty(t, a.ConfirmationNumber)
+}
+
+func TestAThrottledRefundIsSentAgainNotEscalated(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	require.Len(t, h.writer.disc.refunds, 1, "the first was not processed")
+
+	h.writer.disc.refundErr = nil
+	a = h.passNow(t, a.UID)
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateConfirmed, a.State, "a refund Cvent did not process is retried, not escalated")
+	assert.Len(t, h.writer.disc.refunds, 2)
+	assert.Len(t, h.writer.disc.applies, 1)
 }
 
 func TestARefundIsNeverSentTwice(t *testing.T) {

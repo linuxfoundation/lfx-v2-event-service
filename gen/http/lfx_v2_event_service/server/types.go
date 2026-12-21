@@ -82,7 +82,9 @@ type GetRegistrationFormResponseBody struct {
 	// changed and must be reloaded.
 	FormRevision string `form:"form_revision" json:"form_revision" xml:"form_revision"`
 	// Approved tickets that Cvent currently shows open: free ones, registered for
-	// here, and paid ones, bought on Cvent. At least one is free.
+	// here, and paid ones, bought on Cvent. At least one is free, unless discount
+	// codes are on: then a paid ticket alone is offered, since a code may bring it
+	// to zero.
 	Tickets []*FormTicketResponseBody `form:"tickets" json:"tickets" xml:"tickets"`
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
