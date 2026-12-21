@@ -99,7 +99,11 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 		VenueCity:          optional(e.Venue.City),
 		VenueAddress:       optional(e.Venue.Address1),
 	}
-	s.addRegistrationUID(ctx, out, principal.Principal, p.EventUID)
+	if !s.addRegistrationUID(ctx, out, principal.Principal, p.EventUID) {
+		// Cvent shows the attendee Accepted, at full price, while its discount
+		// is not settled: that is not a confirmed registration yet.
+		return nil, errRegistrationNotFound()
+	}
 	return out, nil
 }
 
@@ -109,21 +113,25 @@ func (s *Service) GetMyRegistration(ctx context.Context, p *svc.GetMyRegistratio
 // while a cancellation already sent is read back. A
 // paid registration is found only when cancelled, which would cost a Cvent
 // read on every view. The state store alone is read: when it fails, the
-// registration is returned without them.
-func (s *Service) addRegistrationUID(ctx context.Context, out *svc.AcceptedRegistration, principal, eventUID string) {
+// registration is returned without them. It reports false for a registration
+// made here whose discount is not settled, which is not returned.
+func (s *Service) addRegistrationUID(ctx context.Context, out *svc.AcceptedRegistration, principal, eventUID string) bool {
 	if s.madeHere == nil {
-		return
+		return true
 	}
 	a, err := s.madeHere.MadeHere(ctx, principal, eventUID, out.AttendeeID)
 	switch {
+	case errors.Is(err, registration.ErrDiscountUnsettled):
+		return false
 	case errors.Is(err, registration.ErrNotMadeHere):
-		return
+		return true
 	case err != nil:
 		slog.WarnContext(ctx, "registration read without its uid: state store failed", "event_uid", eventUID, log.ErrKey, err)
-		return
+		return true
 	}
 	out.RegistrationUID = &a.UID
 	// A cancellation already sent is being read back: it is not offered again.
 	canCancel := s.canceller != nil && a.Origin != attempts.OriginCvent && !a.Progress.CancelSent()
 	out.CanCancel = &canCancel
+	return true
 }

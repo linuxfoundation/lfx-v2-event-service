@@ -781,3 +781,23 @@ func TestAReplacementItemIsNotTakenForTheDiscountedOne(t *testing.T) {
 		})
 	}
 }
+
+func TestAnUnsettledDiscountedRegistrationIsNotReadAsMadeHere(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	require.NotEmpty(t, a.AttendeeID)
+
+	got, err := h.r.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+	assert.ErrorIs(t, err, ErrDiscountUnsettled)
+	assert.Nil(t, got)
+
+	h.writer.disc.refundErr = nil
+	a = h.passNow(t, a.UID)
+	a = h.passNow(t, a.UID)
+	require.Equal(t, attempts.StateConfirmed, a.State)
+	got, err = h.r.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+	require.NoError(t, err, "found once the discount is settled")
+	assert.Equal(t, a.UID, got.UID)
+}
