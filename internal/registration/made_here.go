@@ -83,8 +83,11 @@ type UnsettledOnly struct{ r *Registrar }
 // MadeHere fails with ErrDiscountUnsettled for a registration that waits on a
 // discount, and with ErrNotMadeHere for anything else.
 func (u UnsettledOnly) MadeHere(ctx context.Context, principal, eventUID, attendeeID string) (*attempts.Attempt, error) {
-	if _, err := u.r.MadeHere(ctx, principal, eventUID, attendeeID); errors.Is(err, ErrDiscountUnsettled) {
-		return nil, err
+	_, err := u.r.MadeHere(ctx, principal, eventUID, attendeeID)
+	switch {
+	case err == nil, errors.Is(err, ErrNotMadeHere):
+		return nil, ErrNotMadeHere
 	}
-	return nil, ErrNotMadeHere
+	// An unsettled discount, or a store failure the reader logs.
+	return nil, err
 }

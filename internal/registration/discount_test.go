@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -860,4 +861,60 @@ func TestRecoveryOnlyModeStillWithholdsAnUnsettledDiscount(t *testing.T) {
 	got, err := m.MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
 	assert.ErrorIs(t, err, ErrNotMadeHere, "no UID is given in this mode once settled")
 	assert.Nil(t, got)
+}
+
+func TestAnAttemptWithoutAKeptPriceIsNotCheckedAgainstOne(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	// An attempt recorded before the price was kept: it has none.
+	ctx := context.Background()
+	ptr, err := h.kv.Get(ctx, "registrations."+a.UID)
+	require.NoError(t, err)
+	rec, err := h.kv.Get(ctx, string(ptr.Value()))
+	require.NoError(t, err)
+	body := string(rec.Value())
+	require.Contains(t, body, `"price_minor":1000`, "the price was kept")
+	body = regexp.MustCompile(`,"(price_minor|currency)":("[A-Z]+"|\d+)`).ReplaceAllString(body, "")
+	require.NotContains(t, body, "price_minor")
+	require.NotContains(t, body, `"currency"`)
+	_, err = h.kv.Update(ctx, string(ptr.Value()), []byte(body), rec.Revision())
+	require.NoError(t, err)
+
+	// Cvent now shows more paid than the old price: with none kept, the refund
+	// is sent as before, not escalated.
+	h.writer.disc.refundErr = nil
+	h.writer.mu.Lock()
+	for id, orders := range h.writer.orders {
+		for i := range orders {
+			orders[i].AmountPaid = 20
+		}
+		h.writer.orders[id] = orders
+	}
+	h.writer.mu.Unlock()
+	a = h.passNow(t, a.UID)
+
+	assert.NotEqual(t, CodeDiscountIncomplete, a.ErrorCode, "no kept price, no escalation")
+	assert.Len(t, h.writer.disc.refunds, 2, "the refund is sent again after the cleared send")
+}
+
+func TestRecoveryOnlyModePassesOnAStateFailure(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+	// A store that cannot be read: the reader logs it, as in the other mode.
+	h.r.store = failingByAttendee{h.r.store}
+
+	_, err := h.r.UnsettledOnly().MadeHere(context.Background(), a.Principal, a.EventUID, a.AttendeeID)
+
+	var stateErr *StateError
+	assert.ErrorAs(t, err, &stateErr)
+}
+
+type failingByAttendee struct{ Attempts }
+
+func (failingByAttendee) ByAttendee(context.Context, string) (*attempts.Attempt, error) {
+	return nil, errors.New("kv down")
 }
