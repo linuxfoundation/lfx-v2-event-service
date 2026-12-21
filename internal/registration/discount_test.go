@@ -259,7 +259,9 @@ func TestDiscountsReadOnceAWindowAndOnlyWhenOn(t *testing.T) {
 	assert.Equal(t, ReasonDiscountsOff, reason(t, err))
 
 	h.reader.discountsErr = &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}
-	h.r.tickets.codes = discountCache{}
+	h.r.tickets.codes.mu.Lock()
+	h.r.tickets.codes.by = nil
+	h.r.tickets.codes.mu.Unlock()
 	_, err = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
 	var upstream *UpstreamError
 	assert.ErrorAs(t, err, &upstream, "a code is never judged on codes that could not be read")
@@ -599,7 +601,9 @@ func TestTheCodeIsNeverLoggedOrKeptInTheClear(t *testing.T) {
 
 	a := h.registerWith(t, "k1", codeFree)
 	_, _ = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
-	h.r.tickets.codes = discountCache{}
+	h.r.tickets.codes.mu.Lock()
+	h.r.tickets.codes.by = nil
+	h.r.tickets.codes.mu.Unlock()
 	h.reader.discountsErr = &cvent.Error{Reason: cvent.ReasonServerError}
 	_, _ = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
 
@@ -645,6 +649,7 @@ func TestAWriteThatNeverLeftIsRetriedNotEscalated(t *testing.T) {
 	for name, reasonOf := range map[string]cvent.Reason{
 		"network (the limiter or the token request)": cvent.ReasonNetwork,
 		"a server error from the token endpoint":     cvent.ReasonServerError,
+		"a rejected token":                           cvent.ReasonUnauthorized,
 	} {
 		t.Run(name+", discount", func(t *testing.T) {
 			h := newDiscountHarness(t)
@@ -706,4 +711,24 @@ func TestConcurrentChecksOfOneEventShareOneRead(t *testing.T) {
 	wg.Wait()
 
 	assert.Equal(t, int32(1), h.reader.discountReads.Load(), "five checks at once cost Cvent one read")
+}
+
+func TestACancelledCheckStopsWaitingForTheSharedRead(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.reader.discountBlock = make(chan struct{})
+	defer close(h.reader.discountBlock)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.r.CheckDiscount(ctx, eventUID, sponsorType, itemID, codeFree)
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return h.reader.discountReads.Load() >= 1 }, 2*time.Second, time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the check kept waiting for the shared read")
+	}
 }

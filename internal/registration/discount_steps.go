@@ -172,7 +172,8 @@ func (r *Registrar) applyDiscount(ctx context.Context, logger *slog.Logger, even
 		if _, cerr := p.ClearDiscountSend(ctx); cerr != nil {
 			return discountWait, "", cerr
 		}
-		return discountWait, CodeDiscountPending, nil
+		// The error itself, so an outage is not counted as a settlement miss.
+		return discountWait, "", err
 	case writeNotProcessed(err):
 		logger.ErrorContext(ctx, "cvent refused the discount; the order stays at full price",
 			"code_hint", CodeHint(code), log.ErrKey, err)
@@ -237,7 +238,8 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 		if _, cerr := p.ClearDiscountSend(ctx); cerr != nil {
 			return discountWait, "", cerr
 		}
-		return discountWait, CodeDiscountPending, nil
+		// The error itself, so an outage is not counted as a settlement miss.
+		return discountWait, "", err
 	case writeNotProcessed(err):
 		logger.ErrorContext(ctx, "cvent refused the discount refund; the order is overpaid", log.ErrKey, err)
 		_, _, err := r.escalate(ctx, logger, p, CodeDiscountRefused)
@@ -250,7 +252,8 @@ func (r *Registrar) refundDiscount(ctx context.Context, logger *slog.Logger, eve
 // notSent reports whether a write failed before Cvent could judge it, or only
 // because of its rate or quota, which says nothing against the write: the rate
 // limiter or the token request failed (network, a server error from the token
-// endpoint), or Cvent answered 429. A write that reached Cvent and failed is
+// endpoint), Cvent answered 429, or it rejected a token the client
+// has since dropped (401, so the next send uses a fresh one). A write that reached Cvent and failed is
 // an outcome unknown, never one of these.
 func notSent(err error) bool {
 	var e *cvent.Error
@@ -258,7 +261,8 @@ func notSent(err error) bool {
 		return false
 	}
 	switch e.Reason {
-	case cvent.ReasonRateLimited, cvent.ReasonQuotaExhausted, cvent.ReasonNetwork, cvent.ReasonServerError:
+	case cvent.ReasonRateLimited, cvent.ReasonQuotaExhausted, cvent.ReasonNetwork, cvent.ReasonServerError,
+		cvent.ReasonUnauthorized:
 		return true
 	}
 	return false

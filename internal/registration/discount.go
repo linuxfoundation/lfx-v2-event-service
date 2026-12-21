@@ -285,7 +285,7 @@ func (t *Tickets) discountList(ctx context.Context, cventEventID string) ([]cven
 	}
 	// Concurrent checks of one event, whoever makes them, share one read, so
 	// they cannot multiply Cvent's paginated calls.
-	v, err, _ := t.codes.flight.Do(cventEventID, func() (any, error) {
+	ch := t.codes.flight.DoChan(cventEventID, func() (any, error) {
 		readAt := t.now()
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formReadTimeout)
 		defer cancel()
@@ -301,8 +301,15 @@ func (t *Tickets) discountList(ctx context.Context, cventEventID string) ([]cven
 		t.codes.mu.Unlock()
 		return items, nil
 	})
-	if err != nil {
-		return nil, &UpstreamError{Err: err}
+	// Each caller stops waiting when it goes away, without cancelling the
+	// read the others share.
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, &UpstreamError{Err: res.Err}
+		}
+		return res.Val.([]cvent.Discount), nil
 	}
-	return v.([]cvent.Discount), nil
 }
