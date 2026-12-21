@@ -13,6 +13,9 @@ import (
 type Token struct {
 	Value     string
 	ExpiresAt time.Time
+	// Scope is the space-separated scopes Cvent granted, when its token
+	// response says.
+	Scope string
 }
 
 // TokenCache holds the current token. A cache shared by every replica (for

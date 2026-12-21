@@ -67,6 +67,7 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 				AdmissionItemID:    p.AdmissionItemID,
 				FormRevision:       p.FormRevision,
 				Answers:            answers,
+				DiscountCode:       deref(p.DiscountCode),
 			},
 			Attribution: p.Attribution,
 			Contact:     contactDetails(p.Contact),

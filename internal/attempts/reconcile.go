@@ -191,6 +191,16 @@ func (p *Pass) Prompted() bool { return p.prompted }
 // to Cvent and still unresolved, however long ago it was sent.
 func (p *Pass) ReadsBackCancel() bool { return p.cancelSent }
 
+// RecordDiscount is Store.RecordDiscount within the pass.
+func (p *Pass) RecordDiscount(ctx context.Context, step DiscountStep, itemID string, send bool) (*Attempt, error) {
+	return p.record(p.s.RecordDiscount(p.ctx(ctx), p.Attempt.UID, step, itemID, send))
+}
+
+// ClearDiscountSend is Store.ClearDiscountSend within the pass.
+func (p *Pass) ClearDiscountSend(ctx context.Context) (*Attempt, error) {
+	return p.record(p.s.ClearDiscountSend(p.ctx(ctx), p.Attempt.UID))
+}
+
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
 func (p *Pass) RecordMiss(ctx context.Context) (*Attempt, error) {

@@ -36,6 +36,10 @@ type Writer interface {
 	GetAttendeeAnswers(ctx context.Context, attendeeID string) (*cvent.Attendee, []cvent.Answer, error)
 	GetContact(ctx context.Context, contactID string) (*cvent.Contact, error)
 	ListOrdersForAttendee(ctx context.Context, eventID, attendeeID string) ([]cvent.Order, error)
+	// The discount calls are used only by an attempt that carries a code.
+	ListOrderItems(ctx context.Context, eventID, orderID string) ([]cvent.OrderItem, error)
+	ApplyDiscount(ctx context.Context, application cvent.DiscountApplication) error
+	RefundOverpayment(ctx context.Context, refund cvent.Refund) error
 }
 
 // Attempts is the attempt store that creating a registration uses.
@@ -203,6 +207,8 @@ type Registrar struct {
 	// leaves it to reconciliation.
 	cancelDelays []time.Duration
 	cancelBudget time.Duration
+	// now is the clock the discount steps' windows count by.
+	now func() time.Time
 }
 
 // NewRegistrar returns a Registrar.
@@ -210,7 +216,7 @@ func NewRegistrar(tickets *Tickets, writer Writer, store Attempts, opts ...Optio
 	r := &Registrar{tickets: tickets, cvent: writer, store: store, rs: newReconcileState(), metrics: newMetrics(nil),
 		quota: &cvent.LocalQuotaGate{}, ownedQuota: true,
 		confirmDelays: confirmDelays, confirmBudget: confirmBudget,
-		cancelDelays: cancelDelays, cancelBudget: cancelBudget}
+		cancelDelays: cancelDelays, cancelBudget: cancelBudget, now: time.Now}
 	for _, opt := range opts {
 		opt(r)
 	}
@@ -235,6 +241,12 @@ type Profiles interface {
 // job title and work address from their LFX profile.
 func WithProfiles(p Profiles) Option {
 	return func(r *Registrar) { r.profiles = p }
+}
+
+// CheckDiscount says what a discount code does to a ticket's price; see
+// Tickets.CheckDiscount.
+func (r *Registrar) CheckDiscount(ctx context.Context, eventUID, registrationTypeID, admissionItemID, code string) (*DiscountCheck, error) {
+	return r.tickets.CheckDiscount(ctx, eventUID, registrationTypeID, admissionItemID, code)
 }
 
 // FallbackURL returns the event's configured Cvent registration page.
@@ -276,7 +288,12 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	if strings.TrimSpace(who.Email) == "" {
 		return nil, ErrNoEmail
 	}
+	code, err := NormalizeCode(req.Submission.DiscountCode)
+	if err != nil {
+		return nil, err
+	}
 	areq := attempts.Request{
+		DiscountCode:       code,
 		Principal:          who.Principal,
 		EventUID:           req.EventUID,
 		IdempotencyKey:     req.IdempotencyKey,
@@ -354,6 +371,8 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		return nil, "", err
 	}
 
+	// The code the event spells, when it brings the price to zero here.
+	areq.DiscountSend = selection.DiscountCode
 	claim, err := r.store.Claim(ctx, areq)
 	var busy *attempts.BusyError
 	switch {

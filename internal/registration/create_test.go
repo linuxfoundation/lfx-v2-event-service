@@ -126,6 +126,8 @@ type fakeWriter struct {
 	// account does some: a re-acceptance clearing one is refused (422).
 	reacceptRefusesClear []string
 	calls                atomic.Int32
+	// disc simulates the discount calls (discount_test.go).
+	disc discountSim
 }
 
 func newWriter() *fakeWriter {

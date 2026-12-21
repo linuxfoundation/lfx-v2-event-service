@@ -32,6 +32,14 @@ type Service interface {
 	// attempt without contacting Cvent again. A recorded attempt is not a
 	// confirmed registration: 202 means the outcome is still being established.
 	CreateRegistration(context.Context, *CreateRegistrationPayload) (res *RegistrationAttempt, err error)
+	// Check a discount code against a ticket before submitting: whether it applies
+	// and what the price is before and after it. Only when discount codes are on
+	// (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the
+	// body, never the URL. A code that brings the price to zero is registered for
+	// here (route native); one that leaves a price above zero is bought on Cvent
+	// (route cvent, with fallback_url and the code to enter there). Nothing is
+	// written.
+	CheckRegistrationDiscount(context.Context, *CheckRegistrationDiscountPayload) (res *DiscountCheckResult, err error)
 	// Read the answer-free status of the signed-in user's registration attempt.
 	// Only the person who submitted it may read it. The confirmation number is
 	// included only once the registration is confirmed. Status is read from the
@@ -150,7 +158,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [14]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [15]string{"livez", "readyz", "get-registration-form", "create-registration", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -209,6 +217,21 @@ type CancelRegistrationPayload struct {
 	BearerToken *string
 	// Registration attempt UID
 	RegistrationUID string
+}
+
+// CheckRegistrationDiscountPayload is the payload type of the
+// lfx_v2_event_service service check-registration-discount method.
+type CheckRegistrationDiscountPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID string
+	// Admission item ID of the chosen ticket
+	AdmissionItemID string
+	// The code the person entered, typed or from ?code=
+	DiscountCode string
 }
 
 type ConflictError struct {
@@ -274,6 +297,12 @@ type CreateRegistrationPayload struct {
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
 	Attribution map[string]string
+	// A discount code the person entered. Only when discount codes are on, and
+	// only a code that brings a paid ticket to zero is registered for here; one
+	// that does not apply is 400 invalid_request, and one that leaves a price
+	// above zero is 409 registration_unavailable (check it first with the discount
+	// check). Never stored in the clear, logged or sent to analytics.
+	DiscountCode *string
 	// The contact details the person confirmed or edited, starting from the form's
 	// contact. first_name and last_name are required; a value Cvent would refuse
 	// gets 400 invalid_request naming the field. Used to create the person's Cvent
@@ -286,6 +315,30 @@ type CreateRegistrationPayload struct {
 	// Without it, the contact is filled from their LFX profile and an existing one
 	// is used as it is. Never stored or logged.
 	Contact *ContactDetails
+}
+
+// DiscountCheckResult is the result type of the lfx_v2_event_service service
+// check-registration-discount method.
+type DiscountCheckResult struct {
+	// Whether the code applies to the ticket
+	Valid bool
+	// Why the code does not apply, when it does not
+	Reason *string
+	// The ticket's price before the code
+	PriceBefore *TicketFee
+	// The ticket's price after the code; equal to price_before when the code does
+	// not apply
+	PriceAfter *TicketFee
+	// Where the person registers with this code: native, here, when the price
+	// after is zero; cvent otherwise (also when the code does not apply and the
+	// ticket is paid)
+	Route string
+	// The Cvent page where the ticket is bought, for route cvent when one is
+	// configured. It carries no code: Cvent's link parameter for one is not
+	// confirmed.
+	FallbackURL *string
+	// The code to enter on Cvent, for route cvent with a valid code
+	FallbackCode *string
 }
 
 type EditAnswer struct {

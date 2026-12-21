@@ -89,6 +89,104 @@ paths:
                 - http
             security:
                 - jwt_header_Authorization: []
+    /events/{event_uid}/registration-discount-check:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: check-registration-discount lfx_v2_event_service
+            description: 'Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.'
+            operationId: lfx_v2_event_service#check-registration-discount
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: Check-Registration-DiscountRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceCheckRegistrationDiscountRequestBody'
+                    required:
+                        - registration_type_id
+                        - admission_item_id
+                        - discount_code
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/DiscountCheckResult'
+                        required:
+                            - valid
+                            - price_before
+                            - price_after
+                            - route
+                "400":
+                    description: 'BadRequest: The code is malformed'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The ticket is not offered to this user, or the session impersonates the user'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Discount codes or native registration are off, or the event is not configured or enabled for it'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: The event or ticket cannot be registered for natively right now'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many checks by this caller; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent could not be read; retry later'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/registration-form:
         get:
             tags:
@@ -1122,6 +1220,63 @@ definitions:
             last_name: Doe
             postal_code: "94105"
             region_code: CA
+    DiscountCheckResult:
+        title: DiscountCheckResult
+        type: object
+        properties:
+            fallback_code:
+                type: string
+                description: The code to enter on Cvent, for route cvent with a valid code
+                example: Dolorem eius et voluptatem ut.
+            fallback_url:
+                type: string
+                description: 'The Cvent page where the ticket is bought, for route cvent when one is configured. It carries no code: Cvent''s link parameter for one is not confirmed.'
+                example: https://cvent.me/example
+                format: uri
+            price_after:
+                $ref: '#/definitions/TicketFee'
+            price_before:
+                $ref: '#/definitions/TicketFee'
+            reason:
+                type: string
+                description: Why the code does not apply, when it does not
+                example: unknown_code
+                enum:
+                    - unknown_code
+                    - inactive
+                    - not_applicable
+                    - auto_applied
+                    - not_needed
+                    - price_unknown
+            route:
+                type: string
+                description: 'Where the person registers with this code: native, here, when the price after is zero; cvent otherwise (also when the code does not apply and the ticket is paid)'
+                example: cvent
+                enum:
+                    - native
+                    - cvent
+            valid:
+                type: boolean
+                description: Whether the code applies to the ticket
+                example: false
+        description: Whether a discount code applies to a ticket, and its price before and after.
+        example:
+            fallback_code: Dolorem eius et voluptatem ut.
+            fallback_url: https://cvent.me/example
+            price_after:
+                amount_minor: 0
+                currency: USD
+            price_before:
+                amount_minor: 0
+                currency: USD
+            reason: unknown_code
+            route: cvent
+            valid: false
+        required:
+            - valid
+            - price_before
+            - price_after
+            - route
     EditAnswer:
         title: EditAnswer
         type: object
@@ -1433,6 +1588,34 @@ definitions:
             - event_uid
             - status
             - next_action
+    LfxV2EventServiceCheckRegistrationDiscountRequestBody:
+        title: LfxV2EventServiceCheckRegistrationDiscountRequestBody
+        type: object
+        properties:
+            admission_item_id:
+                type: string
+                description: Admission item ID of the chosen ticket
+                example: 3p
+                minLength: 1
+            discount_code:
+                type: string
+                description: The code the person entered, typed or from ?code=
+                example: fb
+                minLength: 1
+                maxLength: 64
+            registration_type_id:
+                type: string
+                description: Registration type ID of the chosen ticket
+                example: sqs
+                minLength: 1
+        example:
+            admission_item_id: 3p
+            discount_code: fb
+            registration_type_id: sqs
+        required:
+            - registration_type_id
+            - admission_item_id
+            - discount_code
     LfxV2EventServiceCreateRegistrationOKResponseBody:
         title: LfxV2EventServiceCreateRegistrationOKResponseBody
         type: object
@@ -1525,6 +1708,11 @@ definitions:
                 maxProperties: 20
             contact:
                 $ref: '#/definitions/ContactDetails'
+            discount_code:
+                type: string
+                description: A discount code the person entered. Only when discount codes are on, and only a code that brings a paid ticket to zero is registered for here; one that does not apply is 400 invalid_request, and one that leaves a price above zero is 409 registration_unavailable (check it first with the discount check). Never stored in the clear, logged or sent to analytics.
+                example: zod
+                maxLength: 64
             form_revision:
                 type: string
                 description: form_revision of the form the answers were given on
@@ -1562,6 +1750,7 @@ definitions:
                 last_name: Doe
                 postal_code: "94105"
                 region_code: CA
+            discount_code: zod
             form_revision: x2
             registration_type_id: mv
         required:

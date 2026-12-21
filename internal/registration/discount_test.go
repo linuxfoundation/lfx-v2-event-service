@@ -1,0 +1,567 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
+)
+
+const (
+	orderID    = "0d0d0d0d-0000-4000-8000-000000000001"
+	orderItem1 = "17e17e17-0000-4000-8000-000000000001"
+	// codeFree is a 100% code, which brings the $10 Sponsor ticket to zero.
+	codeFree = "LFXTEST100"
+)
+
+// discountSim is Cvent's order for one attendee, as Phase 0 found it
+// (lfx-self-serve#6555): the create books the full price, a discount lowers
+// the item at once and the order's total a while after, and a refund with no
+// amount returns the overpayment.
+type discountSim struct {
+	items   map[string][]cvent.OrderItem
+	applies []cvent.DiscountApplication
+	refunds []cvent.Refund
+	// itemReads counts order-item reads.
+	itemReads int
+	// applyErr and refundErr fail the write; applyTakes and refundTakes say
+	// whether Cvent applied it anyway, as it may before a lost response.
+	applyErr, refundErr, itemsErr error
+	applyTakes, refundTakes       bool
+	// orderLag keeps the order's total, and what it shows paid, from
+	// following the item until settle.
+	orderLag bool
+	// paid is what the order was paid, whatever the discount.
+	paid float64
+}
+
+// ListOrderItems is the one lookup that is not verified against Cvent yet.
+func (f *fakeWriter) ListOrderItems(_ context.Context, _, order string) ([]cvent.OrderItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.disc.itemReads++
+	if f.disc.itemsErr != nil {
+		return nil, f.disc.itemsErr
+	}
+	return append([]cvent.OrderItem(nil), f.disc.items[order]...), nil
+}
+
+func (f *fakeWriter) ApplyDiscount(_ context.Context, a cvent.DiscountApplication) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.disc.applies = append(f.disc.applies, a)
+	if f.disc.applyErr != nil && !f.disc.applyTakes {
+		return f.disc.applyErr
+	}
+	for i := range f.disc.items[a.OrderID] {
+		f.disc.items[a.OrderID][i].AmountOrdered = a.AmountOrdered
+	}
+	if !f.disc.orderLag {
+		f.syncOrders()
+	}
+	return f.disc.applyErr
+}
+
+func (f *fakeWriter) RefundOverpayment(_ context.Context, r cvent.Refund) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.disc.refunds = append(f.disc.refunds, r)
+	if f.disc.refundErr != nil && !f.disc.refundTakes {
+		return f.disc.refundErr
+	}
+	f.disc.paid = f.itemTotal()
+	if !f.disc.orderLag {
+		f.syncOrders()
+	}
+	return f.disc.refundErr
+}
+
+func (f *fakeWriter) itemTotal() float64 {
+	var total float64
+	for _, items := range f.disc.items {
+		for _, it := range items {
+			total += it.AmountOrdered
+		}
+	}
+	return total
+}
+
+// syncOrders brings each order to what its items and payments show.
+func (f *fakeWriter) syncOrders() {
+	for id, orders := range f.orders {
+		for i := range orders {
+			orders[i].AmountOrdered = f.itemTotal()
+			orders[i].AmountPaid = f.disc.paid
+			orders[i].AmountDue = orders[i].AmountOrdered - orders[i].AmountPaid
+		}
+		f.orders[id] = orders
+	}
+}
+
+// settle lets the orders catch up with their items, as Cvent does about 20
+// seconds later.
+func (h *harness) settle() {
+	h.writer.mu.Lock()
+	defer h.writer.mu.Unlock()
+	h.writer.syncOrders()
+}
+
+// chargedInFull is the attendee as Cvent holds it right after a create of the
+// $10 ticket: Accepted, with an order charged and paid in full.
+func (h *harness) chargedInFull() {
+	h.writer.mu.Lock()
+	defer h.writer.mu.Unlock()
+	h.writer.byID[attendee] = cvent.Attendee{ID: attendee, EventID: cventEventID, ContactID: contactID, Status: "Accepted",
+		RegistrationTypeID: sponsorType, AdmissionItemID: itemID, ConfirmationNumber: confirmation,
+		ReferenceID: ReferenceID(h.request("").Attribution)}
+	h.writer.disc.items = map[string][]cvent.OrderItem{orderID: {{ID: orderItem1, AmountOrdered: 10}}}
+	h.writer.disc.paid = 10
+	h.writer.orders[attendee] = []cvent.Order{{ID: orderID, AttendeeID: attendee, AmountOrdered: 10, AmountPaid: 10}}
+}
+
+func activeDiscount(code string, kind cvent.DiscountKind, value float64) cvent.Discount {
+	return cvent.Discount{ID: "d-" + code, Code: code, Kind: kind, Value: value, Active: ptr(true)}
+}
+
+// newDiscountHarness is a harness for the $10 Sponsor ticket with discount
+// codes on. Reads back happen within the request, as in production.
+func newDiscountHarness(t *testing.T) *harness {
+	t.Helper()
+	h := &harness{reader: paidFake(), writer: newWriter()}
+	h.reader.questions = newFormFake().questions
+	inactive := activeDiscount("OLDCODE", cvent.DiscountPercent, 100)
+	inactive.Active = ptr(false)
+	auto := activeDiscount("AUTO50", cvent.DiscountPercent, 50)
+	auto.AutoApply = true
+	elsewhere := activeDiscount("OTHERITEM", cvent.DiscountPercent, 100)
+	elsewhere.AdmissionItemIDs = []string{"b0b0b0b0-0000-4000-8000-00000000000b"}
+	h.reader.discounts = []cvent.Discount{
+		activeDiscount(codeFree, cvent.DiscountPercent, 100),
+		activeDiscount("LFXMEMBER20", cvent.DiscountPercent, 20),
+		activeDiscount("THIRD", cvent.DiscountPercent, 33.333),
+		activeDiscount("FIVEOFF", cvent.DiscountAmount, 5),
+		activeDiscount("TENOFF", cvent.DiscountAmount, 25),
+		inactive, auto, elsewhere,
+	}
+	h.store, h.kv = newStore(t, attempts.WithClock(func() time.Time {
+		return time.Now().Add(time.Duration(h.skew.Load()))
+	}))
+	tickets := paidTickets(t, h.reader, fallback, "", true).WithDiscounts(h.reader)
+	h.r = NewRegistrar(tickets, h.writer, h.store,
+		WithProfiles(&fakeProfiles{profile: profile.Profile{GivenName: "Jane", FamilyName: "Doe"}}))
+	h.r.now = func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
+	h.r.confirmDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	h.r.confirmBudget = 5 * time.Second
+	h.r.cancelDelays = nil
+	h.writer.onCreateAttendee = h.chargedInFull
+	return h
+}
+
+// oneRead reads the attendee back once within the request, which takes the
+// discount's first steps and leaves the rest to later passes.
+var oneRead = []time.Duration{time.Millisecond}
+
+// discounted is the request for the Sponsor ticket with a code.
+func (h *harness) discounted(key, code string) CreateRequest {
+	req := h.request(key)
+	req.Submission.RegistrationTypeID = sponsorType
+	req.Submission.DiscountCode = code
+	return req
+}
+
+func (h *harness) registerWith(t *testing.T, key, code string) *attempts.Attempt {
+	t.Helper()
+	a, err := h.r.Register(context.Background(), who, h.discounted(key, code))
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	return a
+}
+
+func TestCodesAreCheckedAgainstTheTicketsPrice(t *testing.T) {
+	h := newDiscountHarness(t)
+	check := func(code string) *DiscountCheck {
+		t.Helper()
+		res, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, code)
+		require.NoError(t, err)
+		return res
+	}
+
+	free := check("  " + strings.ToLower(codeFree) + "\t")
+	assert.Equal(t, &DiscountCheck{Valid: true, Code: codeFree, Currency: "USD", PriceBeforeMinor: 1000,
+		PriceAfterMinor: 0, Native: true, FallbackURL: fallback}, free, "case and whitespace do not matter")
+
+	member := check("lfxmember20")
+	assert.True(t, member.Valid)
+	assert.Equal(t, int64(800), member.PriceAfterMinor)
+	assert.False(t, member.Native, "a price above zero is bought on Cvent")
+	assert.Equal(t, fallback, member.FallbackURL)
+
+	assert.Equal(t, int64(667), check("THIRD").PriceAfterMinor, "a percentage rounds to the nearest cent, half up")
+	assert.Equal(t, int64(500), check("FIVEOFF").PriceAfterMinor)
+	big := check("TENOFF")
+	assert.Equal(t, int64(0), big.PriceAfterMinor, "an amount over the price brings it to zero, never below")
+	assert.True(t, big.Native)
+
+	for code, why := range map[string]DiscountReason{
+		"NOPE": DiscountUnknown, "OLDCODE": DiscountInactive, "AUTO50": DiscountAutoApplied,
+		"OTHERITEM": DiscountNotApplicable,
+	} {
+		res := check(code)
+		assert.False(t, res.Valid, code)
+		assert.Equal(t, why, res.Reason, code)
+		assert.Equal(t, int64(1000), res.PriceAfterMinor, "a code that does not apply leaves the price")
+		assert.False(t, res.Native)
+	}
+}
+
+func TestMalformedCodesAreRefusedWithoutReadingCvent(t *testing.T) {
+	h := newDiscountHarness(t)
+	for _, code := range []string{"", "   ", "TWO WORDS", "TAB\tBED", "A\x00B", strings.Repeat("X", 65)} {
+		_, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, code)
+		var invalidErr *InvalidRequestError
+		require.ErrorAs(t, err, &invalidErr, "%q", code)
+		assert.NotContains(t, invalidErr.Message, "TWO", "the message never repeats the code")
+	}
+	assert.Zero(t, h.reader.discountReads.Load())
+}
+
+func TestDiscountsReadOnceAWindowAndOnlyWhenOn(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.r.tickets.WithFormReuse(nil, time.Minute)
+	for range 3 {
+		_, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int32(1), h.reader.discountReads.Load(), "the codes are kept for the reuse window")
+
+	off := paidTickets(t, paidFake(), fallback, "", true)
+	_, err := off.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+	assert.Equal(t, ReasonDiscountsOff, reason(t, err))
+
+	h.reader.discountsErr = &cvent.Error{Reason: cvent.ReasonForbidden, Status: 403}
+	h.r.tickets.codes = discountCache{}
+	_, err = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+	var upstream *UpstreamError
+	assert.ErrorAs(t, err, &upstream, "a code is never judged on codes that could not be read")
+}
+
+func TestAFreeTicketNeedsNoCode(t *testing.T) {
+	h := newDiscountHarness(t)
+	tickets := paidTickets(t, h.reader, fallback, "", false).WithDiscounts(h.reader)
+	res, err := tickets.CheckDiscount(context.Background(), eventUID, attendeeType, itemID, codeFree)
+	require.NoError(t, err)
+	assert.False(t, res.Valid)
+	assert.Equal(t, DiscountNotNeeded, res.Reason)
+}
+
+func TestSubmissionsWithACodeAreChecked(t *testing.T) {
+	h := newDiscountHarness(t)
+	sub := h.discounted("k", codeFree).Submission
+	sub.FormRevision = Revision(h.reader.questions, nil, nil)
+	sub.Answers = h.request("k").Submission.Answers
+
+	sel, _, err := h.r.tickets.CheckSubmission(context.Background(), eventUID, sub)
+	require.NoError(t, err)
+	assert.Equal(t, codeFree, sel.DiscountCode)
+
+	sub.DiscountCode = "LFXMEMBER20"
+	_, _, err = h.r.tickets.CheckSubmission(context.Background(), eventUID, sub)
+	assert.Equal(t, ReasonNotFree, reason(t, err), "a price above zero is bought on Cvent")
+
+	sub.DiscountCode = "NOPE"
+	_, _, err = h.r.tickets.CheckSubmission(context.Background(), eventUID, sub)
+	var invalidErr *InvalidRequestError
+	require.ErrorAs(t, err, &invalidErr)
+	assert.NotContains(t, invalidErr.Message, "NOPE")
+
+	sub.DiscountCode = ""
+	_, _, err = h.r.tickets.CheckSubmission(context.Background(), eventUID, sub)
+	assert.Equal(t, ReasonNotFree, reason(t, err), "a paid ticket without a code is still refused")
+}
+
+func TestACodeThatLeavesAPriceCreatesNothing(t *testing.T) {
+	h := newDiscountHarness(t)
+
+	_, err := h.r.Register(context.Background(), who, h.discounted("k1", "LFXMEMBER20"))
+
+	assert.Equal(t, ReasonNotFree, reason(t, err))
+	assert.Empty(t, h.writer.attendeeCreates)
+	assert.Empty(t, h.writer.disc.applies)
+}
+
+func TestACodeThatBringsThePriceToZeroRegistersNatively(t *testing.T) {
+	h := newDiscountHarness(t)
+
+	a := h.registerWith(t, "k1", " "+strings.ToLower(codeFree))
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Equal(t, confirmation, a.ConfirmationNumber)
+	require.Len(t, h.writer.attendeeCreates, 1)
+	assert.Equal(t, sponsorType, h.writer.attendeeCreates[0].RegistrationTypeID)
+	require.Len(t, h.writer.disc.applies, 1, "the code is applied once")
+	assert.Equal(t, cvent.DiscountApplication{EventID: cventEventID, OrderID: orderID, ItemID: orderItem1,
+		Code: codeFree, AmountOrdered: 0}, h.writer.disc.applies[0])
+	require.Len(t, h.writer.disc.refunds, 1, "the overpayment is refunded once")
+	assert.Equal(t, attendee, h.writer.disc.refunds[0].AttendeeID)
+	assert.Equal(t, attempts.DiscountRefunded, a.Progress.Discount.Step)
+	assert.Empty(t, a.DiscountCode, "the code is dropped once the registration is confirmed")
+	orders := h.writer.orders[attendee]
+	assert.Equal(t, cvent.Order{ID: orderID, AttendeeID: attendee}, orders[0], "ordered, paid and due are all zero")
+}
+
+func TestAReplayWithTheSameCodeWritesNothingMore(t *testing.T) {
+	h := newDiscountHarness(t)
+	first := h.registerWith(t, "k1", codeFree)
+	writes := len(h.writer.disc.applies) + len(h.writer.disc.refunds) + len(h.writer.attendeeCreates)
+
+	again := h.registerWith(t, "k1", strings.ToLower(codeFree))
+
+	assert.Equal(t, first.UID, again.UID)
+	assert.Equal(t, writes, len(h.writer.disc.applies)+len(h.writer.disc.refunds)+len(h.writer.attendeeCreates))
+
+	_, err := h.r.Register(context.Background(), who, h.discounted("k1", "THIRD"))
+	assert.ErrorIs(t, err, attempts.ErrIdempotencyConflict, "a replay with another code is a different submission")
+}
+
+// passNow runs one prompted reconciliation pass, outside the schedule and
+// without moving the clock, and returns the attempt.
+func (h *harness) passNow(t *testing.T, uid string) *attempts.Attempt {
+	t.Helper()
+	_, err := h.r.reconcileNow(context.Background(), h.attempt(t, uid), opConfirm, nil)
+	require.NoError(t, err)
+	return h.attempt(t, uid)
+}
+
+func TestADiscountRefusedByCventIsNeverShownAsDone(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.applyErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400}
+
+	a := h.registerWith(t, "k1", codeFree)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountRefused, a.ErrorCode)
+	assert.Empty(t, h.writer.disc.refunds, "nothing is refunded when the discount was not applied")
+	assert.Empty(t, a.ConfirmationNumber)
+}
+
+func TestADiscountWhoseOutcomeIsUnknownIsReadBackNotSentAgain(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.applyErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.writer.disc.applyTakes = true
+	h.r.confirmDelays = oneRead
+
+	a := h.registerWith(t, "k1", codeFree)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State, "not confirmed while the discount's outcome is unknown")
+	h.writer.disc.applyErr = nil
+	for range 3 {
+		a = h.passNow(t, a.UID)
+	}
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Len(t, h.writer.disc.applies, 1, "the code was never applied twice")
+	assert.Len(t, h.writer.disc.refunds, 1)
+}
+
+func TestADiscountThatDidNotLandIsSentOnceMoreAfterTheWindowThenEscalated(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.applyErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.r.confirmDelays = oneRead
+	a := h.registerWith(t, "k1", codeFree)
+	require.Len(t, h.writer.disc.applies, 1)
+
+	a = h.passNow(t, a.UID)
+	assert.Len(t, h.writer.disc.applies, 1, "within the window it is waited for")
+
+	h.advance(discountWriteWindow + time.Minute)
+	a = h.passNow(t, a.UID)
+	assert.Len(t, h.writer.disc.applies, 2, "after the window it is sent once more")
+
+	h.advance(discountWriteWindow + time.Minute)
+	a = h.passNow(t, a.UID)
+	assert.Len(t, h.writer.disc.applies, 2)
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+	assert.Empty(t, h.writer.disc.refunds)
+}
+
+func TestAThrottledDiscountIsSentAgainAtOnce(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.applyErr = &cvent.Error{Reason: cvent.ReasonRateLimited, Status: 429}
+	a := h.stuck(t)
+
+	h.writer.disc.applyErr = nil
+	a = h.passNow(t, a.UID)
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Len(t, h.writer.disc.applies, 2, "the first was not processed")
+}
+
+// stuck registers with a code and no read back within the request, so the
+// attempt is left awaiting confirmation.
+func (h *harness) stuck(t *testing.T) *attempts.Attempt {
+	t.Helper()
+	h.r.confirmDelays = oneRead
+	a := h.registerWith(t, "k1", codeFree)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	return a
+}
+
+func TestARefundCventRefusedLeavesAnOverpaidOrderForAnOperator(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400}
+
+	a := h.registerWith(t, "k1", codeFree)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountRefused, a.ErrorCode)
+	assert.Len(t, h.writer.disc.applies, 1)
+	assert.Empty(t, a.ConfirmationNumber)
+}
+
+func TestARefundIsNeverSentTwice(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.r.confirmDelays = oneRead
+	a := h.registerWith(t, "k1", codeFree)
+	require.Len(t, h.writer.disc.refunds, 1)
+
+	for range 3 {
+		a = h.passNow(t, a.UID)
+	}
+	assert.Len(t, h.writer.disc.refunds, 1, "within the window it is waited for")
+	assert.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+
+	h.advance(discountWriteWindow + time.Minute)
+	a = h.passNow(t, a.UID)
+	assert.Len(t, h.writer.disc.refunds, 1, "never sent again, even after the window")
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+}
+
+func TestARefundThatLandedAfterALostAnswerConfirms(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	h.writer.disc.refundTakes = true
+	h.r.confirmDelays = oneRead
+	a := h.registerWith(t, "k1", codeFree)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Len(t, h.writer.disc.refunds, 1)
+}
+
+func TestACrashAfterTheDiscountWasSentIsFinishedByReconciliation(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.r.confirmDelays = oneRead
+	// The process died after sending the discount and before recording it.
+	h.writer.onCreateAttendee = func() {
+		h.chargedInFull()
+		h.writer.disc.items[orderID][0].AmountOrdered = 0
+		h.writer.syncOrders()
+		h.writer.disc.paid = 10
+		h.writer.orders[attendee][0].AmountPaid = 10
+		h.writer.orders[attendee][0].AmountDue = -10
+	}
+	a := h.registerWith(t, "k1", codeFree)
+	require.Equal(t, attempts.StateAwaitingConfirmation, a.State)
+	require.Empty(t, h.writer.disc.applies, "the discount is found already applied")
+
+	for range 3 {
+		a = h.passNow(t, a.UID)
+	}
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Empty(t, h.writer.disc.applies, "never applied twice")
+	assert.Len(t, h.writer.disc.refunds, 1)
+}
+
+func TestAnOrdersLateTotalDoesNotConfirmOrEscalateEarly(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.disc.orderLag = true
+	h.r.confirmDelays = oneRead
+	a := h.registerWith(t, "k1", codeFree)
+
+	for range 3 {
+		a = h.passNow(t, a.UID)
+		assert.Equal(t, attempts.StateAwaitingConfirmation, a.State, "the order still shows the full price")
+	}
+	h.settle()
+	a = h.passNow(t, a.UID)
+
+	assert.Equal(t, attempts.StateConfirmed, a.State)
+	assert.Len(t, h.writer.disc.applies, 1)
+	assert.Len(t, h.writer.disc.refunds, 1)
+}
+
+func TestAnOrderWithSeveralItemsOrOrdersGoesToAnOperator(t *testing.T) {
+	h := newDiscountHarness(t)
+	h.writer.onCreateAttendee = func() {
+		h.chargedInFull()
+		h.writer.disc.items[orderID] = append(h.writer.disc.items[orderID], cvent.OrderItem{ID: "i2", AmountOrdered: 5})
+	}
+	a := h.registerWith(t, "k1", codeFree)
+
+	assert.Equal(t, attempts.StateFailedNeedsAttention, a.State)
+	assert.Equal(t, CodeDiscountIncomplete, a.ErrorCode)
+	assert.Empty(t, h.writer.disc.applies, "no code here can tell which line the discount is for")
+}
+
+func TestADiscountedRegistrationCanBeCancelled(t *testing.T) {
+	h := newDiscountHarness(t)
+	a := h.registerWith(t, "k1", codeFree)
+	require.Equal(t, attempts.StateConfirmed, a.State)
+
+	_, err := h.cancel(t, a.UID)
+
+	require.NoError(t, err)
+	assert.Len(t, h.writer.cancels, 1, "the order is left as the discount left it: nothing owed")
+	assert.Equal(t, 0.0, h.writer.orders[attendee][0].AmountDue)
+}
+
+func TestTheCodeIsNeverLoggedOrKeptInTheClear(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	h := newDiscountHarness(t)
+	h.writer.disc.refundErr = &cvent.Error{Reason: cvent.ReasonRejected, Status: 400}
+
+	a := h.registerWith(t, "k1", codeFree)
+	_, _ = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+	h.r.tickets.codes = discountCache{}
+	h.reader.discountsErr = &cvent.Error{Reason: cvent.ReasonServerError}
+	_, _ = h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, codeFree)
+
+	require.Equal(t, CodeDiscountRefused, a.ErrorCode)
+	assert.NotContains(t, logs.String(), codeFree)
+	assert.NotContains(t, strings.ToLower(logs.String()), strings.ToLower(codeFree))
+
+	keys, err := h.kv.Keys(context.Background())
+	require.NoError(t, err)
+	for _, k := range keys {
+		entry, err := h.kv.Get(context.Background(), k)
+		require.NoError(t, err)
+		assert.NotContains(t, string(entry.Value()), codeFree, "the stored attempt holds the code sealed")
+	}
+}
+
+func TestCodeHintShowsAtMostTheLastTwoCharacters(t *testing.T) {
+	assert.Equal(t, "***00", CodeHint("LFXTEST100"))
+	assert.Equal(t, "***", CodeHint("ABCD"))
+	assert.Equal(t, "***", CodeHint(""))
+}

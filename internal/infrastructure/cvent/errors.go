@@ -74,3 +74,13 @@ func IsReason(err error, reason Reason) bool {
 func fail(reason Reason, status int) error {
 	return &Error{Reason: reason, Status: status}
 }
+
+// ReasonOf returns the safe reason of a Cvent failure, or ReasonNetwork for an
+// error that is not one.
+func ReasonOf(err error) Reason {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Reason
+	}
+	return ReasonNetwork
+}

@@ -29,6 +29,11 @@ func CreateRegistrationLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registrations", eventUID)
 }
 
+// CheckRegistrationDiscountLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service check-registration-discount HTTP endpoint.
+func CheckRegistrationDiscountLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/registration-discount-check", eventUID)
+}
+
 // GetRegistrationStatusLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-registration-status HTTP endpoint.
 func GetRegistrationStatusLfxV2EventServicePath(registrationUID string) string {
 	return fmt.Sprintf("/registrations/%v/status", registrationUID)

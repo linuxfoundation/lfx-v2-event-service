@@ -655,6 +655,251 @@ func DecodeCreateRegistrationResponse(decoder func(*http.Response) goahttp.Decod
 	}
 }
 
+// BuildCheckRegistrationDiscountRequest instantiates a HTTP request object
+// with method and path set to call the "lfx_v2_event_service" service
+// "check-registration-discount" endpoint
+func (c *Client) BuildCheckRegistrationDiscountRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.CheckRegistrationDiscountPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "check-registration-discount", "*lfxv2eventservice.CheckRegistrationDiscountPayload", v)
+		}
+		eventUID = p.EventUID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/registration-discount-check", url.PathEscape(fmt.Sprint(eventUID)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: CheckRegistrationDiscountLfxV2EventServicePath(eventUID), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "check-registration-discount", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeCheckRegistrationDiscountRequest returns an encoder for requests sent
+// to the lfx_v2_event_service check-registration-discount server.
+func EncodeCheckRegistrationDiscountRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.CheckRegistrationDiscountPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "check-registration-discount", "*lfxv2eventservice.CheckRegistrationDiscountPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		body := NewCheckRegistrationDiscountRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("lfx_v2_event_service", "check-registration-discount", err)
+		}
+		return nil
+	}
+}
+
+// DecodeCheckRegistrationDiscountResponse returns a decoder for responses
+// returned by the lfx_v2_event_service check-registration-discount endpoint.
+// restoreBody controls whether the response body should be restored after
+// having been read.
+// DecodeCheckRegistrationDiscountResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeCheckRegistrationDiscountResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body CheckRegistrationDiscountResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			res := NewCheckRegistrationDiscountDiscountCheckResultOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body CheckRegistrationDiscountBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body CheckRegistrationDiscountConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body CheckRegistrationDiscountForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body CheckRegistrationDiscountInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body CheckRegistrationDiscountNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body CheckRegistrationDiscountRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body CheckRegistrationDiscountUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body CheckRegistrationDiscountUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			err = ValidateCheckRegistrationDiscountUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, NewCheckRegistrationDiscountUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "check-registration-discount", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "check-registration-discount", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildGetRegistrationStatusRequest instantiates a HTTP request object with
 // method and path set to call the "lfx_v2_event_service" service
 // "get-registration-status" endpoint
