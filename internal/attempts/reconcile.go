@@ -182,13 +182,24 @@ func (p *Pass) Unlink(ctx context.Context) error {
 	return p.s.Unlink(p.ctx(ctx), p.Attempt.UID)
 }
 
-// Prompted reports whether a webhook prompted the pass, outside the
-// schedule.
+// Prompted reports whether the pass ran outside the schedule: prompted by a
+// webhook, or read back within the request of a new registration or of a
+// cancellation.
 func (p *Pass) Prompted() bool { return p.prompted }
 
 // ReadsBackCancel reports whether the pass reads back a cancellation sent
 // to Cvent and still unresolved, however long ago it was sent.
 func (p *Pass) ReadsBackCancel() bool { return p.cancelSent }
+
+// RecordDiscount is Store.RecordDiscount within the pass.
+func (p *Pass) RecordDiscount(ctx context.Context, step DiscountStep, itemID string, send bool) (*Attempt, error) {
+	return p.record(p.s.RecordDiscount(p.ctx(ctx), p.Attempt.UID, step, itemID, send))
+}
+
+// ClearDiscountSend is Store.ClearDiscountSend within the pass.
+func (p *Pass) ClearDiscountSend(ctx context.Context) (*Attempt, error) {
+	return p.record(p.s.ClearDiscountSend(p.ctx(ctx), p.Attempt.UID))
+}
 
 // RecordMiss counts the pass as one that read Cvent and could not settle the
 // attempt.
@@ -255,7 +266,7 @@ func (s *Store) ClaimReconciliation(ctx context.Context, uid string) (*Pass, boo
 
 // ClaimReconciliationNow starts a reconciliation pass over the attempt at
 // once, whatever its backoff, because Cvent reported a change to its
-// attendee. Claiming and ending the pass leave the schedule as it was: it
+// attendee or a request reads back what it sent. Claiming and ending the pass leave the schedule as it was: it
 // neither counts towards the backoff nor postpones the next scheduled pass;
 // what the pass records still does. It returns false,
 // without error, when the attempt is gone, in a state reconciliation does not

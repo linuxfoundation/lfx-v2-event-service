@@ -31,7 +31,7 @@ This specification supports implementation, but **does not authorize production 
 
 ### Out of scope
 
-- Stripe, paid registrations, discount-code handling and automatic member pricing. Member pricing remains code-based on Cvent; it is not implemented in the LFX flow.
+- Stripe, paid registrations, automatic member pricing and any discount code that leaves a price above $0. Member pricing remains code-based on Cvent; it is not implemented in the LFX flow. Amended Dec 21 (lfx-self-serve#6555): a person-entered Cvent discount code that brings a paid ticket to exactly $0 is registered natively, behind `REGISTRATION_DISCOUNTS_ENABLED`; see the README's Discount codes.
 - Question caching, polling, or syncing question definitions to OpenSearch; adding a Luma backend; Org/Foundation lenses; storing sensitive answers in LFX; file-upload and matrix questions; a new PostgreSQL/Snowflake pipeline in this iteration.
 - Guest registration is **not established as Phase 1 scope**. The guest-question sandbox test below is evidence about Cvent behavior, not a requirement to build guest registration.
 

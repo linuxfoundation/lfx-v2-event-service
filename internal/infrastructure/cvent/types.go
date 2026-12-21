@@ -3,7 +3,11 @@
 
 package cvent
 
-import "unicode/utf16"
+import (
+	"encoding/json"
+	"strings"
+	"unicode/utf16"
+)
 
 // The types below carry only the fields registration needs. Field names follow
 // the live responses recorded in linuxfoundation/lfx-self-serve#6525 and
@@ -120,14 +124,42 @@ type Contact struct {
 	SourceID     string
 	LastModified string
 	// Named is whether the contact has a first and a last name, without
-	// which Cvent refuses to register it. The names themselves are not kept.
+	// which Cvent refuses to register it.
 	Named bool
 	// HasFirstName and HasLastName say which names the contact has.
 	HasFirstName bool
 	HasLastName  bool
 	// Deleted is set on a contact deleted in Cvent, which still reads it.
 	Deleted bool
+	// Details are the names, company, title and work address Cvent holds,
+	// so a registration leaves out a submitted value that changes nothing.
+	// They are personal data: held for the request only, never logged or
+	// stored.
+	Details Details
 }
+
+// Details are a contact's names, company, title and work address as Cvent
+// holds them. They are personal data: logged, printed or marshalled, alone or
+// in a Contact, they read "[redacted]"; slog writes them with MarshalJSON or
+// String.
+type Details struct {
+	FirstName   string
+	LastName    string
+	Company     string
+	Title       string
+	WorkAddress Address
+}
+
+const redacted = "[redacted]"
+
+// String keeps the details out of printed values.
+func (Details) String() string { return redacted }
+
+// GoString keeps the details out of values printed with %#v.
+func (Details) GoString() string { return redacted }
+
+// MarshalJSON keeps the details out of JSON, as a logged Contact is written.
+func (Details) MarshalJSON() ([]byte, error) { return json.Marshal(redacted) }
 
 // NewContact is a contact to create.
 type NewContact struct {
@@ -269,7 +301,7 @@ type Attendee struct {
 	AdmissionItemID    string
 	RegistrationTypeID string
 	// AdmissionItemName and RegistrationTypeName name the ticket, when Cvent
-	// returns them.
+	// returns them; TicketName picks the one shown.
 	AdmissionItemName    string
 	RegistrationTypeName string
 	// FirstName and LastName are the registered contact's, when Cvent returns
@@ -285,6 +317,18 @@ type Attendee struct {
 	// its primary. Cvent leaves the sourceId out of a guest's contact when
 	// it returns the contact with the attendee.
 	Guest bool
+}
+
+// TicketName is the name of the ticket the person picked: the registration
+// type, which the registration form names each ticket by, or the admission
+// item when Cvent returns no registration type name. Several tickets can
+// share one admission item, such as "Event Registration", so it is only the
+// fallback.
+func (a Attendee) TicketName() string {
+	if name := strings.TrimSpace(a.RegistrationTypeName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(a.AdmissionItemName)
 }
 
 // Cancellation names the attendee to cancel. Cvent requires its event,

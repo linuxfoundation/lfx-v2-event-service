@@ -150,8 +150,10 @@ type stored struct {
 	ChangedAt time.Time `json:"changed_at,omitzero"`
 	// ReacceptAttendeeID is the person's cancelled Cvent attendee the
 	// attempt registers again rather than creating one (MarkReaccepting).
-	ReacceptAttendeeID string   `json:"reaccept_attendee_id,omitempty"`
-	Progress           Progress `json:"progress,omitzero"`
+	ReacceptAttendeeID string `json:"reaccept_attendee_id,omitempty"`
+	// DiscountCode is sealed, and dropped once the attempt is confirmed.
+	DiscountCode string   `json:"discount_code,omitempty"`
+	Progress     Progress `json:"progress,omitzero"`
 }
 
 // changed returns when the attempt last changed in more than bookkeeping.
@@ -207,9 +209,14 @@ func (s *Store) keyHash(req Request) string {
 // are deliberately not part of it: a hash of answers could confirm guesses
 // about them, so a replay with different answers cannot be detected.
 func (s *Store) fingerprint(req Request) string {
-	return s.p.hash(fingerprintDomain,
-		strings.ToLower(req.RegistrationTypeID), strings.ToLower(req.AdmissionItemID),
-		req.FormRevision, req.ReferenceID)
+	parts := []string{strings.ToLower(req.RegistrationTypeID), strings.ToLower(req.AdmissionItemID),
+		req.FormRevision, req.ReferenceID}
+	if req.DiscountCode != "" {
+		// Only when there is one, so attempts recorded before codes existed
+		// keep their fingerprint.
+		parts = append(parts, "discount", req.DiscountCode)
+	}
+	return s.p.hash(fingerprintDomain, parts...)
 }
 
 // Lookup returns the attempt made with this idempotency key, without
@@ -308,8 +315,19 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			}
 			pointerWritten = true
 		}
+		discount, err := s.p.seal(req.DiscountSend, key+"/"+uid+"/discount")
+		if err != nil {
+			return nil, err
+		}
+		var progress Progress
+		if req.DiscountSend != "" {
+			progress.Discount.Step = DiscountPlanned
+			progress.Discount.PriceMinor, progress.Discount.Currency = req.DiscountPriceMinor, req.DiscountCurrency
+		}
 		token := uuid.NewString()
 		rec.Attempts = append(rec.Attempts, stored{
+			DiscountCode:       discount,
+			Progress:           progress,
 			UID:                uid,
 			KeyHash:            s.keyHash(req),
 			Fingerprint:        s.fingerprint(req),
@@ -456,6 +474,8 @@ func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*A
 			return err
 		}
 		a.State, a.ErrorCode, a.ConfirmationNumber = StateConfirmed, "", sealed
+		// The code is no longer needed to finish anything.
+		a.DiscountCode = ""
 		// Only a registration made here is confirmed here: one made in
 		// Cvent is recorded confirmed, and owes no email. One confirmed
 		// while emails are off owes none either, so turning them on does
@@ -962,6 +982,10 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
+	discount, err := s.p.open(a.DiscountCode, key+"/"+a.UID+"/discount")
+	if err != nil {
+		return nil, err
+	}
 	state, code, lease := a.State, a.ErrorCode, a.LeaseExpires
 	if state == StateStarted && !a.leaseLive(s.now().UTC()) {
 		// Not yet closed in KV; reads report what the next claim will record.
@@ -984,6 +1008,54 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		UpdatedAt:          a.UpdatedAt,
 		LeaseExpires:       lease,
 		ReacceptAttendeeID: a.ReacceptAttendeeID,
+		DiscountCode:       discount,
 		Progress:           a.Progress,
 	}, nil
+}
+
+// RecordDiscount moves the attempt's discount to step, recording the order
+// item once it is known. send says a write of this step is about to be sent:
+// it stamps the time and counts the send, and is recorded before the write so
+// an outcome that is never recorded still shows a send may have happened. A
+// step never moves back.
+func (s *Store) RecordDiscount(ctx context.Context, uid string, step DiscountStep, itemID string, send bool) (*Attempt, error) {
+	if step.rank() == 0 {
+		return nil, fmt.Errorf("%w: unknown discount step", ErrInvalidRequest)
+	}
+	return s.update(ctx, uid, func(a *stored, now time.Time) error {
+		d := &a.Progress.Discount
+		if d.Step == "" {
+			return fmt.Errorf("%w: the attempt has no discount code", ErrInvalidTransition)
+		}
+		if step.rank() < d.Step.rank() {
+			return fmt.Errorf("%w: discount %s to %s", ErrInvalidTransition, d.Step, step)
+		}
+		if step != d.Step && send {
+			// A new step's own write starts its count. A step recorded
+			// without one keeps the last send's time, which a refund that
+			// shows only later is still waited for by.
+			d.Tries, d.SentAt = 0, time.Time{}
+		}
+		d.Step = step
+		if itemID != "" {
+			d.ItemID = itemID
+		}
+		if send {
+			d.SentAt, d.Tries = now, d.Tries+1
+		}
+		return nil
+	})
+}
+
+// ClearDiscountSend undoes the stamp of a discount write that Cvent did not
+// process (a rate limit, the daily quota), so the next pass may send it.
+func (s *Store) ClearDiscountSend(ctx context.Context, uid string) (*Attempt, error) {
+	return s.update(ctx, uid, func(a *stored, _ time.Time) error {
+		d := &a.Progress.Discount
+		if d.Step == "" {
+			return fmt.Errorf("%w: the attempt has no discount code", ErrInvalidTransition)
+		}
+		d.SentAt, d.Tries = time.Time{}, max(0, d.Tries-1)
+		return nil
+	})
 }

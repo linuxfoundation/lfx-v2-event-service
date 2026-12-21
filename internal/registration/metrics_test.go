@@ -316,19 +316,19 @@ func TestSubmissionLoggedWhenTheStoreFailsAfterItsClaim(t *testing.T) {
 	assert.Contains(t, found, "cvent_calls")
 }
 
-// realLookupWriter is the fake writer, except that each LFID contact lookup
-// also sends one request through the real Cvent client with the caller's
-// context, so the client's own counting is what the submission measures.
+// realLookupWriter is the fake writer, except that each contact lookup also
+// sends one request through the real Cvent client with the caller's context,
+// so the client's own counting is what the submission measures.
 type realLookupWriter struct {
 	*fakeWriter
 	client *cvent.Client
 }
 
-func (w realLookupWriter) ListContactsBySourceID(ctx context.Context, sourceID string) ([]cvent.Contact, error) {
-	if _, err := w.client.ListContactsBySourceID(ctx, sourceID); err != nil {
+func (w realLookupWriter) ListContactsByEmailOrSourceID(ctx context.Context, e, sourceID string) ([]cvent.Contact, error) {
+	if _, err := w.client.ListContactsByEmailOrSourceID(ctx, e, sourceID); err != nil {
 		return nil, err
 	}
-	return w.fakeWriter.ListContactsBySourceID(ctx, sourceID)
+	return w.fakeWriter.ListContactsByEmailOrSourceID(ctx, e, sourceID)
 }
 
 func TestLoggedCventCallsMatchTheRequestsSent(t *testing.T) {
@@ -381,4 +381,24 @@ func TestLoggedCventCallsMatchTheRequestsSent(t *testing.T) {
 		}
 	}
 	assert.Equal(t, sent, recorded, "the log and the metric agree")
+}
+
+func TestARegistrationConfirmedWithinItsRequestIsCountedOncePerState(t *testing.T) {
+	h := newHarness(t)
+	reader := sdkmetric.NewManualReader()
+	WithMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))(h.r)
+	h.r.confirmDelays = []time.Duration{time.Millisecond}
+	h.writer.onCreateAttendee = func() { h.inCvent(nil) }
+
+	require.Equal(t, attempts.StateConfirmed, h.register(t, "key-1").State)
+
+	got := collected(t, reader)
+	assert.Equal(t, map[attribute.Distinct]int64{
+		attrs(attribute.String("state", string(attempts.StateAwaitingConfirmation)), attribute.String("error_code", "")): 1,
+		attrs(attribute.String("state", string(attempts.StateConfirmed)), attribute.String("error_code", "")):            1,
+	}, got[MetricAttempts], "the submission as it returned from Cvent, then its confirmation")
+	assert.Equal(t, map[attribute.Distinct]int64{
+		attrs(attribute.String("operation", opSubmission)): 1,
+		attrs(attribute.String("operation", opConfirm)):    1,
+	}, got[MetricCventCalls])
 }

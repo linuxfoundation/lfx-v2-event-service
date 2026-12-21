@@ -68,5 +68,9 @@ func pathTemplate(path string) string {
 	for range 2 {
 		path = uuidSegment.ReplaceAllString(path, "/{id}$1")
 	}
-	return path
+	// A discount code is a secret of sorts: never in a log or a metric label.
+	return discountSegment.ReplaceAllString(path, "/discounts/{code}")
 }
+
+// discountSegment matches the code in an order item's discount path.
+var discountSegment = regexp.MustCompile(`/discounts/[^/]+$`)

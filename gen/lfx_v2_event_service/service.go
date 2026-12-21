@@ -32,6 +32,14 @@ type Service interface {
 	// attempt without contacting Cvent again. A recorded attempt is not a
 	// confirmed registration: 202 means the outcome is still being established.
 	CreateRegistration(context.Context, *CreateRegistrationPayload) (res *RegistrationAttempt, err error)
+	// Check a discount code against a ticket before submitting: whether it applies
+	// and what the price is before and after it. Only when discount codes are on
+	// (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the
+	// body, never the URL. A code that brings the price to zero is registered for
+	// here (route native); one that leaves a price above zero is bought on Cvent
+	// (route cvent, with fallback_url and the code to enter there). Nothing is
+	// written.
+	CheckRegistrationDiscount(context.Context, *CheckRegistrationDiscountPayload) (res *DiscountCheckResult, err error)
 	// Read the answer-free status of the signed-in user's registration attempt.
 	// Only the person who submitted it may read it. The confirmation number is
 	// included only once the registration is confirmed. Status is read from the
@@ -42,12 +50,14 @@ type Service interface {
 	// cancel it, and not while impersonated. Cvent is read first, so a
 	// cancellation is never sent again without looking. Cvent sends whatever
 	// cancellation email the event is set up to send. Cvent shows a cancellation
-	// seconds after accepting it, so one it accepts is answered 202, still
-	// confirmed with next_action check_status, and read back within minutes; poll
-	// the status. 200 means it is cancelled, which releases the reservation.
-	// Cancelling a cancelled registration answers 200 again. Only registrations
-	// made here are cancelled here; one made in Cvent may have been paid for and
-	// is cancelled there (cancel_in_cvent).
+	// seconds after accepting it, so one it accepts is read back within the
+	// request, for up to about 12 seconds, and usually answered 200 cancelled. One
+	// Cvent has not shown by then is answered 202, still confirmed with
+	// next_action check_status, and read back within minutes; poll the status. 200
+	// means it is cancelled, which releases the reservation. Cancelling a
+	// cancelled registration answers 200 again. Only registrations made here are
+	// cancelled here; one made in Cvent may have been paid for and is cancelled
+	// there (cancel_in_cvent).
 	CancelRegistration(context.Context, *CancelRegistrationPayload) (res *RegistrationStatus, err error)
 	// Read the edit form of the signed-in user's confirmed registration (#14): the
 	// event's questions, read live from Cvent, and the current answers of the
@@ -77,7 +87,9 @@ type Service interface {
 	// only once the identity provider verified it; a token without an email
 	// matches by LFID only. Contacts are checked newest first, at most 5. Only an
 	// Accepted registration with a confirmation number is returned; anything else
-	// is not found.
+	// is not found, including a registration made here whose discount code is not
+	// settled (Cvent may show it Accepted at full price before the discount and
+	// its refund are done), even when native registration is off.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
 	// Read which registration features the service offers for an event, so the
 	// client knows what to show before it asks for more. It reads the service's
@@ -99,9 +111,10 @@ type Service interface {
 	// the Cvent account's event list, read at most every 15 minutes: an Active
 	// event found there that is not a test event is answered not_served, with its
 	// Cvent event ID and registration page, so the client can send the person to
-	// Cvent. It says nothing about the caller, so an impersonated session may use
-	// it, and it is not rate-limited, since its Cvent reads do not grow with
-	// requests.
+	// Cvent, and with its LFX event ID when the platform's event table, read from
+	// Snowflake every 15 minutes, maps it. It says nothing about the caller, so an
+	// impersonated session may use it, and it is not rate-limited, since its Cvent
+	// reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
@@ -147,7 +160,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [14]string{"livez", "readyz", "get-registration-form", "create-registration", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [15]string{"livez", "readyz", "get-registration-form", "create-registration", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -162,7 +175,8 @@ type AcceptedRegistration struct {
 	AttendeeID string
 	// Name on the registration, when Cvent has one
 	AttendeeName *string
-	// Ticket (admission item or registration type) name, when Cvent has one
+	// Name of the ticket picked: its registration type, as the form names it, or
+	// else its admission item, when Cvent has one
 	TicketName *string
 	// Event name
 	EventName string
@@ -178,6 +192,17 @@ type AcceptedRegistration struct {
 	VenueCity *string
 	// Venue street address, when Cvent has one
 	VenueAddress *string
+	// UID of the registration, when it was made here (or made in Cvent and linked
+	// to the person), is theirs and is confirmed: the one to cancel, edit or read
+	// the status of. Absent for a registration made in Cvent's own site and not
+	// linked, or while it is not confirmed here.
+	RegistrationUID *string
+	// Whether to offer cancelling the registration here (DELETE
+	// /registrations/{registration_uid}). Set with registration_uid: false when
+	// cancellation is off, the registration was made in Cvent, which cancels it,
+	// or a cancellation already sent is being read back. A paid registration is
+	// still answered cancel_in_cvent when cancelled.
+	CanCancel *bool
 }
 
 type BadRequestError struct {
@@ -194,6 +219,21 @@ type CancelRegistrationPayload struct {
 	BearerToken *string
 	// Registration attempt UID
 	RegistrationUID string
+}
+
+// CheckRegistrationDiscountPayload is the payload type of the
+// lfx_v2_event_service service check-registration-discount method.
+type CheckRegistrationDiscountPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID string
+	// Admission item ID of the chosen ticket
+	AdmissionItemID string
+	// The code the person entered, typed or from ?code=
+	DiscountCode string
 }
 
 type ConflictError struct {
@@ -259,6 +299,12 @@ type CreateRegistrationPayload struct {
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
 	Attribution map[string]string
+	// A discount code the person entered. Only when discount codes are on, and
+	// only a code that brings a paid ticket to zero is registered for here; one
+	// that does not apply is 400 invalid_request, and one that leaves a price
+	// above zero is 409 registration_unavailable (check it first with the discount
+	// check). Never stored in the clear, logged or sent to analytics.
+	DiscountCode *string
 	// The contact details the person confirmed or edited, starting from the form's
 	// contact. first_name and last_name are required; a value Cvent would refuse
 	// gets 400 invalid_request naming the field. Used to create the person's Cvent
@@ -271,6 +317,30 @@ type CreateRegistrationPayload struct {
 	// Without it, the contact is filled from their LFX profile and an existing one
 	// is used as it is. Never stored or logged.
 	Contact *ContactDetails
+}
+
+// DiscountCheckResult is the result type of the lfx_v2_event_service service
+// check-registration-discount method.
+type DiscountCheckResult struct {
+	// Whether the code applies to the ticket
+	Valid bool
+	// Why the code does not apply, when it does not
+	Reason *string
+	// The ticket's price before the code
+	PriceBefore *TicketFee
+	// The ticket's price after the code; equal to price_before when the code does
+	// not apply
+	PriceAfter *TicketFee
+	// Where the person registers with this code: native, here, when the price
+	// after is zero; cvent otherwise (also when the code does not apply and the
+	// ticket is paid)
+	Route string
+	// The Cvent page where the ticket is bought, for route cvent when one is
+	// configured. It carries no code: Cvent's link parameter for one is not
+	// confirmed.
+	FallbackURL *string
+	// The code to enter on Cvent, for route cvent with a valid code
+	FallbackCode *string
 }
 
 type EditAnswer struct {
@@ -315,6 +385,9 @@ type EventNotServedError struct {
 	CventEventID *string
 	// The event's Cvent registration page, with not_served, when Cvent has one
 	RegistrationURL *string
+	// The event's LFX event ID, with not_served, when the platform's event table
+	// maps its Cvent event to one LFX event that is not a test event
+	EventUID *string
 }
 
 // EventSettings is the result type of the lfx_v2_event_service service
@@ -503,6 +576,10 @@ type RegistrationAttempt struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string
 }
 
 // RegistrationEditForm is the result type of the lfx_v2_event_service service
@@ -536,7 +613,9 @@ type RegistrationForm struct {
 	// changed and must be reloaded.
 	FormRevision string
 	// Approved tickets that Cvent currently shows open: free ones, registered for
-	// here, and paid ones, bought on Cvent. At least one is free.
+	// here, and paid ones, bought on Cvent. At least one is free, unless discount
+	// codes are on: then a paid ticket alone is offered, since a code may bring it
+	// to zero.
 	Tickets []*FormTicket
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.

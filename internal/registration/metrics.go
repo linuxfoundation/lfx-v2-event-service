@@ -29,6 +29,12 @@ const (
 	opSubmission    = "submission"
 	opReconcilePass = "reconcile_pass"
 	opWebhookPass   = "webhook_pass"
+	// opConfirm is a read of a new registration's attendee within its
+	// request (confirmInRequest).
+	opConfirm = "confirm"
+	// opCancelConfirm is a read of a cancelled attendee within the
+	// cancellation's request (confirmCancelInRequest).
+	opCancelConfirm = "cancel_confirm"
 	opWebhookLink   = "webhook_link"
 	opCventSync     = "cvent_sync"
 	opContactCheck  = "contact_check"

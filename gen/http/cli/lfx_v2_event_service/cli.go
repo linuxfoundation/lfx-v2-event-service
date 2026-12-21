@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|get-event-settings|resolve-event|validate-cvent-webhook|receive-cvent-webhook|receive-cvent-webhook-routed)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|check-registration-discount|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|get-event-settings|resolve-event|validate-cvent-webhook|receive-cvent-webhook|receive-cvent-webhook-routed)",
 	}
 }
 
@@ -78,6 +78,11 @@ func ParseEndpoint(
 		lfxV2EventServiceCreateRegistrationBearerTokenFlag    = new(cliStringFlag)
 		lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag = new(cliStringFlag)
 
+		lfxV2EventServiceCheckRegistrationDiscountFlags           = flag.NewFlagSet("check-registration-discount", flag.ExitOnError)
+		lfxV2EventServiceCheckRegistrationDiscountBodyFlag        = new(cliStringFlag)
+		lfxV2EventServiceCheckRegistrationDiscountEventUIDFlag    = new(cliStringFlag)
+		lfxV2EventServiceCheckRegistrationDiscountBearerTokenFlag = new(cliStringFlag)
+
 		lfxV2EventServiceGetRegistrationStatusFlags               = flag.NewFlagSet("get-registration-status", flag.ExitOnError)
 		lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag = new(cliStringFlag)
 		lfxV2EventServiceGetRegistrationStatusBearerTokenFlag     = new(cliStringFlag)
@@ -127,6 +132,9 @@ func ParseEndpoint(
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceCreateRegistrationFlags.Var(lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag, "idempotency-key", "")
+	lfxV2EventServiceCheckRegistrationDiscountFlags.Var(lfxV2EventServiceCheckRegistrationDiscountBodyFlag, "body", "")
+	lfxV2EventServiceCheckRegistrationDiscountFlags.Var(lfxV2EventServiceCheckRegistrationDiscountEventUIDFlag, "event-uid", "LFX event UID")
+	lfxV2EventServiceCheckRegistrationDiscountFlags.Var(lfxV2EventServiceCheckRegistrationDiscountBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
 	lfxV2EventServiceGetRegistrationStatusFlags.Var(lfxV2EventServiceGetRegistrationStatusBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceCancelRegistrationFlags.Var(lfxV2EventServiceCancelRegistrationRegistrationUIDFlag, "registration-uid", "Registration attempt UID")
@@ -156,6 +164,7 @@ func ParseEndpoint(
 	lfxV2EventServiceReadyzFlags.Usage = lfxV2EventServiceReadyzUsage
 	lfxV2EventServiceGetRegistrationFormFlags.Usage = lfxV2EventServiceGetRegistrationFormUsage
 	lfxV2EventServiceCreateRegistrationFlags.Usage = lfxV2EventServiceCreateRegistrationUsage
+	lfxV2EventServiceCheckRegistrationDiscountFlags.Usage = lfxV2EventServiceCheckRegistrationDiscountUsage
 	lfxV2EventServiceGetRegistrationStatusFlags.Usage = lfxV2EventServiceGetRegistrationStatusUsage
 	lfxV2EventServiceCancelRegistrationFlags.Usage = lfxV2EventServiceCancelRegistrationUsage
 	lfxV2EventServiceGetRegistrationEditFormFlags.Usage = lfxV2EventServiceGetRegistrationEditFormUsage
@@ -212,6 +221,9 @@ func ParseEndpoint(
 
 			case "create-registration":
 				epf = lfxV2EventServiceCreateRegistrationFlags
+
+			case "check-registration-discount":
+				epf = lfxV2EventServiceCheckRegistrationDiscountFlags
 
 			case "get-registration-status":
 				epf = lfxV2EventServiceGetRegistrationStatusFlags
@@ -278,6 +290,9 @@ func ParseEndpoint(
 			case "create-registration":
 				endpoint = c.CreateRegistration()
 				data, err = lfxv2eventservicec.BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBodyFlag.value, lfxV2EventServiceCreateRegistrationEventUIDFlag.value, lfxV2EventServiceCreateRegistrationBearerTokenFlag.value, lfxV2EventServiceCreateRegistrationIdempotencyKeyFlag.value)
+			case "check-registration-discount":
+				endpoint = c.CheckRegistrationDiscount()
+				data, err = lfxv2eventservicec.BuildCheckRegistrationDiscountPayload(lfxV2EventServiceCheckRegistrationDiscountBodyFlag.value, lfxV2EventServiceCheckRegistrationDiscountEventUIDFlag.value, lfxV2EventServiceCheckRegistrationDiscountBearerTokenFlag.value)
 			case "get-registration-status":
 				endpoint = c.GetRegistrationStatus()
 				data, err = lfxv2eventservicec.BuildGetRegistrationStatusPayload(lfxV2EventServiceGetRegistrationStatusRegistrationUIDFlag.value, lfxV2EventServiceGetRegistrationStatusBearerTokenFlag.value)
@@ -342,13 +357,14 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    readyz: Readiness probe.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
+	fmt.Fprintln(os.Stderr, `    check-registration-discount: Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.`)
 	fmt.Fprintln(os.Stderr, `    get-registration-status: Read the answer-free status of the signed-in user's registration attempt. Only the person who submitted it may read it. The confirmation number is included only once the registration is confirmed. Status is read from the service's own records, not from Cvent, so it can be polled; it keeps working after the event is switched off.`)
-	fmt.Fprintln(os.Stderr, `    cancel-registration: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).`)
+	fmt.Fprintln(os.Stderr, `    cancel-registration: Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is read back within the request, for up to about 12 seconds, and usually answered 200 cancelled. One Cvent has not shown by then is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).`)
 	fmt.Fprintln(os.Stderr, `    get-registration-edit-form: Read the edit form of the signed-in user's confirmed registration (#14): the event's questions, read live from Cvent, and the current answers of the questions LFX lets the form show back. Every other question is treated as sensitive, such as an accessibility, diversity or allergy question: its answer is never read back, and it is listed in hidden_answers. Only its owner may read it, and not while impersonated. Only a registration made here, for an event open for native registration, is edited here.`)
 	fmt.Fprintln(os.Stderr, `    edit-registration: Change the answers of the signed-in user's confirmed registration (#14). Only the answers sent change: a question left out keeps its answer, including a hidden one, and one sent with no values is cleared, unless it is required. The answers are checked against the current form, as on submit. Cvent is read first, so the registration is still the person's. The answers are sent to Cvent once and never stored or logged; Cvent sends whatever email the event is set up to send for a change. 200 means Cvent shows the new answers. Cvent shows a change seconds after accepting it: one it does not show within about 12 seconds gets 503 edit_unconfirmed, and sending the same edit again is safe. Only its owner may edit it, and not while impersonated.`)
-	fmt.Fprintln(os.Stderr, `    get-my-registration: Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.`)
+	fmt.Fprintln(os.Stderr, `    get-my-registration: Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found, including a registration made here whose discount code is not settled (Cvent may show it Accepted at full price before the discount and its refund are done), even when native registration is off.`)
 	fmt.Fprintln(os.Stderr, `    get-event-settings: Read which registration features the service offers for an event, so the client knows what to show before it asks for more. It reads the service's configuration only: it never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may read it. native_registration says the registration form may be requested; the form can still answer registration_unavailable from current Cvent data. registration_lookup says get-my-registration can find the person's registration, wherever it was made.`)
-	fmt.Fprintln(os.Stderr, `    resolve-event: Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event's slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account's event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.`)
+	fmt.Fprintln(os.Stderr, `    resolve-event: Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event's slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account's event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent, and with its LFX event ID when the platform's event table, read from Snowflake every 15 minutes, maps it. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.`)
 	fmt.Fprintln(os.Stderr, `    validate-cvent-webhook: Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
 	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook: A Cvent webhook message, posted to the configured URL. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
 	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook-routed: A Cvent webhook message posted with the event type and message ID appended to the configured URL, as Cvent's documentation describes. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
@@ -429,7 +445,29 @@ func lfxV2EventServiceCreateRegistrationUsage() {
 
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
-	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service create-registration --body '{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\" --idempotency-key \"5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60\"")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service create-registration --body '{\n      \"admission_item_id\": \"9q5\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attribution\": {\n         \"abh\": \"wkn\",\n         \"g6f\": \"kit\",\n         \"vkd\": \"whq\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"discount_code\": \"zod\",\n      \"form_revision\": \"x2\",\n      \"registration_type_id\": \"mv\"\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\" --idempotency-key \"5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60\"")
+}
+
+func lfxV2EventServiceCheckRegistrationDiscountUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service check-registration-discount", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service check-registration-discount --body '{\n      \"admission_item_id\": \"3p\",\n      \"discount_code\": \"fb\",\n      \"registration_type_id\": \"sqs\"\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --bearer-token \"eyJhbGci...\"")
 }
 
 func lfxV2EventServiceGetRegistrationStatusUsage() {
@@ -461,7 +499,7 @@ func lfxV2EventServiceCancelRegistrationUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).`)
+	fmt.Fprintln(os.Stderr, `Cancel the signed-in user's confirmed registration (#14). Only its owner may cancel it, and not while impersonated. Cvent is read first, so a cancellation is never sent again without looking. Cvent sends whatever cancellation email the event is set up to send. Cvent shows a cancellation seconds after accepting it, so one it accepts is read back within the request, for up to about 12 seconds, and usually answered 200 cancelled. One Cvent has not shown by then is answered 202, still confirmed with next_action check_status, and read back within minutes; poll the status. 200 means it is cancelled, which releases the reservation. Cancelling a cancelled registration answers 200 again. Only registrations made here are cancelled here; one made in Cvent may have been paid for and is cancelled there (cancel_in_cvent).`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -registration-uid STRING: Registration attempt UID`)
@@ -523,7 +561,7 @@ func lfxV2EventServiceGetMyRegistrationUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found.`)
+	fmt.Fprintln(os.Stderr, `Read the signed-in user's accepted Cvent registration for an event, for My Events and the wallet pass: confirmation number, ticket and status, with the event's details. It is read from Cvent, so it also finds a registration made on Cvent's own site. The person is matched by their LFID on the contact's sourceId first, then by the email in their token, which Heimdall includes only once the identity provider verified it; a token without an email matches by LFID only. Contacts are checked newest first, at most 5. Only an Accepted registration with a confirmation number is returned; anything else is not found, including a registration made here whose discount code is not settled (Cvent may show it Accepted at full price before the discount and its refund are done), even when native registration is off.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
@@ -565,7 +603,7 @@ func lfxV2EventServiceResolveEventUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event's slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account's event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.`)
+	fmt.Fprintln(os.Stderr, `Find the event this service serves, and the event_uid to call it with, from exactly one of: a Cvent event ID, the code of the event's Cvent web link (the <code> of https://register.linuxfoundation.org/d/<code>), or a key the service is configured with, such as an event's slug kept as an alias of its LFX event ID. Only configured events are served; any other is not_found or not_served. A Cvent event ID or a key is resolved from the configuration; a link code from each configured event's link code, read from Cvent once a day. A Cvent event ID or link code no configured event has is looked up in the Cvent account's event list, read at most every 15 minutes: an Active event found there that is not a test event is answered not_served, with its Cvent event ID and registration page, so the client can send the person to Cvent, and with its LFX event ID when the platform's event table, read from Snowflake every 15 minutes, maps it. It says nothing about the caller, so an impersonated session may use it, and it is not rate-limited, since its Cvent reads do not grow with requests.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -cvent-event-id STRING: `)

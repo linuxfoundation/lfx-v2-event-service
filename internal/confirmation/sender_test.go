@@ -269,11 +269,12 @@ func TestAConfirmedRegistrationIsEmailedOnce(t *testing.T) {
 	assert.Equal(t, "help@example.org", m.ReplyTo)
 	assert.Equal(t, "Your registration for Open Source Summit is confirmed", m.Subject)
 	for _, want := range []string{"Hi " + firstName, "Open Source Summit", "Tuesday, February 2, 2027 – Thursday, February 4, 2027",
-		"Convention Center", "1 Main St", "Denver", "General Admission", confirmation, myEvents} {
+		"Convention Center", "1 Main St", "Denver", "Attendee", confirmation, myEvents} {
 		assert.Contains(t, m.Text, want)
 		assert.Contains(t, m.HTML, want)
 	}
 	assert.Contains(t, m.HTML, `href="`+myEvents+`"`)
+	assert.NotContains(t, m.Text, "General Admission", "the ticket picked is named, not its admission item")
 	p := h.progress(t, a.UID)
 	assert.Equal(t, attempts.EmailSent, p.EmailResult)
 	assert.Empty(t, h.owed(t))
@@ -303,7 +304,7 @@ func TestTheEmailLeavesOutWhatCventDoesNotHave(t *testing.T) {
 	h.cvent.event.Venue = cvent.Venue{}
 	h.cvent.event.StartDate = ""
 	h.cvent.attendee.FirstName = ""
-	h.cvent.attendee.AdmissionItemName = ""
+	h.cvent.attendee.RegistrationTypeName = ""
 	h.confirmed(t)
 
 	h.run(t)
@@ -313,7 +314,7 @@ func TestTheEmailLeavesOutWhatCventDoesNotHave(t *testing.T) {
 		assert.Contains(t, body, "Hello,")
 		assert.NotContains(t, body, "Venue")
 		assert.NotContains(t, body, "Dates")
-		assert.Contains(t, body, "Attendee", "the registration type names the ticket")
+		assert.Contains(t, body, "General Admission", "the admission item names a ticket whose registration type has no name")
 	}
 }
 

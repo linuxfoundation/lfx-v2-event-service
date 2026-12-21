@@ -30,6 +30,12 @@ type CreateRegistrationRequestBody struct {
 	// click IDs. Other keys are ignored; what is kept is compacted into Cvent's
 	// referenceId.
 	Attribution map[string]string `form:"attribution,omitempty" json:"attribution,omitempty" xml:"attribution,omitempty"`
+	// A discount code the person entered. Only when discount codes are on, and
+	// only a code that brings a paid ticket to zero is registered for here; one
+	// that does not apply is 400 invalid_request, and one that leaves a price
+	// above zero is 409 registration_unavailable (check it first with the discount
+	// check). Never stored in the clear, logged or sent to analytics.
+	DiscountCode *string `form:"discount_code,omitempty" json:"discount_code,omitempty" xml:"discount_code,omitempty"`
 	// The contact details the person confirmed or edited, starting from the form's
 	// contact. first_name and last_name are required; a value Cvent would refuse
 	// gets 400 invalid_request naming the field. Used to create the person's Cvent
@@ -42,6 +48,18 @@ type CreateRegistrationRequestBody struct {
 	// Without it, the contact is filled from their LFX profile and an existing one
 	// is used as it is. Never stored or logged.
 	Contact *ContactDetailsRequestBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
+}
+
+// CheckRegistrationDiscountRequestBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// request body.
+type CheckRegistrationDiscountRequestBody struct {
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID string `form:"registration_type_id" json:"registration_type_id" xml:"registration_type_id"`
+	// Admission item ID of the chosen ticket
+	AdmissionItemID string `form:"admission_item_id" json:"admission_item_id" xml:"admission_item_id"`
+	// The code the person entered, typed or from ?code=
+	DiscountCode string `form:"discount_code" json:"discount_code" xml:"discount_code"`
 }
 
 // EditRegistrationRequestBody is the type of the "lfx_v2_event_service"
@@ -64,7 +82,9 @@ type GetRegistrationFormResponseBody struct {
 	// changed and must be reloaded.
 	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
 	// Approved tickets that Cvent currently shows open: free ones, registered for
-	// here, and paid ones, bought on Cvent. At least one is free.
+	// here, and paid ones, bought on Cvent. At least one is free, unless discount
+	// codes are on: then a paid ticket alone is offered, since a code may bring it
+	// to zero.
 	Tickets []*FormTicketResponseBody `form:"tickets,omitempty" json:"tickets,omitempty" xml:"tickets,omitempty"`
 	// The event's questions, in the order Cvent returned them. Applicability and
 	// display order are not known and are not implied.
@@ -95,6 +115,10 @@ type CreateRegistrationOKResponseBody struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
 // CreateRegistrationAcceptedResponseBody is the type of the
@@ -117,6 +141,35 @@ type CreateRegistrationAcceptedResponseBody struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// Cvent confirmation number, only once confirmed, so the confirmation can be
+	// shown without a status read. It admits the person at check-in: do not log or
+	// share it.
+	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+}
+
+// CheckRegistrationDiscountResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body.
+type CheckRegistrationDiscountResponseBody struct {
+	// Whether the code applies to the ticket
+	Valid *bool `form:"valid,omitempty" json:"valid,omitempty" xml:"valid,omitempty"`
+	// Why the code does not apply, when it does not
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// The ticket's price before the code
+	PriceBefore *TicketFeeResponseBody `form:"price_before,omitempty" json:"price_before,omitempty" xml:"price_before,omitempty"`
+	// The ticket's price after the code; equal to price_before when the code does
+	// not apply
+	PriceAfter *TicketFeeResponseBody `form:"price_after,omitempty" json:"price_after,omitempty" xml:"price_after,omitempty"`
+	// Where the person registers with this code: native, here, when the price
+	// after is zero; cvent otherwise (also when the code does not apply and the
+	// ticket is paid)
+	Route *string `form:"route,omitempty" json:"route,omitempty" xml:"route,omitempty"`
+	// The Cvent page where the ticket is bought, for route cvent when one is
+	// configured. It carries no code: Cvent's link parameter for one is not
+	// confirmed.
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The code to enter on Cvent, for route cvent with a valid code
+	FallbackCode *string `form:"fallback_code,omitempty" json:"fallback_code,omitempty" xml:"fallback_code,omitempty"`
 }
 
 // GetRegistrationStatusResponseBody is the type of the "lfx_v2_event_service"
@@ -243,7 +296,8 @@ type GetMyRegistrationResponseBody struct {
 	AttendeeID *string `form:"attendee_id,omitempty" json:"attendee_id,omitempty" xml:"attendee_id,omitempty"`
 	// Name on the registration, when Cvent has one
 	AttendeeName *string `form:"attendee_name,omitempty" json:"attendee_name,omitempty" xml:"attendee_name,omitempty"`
-	// Ticket (admission item or registration type) name, when Cvent has one
+	// Name of the ticket picked: its registration type, as the form names it, or
+	// else its admission item, when Cvent has one
 	TicketName *string `form:"ticket_name,omitempty" json:"ticket_name,omitempty" xml:"ticket_name,omitempty"`
 	// Event name
 	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`
@@ -259,6 +313,17 @@ type GetMyRegistrationResponseBody struct {
 	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
 	// Venue street address, when Cvent has one
 	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
+	// UID of the registration, when it was made here (or made in Cvent and linked
+	// to the person), is theirs and is confirmed: the one to cancel, edit or read
+	// the status of. Absent for a registration made in Cvent's own site and not
+	// linked, or while it is not confirmed here.
+	RegistrationUID *string `form:"registration_uid,omitempty" json:"registration_uid,omitempty" xml:"registration_uid,omitempty"`
+	// Whether to offer cancelling the registration here (DELETE
+	// /registrations/{registration_uid}). Set with registration_uid: false when
+	// cancellation is off, the registration was made in Cvent, which cancels it,
+	// or a cancellation already sent is being read back. A paid registration is
+	// still answered cancel_in_cvent when cancelled.
+	CanCancel *bool `form:"can_cancel,omitempty" json:"can_cancel,omitempty" xml:"can_cancel,omitempty"`
 }
 
 // GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
@@ -461,6 +526,91 @@ type CreateRegistrationUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "create-registration" endpoint HTTP response
 // body for the "UpstreamUnavailable" error.
 type CreateRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "BadRequest" error.
+type CheckRegistrationDiscountBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "Conflict" error.
+type CheckRegistrationDiscountConflictResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CheckRegistrationDiscountForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "Forbidden" error.
+type CheckRegistrationDiscountForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "InternalServerError" error.
+type CheckRegistrationDiscountInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "NotFound" error.
+type CheckRegistrationDiscountNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "RateLimited" error.
+type CheckRegistrationDiscountRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "Unauthorized" error.
+type CheckRegistrationDiscountUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// CheckRegistrationDiscountUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type CheckRegistrationDiscountUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
 	// Error message
@@ -895,6 +1045,9 @@ type ResolveEventNotServedResponseBody struct {
 	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
 	// The event's Cvent registration page, with not_served, when Cvent has one
 	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
+	// The event's LFX event ID, with not_served, when the platform's event table
+	// maps its Cvent event to one LFX event that is not a test event
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
 }
 
 // ResolveEventInternalServerErrorResponseBody is the type of the
@@ -1212,6 +1365,7 @@ func NewCreateRegistrationRequestBody(p *lfxv2eventservice.CreateRegistrationPay
 		RegistrationTypeID: p.RegistrationTypeID,
 		AdmissionItemID:    p.AdmissionItemID,
 		FormRevision:       p.FormRevision,
+		DiscountCode:       p.DiscountCode,
 	}
 	if p.Answers != nil {
 		body.Answers = make([]*RegistrationAnswerRequestBody, len(p.Answers))
@@ -1235,6 +1389,18 @@ func NewCreateRegistrationRequestBody(p *lfxv2eventservice.CreateRegistrationPay
 	}
 	if p.Contact != nil {
 		body.Contact = marshalLfxv2eventserviceContactDetailsToContactDetailsRequestBody(p.Contact)
+	}
+	return body
+}
+
+// NewCheckRegistrationDiscountRequestBody builds the HTTP request body from
+// the payload of the "check-registration-discount" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCheckRegistrationDiscountRequestBody(p *lfxv2eventservice.CheckRegistrationDiscountPayload) *CheckRegistrationDiscountRequestBody {
+	body := &CheckRegistrationDiscountRequestBody{
+		RegistrationTypeID: p.RegistrationTypeID,
+		AdmissionItemID:    p.AdmissionItemID,
+		DiscountCode:       p.DiscountCode,
 	}
 	return body
 }
@@ -1374,11 +1540,12 @@ func NewGetRegistrationFormUpstreamUnavailable(body *GetRegistrationFormUpstream
 // service "create-registration" endpoint result from a HTTP "OK" response.
 func NewCreateRegistrationRegistrationAttemptOK(body *CreateRegistrationOKResponseBody) *lfxv2eventservice.RegistrationAttempt {
 	v := &lfxv2eventservice.RegistrationAttempt{
-		RegistrationUID: *body.RegistrationUID,
-		Status:          *body.Status,
-		ErrorCode:       body.ErrorCode,
-		NextAction:      *body.NextAction,
-		FallbackURL:     body.FallbackURL,
+		RegistrationUID:    *body.RegistrationUID,
+		Status:             *body.Status,
+		ErrorCode:          body.ErrorCode,
+		NextAction:         *body.NextAction,
+		FallbackURL:        body.FallbackURL,
+		ConfirmationNumber: body.ConfirmationNumber,
 	}
 
 	return v
@@ -1389,11 +1556,12 @@ func NewCreateRegistrationRegistrationAttemptOK(body *CreateRegistrationOKRespon
 // HTTP "Accepted" response.
 func NewCreateRegistrationRegistrationAttemptAccepted(body *CreateRegistrationAcceptedResponseBody) *lfxv2eventservice.RegistrationAttempt {
 	v := &lfxv2eventservice.RegistrationAttempt{
-		RegistrationUID: *body.RegistrationUID,
-		Status:          *body.Status,
-		ErrorCode:       body.ErrorCode,
-		NextAction:      *body.NextAction,
-		FallbackURL:     body.FallbackURL,
+		RegistrationUID:    *body.RegistrationUID,
+		Status:             *body.Status,
+		ErrorCode:          body.ErrorCode,
+		NextAction:         *body.NextAction,
+		FallbackURL:        body.FallbackURL,
+		ConfirmationNumber: body.ConfirmationNumber,
 	}
 
 	return v
@@ -1498,6 +1666,116 @@ func NewCreateRegistrationUnauthorized(body *CreateRegistrationUnauthorizedRespo
 // NewCreateRegistrationUpstreamUnavailable builds a lfx_v2_event_service
 // service create-registration endpoint UpstreamUnavailable error.
 func NewCreateRegistrationUpstreamUnavailable(body *CreateRegistrationUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountDiscountCheckResultOK builds a
+// "lfx_v2_event_service" service "check-registration-discount" endpoint result
+// from a HTTP "OK" response.
+func NewCheckRegistrationDiscountDiscountCheckResultOK(body *CheckRegistrationDiscountResponseBody) *lfxv2eventservice.DiscountCheckResult {
+	v := &lfxv2eventservice.DiscountCheckResult{
+		Valid:        *body.Valid,
+		Reason:       body.Reason,
+		Route:        *body.Route,
+		FallbackURL:  body.FallbackURL,
+		FallbackCode: body.FallbackCode,
+	}
+	v.PriceBefore = unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(body.PriceBefore)
+	v.PriceAfter = unmarshalTicketFeeResponseBodyToLfxv2eventserviceTicketFee(body.PriceAfter)
+
+	return v
+}
+
+// NewCheckRegistrationDiscountBadRequest builds a lfx_v2_event_service service
+// check-registration-discount endpoint BadRequest error.
+func NewCheckRegistrationDiscountBadRequest(body *CheckRegistrationDiscountBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountConflict builds a lfx_v2_event_service service
+// check-registration-discount endpoint Conflict error.
+func NewCheckRegistrationDiscountConflict(body *CheckRegistrationDiscountConflictResponseBody) *lfxv2eventservice.ConflictError {
+	v := &lfxv2eventservice.ConflictError{
+		Code:        *body.Code,
+		Message:     *body.Message,
+		Reason:      body.Reason,
+		FallbackURL: body.FallbackURL,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountForbidden builds a lfx_v2_event_service service
+// check-registration-discount endpoint Forbidden error.
+func NewCheckRegistrationDiscountForbidden(body *CheckRegistrationDiscountForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountInternalServerError builds a
+// lfx_v2_event_service service check-registration-discount endpoint
+// InternalServerError error.
+func NewCheckRegistrationDiscountInternalServerError(body *CheckRegistrationDiscountInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountNotFound builds a lfx_v2_event_service service
+// check-registration-discount endpoint NotFound error.
+func NewCheckRegistrationDiscountNotFound(body *CheckRegistrationDiscountNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountRateLimited builds a lfx_v2_event_service
+// service check-registration-discount endpoint RateLimited error.
+func NewCheckRegistrationDiscountRateLimited(body *CheckRegistrationDiscountRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewCheckRegistrationDiscountUnauthorized builds a lfx_v2_event_service
+// service check-registration-discount endpoint Unauthorized error.
+func NewCheckRegistrationDiscountUnauthorized(body *CheckRegistrationDiscountUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewCheckRegistrationDiscountUpstreamUnavailable builds a
+// lfx_v2_event_service service check-registration-discount endpoint
+// UpstreamUnavailable error.
+func NewCheckRegistrationDiscountUpstreamUnavailable(body *CheckRegistrationDiscountUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
 	v := &lfxv2eventservice.UpstreamUnavailableError{
 		Code:    *body.Code,
 		Message: *body.Message,
@@ -1953,6 +2231,8 @@ func NewGetMyRegistrationAcceptedRegistrationOK(body *GetMyRegistrationResponseB
 		Venue:              body.Venue,
 		VenueCity:          body.VenueCity,
 		VenueAddress:       body.VenueAddress,
+		RegistrationUID:    body.RegistrationUID,
+		CanCancel:          body.CanCancel,
 	}
 
 	return v
@@ -2099,6 +2379,7 @@ func NewResolveEventNotServed(body *ResolveEventNotServedResponseBody) *lfxv2eve
 		Message:         *body.Message,
 		CventEventID:    body.CventEventID,
 		RegistrationURL: body.RegistrationURL,
+		EventUID:        body.EventUID,
 	}
 
 	return v
@@ -2372,6 +2653,47 @@ func ValidateCreateRegistrationAcceptedResponseBody(body *CreateRegistrationAcce
 	if body.NextAction != nil {
 		if !(*body.NextAction == "none" || *body.NextAction == "check_status" || *body.NextAction == "submit_again" || *body.NextAction == "retry_later" || *body.NextAction == "use_fallback") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.next_action", *body.NextAction, []any{"none", "check_status", "submit_again", "retry_later", "use_fallback"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountResponseBody runs the validations defined
+// on CheckRegistrationDiscountResponseBody
+func ValidateCheckRegistrationDiscountResponseBody(body *CheckRegistrationDiscountResponseBody) (err error) {
+	if body.Valid == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("valid", "body"))
+	}
+	if body.PriceBefore == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("price_before", "body"))
+	}
+	if body.PriceAfter == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("price_after", "body"))
+	}
+	if body.Route == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("route", "body"))
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "unknown_code" || *body.Reason == "inactive" || *body.Reason == "not_applicable" || *body.Reason == "auto_applied" || *body.Reason == "not_needed" || *body.Reason == "price_unknown") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"unknown_code", "inactive", "not_applicable", "auto_applied", "not_needed", "price_unknown"}))
+		}
+	}
+	if body.PriceBefore != nil {
+		if err2 := validateTicketFeeResponseBody(body.PriceBefore, "body.price_before"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if body.PriceAfter != nil {
+		if err2 := validateTicketFeeResponseBody(body.PriceAfter, "body.price_after"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	if body.Route != nil {
+		if !(*body.Route == "native" || *body.Route == "cvent") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.route", *body.Route, []any{"native", "cvent"}))
 		}
 	}
 	if body.FallbackURL != nil {
@@ -2818,6 +3140,117 @@ func ValidateCreateRegistrationUnauthorizedResponseBody(body *CreateRegistration
 // ValidateCreateRegistrationUpstreamUnavailableResponseBody runs the
 // validations defined on CreateRegistrationUpstreamUnavailableResponseBody
 func ValidateCreateRegistrationUpstreamUnavailableResponseBody(body *CreateRegistrationUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountBadRequestResponseBody runs the validations
+// defined on CheckRegistrationDiscountBadRequestResponseBody
+func ValidateCheckRegistrationDiscountBadRequestResponseBody(body *CheckRegistrationDiscountBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountConflictResponseBody runs the validations
+// defined on CheckRegistrationDiscountConflictResponseBody
+func ValidateCheckRegistrationDiscountConflictResponseBody(body *CheckRegistrationDiscountConflictResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Code != nil {
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress"}))
+		}
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountForbiddenResponseBody runs the validations
+// defined on CheckRegistrationDiscountForbiddenResponseBody
+func ValidateCheckRegistrationDiscountForbiddenResponseBody(body *CheckRegistrationDiscountForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountInternalServerErrorResponseBody runs the
+// validations defined on
+// CheckRegistrationDiscountInternalServerErrorResponseBody
+func ValidateCheckRegistrationDiscountInternalServerErrorResponseBody(body *CheckRegistrationDiscountInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountNotFoundResponseBody runs the validations
+// defined on CheckRegistrationDiscountNotFoundResponseBody
+func ValidateCheckRegistrationDiscountNotFoundResponseBody(body *CheckRegistrationDiscountNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountRateLimitedResponseBody runs the
+// validations defined on CheckRegistrationDiscountRateLimitedResponseBody
+func ValidateCheckRegistrationDiscountRateLimitedResponseBody(body *CheckRegistrationDiscountRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountUnauthorizedResponseBody runs the
+// validations defined on CheckRegistrationDiscountUnauthorizedResponseBody
+func ValidateCheckRegistrationDiscountUnauthorizedResponseBody(body *CheckRegistrationDiscountUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateCheckRegistrationDiscountUpstreamUnavailableResponseBody runs the
+// validations defined on
+// CheckRegistrationDiscountUpstreamUnavailableResponseBody
+func ValidateCheckRegistrationDiscountUpstreamUnavailableResponseBody(body *CheckRegistrationDiscountUpstreamUnavailableResponseBody) (err error) {
 	if body.Code == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
 	}

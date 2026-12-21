@@ -352,7 +352,7 @@ func (r *Registrar) reconcile(ctx context.Context, uid string) (ran bool, err er
 // cannot settle the attempt is not counted as a miss, so it never hastens
 // escalation.
 func (r *Registrar) runPass(ctx context.Context, p *attempts.Pass, now bool) (looked bool, err error) {
-	defer p.End(context.WithoutCancel(ctx))
+	defer endPass(ctx, p)
 	a, uid := p.Attempt, p.Attempt.UID
 	logger := slog.With("registration_uid", uid, "event_uid", a.EventUID)
 	eventID, configured := r.tickets.events.CventEventID(a.EventUID)
@@ -393,6 +393,18 @@ func (r *Registrar) runPass(ctx context.Context, p *attempts.Pass, now bool) (lo
 	return looked, nil
 }
 
+// passEndTimeout bounds releasing a pass's claim, which outlives the pass's
+// own context so a cancelled pass still releases it. A claim not released
+// in time expires after attempts.PassLease, so a slow state store never
+// holds a caller, such as a registration's request, for long.
+var passEndTimeout = 2 * time.Second
+
+func endPass(ctx context.Context, p *attempts.Pass) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), passEndTimeout)
+	defer cancel()
+	p.End(ctx)
+}
+
 func unsettled(s attempts.State) bool {
 	switch s {
 	case attempts.StateCreatingInCvent, attempts.StateAwaitingConfirmation, attempts.StateOutcomeUnknown:
@@ -406,7 +418,7 @@ func unsettled(s attempts.State) bool {
 var recheckable = map[string]bool{
 	CodeCreateOutcomeUnknown: true, CodeAttendeeNotFound: true, CodeAttendeeUnverified: true,
 	CodeAttendeeNotAccepted: true, CodeBalanceUnknown: true, CodeConfirmationMissing: true,
-	CodeEventNotConfigured: true,
+	CodeEventNotConfigured: true, CodeDiscountPending: true,
 }
 
 // pass establishes what it can about the attempt. code is why it is not
@@ -539,6 +551,20 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	if err != nil {
 		return a, "", err
 	}
+	if a.Progress.Discount.Step != "" {
+		// A discounted registration is charged in full first: take its
+		// discount to the end before judging the balance.
+		outcome, code, err := r.discountPass(ctx, logger, eventID, p, at, orders)
+		switch {
+		case err != nil:
+			return p.Attempt, "", err
+		case outcome == discountStop:
+			return p.Attempt, "", nil
+		case outcome == discountWait:
+			return p.Attempt, code, nil
+		}
+		a = p.Attempt
+	}
 	open := 0
 	for _, o := range orders {
 		if o.Cancelled {
@@ -564,7 +590,10 @@ func (r *Registrar) verify(ctx context.Context, logger *slog.Logger, eventID str
 	if err != nil {
 		return a, "", err
 	}
-	logger.InfoContext(ctx, "registration confirmed")
+	// How long after the submission it was confirmed, and whether within
+	// its request or by a webhook (prompted), or by the schedule.
+	logger.InfoContext(ctx, "registration confirmed", "prompted", p.Prompted(),
+		"since_submission_ms", time.Since(next.CreatedAt).Milliseconds())
 	r.metrics.recordAttempt(ctx, next)
 	return next, "", nil
 }
@@ -608,15 +637,18 @@ func (r *Registrar) readAttendee(ctx context.Context, eventID string, a *attempt
 // until a week after its event ends.
 func (r *Registrar) compare(ctx context.Context, logger *slog.Logger, eventID string, p *attempts.Pass) error {
 	a := p.Attempt
-	ended, err := r.eventEnded(ctx, eventID)
-	if err != nil {
-		return err
-	}
-	if ended && !p.Prompted() && !p.ReadsBackCancel() {
-		// The daily check of a past event stops; a webhook still prompts
-		// one, so a link that is no longer the person's is still released,
-		// and a cancellation sent is still read back.
-		return nil
+	// The daily check of a past event stops; a prompted pass (a webhook, or a
+	// read back within a request) still runs, so a link that is no longer the
+	// person's is still released, and a cancellation sent is still read back.
+	// Neither reads the event's end, which would not change what they do.
+	if !p.Prompted() && !p.ReadsBackCancel() {
+		ended, err := r.eventEnded(ctx, eventID)
+		if err != nil {
+			return err
+		}
+		if ended {
+			return nil
+		}
 	}
 	at, err := r.cvent.GetAttendee(ctx, a.AttendeeID)
 	var e *cvent.Error

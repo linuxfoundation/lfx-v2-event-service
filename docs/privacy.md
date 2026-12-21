@@ -8,11 +8,14 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 | --- | --- | --- | --- |
 | Question answers, including accessibility, diversity and allergy answers | The person's submission or edit | Cvent's attendee create or update, in the request only | Never. Not in the state, the webhook queue, the index, logs, traces, metrics or errors. A sensitive answer is never read back from Cvent or prefilled; only the answers of questions configured as reusable are read back, to their owner's edit form ([#14](https://github.com/linuxfoundation/lfx-v2-event-service/issues/14)), and never one whose question's text or code names a sensitive topic, even if it is configured as reusable. A re-registration after a cancellation reuses the cancelled attendee, so every question left unanswered is sent cleared; if Cvent refuses a clear, the questions hidden on edit are still cleared, or failing that those naming a sensitive topic, and only the others may keep the earlier answer; if Cvent refuses those too, any question may. |
 | Email | The verified JWT (Heimdall's OIDC contextualizer); the Cvent contact, read when the confirmation email is sent | Cvent's contact lookup and create; the email service, as the confirmation email's recipient | Never. |
-| Name, company, title, work address | The LFX profile, or the person's edits on the form | Cvent's contact create or update; the first name, read from Cvent, in the confirmation email's greeting | Never. |
+| Name, company, title, work address | The LFX profile, or the person's edits on the form; the existing Cvent contact, as its lookup returns it | Cvent's contact create or update; the first name, read from Cvent, in the confirmation email's greeting | Never. Cvent's values are held for the request only, to leave out of an update what the contact already holds; they log, print and marshal as `[redacted]`. |
 | LFID (principal) | The verified JWT; for an event restricted to named people, `REGISTRATION_ALLOWED_PRINCIPALS`, from a Secret | Cvent's contact `sourceId`; FGA's owner relation | Encrypted in the state (AES-GCM); keyed hashes in state keys and indexes. Plain in FGA messages, which need it. The allowed principals are held in memory only and never logged. |
+| Discount code (only when `REGISTRATION_DISCOUNTS_ENABLED` is on) | The person's submission (typed or from a `?code=` link) | Cvent's discount write for the order item, in the request path only; the discount check compares it with the event's discounts, read from Cvent | Sealed in the attempt state (AES-GCM) from the submission until the registration is confirmed, then dropped; an attempt that never confirms keeps it until the state purge (Retention). The fingerprint that guards idempotent replays includes it as a keyed hash. Never logged beyond its last two characters, never in metrics, traces or analytics, and redacted from Cvent request paths in logs. The event's discounts (codes and prices, no person) are cached in process memory for `REGISTRATION_FORM_REUSE`. |
 | Confirmation number, reference ID | Cvent; the person's attribution | The person, through status and read endpoints and, the confirmation number, the confirmation email | Encrypted in the state. |
 | Cvent contact and attendee IDs | Cvent | Cvent reads | Plain in the state, and in a queued webhook item until it is processed. The attendee ID is also returned to its owner by `GET /events/{event_uid}/registration`, for the wallet pass. They name no one without Cvent credentials. |
-| Bearer token, Cvent client secret and access token, webhook token, state key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
+| An event's form as Cvent returns it: the event, registration types, admission items, fees, questions and choices | Cvent's form reads | The form response, and the submission check | The latest read per Cvent event, compressed, in the state bucket (`form-reads.<cvent event id>`), reused for `REGISTRATION_FORM_REUSE` (5 minutes) and replaced by the next read. It names no person and holds no answer, so it is neither encrypted nor purged. |
+| Bearer token, Cvent client secret and access token, webhook token, state key, Snowflake private key | The request; secrets | Their own checks | Never logged or stored. The Cvent token is held in process memory until it expires. |
+| LFX to Cvent event mapping (event IDs and the test flag; no personal data) | Snowflake: the platform's event table, read every 15 minutes with a read-only user whose grant is meant to cover only that table (not yet checked: lfx-self-serve-ops#2465) | Resolve's `not_served` answer, as `event_uid` | In process memory only, replaced on each read. |
 
 ## Controls by sink
 
@@ -33,13 +36,14 @@ This is how the service keeps the data minimization rules of [requirement-specs.
 ## Retention
 
 - **State records** are purged by the service ([#27](https://github.com/linuxfoundation/lfx-v2-event-service/issues/27)): 90 days after their event ends, 30 days after the last change for a record holding no reservation, and 400 days after the last change for a record whose event cannot be found. A reserved record of an event still open for registration is kept. The bucket keeps one revision and has no TTL; the chart and the service refuse one.
+- **A discount code** in an attempt that never confirms stays sealed in its state record until the purge above; it is dropped as soon as the registration is confirmed.
 - **Webhook items** are removed once processed or given up (work-queue retention, no max age).
 - **Logs, traces and metrics** follow the platform's retention.
 
 ## Deployment controls in this chart
 
 - The pod runs as non-root (65532) with a read-only root filesystem, all capabilities dropped, the RuntimeDefault seccomp profile, no privilege escalation and no service-account token.
-- The Cvent client secret, the state key, the webhook token and the allowed principals must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
+- The Cvent client secret, the state key, the webhook token, the allowed principals and the Snowflake private key must be set in `app.environment` with `valueFrom.secretKeyRef` only (from ExternalSecrets). The chart refuses to render:
   - a plain value;
   - a ConfigMap or other reference;
   - any of these names in `app.extraEnv`.
@@ -70,4 +74,4 @@ These run in CI with synthetic data:
 
 ## Approvals
 
-No privacy/legal review is needed for native registration (decided Dec 7, see [registration-contract-decisions.md](registration-contract-decisions.md)): LFX and Cvent are already reviewed systems for this information, and nothing new is collected. Retention was decided Dec 8 ([#27](https://github.com/linuxfoundation/lfx-v2-event-service/issues/27)). No answer is stored, sensitive or not; what remains is the deployment confirmations above.
+No privacy/legal review is needed for native registration (decided Dec 7, see [registration-contract-decisions.md](registration-contract-decisions.md)): LFX and Cvent are already reviewed systems for this information, and nothing new is collected for the registration itself. A discount code, an optional value the person types, is the one new value held, sealed and only until confirmation (table above), and discounts are off by default. Retention was decided Dec 8 ([#27](https://github.com/linuxfoundation/lfx-v2-event-service/issues/27)). No answer is stored, sensitive or not; what remains is the deployment confirmations above.

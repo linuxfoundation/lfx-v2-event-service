@@ -5,6 +5,7 @@
 package config
 
 import (
+	"crypto/rsa"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -14,11 +15,13 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
@@ -43,10 +46,102 @@ type Config struct {
 	// RegistrationEdit turns on PUT /registrations/{registration_uid} and
 	// its form (#14). It needs native registration.
 	RegistrationEdit bool
+	// RegistrationDiscounts turns on discount codes in native registration
+	// (lfx-self-serve#6555): POST .../discount-check and the discount_code
+	// of a submission. Needs native registration and Cvent scopes the
+	// registration app may lack (README).
+	RegistrationDiscounts bool
+	// FormReuse is how long an event's form read from Cvent is reused by
+	// form opens and submissions on every replica; 0 reads Cvent every time.
+	FormReuse time.Duration
 	// ConfirmationEmail configures the LFX confirmation email (#17).
 	ConfirmationEmail ConfirmationEmailConfig
+	// Snowflake configures the read of the platform's LFX to Cvent event
+	// mapping. It is off while its account is unset, and while its settings
+	// are invalid.
+	Snowflake SnowflakeConfig
+	// SnowflakeProblem says why Snowflake settings that were given are not
+	// used. The map is optional, so a bad setting turns it off rather than
+	// stopping the service. It never quotes a value.
+	SnowflakeProblem error
 
 	Registrations *Registrations
+}
+
+// SnowflakeConfig configures the read-only Snowflake user the platform's
+// event table is read with.
+type SnowflakeConfig struct {
+	Account    string
+	User       string
+	Role       string
+	Warehouse  string
+	PrivateKey *rsa.PrivateKey
+}
+
+// Enabled reports whether the event mapping is read.
+func (c SnowflakeConfig) Enabled() bool { return c.Account != "" }
+
+// LogValue keeps the private key out of logs.
+func (c SnowflakeConfig) LogValue() slog.Value {
+	return slog.GroupValue(slog.Bool("enabled", c.Enabled()), slog.String("account", c.Account),
+		slog.String("user", c.User), slog.String("role", c.Role), slog.String("warehouse", c.Warehouse),
+		slog.Bool("private_key_set", c.PrivateKey != nil))
+}
+
+// accountIdentifier reduces an account given as its URL or host to the
+// account identifier, such as ORG-ACCOUNT.
+func accountIdentifier(s string) string {
+	lower := strings.ToLower(s)
+	for _, prefix := range []string{"https://", "http://"} {
+		if strings.HasPrefix(lower, prefix) {
+			s, lower = s[len(prefix):], lower[len(prefix):]
+		}
+	}
+	s, lower = strings.TrimRight(s, "/"), strings.TrimRight(lower, "/")
+	if strings.HasSuffix(lower, ".snowflakecomputing.com") {
+		s = s[:len(s)-len(".snowflakecomputing.com")]
+	}
+	return s
+}
+
+// snowflakeIdentifier matches the account and object names the Snowflake
+// settings hold.
+var snowflakeIdentifier = regexp.MustCompile(`^[A-Za-z0-9_$.-]{1,255}$`)
+
+// loadSnowflake reads the Snowflake settings: all unset, or all set, the
+// private key one that parses.
+func loadSnowflake(getenv func(string) string) (SnowflakeConfig, []error) {
+	names := []string{constants.EnvSnowflakeAccount, constants.EnvSnowflakeUser, constants.EnvSnowflakeRole,
+		constants.EnvSnowflakeWarehouse, constants.EnvSnowflakePrivateKey}
+	values := make([]string, len(names))
+	var missing []string
+	for i, name := range names {
+		values[i] = strings.TrimSpace(getenv(name))
+		if values[i] == "" {
+			missing = append(missing, name)
+		}
+	}
+	values[0] = accountIdentifier(values[0])
+	switch len(missing) {
+	case len(names):
+		return SnowflakeConfig{}, nil
+	case 0:
+	default:
+		return SnowflakeConfig{}, []error{fmt.Errorf("%s: set all of %s, or none", strings.Join(missing, ", "),
+			strings.Join(names, ", "))}
+	}
+	var errs []error
+	for i, name := range names[:4] {
+		if !snowflakeIdentifier.MatchString(values[i]) {
+			errs = append(errs, fmt.Errorf("%s must be a Snowflake identifier", name))
+		}
+	}
+	key, err := snowflake.ParsePrivateKey(values[4])
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", constants.EnvSnowflakePrivateKey, err))
+	}
+	return SnowflakeConfig{Account: values[0], User: values[1], Role: values[2], Warehouse: values[3],
+		PrivateKey: key}, errs
 }
 
 // ConfirmationEmailConfig configures the LFX confirmation email of
@@ -271,6 +366,17 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
+	cfg.RegistrationDiscounts = boolean(constants.EnvRegistrationDiscountsEnabled)
+	cfg.FormReuse = constants.DefaultRegistrationFormReuse
+	if v := getenv(constants.EnvRegistrationFormReuse); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 || d > constants.MaxRegistrationFormReuse {
+			errs = append(errs, fmt.Errorf("%s must be a duration from 0 to %s",
+				constants.EnvRegistrationFormReuse, constants.MaxRegistrationFormReuse))
+		} else {
+			cfg.FormReuse = d
+		}
+	}
 	cfg.ConfirmationEmail = ConfirmationEmailConfig{
 		Enabled:     boolean(constants.EnvConfirmationEmailEnabled),
 		From:        strings.TrimSpace(getenv(constants.EnvConfirmationEmailFrom)),
@@ -279,6 +385,12 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 		MyEventsURL: strings.TrimSpace(getenv(constants.EnvConfirmationEmailMyEventsURL)),
 	}
 	errs = append(errs, cfg.ConfirmationEmail.validate()...)
+
+	if sf, sfErrs := loadSnowflake(getenv); len(sfErrs) > 0 {
+		cfg.SnowflakeProblem = errors.Join(sfErrs...)
+	} else {
+		cfg.Snowflake = sf
+	}
 
 	cfg.Webhook = WebhookConfig{
 		Token:  getenv(constants.EnvCventWebhookToken),

@@ -20,6 +20,7 @@ type Client struct {
 	ReadyzEndpoint                    goa.Endpoint
 	GetRegistrationFormEndpoint       goa.Endpoint
 	CreateRegistrationEndpoint        goa.Endpoint
+	CheckRegistrationDiscountEndpoint goa.Endpoint
 	GetRegistrationStatusEndpoint     goa.Endpoint
 	CancelRegistrationEndpoint        goa.Endpoint
 	GetRegistrationEditFormEndpoint   goa.Endpoint
@@ -34,12 +35,13 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                     livez,
 		ReadyzEndpoint:                    readyz,
 		GetRegistrationFormEndpoint:       getRegistrationForm,
 		CreateRegistrationEndpoint:        createRegistration,
+		CheckRegistrationDiscountEndpoint: checkRegistrationDiscount,
 		GetRegistrationStatusEndpoint:     getRegistrationStatus,
 		CancelRegistrationEndpoint:        cancelRegistration,
 		GetRegistrationEditFormEndpoint:   getRegistrationEditForm,
@@ -115,6 +117,27 @@ func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPa
 		return
 	}
 	return ires.(*RegistrationAttempt), nil
+}
+
+// CheckRegistrationDiscount calls the "check-registration-discount" endpoint
+// of the "lfx_v2_event_service" service.
+// CheckRegistrationDiscount may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The code is malformed
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The ticket is not offered to this user, or the session impersonates the user
+//   - "NotFound" (type *NotFoundError): Discount codes or native registration are off, or the event is not configured or enabled for it
+//   - "Conflict" (type *ConflictError): The event or ticket cannot be registered for natively right now
+//   - "RateLimited" (type *RateLimitedError): Too many checks by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent could not be read; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) CheckRegistrationDiscount(ctx context.Context, p *CheckRegistrationDiscountPayload) (res *DiscountCheckResult, err error) {
+	var ires any
+	ires, err = c.CheckRegistrationDiscountEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*DiscountCheckResult), nil
 }
 
 // GetRegistrationStatus calls the "get-registration-status" endpoint of the

@@ -29,12 +29,9 @@ func newDetails(event *cvent.Event, attendee *cvent.Attendee, confirmationNumber
 		FirstName:          strings.TrimSpace(attendee.FirstName),
 		EventName:          oneLine(event.Name),
 		Dates:              eventDates(event),
-		Ticket:             strings.TrimSpace(attendee.AdmissionItemName),
+		Ticket:             attendee.TicketName(),
 		ConfirmationNumber: confirmationNumber,
 		MyEventsURL:        myEvents,
-	}
-	if d.Ticket == "" {
-		d.Ticket = strings.TrimSpace(attendee.RegistrationTypeName)
 	}
 	for _, line := range []string{event.Venue.Name, event.Venue.Address1, event.Venue.City} {
 		if line = strings.TrimSpace(line); line != "" {
@@ -96,23 +93,40 @@ See your registration in My Events: {{.MyEventsURL}}
 You are receiving this email because you registered for this event on LFX.
 `
 
+// htmlBody follows the layout of LF's own event confirmation emails: a white
+// 700px card on a light grey page, full-width blue section bars, bold labels
+// and rounded buttons. It uses only inline styles and tables, which email
+// clients keep, and no images, so nothing is blocked or fetched.
 const htmlBody = `<!DOCTYPE html>
 <html lang="en">
-<body style="font-family: Arial, Helvetica, sans-serif; color: #1f2937; line-height: 1.5;">
-<p>{{if .FirstName}}Hi {{.FirstName}},{{else}}Hello,{{end}}</p>
-<p>Your registration{{if .EventName}} for <strong>{{.EventName}}</strong>{{end}} is confirmed.</p>
-<table role="presentation" style="border-collapse: collapse;">
-{{- if .Dates}}
-<tr><td style="padding: 4px 16px 4px 0; color: #6b7280;">Dates</td><td>{{.Dates}}</td></tr>
-{{- end}}{{if .Venue}}
-<tr><td style="padding: 4px 16px 4px 0; color: #6b7280; vertical-align: top;">Venue</td><td>{{range $i, $l := .Venue}}{{if $i}}<br>{{end}}{{$l}}{{end}}</td></tr>
-{{- end}}{{if .Ticket}}
-<tr><td style="padding: 4px 16px 4px 0; color: #6b7280;">Ticket</td><td>{{.Ticket}}</td></tr>
-{{- end}}
-<tr><td style="padding: 4px 16px 4px 0; color: #6b7280;">Confirmation number</td><td><strong>{{.ConfirmationNumber}}</strong></td></tr>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0; padding: 0; background-color: #eff0f2;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #eff0f2;">
+<tr><td align="center" style="padding: 0;">
+<table role="presentation" width="700" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 700px; background-color: #ffffff; font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000;">
+<tr><td align="center" style="padding: 24px 20px 12px; font-size: 22px; font-weight: bold; color: #003764; letter-spacing: 1px;">THE LINUX FOUNDATION</td></tr>
+<tr><td style="padding: 12px 20px;">
+<p style="margin: 0 0 12px;">{{if .FirstName}}Hi {{.FirstName}},{{else}}Hello,{{end}}</p>
+<p style="margin: 0;">Thank you for registering{{if .EventName}} for <strong>{{.EventName}}</strong>{{end}}. Your registration is confirmed.</p>
+</td></tr>
+<tr><td align="center" style="padding: 8px 20px; background-color: #0077cc; color: #ffffff; font-size: 16px; font-weight: bold;">EVENT DETAILS</td></tr>
+<tr><td style="padding: 16px 20px;">
+{{- if .EventName}}<strong>Event:</strong> {{.EventName}}<br>{{end}}
+{{- if .Dates}}<strong>Dates:</strong> {{.Dates}}<br>{{end}}
+{{- if .Venue}}<strong>Venue:</strong> {{range $i, $l := .Venue}}{{if $i}}, {{end}}{{$l}}{{end}}<br>{{end}}
+</td></tr>
+<tr><td align="center" style="padding: 8px 20px; background-color: #0077cc; color: #ffffff; font-size: 16px; font-weight: bold;">REGISTRATION DETAILS</td></tr>
+<tr><td style="padding: 16px 20px;">
+{{- if .Ticket}}<strong>Ticket:</strong> {{.Ticket}}<br>{{end}}
+<strong>Confirmation number:</strong> {{.ConfirmationNumber}}
+</td></tr>
+<tr><td align="center" style="padding: 4px 20px 24px;">
+<a href="{{.MyEventsURL}}" style="display: inline-block; padding: 10px 20px; background-color: #06789a; border: 1px solid #000000; border-radius: 10px; color: #ffffff; font-size: 14px; font-weight: bold; text-decoration: none;">SEE YOUR REGISTRATION IN MY EVENTS</a>
+</td></tr>
+<tr><td style="padding: 16px 20px 24px; border-top: 1px solid #eff0f2; font-size: 12px; color: #666666;">You are receiving this email because you registered for this event on LFX.</td></tr>
 </table>
-<p><a href="{{.MyEventsURL}}">See your registration in My Events</a></p>
-<p style="font-size: 12px; color: #6b7280;">You are receiving this email because you registered for this event on LFX.</p>
+</td></tr>
+</table>
 </body>
 </html>
 `

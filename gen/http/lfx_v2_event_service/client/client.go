@@ -31,6 +31,10 @@ type Client struct {
 	// create-registration endpoint.
 	CreateRegistrationDoer goahttp.Doer
 
+	// CheckRegistrationDiscount Doer is the HTTP client used to make requests to
+	// the check-registration-discount endpoint.
+	CheckRegistrationDiscountDoer goahttp.Doer
+
 	// GetRegistrationStatus Doer is the HTTP client used to make requests to the
 	// get-registration-status endpoint.
 	GetRegistrationStatusDoer goahttp.Doer
@@ -103,6 +107,7 @@ func NewClient(
 		ReadyzDoer:                    doer,
 		GetRegistrationFormDoer:       doer,
 		CreateRegistrationDoer:        doer,
+		CheckRegistrationDiscountDoer: doer,
 		GetRegistrationStatusDoer:     doer,
 		CancelRegistrationDoer:        doer,
 		GetRegistrationEditFormDoer:   doer,
@@ -202,6 +207,30 @@ func (c *Client) CreateRegistration() goa.Endpoint {
 		resp, err := c.CreateRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "create-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CheckRegistrationDiscount returns an endpoint that makes HTTP requests to
+// the lfx_v2_event_service service check-registration-discount server.
+func (c *Client) CheckRegistrationDiscount() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCheckRegistrationDiscountRequest(c.encoder)
+		decodeResponse = DecodeCheckRegistrationDiscountResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCheckRegistrationDiscountRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CheckRegistrationDiscountDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "check-registration-discount", err)
 		}
 		return decodeResponse(resp)
 	}

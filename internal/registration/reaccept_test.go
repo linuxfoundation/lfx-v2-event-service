@@ -286,9 +286,9 @@ func TestRefusedClearsAreDroppedReusableFirst(t *testing.T) {
 			refused: []string{topicsQ},
 			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}},
 		},
-		"the sensitive question refused: nothing is cleared": {
+		"the sensitive question refused: the checkbox question is still cleared": {
 			refused: []string{dietQ},
-			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company, topics}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -317,7 +317,7 @@ func TestOnlyRefusedValuesAreSentAgain(t *testing.T) {
 	}{
 		"values refused every time": {
 			err:   &cvent.Error{Reason: cvent.ReasonRejected, Status: http.StatusUnprocessableEntity},
-			sends: 3, code: CodeReregistrationRefused,
+			sends: 4, code: CodeReregistrationRefused,
 		},
 		"not its values": {
 			err:   &cvent.Error{Reason: cvent.ReasonNotFound, Status: http.StatusNotFound},
@@ -401,9 +401,9 @@ func TestWithoutReusableQuestionsATopicNamedSensitiveIsStillCleared(t *testing.T
 			refused: []string{topicsQ},
 			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}},
 		},
-		"the one naming a sensitive topic refused: nothing is cleared": {
+		"the one naming a sensitive topic refused: the checkbox question is still cleared": {
 			refused: []string{dietQ},
-			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company}},
+			sent:    [][]cvent.Answer{{company, diet, topics}, {company, diet}, {company, topics}},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -422,6 +422,33 @@ func TestWithoutReusableQuestionsATopicNamedSensitiveIsStillCleared(t *testing.T
 			assert.Equal(t, tc.sent, sent)
 		})
 	}
+}
+
+// TestAnOptInLeftBlankIsClearedWhenAnotherQuestionIsRefused is the case
+// found on LF's account (Dec 21): Cvent refuses to clear a single-choice
+// question that is neither reusable nor sensitive, and before this the
+// fallback kept every reusable answer, a marketing opt-in the person did not
+// tick again among them.
+func TestAnOptInLeftBlankIsClearedWhenAnotherQuestionIsRefused(t *testing.T) {
+	const optInQ, testQ = "e5555555-5555-4555-8555-555555555555", "f6666666-6666-4666-8666-666666666666"
+	questions := []cvent.Question{
+		{ID: companyQ, Text: "Company", Type: "OpenEndedTextOneLine"},
+		{ID: optInQ, Text: "LF or Training Consent", Type: "MultiChoice"},
+		{ID: testQ, Text: "Test", Type: "SingleChoice"},
+	}
+	answers := []cvent.Answer{{QuestionID: companyQ, Values: []string{"Acme"}}}
+
+	got := clearings(questions, []string{companyQ, optInQ}, answers)
+
+	// Cvent refuses every set clearing the single choice; the first one it
+	// takes is the first that leaves it alone.
+	i := slices.IndexFunc(got, func(set []cvent.Answer) bool {
+		return !slices.ContainsFunc(set, func(a cvent.Answer) bool { return a.QuestionID == testQ })
+	})
+	require.GreaterOrEqual(t, i, 1)
+	assert.Equal(t, append(slices.Clone(answers), cvent.Answer{QuestionID: optInQ, Values: []string{}}), got[i],
+		"the opt-in left blank is still sent cleared")
+	assert.Equal(t, answers, got[len(got)-1], "the last resort clears none")
 }
 
 func TestClearingsGoFromEveryQuestionToNone(t *testing.T) {
