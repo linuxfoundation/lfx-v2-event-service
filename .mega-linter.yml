@@ -30,7 +30,7 @@ YAML_YAMLLINT_CONFIG_FILE: .yamllint
 ACTION_ZIZMOR_UNSECURED_ENV_VARIABLES:
   - GITHUB_TOKEN
 # This log is public, and --verbose prints the source line of each match, where
-# --redact misses encoded or repeated secrets. The history scan in
+# --redact misses encoded or repeated secrets. The secret scan step in
 # mega-linter.yaml prints where each secret is.
 REPOSITORY_BETTERLEAKS_COMMAND_REMOVE_ARGUMENTS:
   - --verbose

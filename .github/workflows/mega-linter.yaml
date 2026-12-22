@@ -45,10 +45,11 @@ jobs:
           # Go linters download the go.mod toolchain (Go 1.27).
           GOTOOLCHAIN: auto
 
-      # MegaLinter scans only the checked-out files for secrets. This scans the
-      # pull request's commits too, so a secret that was added and later deleted
-      # still fails. Without the range, betterleaks would scan every branch.
-      - name: Scan the git history for secrets
+      # MegaLinter scans only the checked-out files for secrets, and its log gives
+      # only a count (see .mega-linter.yml). This step prints where each secret
+      # is. It also scans the pull request's commits, so a secret that was added
+      # and later deleted still fails.
+      - name: Scan the files and git history for secrets
         if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -65,12 +66,22 @@ jobs:
           tar -xzf "${archive}" -C "${RUNNER_TEMP}" betterleaks
           # Print only where each secret is. This log is public, and --verbose shows
           # the source line, where --redact misses encoded or repeated secrets.
-          report="${RUNNER_TEMP}/betterleaks.json"
           status=0
-          "${RUNNER_TEMP}/betterleaks" git --config .betterleaks.toml --redact --no-banner \
-            --report-format json --report-path "${report}" \
-            --log-opts="${BASE_SHA}..${HEAD_SHA}" . || status=$?
-          if [ -s "${report}" ]; then
-            jq '.[]? | "\(.RuleID): commit \(.Commit), \(.File):\(.StartLine)"' "${report}"
-          fi
+          scan() {
+            local report="${RUNNER_TEMP}/betterleaks-$1.json"
+            "${RUNNER_TEMP}/betterleaks" "$@" --config .betterleaks.toml --redact --no-banner \
+              --report-format json --report-path "${report}" || status=1
+            if [ -s "${report}" ]; then
+              jq '.[]? | "\(.RuleID): \(.File):\(.StartLine) \(.Commit // "")"' "${report}"
+            fi
+          }
+          # Without the range, betterleaks would scan every branch.
+          scan git --log-opts="${BASE_SHA}..${HEAD_SHA}" .
+          # Scan a copy of the committed files, because MegaLinter writes its reports
+          # to the checkout.
+          files="${RUNNER_TEMP}/files"
+          mkdir "${files}"
+          git archive HEAD | tar -x -C "${files}"
+          cd "${files}"
+          scan dir .
           exit "${status}"
