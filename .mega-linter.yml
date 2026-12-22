@@ -17,9 +17,6 @@ DISABLE_LINTERS:
   - SPELL_CSPELL
   # yamllint is sufficient for us.
   - YAML_PRETTIER
-  # Go version compatibility issue with MegaLinter Docker container
-  ## stderr: go: go.mod requires go >= 1.24.2 (running go 1.23.8; GOTOOLCHAIN=local)
-  - GO_GOLANGCI_LINT
 DISABLE_ERRORS_LINTERS:
   # This may be informative but doesn't need to break the build.
   - COPYPASTE_JSCPD
@@ -28,8 +25,15 @@ DISABLE_ERRORS_LINTERS:
   - REPOSITORY_CHECKOV
   - REPOSITORY_DEVSKIM
 YAML_YAMLLINT_CONFIG_FILE: .yamllint
-REPOSITORY_KICS_ARGUMENTS: >-
-  scan --no-progress --exclude-severities="medium,low,info,trace" --exclude-paths="gen/*"
+# zizmor's online audits (e.g. resolving action refs/tags to the
+# pinned SHAs) query the GitHub API, which requires GITHUB_TOKEN.
+ACTION_ZIZMOR_UNSECURED_ENV_VARIABLES:
+  - GITHUB_TOKEN
+# This log is public, and --verbose prints the source line of each match, where
+# --redact misses encoded or repeated secrets. The secret scan step in
+# mega-linter.yaml prints where each secret is.
+REPOSITORY_BETTERLEAKS_COMMAND_REMOVE_ARGUMENTS:
+  - --verbose
 SPELL_CSPELL_ANALYZE_FILE_NAMES: false
 # Make sure Vale is setup to run with the styles it needs.
 SPELL_VALE_PRE_COMMANDS:

@@ -28,17 +28,61 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # MegaLinter
       - name: MegaLinter
         id: ml
         # Use the Go flavor.
-        uses: oxsecurity/megalinter/flavors/go@62c799d895af9bcbca5eacfebca29d527f125a57  # 9.1.0
+        uses: oxsecurity/megalinter/flavors/go@f2fe8c1cba37091848df3e524066c8c23ef353ed  # v10.2.0
         env:
           # All available variables are described in documentation
           # https://megalinter.io/configuration/
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Allow GITHUB_TOKEN for working around rate limits (aquasecurity/trivy#7668).
           REPOSITORY_TRIVY_UNSECURED_ENV_VARIABLES: GITHUB_TOKEN
-          # Set the Go toolchain to auto so that megalinter uses the correct go version for the service.
+          # The image defaults to GOTOOLCHAIN=local with Go 1.26. This lets the
+          # Go linters download the go.mod toolchain (Go 1.27).
           GOTOOLCHAIN: auto
+
+      # MegaLinter scans only the checked-out files for secrets, and its log gives
+      # only a count (see .mega-linter.yml). This step prints where each secret
+      # is. It also scans the pull request's commits, so a secret that was added
+      # and later deleted still fails.
+      - name: Scan the files and git history for secrets
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Keep in step with the betterleaks version in the MegaLinter release.
+          BETTERLEAKS_VERSION: 1.7.3
+          BETTERLEAKS_SHA256: 9d2ed6fc387bc1c3f95557d5539077b1ce422f0db5ec38db5f14a141ad2947bf
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/betterleaks.tar.gz"
+          release="https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}"
+          curl -sSfL -o "${archive}" "${release}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${BETTERLEAKS_SHA256}  ${archive}" | sha256sum --check
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" betterleaks
+          # Print only where each secret is. This log is public, and --verbose shows
+          # the source line, where --redact misses encoded or repeated secrets.
+          status=0
+          scan() {
+            local report="${RUNNER_TEMP}/betterleaks-$1.json"
+            "${RUNNER_TEMP}/betterleaks" "$@" --config .betterleaks.toml --redact --no-banner \
+              --report-format json --report-path "${report}" || status=1
+            if [ -s "${report}" ]; then
+              jq '.[]? | "\(.RuleID): \(.File):\(.StartLine) \(.Commit // "")"' "${report}"
+            fi
+          }
+          # Without the range, betterleaks would scan every branch. The merge option
+          # adds what was typed while resolving a merge conflict.
+          scan git --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
+          # Scan a copy of the committed files, because MegaLinter writes its reports
+          # to the checkout.
+          files="${RUNNER_TEMP}/files"
+          mkdir "${files}"
+          git archive HEAD | tar -x -C "${files}"
+          cd "${files}"
+          scan dir .
+          exit "${status}"

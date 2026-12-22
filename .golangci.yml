@@ -1,0 +1,16 @@
+# Copyright The Linux Foundation and each contributor to LFX.
+# SPDX-License-Identifier: MIT
+---
+# golangci-lint v2 configuration, used by `make lint` and by MegaLinter. Without
+# this file MegaLinter uses its own rules, which differ from golangci-lint's.
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    - gocritic
+
+formatters:
+  enable:
+    - gofmt

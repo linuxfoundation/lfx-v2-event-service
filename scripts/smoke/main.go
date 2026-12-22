@@ -42,6 +42,12 @@ import (
 )
 
 func main() {
+	os.Exit(smoke())
+}
+
+// smoke runs the checks and returns the exit code, so that the local stack is
+// stopped before the program exits.
+func smoke() int {
 	base := flag.String("base", "", "base URL of the event service (not with -local)")
 	event := flag.String("event", "", "LFX event UID configured for native registration (not with -local)")
 	write := flag.Bool("write", false, "register, edit and cancel as the token's person")
@@ -62,7 +68,7 @@ func main() {
 		st, err := startLocal(*binary, *vars)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "local stack:", err)
-			os.Exit(2)
+			return 2
 		}
 		defer st.stop()
 		r.base, r.event, r.token, r.webhookToken, r.write, r.local = st.base, st.eventUID, st.token, st.webhookToken, true, st
@@ -73,15 +79,13 @@ func main() {
 	}
 	if r.base == "" || r.event == "" {
 		fmt.Fprintln(os.Stderr, "give -base and -event, or -local")
-		os.Exit(2)
+		return 2
 	}
 	r.run()
 	if !r.report() {
-		if r.local != nil {
-			r.local.stop()
-		}
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 type result struct {

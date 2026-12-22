@@ -701,8 +701,8 @@ func TestAnEventInTheListIsFoundWhileItIsReadAgain(t *testing.T) {
 		found <- err
 	}()
 	select {
-	case <-found:
-		t.Fatal("an event not in the list was answered before the read in flight ended")
+	case err := <-found:
+		t.Fatalf("an event not in the list was answered before the read in flight ended: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	close(gate)
