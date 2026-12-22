@@ -65,9 +65,8 @@ const (
 // orderItem returns the one line of the order a discount is applied to, or
 // nil when the order has several or none, which no code here can tell apart.
 //
-// TODO(#6555): UNVERIFIED. This is the only place that reads an order's item
-// id: ListOrderItems is a candidate endpoint that has not been tried on the
-// Cvent test event. Verify it there before turning discounts on.
+// This is the only place that reads an order's item id. ListOrderItems follows
+// Cvent's published spec and has not been compared with a live response.
 func (r *Registrar) orderItem(ctx context.Context, eventID, orderID string) (*cvent.OrderItem, error) {
 	items, err := r.cvent.ListOrderItems(ctx, eventID, orderID)
 	if err != nil {

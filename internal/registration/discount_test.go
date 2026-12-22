@@ -53,7 +53,6 @@ type discountSim struct {
 	bounded []bool
 }
 
-// ListOrderItems is the one lookup that is not verified against Cvent yet.
 func (f *fakeWriter) ListOrderItems(_ context.Context, _, order string) ([]cvent.OrderItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -234,6 +233,46 @@ func TestCodesAreCheckedAgainstTheTicketsPrice(t *testing.T) {
 		assert.Equal(t, int64(1000), res.PriceAfterMinor, "a code that does not apply leaves the price")
 		assert.False(t, res.Native)
 	}
+}
+
+func TestACodesDatesCapacityAndItemsAreChecked(t *testing.T) {
+	h := newDiscountHarness(t)
+	// 02:00 UTC on Mar 10 is still Mar 9 in New York.
+	h.r.tickets.now = func() time.Time { return time.Date(2027, 3, 10, 2, 0, 0, 0, time.UTC) }
+	h.reader.event.Timezone = "America/New_York"
+	code := func(name string, change func(*cvent.Discount)) cvent.Discount {
+		d := activeDiscount(name, cvent.DiscountPercent, 100)
+		change(&d)
+		return d
+	}
+	h.reader.discounts = []cvent.Discount{
+		code("FIRSTDAY", func(d *cvent.Discount) { d.EffectiveFrom = "2027-03-09" }),
+		code("LASTDAY", func(d *cvent.Discount) { d.EffectiveTo = "2027-03-09" }),
+		code("NOTYET", func(d *cvent.Discount) { d.EffectiveFrom = "2027-03-10" }),
+		code("EXPIRED", func(d *cvent.Discount) { d.EffectiveTo = "2027-03-08" }),
+		code("USEDUP", func(d *cvent.Discount) { d.UsedUp = true }),
+		code("THISITEM", func(d *cvent.Discount) { d.LimitedToItems, d.AdmissionItemIDs = true, []string{itemID} }),
+		code("NOITEM", func(d *cvent.Discount) { d.LimitedToItems = true }),
+	}
+
+	for name, why := range map[string]DiscountReason{
+		"FIRSTDAY": "", "LASTDAY": "", "THISITEM": "",
+		"NOTYET": DiscountInactive, "EXPIRED": DiscountInactive, "USEDUP": DiscountInactive,
+		"NOITEM": DiscountNotApplicable,
+	} {
+		res, err := h.r.CheckDiscount(context.Background(), eventUID, sponsorType, itemID, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, why == "", res.Valid, name)
+		assert.Equal(t, why, res.Reason, name)
+	}
+}
+
+func TestTodayFallsBackToUTC(t *testing.T) {
+	tickets := &Tickets{now: func() time.Time { return time.Date(2027, 3, 10, 2, 0, 0, 0, time.UTC) }}
+
+	assert.Equal(t, "2027-03-10", tickets.today(""))
+	assert.Equal(t, "2027-03-10", tickets.today("Not/AZone"))
+	assert.Equal(t, "2027-03-09", tickets.today("America/New_York"))
 }
 
 func TestMalformedCodesAreRefusedWithoutReadingCvent(t *testing.T) {

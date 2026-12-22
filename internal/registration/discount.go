@@ -91,7 +91,8 @@ type DiscountReason string
 const (
 	// DiscountUnknown means the event has no such code.
 	DiscountUnknown DiscountReason = "unknown_code"
-	// DiscountInactive means the code exists but is not active.
+	// DiscountInactive means the code exists but cannot be used: it is not
+	// active, it is outside its dates, or it has no use left.
 	DiscountInactive DiscountReason = "inactive"
 	// DiscountNotApplicable means the code does not apply to the ticket.
 	DiscountNotApplicable DiscountReason = "not_applicable"
@@ -182,7 +183,7 @@ func (t *Tickets) checkCode(ctx context.Context, eventUID string, event config.E
 	}
 	res := &DiscountCheck{Currency: paid.Fee.Currency, PriceBeforeMinor: paid.Fee.AmountMinor,
 		PriceAfterMinor: paid.Fee.AmountMinor, FallbackURL: fallback}
-	d, why := findDiscount(discounts, code, paid.AdmissionItemID)
+	d, why := findDiscount(discounts, code, paid.AdmissionItemID, t.today(data.event.Timezone))
 	if why != "" {
 		res.Reason = why
 		return res, nil
@@ -198,21 +199,33 @@ func (t *Tickets) checkCode(ctx context.Context, eventUID string, event config.E
 	return res, nil
 }
 
+// today is the date now in the event's time zone, or in UTC when it has none
+// Go knows, as YYYY-MM-DD.
+func (t *Tickets) today(timezone string) string {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return t.now().In(loc).Format(time.DateOnly)
+}
+
 // findDiscount finds the code among an event's discounts and checks it
-// applies to the admission item: active, not applied by Cvent itself, and
-// for this item. One code only, never combined with another.
-func findDiscount(discounts []cvent.Discount, code, admissionItemID string) (cvent.Discount, DiscountReason) {
+// applies to the admission item: active, within its dates (both days
+// included) on today, with a use left, not applied by Cvent itself, and for
+// this item. One code only, never combined with another.
+func findDiscount(discounts []cvent.Discount, code, admissionItemID, today string) (cvent.Discount, DiscountReason) {
 	i := slices.IndexFunc(discounts, func(d cvent.Discount) bool { return strings.EqualFold(strings.TrimSpace(d.Code), code) })
 	if i < 0 {
 		return cvent.Discount{}, DiscountUnknown
 	}
 	d := discounts[i]
 	switch {
-	case d.Active == nil || !*d.Active:
+	case d.Active == nil || !*d.Active, d.UsedUp,
+		d.EffectiveFrom != "" && today < d.EffectiveFrom, d.EffectiveTo != "" && today > d.EffectiveTo:
 		return cvent.Discount{}, DiscountInactive
 	case d.AutoApply:
 		return cvent.Discount{}, DiscountAutoApplied
-	case len(d.AdmissionItemIDs) > 0 && !slices.ContainsFunc(d.AdmissionItemIDs,
+	case (d.LimitedToItems || len(d.AdmissionItemIDs) > 0) && !slices.ContainsFunc(d.AdmissionItemIDs,
 		func(id string) bool { return strings.EqualFold(id, admissionItemID) }):
 		return cvent.Discount{}, DiscountNotApplicable
 	}

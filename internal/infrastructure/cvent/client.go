@@ -588,8 +588,8 @@ func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]js
 		if len(params) > 0 {
 			target += "?" + encodeQuery(params)
 		}
-		var page listPage
-		if err := c.get(ctx, target, &page); err != nil {
+		var body json.RawMessage
+		if err := c.get(ctx, target, &body); err != nil {
 			if next != "" && IsReason(err, ReasonNotFound) {
 				// The list existed on the first page, so a missing later page
 				// means it is incomplete, not that nothing was found.
@@ -598,8 +598,10 @@ func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]js
 			}
 			return nil, err
 		}
-		if page.Data == nil {
-			slog.WarnContext(ctx, "cvent list page has no data", "cvent_path", pathTemplate(path))
+		var page listPage
+		if err := json.Unmarshal(body, &page); err != nil || page.Data == nil {
+			slog.WarnContext(ctx, "cvent list page has no data", "cvent_path", pathTemplate(path),
+				"shape", jsonShape(body))
 			return nil, fail(ReasonBadResponse, 0)
 		}
 		items = append(items, page.Data...)
