@@ -906,13 +906,13 @@ func TestAnAttemptWithoutAKeptPriceIsNotCheckedAgainstOne(t *testing.T) {
 	_, err = h.kv.Update(ctx, string(ptr.Value()), []byte(body), rec.Revision())
 	require.NoError(t, err)
 
-	// Cvent now shows more paid than the old price: with none kept, the refund
-	// is sent as before, not escalated.
+	// Cvent now shows less paid than the old price (a kept price would refuse to
+	// refund that): with none kept, the refund is sent as before, not escalated.
 	h.writer.disc.refundErr = nil
 	h.writer.mu.Lock()
 	for id, orders := range h.writer.orders {
 		for i := range orders {
-			orders[i].AmountPaid = 20
+			orders[i].AmountPaid = 5
 		}
 		h.writer.orders[id] = orders
 	}
