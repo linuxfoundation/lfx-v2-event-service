@@ -146,7 +146,7 @@ func parseDiscount(item json.RawMessage) (d Discount, ok bool, unreadable string
 		} `json:"method"`
 		Capacity *struct {
 			Total *int `json:"total"`
-			Used  int  `json:"used"`
+			Used  *int `json:"used"`
 		} `json:"capacity"`
 		EffectiveFrom string `json:"effectiveFrom"`
 		EffectiveTo   string `json:"effectiveTo"`
@@ -193,7 +193,11 @@ func parseDiscount(item json.RawMessage) (d Discount, ok bool, unreadable string
 		case total < -1:
 			return d, false, "capacity.total"
 		case total >= 0:
-			d.UsedUp = raw.Capacity.Used >= total
+			// How many uses are left is not known without the count.
+			if raw.Capacity.Used == nil {
+				return d, false, "capacity.used"
+			}
+			d.UsedUp = *raw.Capacity.Used >= total
 		}
 	}
 	for _, date := range []string{raw.EffectiveFrom, raw.EffectiveTo} {

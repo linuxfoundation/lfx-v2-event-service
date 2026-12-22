@@ -91,8 +91,11 @@ func TestListDiscountsSkipsAnEntryItCannotRead(t *testing.T) {
 		"wrong type":     specCode("bad", "BY_AMOUNT", 1, map[string]any{"active": "SECRETYES"}),
 		"bad date":       specCode("bad", "BY_AMOUNT", 1, map[string]any{"effectiveTo": "SECRETDATE"}),
 		"bad capacity":   specCode("bad", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": -2}}),
-		"keyed by code":  {"SECRET100": true},
-		"keyed by word":  {"SECRETWORD": true, "secretword": 1},
+		"no used count":  specCode("bad", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": 1}}),
+		"null used": specCode("bad", "BY_AMOUNT", 1,
+			map[string]any{"capacity": map[string]any{"total": 1, "used": nil}}),
+		"keyed by code": {"SECRET100": true},
+		"keyed by word": {"SECRETWORD": true, "secretword": 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
