@@ -44,3 +44,20 @@ jobs:
           # The image defaults to GOTOOLCHAIN=local with Go 1.26. This lets the
           # Go linters download the go.mod toolchain (Go 1.27).
           GOTOOLCHAIN: auto
+
+      # MegaLinter scans only the checked-out files for secrets. This scans the
+      # commits too, so a secret that was added and later deleted still fails.
+      - name: Scan the git history for secrets
+        if: ${{ !cancelled() }}
+        env:
+          # Keep in step with the betterleaks version in the MegaLinter release.
+          BETTERLEAKS_VERSION: 1.7.3
+          BETTERLEAKS_SHA256: 9d2ed6fc387bc1c3f95557d5539077b1ce422f0db5ec38db5f14a141ad2947bf
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/betterleaks.tar.gz"
+          release="https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}"
+          curl -sSfL -o "${archive}" "${release}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${BETTERLEAKS_SHA256}  ${archive}" | sha256sum --check
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" betterleaks
+          "${RUNNER_TEMP}/betterleaks" git --config .betterleaks.toml --redact --no-banner .

@@ -386,7 +386,7 @@ func TestAKeptReadDecodingPastTheLimitIsRefused(t *testing.T) {
 	plain, err := json.Marshal(storedForm{Event: f.event, Types: f.types, Items: f.items, Fees: f.fees,
 		Questions: f.questions})
 	require.NoError(t, err)
-	padded := append(plain, bytes.Repeat([]byte(" "), maxFormReadDecoded+1-len(plain))...)
+	padded := append(bytes.Clone(plain), bytes.Repeat([]byte(" "), maxFormReadDecoded+1-len(plain))...)
 
 	_, err = decodeForm(gzipped(t, padded[:maxFormReadDecoded]))
 	require.NoError(t, err, "valid up to the limit")
