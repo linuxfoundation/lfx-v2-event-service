@@ -75,8 +75,9 @@ jobs:
               jq '.[]? | "\(.RuleID): \(.File):\(.StartLine) \(.Commit // "")"' "${report}"
             fi
           }
-          # Without the range, betterleaks would scan every branch.
-          scan git --log-opts="${BASE_SHA}..${HEAD_SHA}" .
+          # Without the range, betterleaks would scan every branch. The merge option
+          # adds what was typed while resolving a merge conflict.
+          scan git --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
           # Scan a copy of the committed files, because MegaLinter writes its reports
           # to the checkout.
           files="${RUNNER_TEMP}/files"
