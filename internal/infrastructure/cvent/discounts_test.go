@@ -92,6 +92,7 @@ func TestListDiscountsSkipsAnEntryItCannotRead(t *testing.T) {
 		"bad date":       specCode("bad", "BY_AMOUNT", 1, map[string]any{"effectiveTo": "SECRETDATE"}),
 		"bad capacity":   specCode("bad", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": -2}}),
 		"keyed by code":  {"SECRET100": true},
+		"keyed by word":  {"SECRETWORD": true, "secretword": 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -102,7 +103,7 @@ func TestListDiscountsSkipsAnEntryItCannotRead(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, "good", got[0].ID)
 			assert.Contains(t, logs.String(), "cvent discount skipped")
-			for _, value := range []string{"TEST-bad", "Made up", "SECRET"} {
+			for _, value := range []string{"TEST-bad", "Made up", "SECRET", "secret"} {
 				assert.NotContains(t, logs.String(), value)
 			}
 		})
@@ -139,9 +140,19 @@ func TestListDiscountsReadsTheAdmissionItemLinks(t *testing.T) {
 		assert.True(t, d.LimitedToItems, "a session-only code applies to no ticket")
 		assert.Empty(t, d.AdmissionItemIDs)
 	}
-	assert.False(t, got[2].LimitedToItems, "a code with no link applies to any item")
+	assert.True(t, got[2].LimitedToItems, "the link naming no discount could be this code's")
+	assert.Empty(t, got[2].AdmissionItemIDs)
 	assert.True(t, got[3].LimitedToItems, "a link that cannot be read never widens a code")
 	assert.Empty(t, got[3].AdmissionItemIDs)
+}
+
+func TestListDiscountsAppliesACodeWithNoLinkToAnyItem(t *testing.T) {
+	got, _, err := listDiscounts(t, []any{specCode("a", "BY_AMOUNT", 1, nil), specCode("b", "BY_AMOUNT", 1, nil)},
+		[]any{specLink("a", "AdmissionItem", itemID)})
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.False(t, got[1].LimitedToItems)
 }
 
 func TestListDiscountsLimitsEveryCodeWhenNoLinkCanBeRead(t *testing.T) {
@@ -203,7 +214,7 @@ func TestListOrderItemsReadsTheLines(t *testing.T) {
 	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
 		query = r.URL.Query().Get("filter")
 		writeJSON(w, http.StatusOK, map[string]any{"data": []any{line(orderItem, strings.ToUpper(orderID), 100),
-			line(itemID, eventID, 5)}})
+			line(itemID, eventID, 5), line(itemID, eventID, "unreadable")}})
 	})
 
 	got, err := c.ListOrderItems(context.Background(), eventID, orderID)
@@ -215,9 +226,11 @@ func TestListOrderItemsReadsTheLines(t *testing.T) {
 	assert.Equal(t, []OrderItem{{ID: orderItem, AmountOrdered: 100}}, got, "another order's line is never returned")
 
 	for name, bad := range map[string]map[string]any{
-		"no amount": {"id": orderItem, "order": map[string]any{"id": orderID}},
-		"no order":  {"id": orderItem, "amountOrdered": 100},
-		"no id":     line("", orderID, 100),
+		"no amount":  {"id": orderItem, "order": map[string]any{"id": orderID}},
+		"no order":   {"id": orderItem, "amountOrdered": 100},
+		"no id":      line("", orderID, 100),
+		"bad order":  {"id": orderItem, "order": "x", "amountOrdered": 100},
+		"bad amount": line(orderItem, orderID, "x"),
 	} {
 		c, _, _ = newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 			writeJSON(w, http.StatusOK, map[string]any{"data": []any{bad}})

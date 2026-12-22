@@ -6,14 +6,30 @@ package cvent
 import (
 	"encoding/json"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
 
-// fieldName is what a key must look like to be logged: a field name. A key
-// that does not (a map keyed by a code, an email or an id) is shown as "?".
-var fieldName = regexp.MustCompile(`^_?[A-Za-z]{1,40}$`)
+// fieldNames are the keys a shape may show: those of Cvent's published
+// schemas for these reads, and likely other spellings of them. Any other key
+// is shown as "?", since a key could itself be a code, an email or an id.
+var fieldNames = func() map[string]bool {
+	m := map[string]bool{}
+	for _, name := range strings.Fields(`
+		_links href next prev self data paging limit token nextToken currentToken previousToken totalCount
+		items discounts discount results value values total used count remaining unlimited
+		id code name type level kind status note active stackable autoApply method methodType capacity
+		audienceType includeGuestsTowardsCapacity applyToAllAgendaItems applyToAllEvents
+		effectiveFrom effectiveTo startDate endDate expirationDate created createdBy lastModified lastModifiedBy
+		amount amountOrdered amountPaid amountDue percent percentage price fee quantity currency
+		discountCode discountType discountValue discountMethod discountAmount
+		thresholdType thresholdLimit interval includePrimaryRegistrant
+		agendaItem agendaItems admissionItem admissionItems productId product event order orderItem attendee
+		guest guestDetail deleted tiered productPriceTierAmount generalLedgerItems`) {
+		m[name] = true
+	}
+	return m
+}()
 
 const (
 	shapeDepth = 3
@@ -49,7 +65,7 @@ func writeShape(b *strings.Builder, v any, depth int) {
 				break
 			}
 			name := k
-			if !fieldName.MatchString(k) {
+			if !fieldNames[k] {
 				name = "?"
 			}
 			b.WriteString(name + ":")

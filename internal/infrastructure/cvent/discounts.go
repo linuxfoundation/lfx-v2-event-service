@@ -209,11 +209,13 @@ func parseDiscount(item json.RawMessage) (d Discount, ok bool, unreadable string
 
 // limitToItems marks each discount that has agenda item links as limited to
 // the admission items among them. A link that cannot be read never widens
-// what a code applies to: it still limits its discount, and when no link at
-// all says which discount it is for, every discount is limited.
+// what a code applies to: one that names no discount could be any code's, so
+// every discount is then limited to the admission items its readable links
+// name, or to none.
 func limitToItems(ctx context.Context, discounts []Discount, links []json.RawMessage) {
 	linked := map[string]bool{}
 	admission := map[string][]string{}
+	unknown := false
 	for _, link := range links {
 		var raw struct {
 			ID       string `json:"id"`
@@ -228,6 +230,7 @@ func limitToItems(ctx context.Context, discounts []Discount, links []json.RawMes
 			slog.WarnContext(ctx, "cvent discount agenda item link not readable", "shape", jsonShape(link))
 		}
 		if raw.Discount.ID == "" {
+			unknown = true
 			continue
 		}
 		id := strings.ToLower(raw.Discount.ID)
@@ -236,7 +239,6 @@ func limitToItems(ctx context.Context, discounts []Discount, links []json.RawMes
 			admission[id] = append(admission[id], raw.ID)
 		}
 	}
-	unknown := len(links) > 0 && len(linked) == 0
 	for i := range discounts {
 		id := strings.ToLower(discounts[i].ID)
 		discounts[i].AdmissionItemIDs = admission[id]
@@ -261,18 +263,24 @@ func (c *Client) ListOrderItems(ctx context.Context, eventID, orderID string) ([
 	}
 	out := []OrderItem{}
 	for _, item := range items {
-		var raw struct {
-			ID    string `json:"id"`
+		// Whose line it is is read first, on its own: another order's line is
+		// left out however unreadable the rest of it is.
+		var owner struct {
 			Order struct {
 				ID string `json:"id"`
 			} `json:"order"`
+		}
+		ownerErr := json.Unmarshal(item, &owner)
+		if owner.Order.ID != "" && !SameID(owner.Order.ID, orderID) {
+			continue
+		}
+		var raw struct {
+			ID            string   `json:"id"`
 			AmountOrdered *float64 `json:"amountOrdered"`
 		}
 		err := json.Unmarshal(item, &raw)
-		if err == nil && raw.Order.ID != "" && !SameID(raw.Order.ID, orderID) {
-			continue
-		}
-		if err != nil || raw.ID == "" || raw.Order.ID == "" || !finite(raw.AmountOrdered) {
+		if ownerErr != nil || err != nil || raw.ID == "" || owner.Order.ID == "" ||
+			!finite(raw.AmountOrdered) {
 			slog.WarnContext(ctx, "cvent order item not readable", "shape", jsonShape(item))
 			return nil, fail(ReasonBadResponse, 0)
 		}
