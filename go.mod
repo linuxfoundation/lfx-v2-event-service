@@ -3,7 +3,7 @@
 
 module github.com/linuxfoundation/lfx-v2-event-service
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/auth0/go-jwt-middleware/v2 v2.3.1

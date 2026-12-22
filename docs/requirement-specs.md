@@ -38,7 +38,7 @@ This specification supports implementation, but **does not authorize production 
 ## 3. Evidence and limits
 
 | Observation | Evidence and limits |
-|---|---|
+| --- | --- |
 | Question changes and webhooks | Dec 4 personal sandbox: changing the event title produced Event Modified; adding/editing questions did not produce any webhook within three minutes per test. The event `lastModified` did not change; the question's did. Confirm in LF's Cvent account; absence within the observation window is not proof no delayed message can ever arrive. |
 | Required answer | Dec 6 personal sandbox: a guest question was visibly required on Cvent's form. A guest with its answer and a guest without it were both `Accepted`; read-back showed the control answer and no answer on the other guest. This does not prove all question types or regular registrants behave identically. |
 | Invalid answer and 207 | An answer with a nonexistent question ID was rejected inside a `207` response with item status `400`; read-back found no attendee for that test contact. Parse each item's result. A prior multi-item batch returned a generic error; don't assume batch failure identifies every item's final state. |
@@ -49,7 +49,7 @@ This specification supports implementation, but **does not authorize production 
 ## 4. Platform components and boundaries
 
 | Component | Required behavior |
-|---|---|
+| --- | --- |
 | Goa HTTP API | Authenticated registration, form, status, edit and cancellation endpoints; authenticated Cvent webhook endpoint; health endpoints. |
 | Cvent client | OAuth client credentials, shared token coordination, pagination, correct filter quoting, bounded timeouts, rate-limit handling and per-item 207 parsing. Keep Cvent transport models behind an interface. |
 | Registration service | Read current forms and fees, authenticate and authorize, handle idempotency, send transient answers to Cvent, and persist answer-free operation state. |
@@ -88,7 +88,7 @@ Question applicability is a known gap. Do not infer it from question text, quest
 These are the target service contracts, not claims that the scaffold already implements them. Define exact Goa types and error envelopes in the service repository; keep clients consistent with generated OpenAPI.
 
 | Method and route | Contract |
-|---|---|
+| --- | --- |
 | `GET /events/{event_uid}/registration-form` | Live, uncached form read as in section 5. |
 | `POST /events/{event_uid}/registrations` | Requires an authenticated identity and caller-generated `Idempotency-Key`. Body includes selected type/admission item, `form_revision`, question IDs and values, and optional bounded UTM data; identity comes from the authenticated session, never user-supplied name/email/LFID. Send answer-bearing create synchronously. Return an attempt ID and status once the operation is durably recorded; do not represent an unknown Cvent outcome as successful. |
 | `GET /registrations/{registration_uid}/status` | Owner-authorized read of answer-free status, safe failure code and, once confirmed and authorized, the confirmation number. Never return answers. |
@@ -230,7 +230,7 @@ Automated tests must use fakes or an isolated sandbox, never LF production event
 ## 13. Release gates and open decisions
 
 | Gate or question | Owner / next action |
-|---|---|
+| --- | --- |
 | Required-question correctness | Ask Cvent whether an authoritative API exposes per-event/path required and conditional rules or supports pre-validation. Confirm regular-registrant behavior in LF's account. Events team and stakeholders must explicitly accept the current missing-answer risk for the pilot or approve an alternative before rollout. `required-1` tags are a proposal, not an approved contract. |
 | Confirmation email | Manish and events team: name the LFX sender/owner, delivery and retry contract, content and operational monitoring. Keep Cvent `sendEmail: false`; do not enable native registrations for production until a confirmed replacement is ready. |
 | Entitled tickets | Confirm the authoritative eligibility source and server-side verification for each approved category. Keep types disabled when verification is unavailable. |
