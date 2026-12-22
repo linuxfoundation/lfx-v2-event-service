@@ -137,6 +137,29 @@ spec:
             values:
               aud: {{ .Values.app.audience }}
     {{- end }}
+    {{- if .Values.registrationDiscounts.enabled }}
+    # Checking a discount code against a ticket is for signed-in users only.
+    # It writes nothing; the service rate-limits per principal, refuses an
+    # impersonated session and applies the event's audience before Cvent is
+    # read. No OpenFGA relation applies, as for registering.
+    - id: "rule:lfx:lfx-v2-event-service:registration-discount-check:create"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/registration-discount-check
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    {{- end }}
     # Which registration features the service offers for an event. It reads
     # the service's configuration only and says nothing about the caller, so
     # any signed-in user may read it. No OpenFGA relation applies.
