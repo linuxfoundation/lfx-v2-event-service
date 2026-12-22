@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,46 +23,170 @@ const (
 	secret    = "LFXSECRET100"
 )
 
-func TestListDiscountsReadsTheCodes(t *testing.T) {
-	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
-			map[string]any{"id": "d1", "code": "LFXTEST100", "type": "Percent", "amount": 100, "active": true,
-				"autoApply": false, "stackable": false},
-			map[string]any{"id": "d2", "code": "FIVEOFF", "type": "Amount", "amount": 5.5,
-				"admissionItems": []any{map[string]any{"id": itemID}}},
-		}})
-	})
+// specCode is one DISCOUNT_CODE entry in the shape of Cvent's published
+// listEventDiscounts response, with made-up values; with replaces fields.
+func specCode(id, method string, value float64, with map[string]any) map[string]any {
+	entry := map[string]any{"id": id, "code": "TEST-" + id, "name": "Made up " + id, "type": "DISCOUNT_CODE",
+		"level": "EVENT", "active": true, "autoApply": false, "stackable": false,
+		"method":   map[string]any{"type": method, "value": value},
+		"capacity": map[string]any{"total": -1, "used": 3}}
+	maps.Copy(entry, with)
+	return entry
+}
 
+// specLink is one entry of listDiscountedAgendaItems.
+func specLink(discountID, kind, agendaItemID string) map[string]any {
+	return map[string]any{"id": agendaItemID, "type": kind, "discount": map[string]any{"id": discountID}}
+}
+
+// listDiscounts reads the codes from a Cvent that answers with these entries
+// and links.
+func listDiscounts(t *testing.T, entries, links []any) ([]Discount, []string, error) {
+	t.Helper()
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		data := entries
+		if strings.HasSuffix(r.URL.Path, "/agenda-items") {
+			data = links
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": data, "paging": map[string]any{"_links": map[string]any{}}})
+	})
 	got, err := c.ListDiscounts(context.Background(), eventID)
+	return got, fake.calls, err
+}
+
+func TestListDiscountsReadsTheCodes(t *testing.T) {
+	got, calls, err := listDiscounts(t, []any{
+		specCode("percent", "BY_PERCENTAGE", 100, nil),
+		specCode("amount", "BY_AMOUNT", 5.5, map[string]any{"autoApply": true, "stackable": true,
+			"effectiveFrom": "2026-01-01", "effectiveTo": "2026-02-01", "capacity": map[string]any{"total": 10, "used": 9}}),
+		specCode("usedup", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": 10, "used": 10}}),
+		specCode("flat", "FLAT_PRICE", 2, nil),
+		map[string]any{"id": "volume", "name": "Made up volume", "type": "VOLUME_DISCOUNT", "active": true,
+			"method": map[string]any{"type": "BY_PERCENTAGE", "value": 10}, "thresholdLimit": 3, "thresholdType": "ALL"},
+	}, []any{})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/discounts"}, fake.calls)
-	require.Len(t, got, 2)
-	assert.Equal(t, Discount{ID: "d1", Code: "LFXTEST100", Kind: DiscountPercent, Value: 100, Active: ptrBool(true)}, got[0])
-	assert.Nil(t, got[1].Active, "an active flag Cvent did not send is never taken as active")
-	assert.Equal(t, DiscountAmount, got[1].Kind)
-	assert.Equal(t, []string{itemID}, got[1].AdmissionItemIDs)
+	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/discounts",
+		"GET /ea/events/" + eventID + "/discounts/agenda-items"}, calls)
+	assert.Equal(t, []Discount{
+		{ID: "percent", Code: "TEST-percent", Kind: DiscountPercent, Value: 100, Active: ptrBool(true)},
+		{ID: "amount", Code: "TEST-amount", Kind: DiscountAmount, Value: 5.5, Active: ptrBool(true), AutoApply: true,
+			Stackable: true, EffectiveFrom: "2026-01-01", EffectiveTo: "2026-02-01"},
+		{ID: "usedup", Code: "TEST-usedup", Kind: DiscountAmount, Value: 1, Active: ptrBool(true), UsedUp: true},
+	}, got, "flat prices and volume discounts are left out")
 }
 
 func ptrBool(b bool) *bool { return &b }
 
-func TestListDiscountsFailsOnACodeItCannotRead(t *testing.T) {
-	for name, item := range map[string]map[string]any{
-		"no code":      {"id": "d", "type": "Percent", "amount": 10},
-		"no amount":    {"id": "d", "code": "A", "type": "Percent"},
-		"unknown type": {"id": "d", "code": "A", "type": "Cash", "amount": 10},
-		"over 100%":    {"id": "d", "code": "A", "type": "Percent", "amount": 101},
-		"negative":     {"id": "d", "code": "A", "type": "Amount", "amount": -1},
-		"no id":        {"code": "A", "type": "Percent", "amount": 10},
+func TestListDiscountsSkipsAnEntryItCannotRead(t *testing.T) {
+	for name, bad := range map[string]map[string]any{
+		"no code":        specCode("bad", "BY_AMOUNT", 1, map[string]any{"code": ""}),
+		"no id":          specCode("bad", "BY_AMOUNT", 1, map[string]any{"id": ""}),
+		"unknown type":   specCode("bad", "BY_AMOUNT", 1, map[string]any{"type": "SECRETTYPE"}),
+		"unknown method": specCode("bad", "SECRETMETHOD", 1, nil),
+		"no method":      specCode("bad", "BY_AMOUNT", 1, map[string]any{"method": nil}),
+		"no value":       specCode("bad", "BY_AMOUNT", 1, map[string]any{"method": map[string]any{"type": "BY_AMOUNT"}}),
+		"over 100%":      specCode("bad", "BY_PERCENTAGE", 101, nil),
+		"negative":       specCode("bad", "BY_AMOUNT", -1, nil),
+		"wrong type":     specCode("bad", "BY_AMOUNT", 1, map[string]any{"active": "SECRETYES"}),
+		"bad date":       specCode("bad", "BY_AMOUNT", 1, map[string]any{"effectiveTo": "SECRETDATE"}),
+		"bad capacity":   specCode("bad", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": -2}}),
+		"no used count":  specCode("bad", "BY_AMOUNT", 1, map[string]any{"capacity": map[string]any{"total": 1}}),
+		"null used": specCode("bad", "BY_AMOUNT", 1,
+			map[string]any{"capacity": map[string]any{"total": 1, "used": nil}}),
+		"keyed by code": {"SECRET100": true},
+		"keyed by word": {"SECRETWORD": true, "secretword": 1},
 	} {
 		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+
+			got, _, err := listDiscounts(t, []any{bad, specCode("good", "BY_AMOUNT", 1, nil)}, []any{})
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "good", got[0].ID)
+			assert.Contains(t, logs.String(), "cvent discount skipped")
+			for _, value := range []string{"TEST-bad", "Made up", "SECRET", "secret"} {
+				assert.NotContains(t, logs.String(), value)
+			}
+		})
+	}
+}
+
+func TestListDiscountsLogsOnlyTheShapeOfASkippedEntry(t *testing.T) {
+	logs := captureLogs(t)
+
+	_, _, err := listDiscounts(t, []any{specCode("x", "Percent", 10, nil)}, []any{})
+
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "field=method.type")
+	assert.Contains(t, logs.String(), "method:{type:string,value:number}")
+	assert.NotContains(t, logs.String(), "TEST-x")
+}
+
+func TestListDiscountsReadsTheAdmissionItemLinks(t *testing.T) {
+	codes := []any{specCode("ticket", "BY_AMOUNT", 1, nil), specCode("session", "BY_AMOUNT", 1, nil),
+		specCode("anything", "BY_AMOUNT", 1, nil), specCode("broken", "BY_AMOUNT", 1, nil)}
+
+	got, _, err := listDiscounts(t, codes, []any{
+		specLink("TICKET", "AdmissionItem", itemID),
+		specLink("session", "Session", orderItem),
+		specLink("broken", "AdmissionItem", ""),
+		map[string]any{"id": itemID, "type": "AdmissionItem"},
+	})
+
+	require.NoError(t, err)
+	require.Len(t, got, 4)
+	assert.True(t, got[0].LimitedToItems)
+	assert.Equal(t, []string{itemID}, got[0].AdmissionItemIDs)
+	for _, d := range got[1:2] {
+		assert.True(t, d.LimitedToItems, "a session-only code applies to no ticket")
+		assert.Empty(t, d.AdmissionItemIDs)
+	}
+	assert.True(t, got[2].LimitedToItems, "the link naming no discount could be this code's")
+	assert.Empty(t, got[2].AdmissionItemIDs)
+	assert.True(t, got[3].LimitedToItems, "a link that cannot be read never widens a code")
+	assert.Empty(t, got[3].AdmissionItemIDs)
+}
+
+func TestListDiscountsAppliesACodeWithNoLinkToAnyItem(t *testing.T) {
+	got, _, err := listDiscounts(t, []any{specCode("a", "BY_AMOUNT", 1, nil), specCode("b", "BY_AMOUNT", 1, nil)},
+		[]any{specLink("a", "AdmissionItem", itemID)})
+
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.False(t, got[1].LimitedToItems)
+}
+
+func TestListDiscountsLimitsEveryCodeWhenNoLinkCanBeRead(t *testing.T) {
+	got, _, err := listDiscounts(t, []any{specCode("a", "BY_AMOUNT", 1, nil)},
+		[]any{map[string]any{"agendaItem": map[string]any{"id": itemID}}})
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.True(t, got[0].LimitedToItems)
+}
+
+func TestListDiscountsFailsOnABodyItCannotRead(t *testing.T) {
+	for name, body := range map[string]string{
+		"not json": "<html>TEST-CODE</html>",
+		"no data":  `{"discounts":[{"code":"TEST-CODE"}]}`,
+		"not list": `{"data":{"code":"TEST-CODE"}}`,
+		"array":    `[{"code":"TEST-CODE"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
 			c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-				writeJSON(w, http.StatusOK, map[string]any{"data": []any{item}})
+				_, _ = io.WriteString(w, body)
 			})
 
 			_, err := c.ListDiscounts(context.Background(), eventID)
 
-			assert.Equal(t, ReasonBadResponse, reason(t, err), "a code is never taken to apply to more than it does")
+			assert.Equal(t, ReasonBadResponse, reason(t, err))
+			assert.NotContains(t, logs.String(), "TEST-CODE")
+			if name == "no data" {
+				assert.Contains(t, logs.String(), "discounts:[{code:string}]")
+			}
 		})
 	}
 	c, fake, _ := newTestClient(t, func(http.ResponseWriter, *http.Request, int) {})
@@ -70,22 +195,52 @@ func TestListDiscountsFailsOnACodeItCannotRead(t *testing.T) {
 	assert.Zero(t, fake.callCount())
 }
 
+func TestListDiscountsFailsWhenTheLinksCannotBeRead(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if strings.HasSuffix(r.URL.Path, "/agenda-items") {
+			writeJSON(w, http.StatusForbidden, map[string]any{})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{specCode("a", "BY_AMOUNT", 1, nil)}})
+	})
+
+	_, err := c.ListDiscounts(context.Background(), eventID)
+
+	assert.Equal(t, ReasonForbidden, reason(t, err), "a code is never taken to apply to more than it does")
+}
+
 func TestListOrderItemsReadsTheLines(t *testing.T) {
-	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-		writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": orderItem, "amountOrdered": 100}}})
+	line := func(id, order string, amount any) map[string]any {
+		return map[string]any{"id": id, "order": map[string]any{"id": order}, "amountOrdered": amount}
+	}
+	var query string
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		query = r.URL.Query().Get("filter")
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{line(orderItem, strings.ToUpper(orderID), 100),
+			line(itemID, eventID, 5), line(itemID, eventID, "unreadable")}})
 	})
 
 	got, err := c.ListOrderItems(context.Background(), eventID, orderID)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/orders/" + orderID + "/items"}, fake.calls)
-	assert.Equal(t, []OrderItem{{ID: orderItem, AmountOrdered: 100}}, got)
+	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/orders/items?filter=order.id%20eq%20%27" + orderID + "%27"},
+		fake.calls)
+	assert.Equal(t, "order.id eq '"+orderID+"'", query)
+	assert.Equal(t, []OrderItem{{ID: orderItem, AmountOrdered: 100}}, got, "another order's line is never returned")
 
-	c, _, _ = newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
-		writeJSON(w, http.StatusOK, map[string]any{"data": []any{map[string]any{"id": orderItem}}})
-	})
-	_, err = c.ListOrderItems(context.Background(), eventID, orderID)
-	assert.Equal(t, ReasonBadResponse, reason(t, err), "an item without an amount is not a zero one")
+	for name, bad := range map[string]map[string]any{
+		"no amount":  {"id": orderItem, "order": map[string]any{"id": orderID}},
+		"no order":   {"id": orderItem, "amountOrdered": 100},
+		"no id":      line("", orderID, 100),
+		"bad order":  {"id": orderItem, "order": "x", "amountOrdered": 100},
+		"bad amount": line(orderItem, orderID, "x"),
+	} {
+		c, _, _ = newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{bad}})
+		})
+		_, err = c.ListOrderItems(context.Background(), eventID, orderID)
+		assert.Equal(t, ReasonBadResponse, reason(t, err), name)
+	}
 }
 
 func TestApplyDiscountSendsTheProvenShapeAndNeverLogsTheCode(t *testing.T) {

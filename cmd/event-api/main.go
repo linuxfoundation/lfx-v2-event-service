@@ -11,6 +11,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	// The runtime image carries no time zone database, and event time zones
+	// decide a discount code's dates and the dates an email shows.
+	_ "time/tzdata"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
