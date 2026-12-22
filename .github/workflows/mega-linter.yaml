@@ -63,5 +63,14 @@ jobs:
           curl -sSfL -o "${archive}" "${release}/betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${BETTERLEAKS_SHA256}  ${archive}" | sha256sum --check
           tar -xzf "${archive}" -C "${RUNNER_TEMP}" betterleaks
-          "${RUNNER_TEMP}/betterleaks" git --config .betterleaks.toml --redact --verbose --no-banner \
-            --log-opts="${BASE_SHA}..${HEAD_SHA}" .
+          # Print only where each secret is. This log is public, and --verbose shows
+          # the source line, where --redact misses encoded or repeated secrets.
+          report="${RUNNER_TEMP}/betterleaks.json"
+          status=0
+          "${RUNNER_TEMP}/betterleaks" git --config .betterleaks.toml --redact --no-banner \
+            --report-format json --report-path "${report}" \
+            --log-opts="${BASE_SHA}..${HEAD_SHA}" . || status=$?
+          if [ -s "${report}" ]; then
+            jq '.[]? | "\(.RuleID): commit \(.Commit), \(.File):\(.StartLine)"' "${report}"
+          fi
+          exit "${status}"
