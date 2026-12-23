@@ -32,6 +32,13 @@ type Service interface {
 	// attempt without contacting Cvent again. A recorded attempt is not a
 	// confirmed registration: 202 means the outcome is still being established.
 	CreateRegistration(context.Context, *CreateRegistrationPayload) (res *RegistrationAttempt, err error)
+	// Register someone else, named by email, for an approved, free ticket. The
+	// caller enters the attendee's details and answers for them. The registration
+	// is the attendee's: it is theirs in My Events, they get the confirmation
+	// email and only they can read, edit or cancel it. The attempt records who
+	// made it, and that caller may read its status. The confirmation number is
+	// never returned here.
+	CreateRegistrationOnBehalf(context.Context, *CreateRegistrationOnBehalfPayload) (res *RegistrationAttempt, err error)
 	// Check a discount code against a ticket before submitting: whether it applies
 	// and what the price is before and after it. Only when discount codes are on
 	// (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the
@@ -160,7 +167,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [15]string{"livez", "readyz", "get-registration-form", "create-registration", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [16]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -274,6 +281,40 @@ type ContactDetails struct {
 	PostalCode *string
 	// ISO 3166-1 alpha-2 country code
 	CountryCode *string
+}
+
+// CreateRegistrationOnBehalfPayload is the payload type of the
+// lfx_v2_event_service service create-registration-on-behalf method.
+type CreateRegistrationOnBehalfPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Caller-generated key for this submission. Reuse it to recover a lost
+	// response; use a new one for a new submission.
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// The attendee's email: the verified primary or a linked address of their LFX
+	// account. Never stored or logged.
+	AttendeeEmail string
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID string
+	// Admission item ID of the chosen ticket
+	AdmissionItemID string
+	// form_revision of the form the answers were given on
+	FormRevision string
+	// The attendee's answers and consents, given by the caller. They are sent to
+	// Cvent and never stored or logged.
+	Answers []*RegistrationAnswer
+	// As on create
+	Attribution map[string]string
+	// As on create
+	DiscountCode *string
+	// The attendee's details, as the caller entered them; first_name and last_name
+	// are required. Used to create the attendee's Cvent contact when they have
+	// none. A contact they already have is not changed, except to fill a missing
+	// name. The form's contact is the caller's own and must not be sent here.
+	// Never stored or logged.
+	Contact *ContactDetails
 }
 
 // CreateRegistrationPayload is the payload type of the lfx_v2_event_service

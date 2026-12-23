@@ -205,7 +205,10 @@ func (c *create) useContact(ctx context.Context, contact cvent.Contact) (string,
 func (c *create) changes(ctx context.Context, contact cvent.Contact) cvent.ContactUpdate {
 	var changed ContactDetails
 	submitted := *c.details
-	if shown, err := c.shown(ctx); err != nil {
+	if c.who.RegisteredBy != "" {
+		// A registrar never saw what the attendee's contact holds, so
+		// nothing on it is changed; only a missing name is filled.
+	} else if shown, err := c.shown(ctx); err != nil {
 		slog.WarnContext(ctx, "contact details not compared: profile unreadable", "registration_uid", c.uid,
 			log.ErrKey, err)
 	} else {

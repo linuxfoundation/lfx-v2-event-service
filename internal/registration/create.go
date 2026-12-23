@@ -151,7 +151,8 @@ func (e *StateError) Unwrap() error { return e.Err }
 // found or created for the person.
 var ErrNoEmail = errors.New("registrant has no email")
 
-// Registrant is the signed-in person, from their token only.
+// Registrant is the person being registered: the signed-in person, from their
+// token only, or someone they register (RegisteredBy).
 type Registrant struct {
 	// Principal is the LFID username; it is the Cvent contact's sourceId.
 	Principal string
@@ -159,7 +160,15 @@ type Registrant struct {
 	// EmailVerified says the identity provider verified Email. Only then may
 	// a read find the person's registration by email.
 	EmailVerified bool
+	// RegisteredBy is the signed-in person who registers this one, when they
+	// are not the same; Principal and Email are then the attendee's, resolved
+	// from the email the registrar gave.
+	RegisteredBy string
 }
+
+// ErrAlreadyRegistered means the attendee holds a registration, or an attempt
+// at one, that the registrar is told nothing more about.
+var ErrAlreadyRegistered = errors.New("the attendee is already registered")
 
 // CreateRequest is one submission. Answers are personal data: they are sent
 // to Cvent once and never stored or logged.
@@ -257,6 +266,27 @@ func (r *Registrar) FallbackURL(eventUID string) (string, bool) {
 // ErrNotOwner means the attempt belongs to someone else.
 var ErrNotOwner = errors.New("registration attempt belongs to someone else")
 
+// StatusFor returns the attempt for its attendee, or for whoever registered
+// them, which registrar reports. A registrar sees the attempt they made until
+// it is cancelled: from then on it is not found for them. It reads the store
+// only and fails as Status does.
+func (r *Registrar) StatusFor(ctx context.Context, principal, uid string) (a *attempts.Attempt, registrar bool, err error) {
+	a, err = r.store.Get(ctx, uid)
+	switch {
+	case errors.Is(err, attempts.ErrNotFound):
+		return nil, false, err
+	case err != nil:
+		return nil, false, &StateError{Err: err}
+	case principal != "" && a.Principal == principal:
+		return a, false, nil
+	case principal == "" || a.RegisteredBy != principal:
+		return nil, false, ErrNotOwner
+	case a.State == attempts.StateCancelled:
+		return nil, false, attempts.ErrNotFound
+	}
+	return a, true, nil
+}
+
 // Status returns the person's attempt. It reads the attempt store only, so it
 // works while Cvent is down and after the event is switched off. It fails with
 // attempts.ErrNotFound for an unknown attempt, ErrNotOwner for someone else's
@@ -292,7 +322,11 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	if err != nil {
 		return nil, err
 	}
+	if who.RegisteredBy != "" && req.Contact == nil {
+		return nil, invalid("contact is required")
+	}
 	areq := attempts.Request{
+		RegisteredBy:       who.RegisteredBy,
 		DiscountCode:       code,
 		Principal:          who.Principal,
 		EventUID:           req.EventUID,
@@ -379,6 +413,9 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 	switch {
 	case errors.As(err, &busy):
 		// Another attempt holds the reservation: report it, write nothing.
+		if who.RegisteredBy != "" && !pendingFor(busy.Attempt, who.RegisteredBy) {
+			return nil, "", ErrAlreadyRegistered
+		}
 		return busy.Attempt, "", nil
 	case errors.Is(err, attempts.ErrIdempotencyConflict):
 		return nil, "", err
@@ -392,6 +429,12 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		leaseExpires: claim.Attempt.LeaseExpires, current: claim.Attempt}
 	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
 	return a, c.uid, err
+}
+
+// pendingFor reports whether the attempt is one the registrar made and has not
+// yet seen settle: only that may be reported back to them under a new key.
+func pendingFor(a *attempts.Attempt, registrar string) bool {
+	return a.RegisteredBy == registrar && a.State != attempts.StateConfirmed
 }
 
 // create is one new attempt, from its claim to its attendee write.
@@ -642,7 +685,7 @@ func (c *create) contact(ctx context.Context, cventEventID string) (string, *att
 	if err != nil {
 		return c.stop(ctx, CodeUpstreamUnavailable, err)
 	}
-	if c.details != nil && len(c.owned(contacts)) == 1 {
+	if c.details != nil && c.who.RegisteredBy == "" && len(c.owned(contacts)) == 1 {
 		c.readProfileEarly(ctx)
 		defer c.awaitProfile()
 	}

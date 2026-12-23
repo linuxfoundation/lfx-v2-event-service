@@ -137,6 +137,9 @@ type stored struct {
 	// identifies its attendee when the create's outcome is unknown. It can
 	// hold ad click IDs, so it is sealed.
 	ReferenceID string `json:"reference_id,omitempty"`
+	// RegisteredBy, sealed, is who registered the person, when someone else
+	// did.
+	RegisteredBy string `json:"registered_by,omitempty"`
 	// ConfirmationNumber is sealed.
 	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
 	LeaseToken         string    `json:"lease_token,omitempty"`
@@ -202,7 +205,13 @@ func (s *Store) recordKey(principal, eventUID string) string {
 }
 
 func (s *Store) keyHash(req Request) string {
-	return s.p.hash(idempotencyDomain, req.Principal, req.EventUID, req.IdempotencyKey)
+	parts := []string{req.Principal, req.EventUID, req.IdempotencyKey}
+	if req.RegisteredBy != "" {
+		// Another caller's same key is not a replay of theirs. Appended only
+		// when set, so earlier attempts keep their hash.
+		parts = append(parts, req.RegisteredBy)
+	}
+	return s.p.hash(idempotencyDomain, parts...)
 }
 
 // fingerprint covers the non-sensitive fields a replay must repeat. Answers
@@ -319,6 +328,12 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		if err != nil {
 			return nil, err
 		}
+		var registeredBy string
+		if req.RegisteredBy != "" {
+			if registeredBy, err = s.p.seal(req.RegisteredBy, key+"/"+uid+"/registered-by"); err != nil {
+				return nil, err
+			}
+		}
 		var progress Progress
 		if req.DiscountSend != "" {
 			progress.Discount.Step = DiscountPlanned
@@ -327,6 +342,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		token := uuid.NewString()
 		rec.Attempts = append(rec.Attempts, stored{
 			DiscountCode:       discount,
+			RegisteredBy:       registeredBy,
 			Progress:           progress,
 			UID:                uid,
 			KeyHash:            s.keyHash(req),
@@ -986,6 +1002,10 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 	if err != nil {
 		return nil, err
 	}
+	registeredBy, err := s.p.open(a.RegisteredBy, key+"/"+a.UID+"/registered-by")
+	if err != nil {
+		return nil, err
+	}
 	state, code, lease := a.State, a.ErrorCode, a.LeaseExpires
 	if state == StateStarted && !a.leaseLive(s.now().UTC()) {
 		// Not yet closed in KV; reads report what the next claim will record.
@@ -995,6 +1015,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		UID:                a.UID,
 		EventUID:           rec.EventUID,
 		Principal:          principal,
+		RegisteredBy:       registeredBy,
 		State:              state,
 		ErrorCode:          code,
 		RegistrationTypeID: a.RegistrationTypeID,

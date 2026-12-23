@@ -83,6 +83,46 @@ func TestProfileReadFailures(t *testing.T) {
 	}
 }
 
+func TestUsernameIsLookedUpByEmail(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reply    string
+		username string
+		err      error
+	}{
+		"found":               {reply: "jdoe", username: "jdoe"},
+		"no account":          {reply: `{"success": false, "error": "user not found"}`, err: ErrNoAccount},
+		"refused otherwise":   {reply: `{"success": false, "error": "auth_service_unavailable"}`, err: ErrUnavailable},
+		"unreadable":          {reply: `{`, err: ErrUnavailable},
+		"empty":               {reply: " ", err: ErrUnavailable},
+		"unsafe for an owner": {reply: "user:*", err: ErrUnavailable},
+		"nobody answers":      {err: ErrUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nc, _ := connect(t, "")
+			var asked string
+			if tc.reply != "" {
+				_, err := nc.Subscribe(constants.AuthEmailToUsernameSubject, func(m *nats.Msg) {
+					asked = string(m.Data)
+					_ = m.Respond([]byte(tc.reply))
+				})
+				require.NoError(t, err)
+				require.NoError(t, nc.Flush())
+			}
+
+			username, err := NewReader(nc).Username(context.Background(), "jdoe@example.com")
+
+			assert.Equal(t, tc.username, username)
+			if tc.err != nil {
+				assert.ErrorIs(t, err, tc.err)
+				assert.NotContains(t, err.Error(), "jdoe", "errors do not name the person")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "jdoe@example.com", asked)
+		})
+	}
+}
+
 func TestCountryAndRegionCodes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		profile Profile

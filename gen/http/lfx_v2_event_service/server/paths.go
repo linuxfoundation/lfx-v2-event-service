@@ -29,6 +29,11 @@ func CreateRegistrationLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registrations", eventUID)
 }
 
+// CreateRegistrationOnBehalfLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service create-registration-on-behalf HTTP endpoint.
+func CreateRegistrationOnBehalfLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/registrations/on-behalf", eventUID)
+}
+
 // CheckRegistrationDiscountLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service check-registration-discount HTTP endpoint.
 func CheckRegistrationDiscountLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/registration-discount-check", eventUID)

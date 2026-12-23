@@ -141,3 +141,8 @@ const (
 // AuthUserMetadataSubject is the platform auth service's NATS request/reply
 // subject that returns a person's LFX profile.
 const AuthUserMetadataSubject = "lfx.auth-service.user_metadata.read"
+
+// AuthEmailToUsernameSubject is the platform auth service's NATS
+// request/reply subject that returns the username of the account holding an
+// email, verified, as its primary or a linked address.
+const AuthEmailToUsernameSubject = "lfx.auth-service.email_to_username"

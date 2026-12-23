@@ -32,6 +32,8 @@ type fakeRegistrar struct {
 	who      registration.Registrant
 	req      registration.CreateRequest
 	uid      string
+	// asRegistrar makes StatusFor answer as for whoever registered them.
+	asRegistrar bool
 }
 
 func (f *fakeRegistrar) Register(_ context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error) {
@@ -42,10 +44,10 @@ func (f *fakeRegistrar) Register(_ context.Context, who registration.Registrant,
 	return f.attempt, f.err
 }
 
-func (f *fakeRegistrar) Status(_ context.Context, principal, uid string) (*attempts.Attempt, error) {
+func (f *fakeRegistrar) StatusFor(_ context.Context, principal, uid string) (*attempts.Attempt, bool, error) {
 	f.who = registration.Registrant{Principal: principal}
 	f.uid = uid
-	return f.attempt, f.err
+	return f.attempt, f.asRegistrar, f.err
 }
 
 func (f *fakeRegistrar) FallbackURL(string) (string, bool) { return f.fallback, f.fallback != "" }
