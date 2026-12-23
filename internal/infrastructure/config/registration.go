@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -490,20 +491,27 @@ func (r *Registrations) RestrictedWithNoOneAllowed() []string {
 }
 
 // AskingEveryQuestion returns the events served natively that list no shown
-// questions, so their form asks every question of the Cvent event. An alias
-// is left out: the event it names is reported.
+// questions, so their form asks every question of the Cvent event: one key
+// per event. Each key has its own settings, so an alias is reported when it
+// lists none and the event it names is not already reported.
 func (r *Registrations) AskingEveryQuestion() []string {
-	var out []string
+	// found maps an event's own key to the key reported for it.
+	found := map[string]string{}
 	for _, uid := range slices.Sorted(maps.Keys(r.events)) {
 		event, err := r.Native(uid)
-		if err != nil || event.AliasOf != "" {
+		if err != nil {
 			continue
 		}
-		if _, ok := event.ShownQuestions(); !ok {
-			out = append(out, uid)
+		if _, ok := event.ShownQuestions(); ok {
+			continue
+		}
+		name := cmp.Or(event.AliasOf, uid)
+		// The event's own key is preferred to an alias of it.
+		if _, seen := found[name]; !seen || uid == name {
+			found[name] = uid
 		}
 	}
-	return out
+	return slices.Sorted(maps.Values(found))
 }
 
 // validateAlias checks that an alias names another configured event, one

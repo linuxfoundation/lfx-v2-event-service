@@ -539,3 +539,27 @@ func TestShownQuestionsAreValidatedAtLoad(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"e1"}, regs.AskingEveryQuestion())
 }
+
+func TestAnAliasWithoutShownQuestionsIsReportedOncePerEvent(t *testing.T) {
+	const id = "c3333333-3333-4333-8333-333333333333"
+	event := func(extra string) string {
+		return `{"enabled": true, "cvent_event_id": "` + id + `", "tickets": [{"registration_type_id": "` + id +
+			`", "admission_item_id": "` + id + `", "eligibility": "public"}]` + extra + `}`
+	}
+	for name, tc := range map[string]struct {
+		main, alias string
+		want        []string
+	}{
+		"neither lists them": {`, "questions": {}`, `, "questions": {}`, []string{"main"}},
+		"only the alias":     {`, "questions": {"shown": []}`, `, "questions": {}`, []string{"alias"}},
+		"only the main key":  {`, "questions": {}`, `, "questions": {"shown": []}`, []string{"main"}},
+		"both list them":     {`, "questions": {"shown": []}`, `, "questions": {"shown": []}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			regs, err := ParseRegistrations(true, `{"main": `+event(tc.main)+
+				`, "alias": `+event(`, "alias_of": "main"`+tc.alias)+`}`)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, regs.AskingEveryQuestion())
+		})
+	}
+}
