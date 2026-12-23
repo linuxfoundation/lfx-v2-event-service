@@ -102,20 +102,16 @@ func TestOnBehalfRetryIsAnsweredFromTheStore(t *testing.T) {
 
 	assert.Equal(t, first.UID, again.UID)
 	assert.Equal(t, calls, h.writer.calls.Load())
-	// A new key while it is pending reports the caller's own attempt.
-	assert.Equal(t, first.UID, h.registerOnBehalf(t, "key-2").UID)
-	assert.Equal(t, 1, h.writer.creates())
-}
-
-func TestOnBehalfOnceRegisteredAnswersAlreadyRegistered(t *testing.T) {
-	h := newHarness(t)
-	a := h.registerOnBehalf(t, "key-1")
-	_, err := h.store.Confirm(context.Background(), a.UID, confirmation)
+	// Another key is refused while it is pending, and still once it settles:
+	// no key is accepted that a retry could not be answered for.
+	_, err := h.r.Register(context.Background(), onBehalfOf, h.onBehalfRequest("key-2"))
+	assert.ErrorIs(t, err, ErrAlreadyRegistered)
+	_, err = h.store.Confirm(context.Background(), first.UID, confirmation)
 	require.NoError(t, err)
-
 	_, err = h.r.Register(context.Background(), onBehalfOf, h.onBehalfRequest("key-2"))
 	assert.ErrorIs(t, err, ErrAlreadyRegistered)
-	assert.Equal(t, a.UID, h.registerOnBehalf(t, "key-1").UID, "a retry of the first is still answered")
+	assert.Equal(t, first.UID, h.registerOnBehalf(t, "key-1").UID, "a retry of the first is still answered")
+	assert.Equal(t, 1, h.writer.creates())
 }
 
 func TestOnBehalfSaysNothingOfAnotherPersonsAttempt(t *testing.T) {

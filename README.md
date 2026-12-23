@@ -427,7 +427,7 @@ As Cvent's "Someone Else" does: the caller enters the attendee's details and ans
 | `200` / `202` | Registered, or recorded and being confirmed: poll as in step 4. |
 | `400 invalid_request` | As on submit, or `attendee_email` is the caller's own. |
 | `404 attendee_not_found` | No LFX account holds the email. |
-| `409 already_registered` | The attendee is registered, or has a registration in progress. Nothing more is said. |
+| `409 already_registered` | The attendee is registered, or has a registration in progress under another key, the caller's own included. Nothing more is said: retry a lost response with the **same** key. |
 | `409 registration_unavailable` | The attendee cannot be registered here; offer `fallback_url` when present. |
 | `422 registration_rejected` | A passing failure; submit again with a new key. |
 | `429 rate_limited` | 5 requests in a burst, then one every 30 seconds, per caller and replica, replays included. |

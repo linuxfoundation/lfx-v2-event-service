@@ -167,7 +167,7 @@ type Registrant struct {
 }
 
 // ErrAlreadyRegistered means the attendee holds a registration, or an attempt
-// at one, that the registrar is told nothing more about.
+// at one, under another Idempotency-Key: the registrar is told nothing more.
 var ErrAlreadyRegistered = errors.New("the attendee is already registered")
 
 // CreateRequest is one submission. Answers are personal data: they are sent
@@ -413,7 +413,10 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 	switch {
 	case errors.As(err, &busy):
 		// Another attempt holds the reservation: report it, write nothing.
-		if who.RegisteredBy != "" && !pendingFor(busy.Attempt, who.RegisteredBy) {
+		// A registrar's other key is refused even for their own pending
+		// attempt: the key is not recorded, so its retry could not be
+		// answered the same way once that attempt settled.
+		if who.RegisteredBy != "" {
 			return nil, "", ErrAlreadyRegistered
 		}
 		return busy.Attempt, "", nil
@@ -429,12 +432,6 @@ func (r *Registrar) submit(ctx context.Context, who Registrant, req CreateReques
 		leaseExpires: claim.Attempt.LeaseExpires, current: claim.Attempt}
 	a, err = c.run(ctx, req.EventUID, selection, answers, areq.ReferenceID)
 	return a, c.uid, err
-}
-
-// pendingFor reports whether the attempt is one the registrar made and has not
-// yet seen settle: only that may be reported back to them under a new key.
-func pendingFor(a *attempts.Attempt, registrar string) bool {
-	return a.RegisteredBy == registrar && a.State != attempts.StateConfirmed
 }
 
 // create is one new attempt, from its claim to its attendee write.
