@@ -76,7 +76,7 @@ func TestParseAllowedPrincipals(t *testing.T) {
 		"spaces and empty entries": {" jdoe , ,tester2,", []string{"jdoe", "tester2"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := ParseAllowedPrincipals(tc.raw)
+			got, err := ParseAllowedPrincipals("TEST_LIST", tc.raw)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 		})
@@ -85,7 +85,7 @@ func TestParseAllowedPrincipals(t *testing.T) {
 		"a control character": "jdoe\x7f", "a zero-width space": "jdoe\u200b",
 		"a leading line break": "\njdoe", "a trailing tab": "jdoe\t", "only a line break": "\n"} {
 		t.Run(name, func(t *testing.T) {
-			_, err := ParseAllowedPrincipals(raw)
+			_, err := ParseAllowedPrincipals("TEST_LIST", raw)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), "doe", "the principal is not repeated in the error")
 		})
@@ -135,6 +135,17 @@ func TestLoadReadsTheAllowedPrincipals(t *testing.T) {
 	env["REGISTRATION_ALLOWED_PRINCIPALS"] = "j doe"
 	_, err = loadFromEnv(getenv(env))
 	assert.ErrorContains(t, err, "REGISTRATION_ALLOWED_PRINCIPALS")
+
+	env["REGISTRATION_ALLOWED_PRINCIPALS"] = ""
+	env["REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS"] = "tester2"
+	cfg, err = loadFromEnv(getenv(env))
+	require.NoError(t, err)
+	assert.True(t, cfg.Registrations.MayRegisterOthers("tester2"))
+	assert.False(t, cfg.Registrations.MayRegisterOthers("someone"))
+
+	env["REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS"] = "j doe"
+	_, err = loadFromEnv(getenv(env))
+	assert.ErrorContains(t, err, "REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS")
 }
 
 func TestRegistrationsLogValueOmitsThePrincipals(t *testing.T) {
@@ -147,4 +158,22 @@ func TestRegistrationsLogValueOmitsThePrincipals(t *testing.T) {
 
 	assert.NotContains(t, buf.String(), "jdoe")
 	assert.Contains(t, buf.String(), "registrations.allowed_principals=1")
+}
+
+func TestOnlyTheNamedPrincipalsMayRegisterOthers(t *testing.T) {
+	regs, err := ParseRegistrations(true, restrictedJSON)
+	require.NoError(t, err)
+	assert.False(t, regs.MayRegisterOthers("jdoe"), "no list allows no one")
+
+	regs.WithOnBehalfPrincipals([]string{"jdoe"})
+
+	assert.True(t, regs.MayRegisterOthers("jdoe"))
+	for _, p := range []string{"JDoe", "someone", ""} {
+		assert.False(t, regs.MayRegisterOthers(p), "%q", p)
+	}
+	assert.False(t, regs.Admits("restricted", "jdoe"), "the list is not the restricted events'")
+	var buf bytes.Buffer
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("config", "registrations", regs)
+	assert.NotContains(t, buf.String(), "jdoe")
+	assert.Contains(t, buf.String(), "registrations.on_behalf_principals=1")
 }

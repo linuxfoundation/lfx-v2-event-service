@@ -67,9 +67,12 @@ var transitions = map[State][]State{
 
 // Attempt is one registration attempt, as stored, with identity decrypted.
 type Attempt struct {
-	UID                string
-	EventUID           string
-	Principal          string
+	UID       string
+	EventUID  string
+	Principal string
+	// RegisteredByHash is set when someone else registered the person; see
+	// Store.IsRegistrar. Who they were is not kept.
+	RegisteredByHash   string
 	State              State
 	ErrorCode          string
 	RegistrationTypeID string
@@ -230,7 +233,10 @@ func (p Progress) CancelSent() bool {
 // Request is the non-sensitive part of a submission: who, for which event,
 // with which idempotency key and ticket. It never holds answers.
 type Request struct {
-	Principal          string
+	Principal string
+	// RegisteredBy is set when Principal is registered by someone else. It is
+	// part of what identifies a replay.
+	RegisteredBy       string
 	EventUID           string
 	IdempotencyKey     string
 	RegistrationTypeID string

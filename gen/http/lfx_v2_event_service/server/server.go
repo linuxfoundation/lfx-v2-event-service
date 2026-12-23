@@ -18,25 +18,26 @@ import (
 
 // Server lists the lfx_v2_event_service service endpoint HTTP handlers.
 type Server struct {
-	Mounts                    []*MountPoint
-	Livez                     http.Handler
-	Readyz                    http.Handler
-	GetRegistrationForm       http.Handler
-	CreateRegistration        http.Handler
-	CheckRegistrationDiscount http.Handler
-	GetRegistrationStatus     http.Handler
-	CancelRegistration        http.Handler
-	GetRegistrationEditForm   http.Handler
-	EditRegistration          http.Handler
-	GetMyRegistration         http.Handler
-	GetEventSettings          http.Handler
-	ResolveEvent              http.Handler
-	CreateCompanyCode         http.Handler
-	ListCompanyCodes          http.Handler
-	GetCompanyCode            http.Handler
-	ValidateCventWebhook      http.Handler
-	ReceiveCventWebhook       http.Handler
-	ReceiveCventWebhookRouted http.Handler
+	Mounts                     []*MountPoint
+	Livez                      http.Handler
+	Readyz                     http.Handler
+	GetRegistrationForm        http.Handler
+	CreateRegistration         http.Handler
+	CreateRegistrationOnBehalf http.Handler
+	CheckRegistrationDiscount  http.Handler
+	GetRegistrationStatus      http.Handler
+	CancelRegistration         http.Handler
+	GetRegistrationEditForm    http.Handler
+	EditRegistration           http.Handler
+	GetMyRegistration          http.Handler
+	GetEventSettings           http.Handler
+	ResolveEvent               http.Handler
+	CreateCompanyCode          http.Handler
+	ListCompanyCodes           http.Handler
+	GetCompanyCode             http.Handler
+	ValidateCventWebhook       http.Handler
+	ReceiveCventWebhook        http.Handler
+	ReceiveCventWebhookRouted  http.Handler
 }
 
 // MountPoint holds information about the mounted endpoints.
@@ -70,6 +71,7 @@ func New(
 			{"Readyz", "GET", "/readyz"},
 			{"GetRegistrationForm", "GET", "/events/{event_uid}/registration-form"},
 			{"CreateRegistration", "POST", "/events/{event_uid}/registrations"},
+			{"CreateRegistrationOnBehalf", "POST", "/events/{event_uid}/registrations/on-behalf"},
 			{"CheckRegistrationDiscount", "POST", "/events/{event_uid}/registration-discount-check"},
 			{"GetRegistrationStatus", "GET", "/registrations/{registration_uid}/status"},
 			{"CancelRegistration", "DELETE", "/registrations/{registration_uid}"},
@@ -85,24 +87,25 @@ func New(
 			{"ReceiveCventWebhook", "POST", "/webhooks/cvent"},
 			{"ReceiveCventWebhookRouted", "POST", "/webhooks/cvent/{*route}"},
 		},
-		Livez:                     NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
-		Readyz:                    NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationForm:       NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
-		CreateRegistration:        NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
-		CheckRegistrationDiscount: NewCheckRegistrationDiscountHandler(e.CheckRegistrationDiscount, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationStatus:     NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
-		CancelRegistration:        NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetRegistrationEditForm:   NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
-		EditRegistration:          NewEditRegistrationHandler(e.EditRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetMyRegistration:         NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
-		GetEventSettings:          NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
-		ResolveEvent:              NewResolveEventHandler(e.ResolveEvent, mux, decoder, encoder, errhandler, formatter),
-		CreateCompanyCode:         NewCreateCompanyCodeHandler(e.CreateCompanyCode, mux, decoder, encoder, errhandler, formatter),
-		ListCompanyCodes:          NewListCompanyCodesHandler(e.ListCompanyCodes, mux, decoder, encoder, errhandler, formatter),
-		GetCompanyCode:            NewGetCompanyCodeHandler(e.GetCompanyCode, mux, decoder, encoder, errhandler, formatter),
-		ValidateCventWebhook:      NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
-		ReceiveCventWebhook:       NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
-		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedHandler(e.ReceiveCventWebhookRouted, mux, decoder, encoder, errhandler, formatter),
+		Livez:                      NewLivezHandler(e.Livez, mux, decoder, encoder, errhandler, formatter),
+		Readyz:                     NewReadyzHandler(e.Readyz, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationForm:        NewGetRegistrationFormHandler(e.GetRegistrationForm, mux, decoder, encoder, errhandler, formatter),
+		CreateRegistration:         NewCreateRegistrationHandler(e.CreateRegistration, mux, decoder, encoder, errhandler, formatter),
+		CreateRegistrationOnBehalf: NewCreateRegistrationOnBehalfHandler(e.CreateRegistrationOnBehalf, mux, decoder, encoder, errhandler, formatter),
+		CheckRegistrationDiscount:  NewCheckRegistrationDiscountHandler(e.CheckRegistrationDiscount, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationStatus:      NewGetRegistrationStatusHandler(e.GetRegistrationStatus, mux, decoder, encoder, errhandler, formatter),
+		CancelRegistration:         NewCancelRegistrationHandler(e.CancelRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetRegistrationEditForm:    NewGetRegistrationEditFormHandler(e.GetRegistrationEditForm, mux, decoder, encoder, errhandler, formatter),
+		EditRegistration:           NewEditRegistrationHandler(e.EditRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetMyRegistration:          NewGetMyRegistrationHandler(e.GetMyRegistration, mux, decoder, encoder, errhandler, formatter),
+		GetEventSettings:           NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
+		ResolveEvent:               NewResolveEventHandler(e.ResolveEvent, mux, decoder, encoder, errhandler, formatter),
+		CreateCompanyCode:          NewCreateCompanyCodeHandler(e.CreateCompanyCode, mux, decoder, encoder, errhandler, formatter),
+		ListCompanyCodes:           NewListCompanyCodesHandler(e.ListCompanyCodes, mux, decoder, encoder, errhandler, formatter),
+		GetCompanyCode:             NewGetCompanyCodeHandler(e.GetCompanyCode, mux, decoder, encoder, errhandler, formatter),
+		ValidateCventWebhook:       NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		ReceiveCventWebhook:        NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
+		ReceiveCventWebhookRouted:  NewReceiveCventWebhookRoutedHandler(e.ReceiveCventWebhookRouted, mux, decoder, encoder, errhandler, formatter),
 	}
 }
 
@@ -115,6 +118,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.Readyz = m(s.Readyz)
 	s.GetRegistrationForm = m(s.GetRegistrationForm)
 	s.CreateRegistration = m(s.CreateRegistration)
+	s.CreateRegistrationOnBehalf = m(s.CreateRegistrationOnBehalf)
 	s.CheckRegistrationDiscount = m(s.CheckRegistrationDiscount)
 	s.GetRegistrationStatus = m(s.GetRegistrationStatus)
 	s.CancelRegistration = m(s.CancelRegistration)
@@ -140,6 +144,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountReadyzHandler(mux, h.Readyz)
 	MountGetRegistrationFormHandler(mux, h.GetRegistrationForm)
 	MountCreateRegistrationHandler(mux, h.CreateRegistration)
+	MountCreateRegistrationOnBehalfHandler(mux, h.CreateRegistrationOnBehalf)
 	MountCheckRegistrationDiscountHandler(mux, h.CheckRegistrationDiscount)
 	MountGetRegistrationStatusHandler(mux, h.GetRegistrationStatus)
 	MountCancelRegistrationHandler(mux, h.CancelRegistration)
@@ -338,6 +343,60 @@ func NewCreateRegistrationHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "create-registration")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountCreateRegistrationOnBehalfHandler configures the mux to serve the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint.
+func MountCreateRegistrationOnBehalfHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/events/{event_uid}/registrations/on-behalf", f)
+}
+
+// NewCreateRegistrationOnBehalfHandler creates a HTTP handler which loads the
+// HTTP request and calls the "lfx_v2_event_service" service
+// "create-registration-on-behalf" endpoint.
+func NewCreateRegistrationOnBehalfHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeCreateRegistrationOnBehalfRequest(mux, decoder)
+		encodeResponse = EncodeCreateRegistrationOnBehalfResponse(encoder)
+		encodeError    = EncodeCreateRegistrationOnBehalfError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "create-registration-on-behalf")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

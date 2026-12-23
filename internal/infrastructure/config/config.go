@@ -416,11 +416,17 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := ParseAllowedPrincipals(getenv(constants.EnvRegistrationAllowedPrincipals))
+	allowed, err := ParseAllowedPrincipals(constants.EnvRegistrationAllowedPrincipals,
+		getenv(constants.EnvRegistrationAllowedPrincipals))
 	if err != nil {
 		return nil, err
 	}
-	cfg.Registrations = registrations.WithAllowedPrincipals(allowed)
+	onBehalf, err := ParseAllowedPrincipals(constants.EnvRegistrationOnBehalfAllowedPrincipals,
+		getenv(constants.EnvRegistrationOnBehalfAllowedPrincipals))
+	if err != nil {
+		return nil, err
+	}
+	cfg.Registrations = registrations.WithAllowedPrincipals(allowed).WithOnBehalfPrincipals(onBehalf)
 
 	if err := cfg.validate(); err != nil {
 		return nil, err

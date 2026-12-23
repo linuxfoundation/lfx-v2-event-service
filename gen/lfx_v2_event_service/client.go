@@ -16,48 +16,50 @@ import (
 
 // Client is the "lfx_v2_event_service" service client.
 type Client struct {
-	LivezEndpoint                     goa.Endpoint
-	ReadyzEndpoint                    goa.Endpoint
-	GetRegistrationFormEndpoint       goa.Endpoint
-	CreateRegistrationEndpoint        goa.Endpoint
-	CheckRegistrationDiscountEndpoint goa.Endpoint
-	GetRegistrationStatusEndpoint     goa.Endpoint
-	CancelRegistrationEndpoint        goa.Endpoint
-	GetRegistrationEditFormEndpoint   goa.Endpoint
-	EditRegistrationEndpoint          goa.Endpoint
-	GetMyRegistrationEndpoint         goa.Endpoint
-	GetEventSettingsEndpoint          goa.Endpoint
-	ResolveEventEndpoint              goa.Endpoint
-	CreateCompanyCodeEndpoint         goa.Endpoint
-	ListCompanyCodesEndpoint          goa.Endpoint
-	GetCompanyCodeEndpoint            goa.Endpoint
-	ValidateCventWebhookEndpoint      goa.Endpoint
-	ReceiveCventWebhookEndpoint       goa.Endpoint
-	ReceiveCventWebhookRoutedEndpoint goa.Endpoint
+	LivezEndpoint                      goa.Endpoint
+	ReadyzEndpoint                     goa.Endpoint
+	GetRegistrationFormEndpoint        goa.Endpoint
+	CreateRegistrationEndpoint         goa.Endpoint
+	CreateRegistrationOnBehalfEndpoint goa.Endpoint
+	CheckRegistrationDiscountEndpoint  goa.Endpoint
+	GetRegistrationStatusEndpoint      goa.Endpoint
+	CancelRegistrationEndpoint         goa.Endpoint
+	GetRegistrationEditFormEndpoint    goa.Endpoint
+	EditRegistrationEndpoint           goa.Endpoint
+	GetMyRegistrationEndpoint          goa.Endpoint
+	GetEventSettingsEndpoint           goa.Endpoint
+	ResolveEventEndpoint               goa.Endpoint
+	CreateCompanyCodeEndpoint          goa.Endpoint
+	ListCompanyCodesEndpoint           goa.Endpoint
+	GetCompanyCodeEndpoint             goa.Endpoint
+	ValidateCventWebhookEndpoint       goa.Endpoint
+	ReceiveCventWebhookEndpoint        goa.Endpoint
+	ReceiveCventWebhookRoutedEndpoint  goa.Endpoint
 }
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
-		LivezEndpoint:                     livez,
-		ReadyzEndpoint:                    readyz,
-		GetRegistrationFormEndpoint:       getRegistrationForm,
-		CreateRegistrationEndpoint:        createRegistration,
-		CheckRegistrationDiscountEndpoint: checkRegistrationDiscount,
-		GetRegistrationStatusEndpoint:     getRegistrationStatus,
-		CancelRegistrationEndpoint:        cancelRegistration,
-		GetRegistrationEditFormEndpoint:   getRegistrationEditForm,
-		EditRegistrationEndpoint:          editRegistration,
-		GetMyRegistrationEndpoint:         getMyRegistration,
-		GetEventSettingsEndpoint:          getEventSettings,
-		ResolveEventEndpoint:              resolveEvent,
-		CreateCompanyCodeEndpoint:         createCompanyCode,
-		ListCompanyCodesEndpoint:          listCompanyCodes,
-		GetCompanyCodeEndpoint:            getCompanyCode,
-		ValidateCventWebhookEndpoint:      validateCventWebhook,
-		ReceiveCventWebhookEndpoint:       receiveCventWebhook,
-		ReceiveCventWebhookRoutedEndpoint: receiveCventWebhookRouted,
+		LivezEndpoint:                      livez,
+		ReadyzEndpoint:                     readyz,
+		GetRegistrationFormEndpoint:        getRegistrationForm,
+		CreateRegistrationEndpoint:         createRegistration,
+		CreateRegistrationOnBehalfEndpoint: createRegistrationOnBehalf,
+		CheckRegistrationDiscountEndpoint:  checkRegistrationDiscount,
+		GetRegistrationStatusEndpoint:      getRegistrationStatus,
+		CancelRegistrationEndpoint:         cancelRegistration,
+		GetRegistrationEditFormEndpoint:    getRegistrationEditForm,
+		EditRegistrationEndpoint:           editRegistration,
+		GetMyRegistrationEndpoint:          getMyRegistration,
+		GetEventSettingsEndpoint:           getEventSettings,
+		ResolveEventEndpoint:               resolveEvent,
+		CreateCompanyCodeEndpoint:          createCompanyCode,
+		ListCompanyCodesEndpoint:           listCompanyCodes,
+		GetCompanyCodeEndpoint:             getCompanyCode,
+		ValidateCventWebhookEndpoint:       validateCventWebhook,
+		ReceiveCventWebhookEndpoint:        receiveCventWebhook,
+		ReceiveCventWebhookRoutedEndpoint:  receiveCventWebhookRouted,
 	}
 }
 
@@ -119,6 +121,28 @@ func (c *Client) GetRegistrationForm(ctx context.Context, p *GetRegistrationForm
 func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPayload) (res *RegistrationAttempt, err error) {
 	var ires any
 	ires, err = c.CreateRegistrationEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*RegistrationAttempt), nil
+}
+
+// CreateRegistrationOnBehalf calls the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+// CreateRegistrationOnBehalf may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The request is malformed, does not match the current form or names the caller's own email
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The caller may not register other people (not_allowed), the ticket is not offered, or the session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): No LFX account holds the email (attendee_not_found), or the event does not offer native registration (not_found)
+//   - "Conflict" (type *ConflictError): The attendee is already registered (already_registered), cannot be registered here (registration_unavailable), the form changed, or the Idempotency-Key was used for a different request
+//   - "RegistrationRejected" (type *RegistrationRejectedError): The recorded attempt was rejected for a passing reason; no registration was created
+//   - "RateLimited" (type *RateLimitedError): Too many requests by this caller; retry after the given delay
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent, the auth service or the attempt store is unavailable; retry with the same Idempotency-Key
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) CreateRegistrationOnBehalf(ctx context.Context, p *CreateRegistrationOnBehalfPayload) (res *RegistrationAttempt, err error) {
+	var ires any
+	ires, err = c.CreateRegistrationOnBehalfEndpoint(ctx, p)
 	if err != nil {
 		return
 	}

@@ -387,6 +387,19 @@ registrationCancel:
 registrationDiscounts:
   enabled: false
 
+# registrationOnBehalf names who may register someone else (POST
+# /events/{event_uid}/registrations/on-behalf). allowedPrincipals becomes
+# REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS: LFID usernames separated by commas, as in
+# REGISTRATION_ALLOWED_PRINCIPALS. Without it no one may (403 not_allowed). It names people,
+# so only a Secret reference is accepted, for example
+#   allowedPrincipals:
+#     valueFrom:
+#       secretKeyRef:
+#         name: lfx-v2-event-service-secrets
+#         key: registration_on_behalf_allowed_principals
+registrationOnBehalf:
+  allowedPrincipals: {}
+
 # registrationEdit lets a person change the answers of their confirmed registration made
 # here, through GET /registrations/{registration_uid}/form and PUT
 # /registrations/{registration_uid} (REGISTRATION_EDIT_ENABLED; see the README). Cvent

@@ -129,6 +129,39 @@ type reply struct {
 	} `json:"data"`
 }
 
+// ErrNoAccount means no account holds the email.
+var ErrNoAccount = errors.New("no lfx account holds the email")
+
+// Username returns the username (LFID) of the account that holds the email as
+// its verified primary or linked address. It fails with ErrNoAccount when none
+// does and ErrUnavailable when the auth service cannot say. The email is never
+// part of an error.
+func (r *Reader) Username(ctx context.Context, email string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	msg, err := r.nc.RequestWithContext(ctx, constants.AuthEmailToUsernameSubject, []byte(email))
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	// A found username is plain text; a failure is a JSON object.
+	answer := strings.TrimSpace(string(msg.Data))
+	if strings.HasPrefix(answer, "{") {
+		var rep reply
+		if err := json.Unmarshal(msg.Data, &rep); err == nil && rep.Success != nil && !*rep.Success &&
+			strings.Contains(strings.ToLower(rep.Error), "not found") {
+			return "", ErrNoAccount
+		}
+		// The auth service's own error text may name the user; it is not kept.
+		return "", fmt.Errorf("%w: auth service refused the lookup", ErrUnavailable)
+	}
+	// The LFID becomes the registration's FGA owner, which these characters
+	// would change the meaning of.
+	if answer == "" || strings.ContainsAny(answer, "*:# \t\r\n") {
+		return "", fmt.Errorf("%w: unreadable reply", ErrUnavailable)
+	}
+	return answer, nil
+}
+
 // Profile returns the person's profile, read by username. A person the auth
 // service does not find has an empty profile. It fails with ErrUnavailable
 // when the profile cannot be read.

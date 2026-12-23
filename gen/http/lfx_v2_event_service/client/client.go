@@ -31,6 +31,10 @@ type Client struct {
 	// create-registration endpoint.
 	CreateRegistrationDoer goahttp.Doer
 
+	// CreateRegistrationOnBehalf Doer is the HTTP client used to make requests to
+	// the create-registration-on-behalf endpoint.
+	CreateRegistrationOnBehalfDoer goahttp.Doer
+
 	// CheckRegistrationDiscount Doer is the HTTP client used to make requests to
 	// the check-registration-discount endpoint.
 	CheckRegistrationDiscountDoer goahttp.Doer
@@ -115,29 +119,30 @@ func NewClient(
 	restoreBody bool,
 ) *Client {
 	return &Client{
-		LivezDoer:                     doer,
-		ReadyzDoer:                    doer,
-		GetRegistrationFormDoer:       doer,
-		CreateRegistrationDoer:        doer,
-		CheckRegistrationDiscountDoer: doer,
-		GetRegistrationStatusDoer:     doer,
-		CancelRegistrationDoer:        doer,
-		GetRegistrationEditFormDoer:   doer,
-		EditRegistrationDoer:          doer,
-		GetMyRegistrationDoer:         doer,
-		GetEventSettingsDoer:          doer,
-		ResolveEventDoer:              doer,
-		CreateCompanyCodeDoer:         doer,
-		ListCompanyCodesDoer:          doer,
-		GetCompanyCodeDoer:            doer,
-		ValidateCventWebhookDoer:      doer,
-		ReceiveCventWebhookDoer:       doer,
-		ReceiveCventWebhookRoutedDoer: doer,
-		RestoreResponseBody:           restoreBody,
-		scheme:                        scheme,
-		host:                          host,
-		decoder:                       dec,
-		encoder:                       enc,
+		LivezDoer:                      doer,
+		ReadyzDoer:                     doer,
+		GetRegistrationFormDoer:        doer,
+		CreateRegistrationDoer:         doer,
+		CreateRegistrationOnBehalfDoer: doer,
+		CheckRegistrationDiscountDoer:  doer,
+		GetRegistrationStatusDoer:      doer,
+		CancelRegistrationDoer:         doer,
+		GetRegistrationEditFormDoer:    doer,
+		EditRegistrationDoer:           doer,
+		GetMyRegistrationDoer:          doer,
+		GetEventSettingsDoer:           doer,
+		ResolveEventDoer:               doer,
+		CreateCompanyCodeDoer:          doer,
+		ListCompanyCodesDoer:           doer,
+		GetCompanyCodeDoer:             doer,
+		ValidateCventWebhookDoer:       doer,
+		ReceiveCventWebhookDoer:        doer,
+		ReceiveCventWebhookRoutedDoer:  doer,
+		RestoreResponseBody:            restoreBody,
+		scheme:                         scheme,
+		host:                           host,
+		decoder:                        dec,
+		encoder:                        enc,
 	}
 }
 
@@ -222,6 +227,30 @@ func (c *Client) CreateRegistration() goa.Endpoint {
 		resp, err := c.CreateRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "create-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CreateRegistrationOnBehalf returns an endpoint that makes HTTP requests to
+// the lfx_v2_event_service service create-registration-on-behalf server.
+func (c *Client) CreateRegistrationOnBehalf() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCreateRegistrationOnBehalfRequest(c.encoder)
+		decodeResponse = DecodeCreateRegistrationOnBehalfResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCreateRegistrationOnBehalfRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CreateRegistrationOnBehalfDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "create-registration-on-behalf", err)
 		}
 		return decodeResponse(resp)
 	}
