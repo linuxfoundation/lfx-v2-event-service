@@ -212,10 +212,6 @@ type CreateRegistrationOnBehalfAcceptedResponseBody struct {
 	// Operator-configured Cvent registration page, for use_fallback when one is
 	// configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
-	// Cvent confirmation number, only once confirmed, so the confirmation can be
-	// shown without a status read. It admits the person at check-in: do not log or
-	// share it.
-	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
 }
 
 // CheckRegistrationDiscountResponseBody is the type of the
@@ -1624,12 +1620,11 @@ func NewCreateRegistrationOnBehalfOKResponseBody(res *lfxv2eventservice.Registra
 // "lfx_v2_event_service" service.
 func NewCreateRegistrationOnBehalfAcceptedResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationOnBehalfAcceptedResponseBody {
 	body := &CreateRegistrationOnBehalfAcceptedResponseBody{
-		RegistrationUID:    res.RegistrationUID,
-		Status:             res.Status,
-		ErrorCode:          res.ErrorCode,
-		NextAction:         res.NextAction,
-		FallbackURL:        res.FallbackURL,
-		ConfirmationNumber: res.ConfirmationNumber,
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
 	}
 	return body
 }

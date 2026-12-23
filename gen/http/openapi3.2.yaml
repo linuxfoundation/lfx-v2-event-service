@@ -663,7 +663,7 @@ paths:
                     content:
                         application/json:
                             schema:
-                                $ref: '#/components/schemas/RegistrationAttempt'
+                                $ref: '#/components/schemas/LfxV2EventServicecreateRegistrationOnBehalfResponseBody2'
                             example:
                                 next_action: check_status
                                 registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
@@ -2476,6 +2476,53 @@ components:
                 next_action: none
                 registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
                 status: confirmed
+            required:
+                - registration_uid
+                - status
+                - next_action
+        LfxV2EventServicecreateRegistrationOnBehalfResponseBody2:
+            type: object
+            properties:
+                error_code:
+                    type: string
+                    description: Safe reason, when the status has one
+                    example: Recusandae architecto assumenda ut.
+                fallback_url:
+                    type: string
+                    description: Operator-configured Cvent registration page, for use_fallback when one is configured
+                    example: https://cvent.me/example
+                    format: uri
+                next_action:
+                    type: string
+                    description: 'What the client should do: none (finished); check_status (the outcome is being established, read the status again later); submit_again (nothing was created, a new submission with a new Idempotency-Key may succeed); retry_later (nothing was created, but a new submission is refused until an earlier Cvent write is resolved); use_fallback (register or check through Cvent, at fallback_url when present).'
+                    example: none
+                    enum:
+                        - none
+                        - check_status
+                        - submit_again
+                        - retry_later
+                        - use_fallback
+                registration_uid:
+                    type: string
+                    description: Registration attempt UID
+                    example: Et culpa natus iste est.
+                status:
+                    type: string
+                    description: Where the attempt is. Only confirmed is a registration.
+                    example: awaiting_confirmation
+                    enum:
+                        - started
+                        - creating_in_cvent
+                        - awaiting_confirmation
+                        - confirmed
+                        - rejected
+                        - outcome_unknown
+                        - failed_needs_attention
+                        - cancelled
+            example:
+                next_action: check_status
+                registration_uid: 0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b
+                status: awaiting_confirmation
             required:
                 - registration_uid
                 - status

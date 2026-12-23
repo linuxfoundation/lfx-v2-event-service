@@ -54,8 +54,10 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
-    # Registering someone else: signed-in users only. LFX decides who is
-    # offered it; the service has no role check yet (#90).
+    # Registering someone else. Heimdall lets signed-in users through; the
+    # service allows only the principals in
+    # registrationOnBehalf.allowedPrincipals (a role check replaces the list
+    # later, #90).
     - id: "rule:lfx:lfx-v2-event-service:registrations:create-on-behalf"
       match:
         methods:

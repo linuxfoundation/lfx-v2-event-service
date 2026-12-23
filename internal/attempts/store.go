@@ -142,7 +142,8 @@ type stored struct {
 	// RegisteredByHash is a keyed hash of who registered the person, when
 	// someone else did. It only scopes that registrar's status read; their
 	// identity is not kept.
-	RegisteredByHash   string    `json:"registered_by_hash,omitempty"`
+	RegisteredByHash string `json:"registered_by_hash,omitempty"`
+	// ConfirmationNumber is sealed.
 	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
 	LeaseToken         string    `json:"lease_token,omitempty"`
 	LeaseExpires       time.Time `json:"lease_expires,omitzero"`

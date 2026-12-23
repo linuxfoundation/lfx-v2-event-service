@@ -308,6 +308,20 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			})
 			dsl.Response(dsl.StatusAccepted, func() {
 				dsl.Description("The attempt is recorded; its outcome is pending, uncertain or needs attention")
+				// Listed, so the contract never offers the confirmation number.
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("error_code")
+					dsl.Attribute("next_action")
+					dsl.Attribute("fallback_url")
+					dsl.Required("registration_uid", "status", "next_action")
+					dsl.Example("Awaiting confirmation", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":           "awaiting_confirmation",
+						"next_action":      "check_status",
+					})
+				})
 			})
 			dsl.Response("BadRequest", dsl.StatusBadRequest)
 			dsl.Response("Unauthorized", dsl.StatusUnauthorized)

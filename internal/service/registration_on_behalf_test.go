@@ -131,6 +131,19 @@ func TestOnlyNamedPrincipalsMayRegisterOthers(t *testing.T) {
 	}
 }
 
+func TestOnBehalfAPendingAttemptCarriesNoConfirmationNumber(t *testing.T) {
+	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateAwaitingConfirmation,
+		ConfirmationNumber: "ABC123"}}
+	s := NewService(fakeAuth{}, nil, r).WithRegistrars(allowed{"jdoe"}).
+		WithDirectory(&fakeDirectory{username: "asmith"})
+
+	rec, body := onBehalf(t, onBehalfHandler(s), "good", attendeeEmail)
+
+	assert.Equal(t, http.StatusAccepted, rec.Code, "%v", body)
+	assert.Equal(t, map[string]any{"registration_uid": "uid-1", "status": "awaiting_confirmation",
+		"next_action": "check_status"}, body)
+}
+
 func TestOnBehalfRefusals(t *testing.T) {
 	tests := []struct {
 		name      string
