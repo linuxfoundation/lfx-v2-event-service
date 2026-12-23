@@ -21,10 +21,10 @@ type Service interface {
 	// Readiness probe.
 	Readyz(context.Context) (res []byte, err error)
 	// Read an event's registration form live from Cvent: the approved tickets that
-	// are open and free, and the event's questions. Nothing is cached. Cvent's API
-	// does not say which questions are required or when they apply: questions are
-	// marked required from LFX's per-event configuration, and the form does not
-	// reproduce Cvent's conditional rules.
+	// are open and free, and the questions the form asks. Nothing is cached.
+	// Cvent's API does not say which questions are required or when they apply:
+	// questions are marked required from LFX's per-event configuration, and the
+	// form does not reproduce Cvent's conditional rules.
 	GetRegistrationForm(context.Context, *GetRegistrationFormPayload) (res *RegistrationForm, err error)
 	// Register the signed-in user for an approved, free ticket. Identity comes
 	// from the token. The answers are sent to Cvent once, synchronously, and are
@@ -746,7 +746,8 @@ type RegistrationEditForm struct {
 	// on edit; a different current revision means the form changed and must be
 	// reloaded.
 	FormRevision string
-	// The event's questions, in the order Cvent returned them
+	// The questions the form asks: the event's, or those its configuration shows,
+	// in the order Cvent returned them
 	Questions []*FormQuestion
 	// The current answers of the questions whose answer may be shown back; an
 	// unanswered one is left out. Personal data: not part of form_revision.
@@ -770,8 +771,9 @@ type RegistrationForm struct {
 	// codes are on: then a paid ticket alone is offered, since a code may bring it
 	// to zero.
 	Tickets []*FormTicket
-	// The event's questions, in the order Cvent returned them. Applicability and
-	// display order are not known and are not implied.
+	// The questions the form asks (the event's, or those its configuration shows),
+	// in the order Cvent returned them. Applicability and display order are not
+	// known and are not implied.
 	Questions []*FormQuestion
 	// The signed-in person's contact details from their LFX profile, for them to
 	// confirm or edit and send back as contact on submit. Values Cvent would

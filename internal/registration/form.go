@@ -191,7 +191,7 @@ func (t *Tickets) CheckSubmission(ctx context.Context, eventUID string, sub Subm
 	}
 	selection, err := t.checkSelection(ctx, eventUID, sub.RegistrationTypeID, sub.AdmissionItemID, code,
 		func(d *cventData, form formConfig) error {
-			if Revision(d.questions, form.required, form.links) != sub.FormRevision {
+			if Revision(form.questions, form.required, form.links) != sub.FormRevision {
 				return ErrFormChanged
 			}
 			return nil

@@ -472,14 +472,14 @@ func (t *Tickets) editForm(ctx context.Context, eventUID string) (*editForm, err
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	if err := d.check(); err != nil {
+	if err := d.check(form.questions); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
 	return &editForm{
 		cventEventID: event.CventEventID,
-		revision:     Revision(d.questions, form.required, form.links),
-		questions:    d.questions,
+		revision:     Revision(form.questions, form.required, form.links),
+		questions:    form.questions,
 		required:     form.required,
 		links:        form.links,
 		reusable:     event.ReusableQuestions(),

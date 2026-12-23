@@ -138,8 +138,9 @@ type GetRegistrationFormResponseBody struct {
 	// codes are on: then a paid ticket alone is offered, since a code may bring it
 	// to zero.
 	Tickets []*FormTicketResponseBody `form:"tickets,omitempty" json:"tickets,omitempty" xml:"tickets,omitempty"`
-	// The event's questions, in the order Cvent returned them. Applicability and
-	// display order are not known and are not implied.
+	// The questions the form asks (the event's, or those its configuration shows),
+	// in the order Cvent returned them. Applicability and display order are not
+	// known and are not implied.
 	Questions []*FormQuestionResponseBody `form:"questions,omitempty" json:"questions,omitempty" xml:"questions,omitempty"`
 	// The signed-in person's contact details from their LFX profile, for them to
 	// confirm or edit and send back as contact on submit. Values Cvent would
@@ -346,7 +347,8 @@ type GetRegistrationEditFormResponseBody struct {
 	// on edit; a different current revision means the form changed and must be
 	// reloaded.
 	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
-	// The event's questions, in the order Cvent returned them
+	// The questions the form asks: the event's, or those its configuration shows,
+	// in the order Cvent returned them
 	Questions []*FormQuestionResponseBody `form:"questions,omitempty" json:"questions,omitempty" xml:"questions,omitempty"`
 	// The current answers of the questions whose answer may be shown back; an
 	// unanswered one is left out. Personal data: not part of form_revision.

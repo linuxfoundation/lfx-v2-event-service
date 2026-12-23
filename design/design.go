@@ -44,7 +44,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 
 	dsl.Method("get-registration-form", func() {
 		dsl.Description("Read an event's registration form live from Cvent: the approved tickets " +
-			"that are open and free, and the event's questions. Nothing is cached. Cvent's API does not " +
+			"that are open and free, and the questions the form asks. Nothing is cached. Cvent's API does not " +
 			"say which questions are required or when they apply: questions are marked required from " +
 			"LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.")
 		dsl.Security(JWTAuth)
@@ -1102,7 +1102,7 @@ var RegistrationEditForm = dsl.Type("RegistrationEditForm", func() {
 	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
 	dsl.Attribute("form_revision", dsl.String, "Opaque revision of the questions, as on the registration "+
 		"form. Send it back on edit; a different current revision means the form changed and must be reloaded.")
-	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them")
+	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The questions the form asks: the event's, or those its configuration shows, in the order Cvent returned them")
 	dsl.Attribute("answers", dsl.ArrayOf(RegistrationAnswer), "The current answers of the questions whose "+
 		"answer may be shown back; an unanswered one is left out. Personal data: not part of form_revision.")
 	dsl.Attribute("hidden_answers", dsl.ArrayOf(dsl.String), "IDs of the questions whose current answer is "+
@@ -1183,7 +1183,7 @@ var RegistrationForm = dsl.Type("RegistrationForm", func() {
 	dsl.Attribute("tickets", dsl.ArrayOf(FormTicket), "Approved tickets that Cvent currently shows open: free ones, "+
 		"registered for here, and paid ones, bought on Cvent. At least one is free, unless discount codes are "+
 		"on: then a paid ticket alone is offered, since a code may bring it to zero.")
-	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The event's questions, in the order Cvent returned them. "+
+	dsl.Attribute("questions", dsl.ArrayOf(FormQuestion), "The questions the form asks (the event's, or those its configuration shows), in the order Cvent returned them. "+
 		"Applicability and display order are not known and are not implied.")
 	dsl.Attribute("contact", ContactDetails, "The signed-in person's contact details from their LFX profile, "+
 		"for them to confirm or edit and send back as contact on submit. Values Cvent would refuse are left "+

@@ -496,3 +496,43 @@ func TestReusableQuestionsAreTheSlotsAndTheListedOnes(t *testing.T) {
 		})
 	}
 }
+
+func TestShownQuestionsAreValidatedAtLoad(t *testing.T) {
+	const (
+		a = "a1111111-1111-4111-8111-111111111111"
+		b = "b2222222-2222-4222-8222-222222222222"
+	)
+	parse := func(questions string) (*Registrations, error) {
+		return ParseRegistrations(true, `{"e1": {"enabled": true, "cvent_event_id": "c3333333-3333-4333-8333-333333333333",
+			"tickets": [{"registration_type_id": "`+a+`", "admission_item_id": "`+b+`", "eligibility": "public"}],
+			"questions": `+questions+`}}`)
+	}
+	for name, tc := range map[string]struct {
+		questions, want string
+	}{
+		"not an ID":            {`{"shown": ["country"]}`, "is not a Cvent question ID"},
+		"listed twice":         {`{"shown": ["` + a + `", "` + strings.ToUpper(a) + `"]}`, "listed twice"},
+		"hides a required one": {`{"shown": ["` + a + `"], "required": ["` + b + `"]}`, "required question"},
+		"hides a linked one":   {`{"shown": [], "links": {"` + a + `": "https://example.org"}}`, "linked question"},
+		"hides a slot's": {`{"template": "lf-standard", "shown": [],
+			"slots": {"industry": "` + a + `"}, "not_required": ["job_function", "areas_of_interest", "shirt_size"]}`, "required question"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parse(tc.questions)
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	regs, err := parse(`{"shown": ["` + a + `"], "required": ["` + strings.ToUpper(a) + `"]}`)
+	require.NoError(t, err)
+	event, err := regs.Native("e1")
+	require.NoError(t, err)
+	ids, ok := event.ShownQuestions()
+	assert.True(t, ok)
+	assert.Equal(t, []string{a}, ids)
+	assert.Empty(t, regs.AskingEveryQuestion())
+
+	regs, err = parse(`{}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"e1"}, regs.AskingEveryQuestion())
+}
