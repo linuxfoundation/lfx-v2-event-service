@@ -133,3 +133,21 @@ func TestAnUnreadableDiscountedItemFailsTheCount(t *testing.T) {
 	_, err := c.ListDiscountedItems(context.Background(), eventID)
 	assert.Equal(t, ReasonBadResponse, reason(t, err), "leaving it out would undercount")
 }
+
+func TestAnEntryThatNamesNoDiscountFailsTheRead(t *testing.T) {
+	for _, entry := range []any{nil, map[string]any{}, map[string]any{"id": nil, "code": nil}} {
+		c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+			if n == 1 {
+				writeJSON(w, http.StatusOK, map[string]any{"data": []any{entry}})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": "1", "active": true, "discounts": []any{entry}},
+			}})
+		})
+		_, err := c.ListDiscountStates(context.Background(), eventID)
+		assert.Equal(t, ReasonBadResponse, reason(t, err), "discount %v", entry)
+		_, err = c.ListDiscountedItems(context.Background(), eventID)
+		assert.Equal(t, ReasonBadResponse, reason(t, err), "order line %v", entry)
+	}
+}

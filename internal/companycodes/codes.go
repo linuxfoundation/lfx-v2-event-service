@@ -236,14 +236,8 @@ func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint s
 // unknown, by matching the code in the event's discounts, and links its
 // admission items. states are the event's discounts, read when nil.
 func (c *Codes) finish(ctx context.Context, key string, r *record, states []cvent.DiscountState) (*Code, error) {
-	switch r.State {
-	case stateReady:
-		return c.open(r)
-	case stateFailed:
-		if r.Rejected {
-			return nil, ErrInvalid
-		}
-		return nil, ErrUnavailable
+	if r.State != statePending {
+		return c.settled(r)
 	}
 	if r.DiscountID == "" {
 		code, err := c.store.sealer.Open(r.Code, r.UID+"/code")
@@ -283,13 +277,19 @@ func (c *Codes) finish(ctx context.Context, key string, r *record, states []cven
 			if !cvent.IsReason(err, cvent.ReasonRejected) && !cvent.IsReason(err, cvent.ReasonInvalidInput) {
 				return nil, ErrUnavailable
 			}
-			if _, uerr := c.store.update(ctx, key, func(r *record) bool {
+			current, uerr := c.store.update(ctx, key, func(r *record) bool {
+				if r.State != statePending {
+					return false
+				}
 				r.State, r.Rejected = stateFailed, true
 				return true
-			}); uerr != nil {
+			})
+			if uerr != nil {
 				slog.ErrorContext(ctx, "company code not recorded", "code_uid", r.UID, log.ErrKey, uerr)
+				return nil, ErrInvalid
 			}
-			return nil, ErrInvalid
+			// Another request may have finished it meanwhile.
+			return c.settled(current)
 		}
 	}
 	ready, err := c.store.update(ctx, key, func(current *record) bool {
@@ -303,8 +303,23 @@ func (c *Codes) finish(ctx context.Context, key string, r *record, states []cven
 	if err != nil {
 		return nil, unavailable(ctx, "company code not recorded", r.UID, err)
 	}
-	slog.InfoContext(ctx, "company code ready", "code_uid", ready.UID, "event_uid", ready.EventUID)
-	return c.open(ready)
+	if ready.State == stateReady {
+		slog.InfoContext(ctx, "company code ready", "code_uid", ready.UID, "event_uid", ready.EventUID)
+	}
+	// Another request may have given it up meanwhile.
+	return c.settled(ready)
+}
+
+// settled answers for a record that is no longer pending. A failed code is
+// never revealed.
+func (c *Codes) settled(r *record) (*Code, error) {
+	switch {
+	case r.State == stateReady:
+		return c.open(r)
+	case r.Rejected:
+		return nil, ErrInvalid
+	}
+	return nil, ErrUnavailable
 }
 
 // List returns the event's codes, newest first.

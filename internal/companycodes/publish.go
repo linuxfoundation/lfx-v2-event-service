@@ -138,8 +138,13 @@ func (p *Publisher) publish(ctx context.Context, key string, r *record) types.Ou
 		p.publications.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", "retried")))
 		return types.Retry
 	}
-	revision := r.Revision
+	revision, lease := r.Revision, r.PublishLease
 	if _, err := p.store.update(context.WithoutCancel(ctx), key, func(current *record) bool {
+		// Past its lease this send may have been taken over by another
+		// replica, whose claim and marks are left alone.
+		if !current.PublishLease.Equal(lease) {
+			return false
+		}
 		current.Published, current.PublishLease = revision, time.Time{}
 		return true
 	}); err != nil {

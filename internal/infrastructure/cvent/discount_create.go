@@ -128,10 +128,9 @@ func (c *Client) LinkDiscountItem(ctx context.Context, eventID, discountID, admi
 }
 
 // ListDiscountStates reads every discount code of an event with its use count.
-// Cvent cannot filter the list by code, so callers match on their side. An
-// entry without an id or code, such as a volume discount, is left out; an
-// entry that cannot be read fails the call, since it could be the code being
-// looked for.
+// Cvent cannot filter the list by code, so callers match on their side. A
+// volume discount is left out; any other entry that cannot be read, or lacks
+// an id or code, fails the call, since it could be the code being looked for.
 func (c *Client) ListDiscountStates(ctx context.Context, eventID string) ([]DiscountState, error) {
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
@@ -145,17 +144,19 @@ func (c *Client) ListDiscountStates(ctx context.Context, eventID string) ([]Disc
 		var raw struct {
 			ID       string `json:"id"`
 			Code     string `json:"code"`
+			Type     string `json:"type"`
 			Active   *bool  `json:"active"`
 			Capacity *struct {
 				Used *int `json:"used"`
 			} `json:"capacity"`
 		}
-		if err := json.Unmarshal(item, &raw); err != nil {
+		err := json.Unmarshal(item, &raw)
+		if err == nil && raw.Type == "VOLUME_DISCOUNT" {
+			continue
+		}
+		if err != nil || raw.ID == "" || strings.TrimSpace(raw.Code) == "" {
 			slog.WarnContext(ctx, "cvent discount not readable", "shape", jsonShape(item))
 			return nil, fail(ReasonBadResponse, 0)
-		}
-		if raw.ID == "" || strings.TrimSpace(raw.Code) == "" {
-			continue
 		}
 		s := DiscountState{ID: raw.ID, Code: raw.Code, Active: raw.Active}
 		if raw.Capacity != nil {
@@ -197,6 +198,11 @@ func (c *Client) ListDiscountedItems(ctx context.Context, eventID string) ([]Dis
 		}
 		line := DiscountedItem{Active: *raw.Active, Deleted: raw.Deleted}
 		for _, d := range raw.Discounts {
+			// One that names no discount could be any code's.
+			if d.ID == "" && d.Code == "" {
+				slog.WarnContext(ctx, "cvent order item not readable", "shape", jsonShape(item))
+				return nil, fail(ReasonBadResponse, 0)
+			}
 			line.Discounts = append(line.Discounts, ItemDiscount{ID: d.ID, Code: d.Code})
 		}
 		out = append(out, line)

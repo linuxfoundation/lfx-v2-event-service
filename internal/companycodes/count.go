@@ -55,12 +55,26 @@ func (c *Codes) Count(ctx context.Context) error {
 	now := c.now()
 	oldest := now.AddDate(0, 0, -countedDays).UTC().Format(time.DateOnly)
 	events := map[string][]*record{}
+	var errs []error
 	for _, r := range records {
+		// Expiry needs no call to Cvent, so the index learns of it even for a
+		// code too old to count or an event Cvent cannot be read for.
+		if r.Active && r.ExpiresOn < today(now) {
+			if _, err := c.store.update(ctx, c.store.recordKey(r.EventUID, r.UID), func(current *record) bool {
+				if !current.Active {
+					return false
+				}
+				current.Active, current.UpdatedAt = false, now.UTC()
+				current.Revision++
+				return true
+			}); err != nil {
+				errs = append(errs, err)
+			}
+		}
 		if r.State != stateFailed && r.ExpiresOn >= oldest {
 			events[r.EventUID] = append(events[r.EventUID], r)
 		}
 	}
-	var errs []error
 	for eventUID, codes := range events {
 		if ctx.Err() != nil {
 			return ctx.Err()

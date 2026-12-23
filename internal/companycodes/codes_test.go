@@ -55,6 +55,8 @@ type fakeCvent struct {
 	// lost makes a create with an unknown outcome still land.
 	landed  bool
 	linkErr error
+	// onLink runs while a link is in flight.
+	onLink func()
 }
 
 func (f *fakeCvent) CreateDiscount(_ context.Context, d cvent.NewDiscount) (string, error) {
@@ -74,6 +76,9 @@ func (f *fakeCvent) CreateDiscount(_ context.Context, d cvent.NewDiscount) (stri
 
 func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error {
 	f.linked = append(f.linked, item)
+	if f.onLink != nil {
+		f.onLink()
+	}
 	return f.linkErr
 }
 
@@ -298,6 +303,76 @@ func TestACodeIsNotReturnedUntilItsItemsAreLinked(t *testing.T) {
 	f.create(t, req)
 	assert.Len(t, f.cvent.created, 1)
 	assert.Equal(t, []string{itemA, itemA}, f.cvent.linked)
+}
+
+func TestAFinisherThatLosesTheRaceFollowsTheStoredState(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state   string
+		linkErr error
+		want    error
+	}{
+		"ready elsewhere, refused here":   {stateReady, &cvent.Error{Reason: cvent.ReasonRejected}, nil},
+		"given up elsewhere, linked here": {stateFailed, nil, ErrUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			req := request("k1")
+			req.AdmissionItemIDs = []string{itemA}
+			key := f.codes.store.recordKey(event, f.codes.store.uid(event, req.CreatedBy, req.IdempotencyKey))
+			f.cvent.linkErr = tc.linkErr
+			f.cvent.onLink = func() {
+				_, err := f.codes.store.update(context.Background(), key, func(r *record) bool {
+					r.State = tc.state
+					return true
+				})
+				require.NoError(t, err)
+			}
+
+			code, err := f.codes.Create(context.Background(), req)
+
+			assert.ErrorIs(t, err, tc.want)
+			assert.Equal(t, tc.want == nil, code != nil)
+			r, _, err := f.codes.store.get(context.Background(), key)
+			require.NoError(t, err)
+			assert.Equal(t, tc.state, r.State)
+		})
+	}
+}
+
+func TestAStalePublisherLeavesANewerClaimAlone(t *testing.T) {
+	f := newFixture(t)
+	code := f.create(t, request("k1"))
+	key := f.codes.store.recordKey(event, code.UID)
+	newer := f.now.Add(time.Hour)
+	p := NewPublisher(f.codes.store, func(ctx context.Context, _ string, _ types.IndexRequest) (types.Outcome, error) {
+		// Another replica claims the record while this send is delayed.
+		_, err := f.codes.store.update(ctx, key, func(r *record) bool { r.PublishLease = newer; return true })
+		require.NoError(t, err)
+		return types.Success, nil
+	})
+	p.now = func() time.Time { return f.now }
+
+	require.NoError(t, p.PublishPending(context.Background()))
+
+	r, _, err := f.codes.store.get(context.Background(), key)
+	require.NoError(t, err)
+	assert.True(t, r.PublishLease.Equal(newer))
+	assert.Zero(t, r.Published)
+}
+
+func TestAnExpiredCodeIsMarkedInactiveWithoutCvent(t *testing.T) {
+	f := newFixture(t)
+	code := f.create(t, request("k1"))
+	f.cvent.states, f.cvent.lines = nil, nil
+	// Long past the days a code is still counted.
+	f.now = time.Date(2027, 8, 1, 0, 0, 0, 0, time.UTC)
+
+	require.NoError(t, f.codes.Count(context.Background()))
+
+	r, _, err := f.codes.store.get(context.Background(), f.codes.store.recordKey(event, code.UID))
+	require.NoError(t, err)
+	assert.False(t, r.Active)
+	assert.Equal(t, uint64(2), r.Revision, "published again")
 }
 
 func TestRevealIsForTheCodesCompanyOnly(t *testing.T) {
