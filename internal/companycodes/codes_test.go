@@ -375,6 +375,14 @@ func TestAnExpiredCodeIsMarkedInactiveWithoutCvent(t *testing.T) {
 	assert.Equal(t, uint64(2), r.Revision, "published again")
 }
 
+func TestTheIssuerIsNotStored(t *testing.T) {
+	f := newFixture(t)
+	f.create(t, request("k1"))
+
+	assert.NotContains(t, f.stored(t), "issuer-lfid")
+	assert.Contains(t, f.stored(t), f.codes.store.sealer.Hash("created_by", "issuer-lfid"))
+}
+
 func TestRevealIsForTheCodesCompanyOnly(t *testing.T) {
 	f := newFixture(t)
 	code := f.create(t, request("k1"))

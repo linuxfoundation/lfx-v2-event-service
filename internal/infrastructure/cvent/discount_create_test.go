@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -150,4 +151,24 @@ func TestAnEntryThatNamesNoDiscountFailsTheRead(t *testing.T) {
 		_, err = c.ListDiscountedItems(context.Background(), eventID)
 		assert.Equal(t, ReasonBadResponse, reason(t, err), "order line %v", entry)
 	}
+}
+
+func TestANullOrderLineFailsTheCount(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{nil}})
+	})
+	_, err := c.ListDiscountedItems(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err))
+}
+
+func TestOrderLinesAreReadPastTheUsualPageBound(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		page := map[string]any{"data": []any{}}
+		if n <= maxPages {
+			page["paging"] = map[string]any{"nextToken": strconv.Itoa(n)}
+		}
+		writeJSON(w, http.StatusOK, page)
+	})
+	_, err := c.ListDiscountedItems(context.Background(), eventID)
+	require.NoError(t, err)
 }

@@ -47,7 +47,8 @@ const (
 // casRetries bounds retrying a record write that lost a race.
 const casRetries = 8
 
-// record is one company code as stored. Code and CreatedBy are sealed.
+// record is one company code as stored. Code is sealed. The issuer is kept
+// only as a keyed hash, which says whether a known principal issued the code.
 type record struct {
 	Version          int       `json:"v"`
 	UID              string    `json:"uid"`
@@ -66,7 +67,7 @@ type record struct {
 	Active           bool      `json:"active"`
 	CodeHint         string    `json:"code_hint"`
 	Code             string    `json:"code"`
-	CreatedBy        string    `json:"created_by"`
+	CreatedByHash    string    `json:"created_by_hash"`
 	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
 	DiscountID       string    `json:"discount_id,omitempty"`
 	State            string    `json:"state"`

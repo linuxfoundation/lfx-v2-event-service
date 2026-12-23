@@ -469,17 +469,13 @@ func (c *Codes) newRecord(req Request, uid, cventID, currency, code, fingerprint
 	if err != nil {
 		return nil, err
 	}
-	createdBy, err := c.store.sealer.Seal(req.CreatedBy, uid+"/created_by")
-	if err != nil {
-		return nil, err
-	}
 	now := c.now().UTC()
 	return &record{
 		Version: 1, UID: uid, EventUID: req.EventUID, CventEventID: cventID,
 		EventSlug: req.EventSlug, EventName: req.EventName,
 		CompanyUID: req.CompanyUID, CompanyName: req.CompanyName,
 		Method: req.Method, Value: req.Value, Currency: currency, Capacity: req.Capacity,
-		ExpiresOn: req.ExpiresOn, CodeHint: code[len(code)-hintLength:], Code: sealed, CreatedBy: createdBy,
+		ExpiresOn: req.ExpiresOn, CodeHint: code[len(code)-hintLength:], Code: sealed, CreatedByHash: c.store.sealer.Hash("created_by", req.CreatedBy),
 		AdmissionItemIDs: req.AdmissionItemIDs, State: statePending, Fingerprint: fingerprint,
 		SentAt: now, CreatedAt: now, UpdatedAt: now,
 	}, nil

@@ -738,11 +738,11 @@ The create body is `{company_uid, company_name, event_slug, event_name, method: 
 
 **In Cvent.** The service generates the code (`LFX-` and 14 random characters), names the discount `LFX <company> <last 4 of the code>`, and creates it never stackable and never applied automatically, counting guests toward its capacity, ending on `expires_on`, and linked to `admission_item_ids` when given. Cvent takes no idempotency key, so a create whose outcome is unknown is looked up in the event's discounts by code and never sent again; the same `Idempotency-Key` finishes it, or after 5 minutes without it in Cvent it is given up and a new key is needed. A code is not returned until its admission items are linked. Editing, deactivating and importing codes made in Cvent are not supported.
 
-**Uses.** Every 15 minutes one replica per event reads the event's order lines (`GET /events/{id}/orders/items`) and counts the active, not deleted lines that carry the code, however the person registered. Cvent's `capacity.used` is compared and a difference logged as `company code use counts differ`, with counts only. A read with a line it cannot read counts nothing, so `used` is never lowered by a partial read.
+**Uses.** Every 15 minutes one replica per event reads the event's order lines (`GET /events/{id}/orders/items`) and counts the active, not deleted lines that carry the code, however the person registered. Cvent's `capacity.used` is compared and a difference logged as `company code use counts differ`, with counts only. A read with a line it cannot read counts nothing, so `used` is never lowered by a partial read. An event with more than 200,000 order lines is not counted.
 
 **Index.** A code is published as `company_event_code` on `lfx.indexer.index.company_event_code` with the record and never the code, readable by the company's `writer`s (which cascades to parent and child companies): `public: false`, tags `b2b_org_uid:{company_uid}` and `event_uid:{event_uid}`, parent `b2b_org:{company_uid}`, and no FGA message. It does not depend on `INDEX_PUBLISHING_ENABLED`. Alert on `company_codes.publications` with outcome `dropped`.
 
-**Records.** The bucket `event-company-codes` is the only record of which company a code belongs to. It has no TTL and nothing is purged. The code and the issuer's LFID are encrypted with a key derived from `REGISTRATION_STATE_KEY`; only the last 4 characters of the code are kept in clear.
+**Records.** The bucket `event-company-codes` is the only record of which company a code belongs to. It has no TTL and nothing is purged. The code is encrypted with a key derived from `REGISTRATION_STATE_KEY`; only its last 4 characters are kept in clear. The issuer's LFID is not stored, only a keyed hash of it.
 
 ## Reconciliation
 

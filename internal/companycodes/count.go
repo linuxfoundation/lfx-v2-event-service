@@ -79,7 +79,9 @@ func (c *Codes) Count(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		ok, err := c.store.claimCount(ctx, eventUID, now, now.Add(countLease))
+		// Read the clock again: earlier events' reads take time.
+		claimed := c.now()
+		ok, err := c.store.claimCount(ctx, eventUID, claimed, claimed.Add(countLease))
 		if err != nil {
 			errs = append(errs, err)
 			continue

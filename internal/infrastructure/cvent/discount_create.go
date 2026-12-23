@@ -54,6 +54,10 @@ type DiscountState struct {
 	Used *int
 }
 
+// maxOrderLinePages bounds reading all of an event's order lines: 200,000 at
+// 200 a page, past what other lists are allowed.
+const maxOrderLinePages = 1000
+
 // DiscountedItem is an order line that carries discounts.
 type DiscountedItem struct {
 	Active, Deleted bool
@@ -174,13 +178,15 @@ func (c *Client) ListDiscountedItems(ctx context.Context, eventID string) ([]Dis
 	if !IsID(eventID) {
 		return nil, fail(ReasonInvalidInput, 0)
 	}
-	items, err := c.list(ctx, "/events/"+url.PathEscape(eventID)+"/orders/items", [][2]string{{"limit", "200"}})
+	items, err := c.listUpTo(ctx, maxOrderLinePages, "/events/"+url.PathEscape(eventID)+"/orders/items",
+		[][2]string{{"limit", "200"}})
 	if err != nil {
 		return nil, err
 	}
 	out := []DiscountedItem{}
 	for _, item := range items {
-		var raw struct {
+		// A pointer, so a line that is null does not read as an empty one.
+		var raw *struct {
 			Active    *bool `json:"active"`
 			Deleted   bool  `json:"deleted"`
 			Discounts []struct {
@@ -189,7 +195,7 @@ func (c *Client) ListDiscountedItems(ctx context.Context, eventID string) ([]Dis
 			} `json:"discounts"`
 		}
 		err := json.Unmarshal(item, &raw)
-		if err != nil || (len(raw.Discounts) > 0 && raw.Active == nil) {
+		if err != nil || raw == nil || (len(raw.Discounts) > 0 && raw.Active == nil) {
 			slog.WarnContext(ctx, "cvent order item not readable", "shape", jsonShape(item))
 			return nil, fail(ReasonBadResponse, 0)
 		}
