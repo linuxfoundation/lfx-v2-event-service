@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -46,6 +47,8 @@ func (fakeEvents) CventEventID(string) (string, bool) { return cventID, true }
 
 // fakeCvent holds the discounts created, as Cvent would.
 type fakeCvent struct {
+	// timezone is the event's.
+	timezone  string
 	mu        sync.Mutex
 	created   []cvent.NewDiscount
 	states    []cvent.DiscountState
@@ -80,6 +83,10 @@ func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error
 		f.onLink()
 	}
 	return f.linkErr
+}
+
+func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
+	return &cvent.Event{Timezone: f.timezone}, nil
 }
 
 func (f *fakeCvent) ListDiscountStates(context.Context, string) ([]cvent.DiscountState, error) {
@@ -432,6 +439,25 @@ func TestAStaleLookupDoesNotGiveUpACodeFoundElsewhere(t *testing.T) {
 	r, _, err := f.codes.store.get(context.Background(), key)
 	require.NoError(t, err)
 	assert.Equal(t, statePending, r.State)
+}
+
+func TestExpiryFollowsTheEventsTimeZone(t *testing.T) {
+	for zone, expired := range map[string]bool{"UTC": true, "Asia/Tokyo": true, "America/Los_Angeles": false} {
+		t.Run(zone, func(t *testing.T) {
+			f := newFixture(t)
+			f.cvent.timezone = zone
+			code := f.create(t, request("k1"))
+			// The code's last day is March 31.
+			f.now = time.Date(2027, 4, 1, 6, 0, 0, 0, time.UTC)
+
+			got, err := f.codes.Get(context.Background(), event, company, code.UID)
+			require.NoError(t, err)
+			assert.Equal(t, !expired, got.Active)
+
+			_, err = f.codes.Create(context.Background(), request("k2"))
+			assert.Equal(t, expired, errors.Is(err, ErrInvalid))
+		})
+	}
 }
 
 func TestRevealIsForTheCodesCompanyOnly(t *testing.T) {

@@ -62,7 +62,7 @@ func (c *Codes) Count(ctx context.Context) error {
 	for _, r := range records {
 		// Expiry needs no call to Cvent, so the index learns of it even for a
 		// code too old to count or an event Cvent cannot be read for.
-		if r.Active && r.ExpiresOn < today(now) {
+		if r.Active && r.ExpiresOn < today(now, r.Timezone) {
 			if _, err := c.store.update(ctx, c.store.recordKey(r.EventUID, r.UID), func(current *record) bool {
 				if !current.Active {
 					return false
@@ -163,7 +163,7 @@ func (c *Codes) countEvent(ctx context.Context, claim *countClaim, eventUID stri
 				active = *states[i].Active
 			}
 		}
-		active = active && r.ExpiresOn >= today(c.now())
+		active = active && r.ExpiresOn >= today(c.now(), r.Timezone)
 		if i >= 0 && states[i].Used != nil && *states[i].Used != used {
 			slog.WarnContext(ctx, "company code use counts differ", "event_uid", eventUID, "code_uid", r.UID,
 				"counted", used, "cvent_used", *states[i].Used)

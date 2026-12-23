@@ -73,6 +73,7 @@ type Events interface {
 
 // Cvent is what company codes need of Cvent.
 type Cvent interface {
+	GetEvent(ctx context.Context, eventID string) (*cvent.Event, error)
 	ListAdmissionItems(ctx context.Context, eventID string) ([]cvent.AdmissionItem, error)
 	ListFeeItems(ctx context.Context, eventID string) ([]cvent.FeeItem, error)
 	CreateDiscount(ctx context.Context, discount cvent.NewDiscount) (string, error)
@@ -123,8 +124,15 @@ func New(store *Store, events Events, client Cvent) *Codes {
 	return &Codes{store: store, events: events, cvent: client, now: time.Now}
 }
 
-// today is the last date that is still today somewhere a code may be used.
-func today(now time.Time) string { return now.UTC().Add(-12 * time.Hour).Format(time.DateOnly) }
+// today is the date now in the event's time zone, or in UTC when it has none
+// Go knows, as registration judges a code's dates.
+func today(now time.Time, timezone string) string {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	return now.In(loc).Format(time.DateOnly)
+}
 
 // event returns the event a key is served under and its Cvent event.
 func (c *Codes) event(key string) (string, string, error) {
@@ -169,9 +177,14 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return c.replay(ctx, key, existing, fingerprint)
 	}
 
+	event, err := c.cvent.GetEvent(ctx, cventID)
+	if err != nil {
+		logCvent(ctx, "company code event not read", uid, err)
+		return nil, ErrUnavailable
+	}
 	// An expired code is refused only for a new request: a replay of one
 	// issued before still returns it.
-	if req.ExpiresOn < today(c.now()) {
+	if req.ExpiresOn < today(c.now(), event.Timezone) {
 		return nil, ErrInvalid
 	}
 	currency, err := c.checkEvent(ctx, cventID, req)
@@ -186,6 +199,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 	if err != nil {
 		return nil, unavailable(ctx, "company code not sealed", uid, err)
 	}
+	r.Timezone = event.Timezone
 	if err := c.store.create(ctx, r); errors.Is(err, errExists) {
 		// Another request with this key got there first.
 		existing, _, err = c.store.get(ctx, key)
@@ -378,7 +392,7 @@ func (c *Codes) open(r *record) (*Code, error) {
 		UID: r.UID, EventUID: r.EventUID, EventSlug: r.EventSlug, EventName: r.EventName,
 		CompanyUID: r.CompanyUID, CompanyName: r.CompanyName, Method: r.Method, Value: r.Value,
 		Currency: r.Currency, Capacity: r.Capacity, Used: r.Used, ExpiresOn: r.ExpiresOn,
-		Active: r.Active && r.ExpiresOn >= today(c.now()), CodeHint: r.CodeHint,
+		Active: r.Active && r.ExpiresOn >= today(c.now(), r.Timezone), CodeHint: r.CodeHint,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Code: code,
 	}, nil
 }

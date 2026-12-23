@@ -65,6 +65,7 @@ type record struct {
 	Capacity         int       `json:"capacity"`
 	Used             int       `json:"used"`
 	ExpiresOn        string    `json:"expires_on"`
+	Timezone         string    `json:"timezone,omitempty"`
 	Active           bool      `json:"active"`
 	CodeHint         string    `json:"code_hint"`
 	Code             string    `json:"code"`
