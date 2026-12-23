@@ -15,6 +15,22 @@
 {{- fail (printf "%s must be set in app.environment with valueFrom.secretKeyRef, not in app.extraEnv" $env.name) }}
 {{- end }}
 {{- end }}
+{{- /* The allowlist of those who may register others names people too. It has
+     its own value, so it is not set a second time as an environment entry. */}}
+{{- $onBehalf := "REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS" }}
+{{- if hasKey (.Values.app.environment | default dict) $onBehalf }}
+{{- fail (printf "%s must be set in registrationOnBehalf.allowedPrincipals, not in app.environment" $onBehalf) }}
+{{- end }}
+{{- range $env := .Values.app.extraEnv }}
+{{- if eq $env.name $onBehalf }}
+{{- fail (printf "%s must be set in registrationOnBehalf.allowedPrincipals, not in app.extraEnv" $onBehalf) }}
+{{- end }}
+{{- end }}
+{{- with .Values.registrationOnBehalf.allowedPrincipals }}
+{{- if or .value (not (and .valueFrom .valueFrom.secretKeyRef)) (gt (len .valueFrom) 1) }}
+{{- fail "registrationOnBehalf.allowedPrincipals must come from a Secret, with valueFrom.secretKeyRef only" }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -86,6 +102,11 @@ spec:
             value: {{ .Values.registrationCancel.enabled | toString | quote }}
           - name: REGISTRATION_EDIT_ENABLED
             value: {{ .Values.registrationEdit.enabled | toString | quote }}
+          {{- with .Values.registrationOnBehalf.allowedPrincipals }}
+          - name: REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS
+            valueFrom:
+              {{- toYaml .valueFrom | nindent 14 }}
+          {{- end }}
           - name: REGISTRATION_DISCOUNTS_ENABLED
             value: {{ .Values.registrationDiscounts.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_ENABLED

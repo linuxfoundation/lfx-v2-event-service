@@ -172,6 +172,140 @@ func BuildCreateRegistrationPayload(lfxV2EventServiceCreateRegistrationBody *str
 	return v, nil
 }
 
+// BuildCreateRegistrationOnBehalfPayload builds the payload for the
+// lfx_v2_event_service create-registration-on-behalf endpoint from CLI flags.
+func BuildCreateRegistrationOnBehalfPayload(lfxV2EventServiceCreateRegistrationOnBehalfBody *string, lfxV2EventServiceCreateRegistrationOnBehalfEventUID *string, lfxV2EventServiceCreateRegistrationOnBehalfBearerToken *string, lfxV2EventServiceCreateRegistrationOnBehalfIdempotencyKey *string) (*lfxv2eventservice.CreateRegistrationOnBehalfPayload, error) {
+	var err error
+	var body CreateRegistrationOnBehalfRequestBody
+	{
+		if lfxV2EventServiceCreateRegistrationOnBehalfBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*lfxV2EventServiceCreateRegistrationOnBehalfBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_id\": \"4g\",\n      \"answers\": [\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         },\n         {\n            \"question_id\": \"5\",\n            \"values\": [\n               \"Laboriosam est ad.\"\n            ]\n         }\n      ],\n      \"attendee_email\": \"jane.doe@example.com\",\n      \"attribution\": {\n         \"16a\": \"442\",\n         \"dhi\": \"12k\",\n         \"kwb\": \"7js\"\n      },\n      \"contact\": {\n         \"address1\": \"1 Example Street\",\n         \"address2\": \"Suite 100\",\n         \"city\": \"San Francisco\",\n         \"company\": \"Example Corp\",\n         \"country_code\": \"US\",\n         \"first_name\": \"Jane\",\n         \"job_title\": \"Software Engineer\",\n         \"last_name\": \"Doe\",\n         \"postal_code\": \"94105\",\n         \"region_code\": \"CA\"\n      },\n      \"discount_code\": \"smt\",\n      \"form_revision\": \"uf1\",\n      \"registration_type_id\": \"xxm\"\n   }'")
+		}
+		if body.Answers == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+		}
+		if body.Contact == nil {
+			err = goa.MergeErrors(err, goa.MissingFieldError("contact", "body"))
+		}
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.attendee_email", body.AttendeeEmail, goa.FormatEmail))
+		if utf8.RuneCountInString(body.AttendeeEmail) > 254 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attendee_email", body.AttendeeEmail, utf8.RuneCountInString(body.AttendeeEmail), 254, false))
+		}
+		if utf8.RuneCountInString(body.RegistrationTypeID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", body.RegistrationTypeID, utf8.RuneCountInString(body.RegistrationTypeID), 1, true))
+		}
+		if utf8.RuneCountInString(body.AdmissionItemID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_id", body.AdmissionItemID, utf8.RuneCountInString(body.AdmissionItemID), 1, true))
+		}
+		if utf8.RuneCountInString(body.FormRevision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.form_revision", body.FormRevision, utf8.RuneCountInString(body.FormRevision), 1, true))
+		}
+		if len(body.Answers) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 200, false))
+		}
+		for _, e := range body.Answers {
+			if e != nil {
+				if err2 := validateRegistrationAnswerRequestBody(e, "body.answers[*]"); err2 != nil {
+					err = goa.MergeErrors(err, err2)
+				}
+			}
+		}
+		if len(body.Attribution) > 20 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution", body.Attribution, len(body.Attribution), 20, false))
+		}
+		for k, v := range body.Attribution {
+			if utf8.RuneCountInString(k) > 40 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution.key", k, utf8.RuneCountInString(k), 40, false))
+			}
+			if utf8.RuneCountInString(v) > 200 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
+			}
+		}
+		if body.DiscountCode != nil {
+			if utf8.RuneCountInString(*body.DiscountCode) > 64 {
+				err = goa.MergeErrors(err, goa.InvalidLengthError("body.discount_code", *body.DiscountCode, utf8.RuneCountInString(*body.DiscountCode), 64, false))
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var eventUID string
+	{
+		if lfxV2EventServiceCreateRegistrationOnBehalfEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceCreateRegistrationOnBehalfEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceCreateRegistrationOnBehalfBearerToken != nil {
+			bearerToken = lfxV2EventServiceCreateRegistrationOnBehalfBearerToken
+		}
+	}
+	var idempotencyKey string
+	{
+		if lfxV2EventServiceCreateRegistrationOnBehalfIdempotencyKey == nil {
+			return nil, fmt.Errorf("missing required flag --idempotency-key")
+		}
+		idempotencyKey = *lfxV2EventServiceCreateRegistrationOnBehalfIdempotencyKey
+		if utf8.RuneCountInString(idempotencyKey) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 1, true))
+		}
+		if utf8.RuneCountInString(idempotencyKey) > 255 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 255, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &lfxv2eventservice.CreateRegistrationOnBehalfPayload{
+		AttendeeEmail:      body.AttendeeEmail,
+		RegistrationTypeID: body.RegistrationTypeID,
+		AdmissionItemID:    body.AdmissionItemID,
+		FormRevision:       body.FormRevision,
+		DiscountCode:       body.DiscountCode,
+	}
+	if body.Answers != nil {
+		v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
+		for i, val := range body.Answers {
+			if val == nil {
+				v.Answers[i] = nil
+				continue
+			}
+			v.Answers[i] = marshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
+		}
+	} else {
+		v.Answers = []*lfxv2eventservice.RegistrationAnswer{}
+	}
+	if body.Attribution != nil {
+		v.Attribution = make(map[string]string, len(body.Attribution))
+		for key, val := range body.Attribution {
+			tk := key
+			tv := val
+			v.Attribution[tk] = tv
+		}
+	}
+	if body.Contact != nil {
+		v.Contact = marshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(body.Contact)
+	}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v, nil
+}
+
 // BuildCheckRegistrationDiscountPayload builds the payload for the
 // lfx_v2_event_service check-registration-discount endpoint from CLI flags.
 func BuildCheckRegistrationDiscountPayload(lfxV2EventServiceCheckRegistrationDiscountBody *string, lfxV2EventServiceCheckRegistrationDiscountEventUID *string, lfxV2EventServiceCheckRegistrationDiscountBearerToken *string) (*lfxv2eventservice.CheckRegistrationDiscountPayload, error) {

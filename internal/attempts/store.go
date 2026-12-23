@@ -5,6 +5,7 @@ package attempts
 
 import (
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,7 @@ const (
 	reservationDomain = "reservation/v1"
 	idempotencyDomain = "idempotency/v1"
 	fingerprintDomain = "fingerprint/v1"
+	registrarDomain   = "registrar/v1"
 )
 
 // Open binds the store to an existing bucket, provisioned by the Helm chart.
@@ -137,6 +139,10 @@ type stored struct {
 	// identifies its attendee when the create's outcome is unknown. It can
 	// hold ad click IDs, so it is sealed.
 	ReferenceID string `json:"reference_id,omitempty"`
+	// RegisteredByHash is a keyed hash of who registered the person, when
+	// someone else did. It only scopes that registrar's status read; their
+	// identity is not kept.
+	RegisteredByHash string `json:"registered_by_hash,omitempty"`
 	// ConfirmationNumber is sealed.
 	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
 	LeaseToken         string    `json:"lease_token,omitempty"`
@@ -202,7 +208,26 @@ func (s *Store) recordKey(principal, eventUID string) string {
 }
 
 func (s *Store) keyHash(req Request) string {
-	return s.p.hash(idempotencyDomain, req.Principal, req.EventUID, req.IdempotencyKey)
+	parts := []string{req.Principal, req.EventUID, req.IdempotencyKey}
+	if req.RegisteredBy != "" {
+		// Another caller's same key is not a replay of theirs. Appended only
+		// when set, so earlier attempts keep their hash.
+		parts = append(parts, req.RegisteredBy)
+	}
+	return s.p.hash(idempotencyDomain, parts...)
+}
+
+// registrarHash is per attempt, so attempts made by one registrar cannot be
+// linked to each other.
+func (s *Store) registrarHash(uid, principal string) string {
+	return s.p.hash(registrarDomain, uid, principal)
+}
+
+// IsRegistrar reports whether the principal is the one who registered the
+// person of this attempt.
+func (s *Store) IsRegistrar(a *Attempt, principal string) bool {
+	return principal != "" && a.RegisteredByHash != "" &&
+		hmac.Equal([]byte(a.RegisteredByHash), []byte(s.registrarHash(a.UID, principal)))
 }
 
 // fingerprint covers the non-sensitive fields a replay must repeat. Answers
@@ -319,6 +344,10 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		if err != nil {
 			return nil, err
 		}
+		var registeredByHash string
+		if req.RegisteredBy != "" {
+			registeredByHash = s.registrarHash(uid, req.RegisteredBy)
+		}
 		var progress Progress
 		if req.DiscountSend != "" {
 			progress.Discount.Step = DiscountPlanned
@@ -327,6 +356,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		token := uuid.NewString()
 		rec.Attempts = append(rec.Attempts, stored{
 			DiscountCode:       discount,
+			RegisteredByHash:   registeredByHash,
 			Progress:           progress,
 			UID:                uid,
 			KeyHash:            s.keyHash(req),
@@ -995,6 +1025,7 @@ func (s *Store) attempt(key string, rec *record, a *stored) (*Attempt, error) {
 		UID:                a.UID,
 		EventUID:           rec.EventUID,
 		Principal:          principal,
+		RegisteredByHash:   a.RegisteredByHash,
 		State:              state,
 		ErrorCode:          code,
 		RegistrationTypeID: a.RegistrationTypeID,

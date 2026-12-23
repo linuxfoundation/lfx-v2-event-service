@@ -50,11 +50,12 @@ func TestServerSpansDoNotKeepTheClientAddress(t *testing.T) {
 
 func TestPathTemplateKeepsOnlyRouteWordsAndIDs(t *testing.T) {
 	for path, want := range map[string]string{
-		"/events/6f1c2a1e-7d3b-4c5a-9e8f-0a1b2c3d4e5f/registration-form": "/events/{id}/registration-form",
-		"/registrations/jane@example.com/status":                         "/registrations/{redacted}/status",
-		"/webhooks/cvent/Invitee.Accepted/abc":                           "/webhooks/cvent/{redacted}/{redacted}",
-		"/livez":                                                         "/livez",
-		"/jdoe":                                                          "/{redacted}",
+		"/events/6f1c2a1e-7d3b-4c5a-9e8f-0a1b2c3d4e5f/registration-form":       "/events/{id}/registration-form",
+		"/events/7cad5a8d-19d0-41a4-81a6-043453daf9ee/registrations/on-behalf": "/events/{id}/registrations/on-behalf",
+		"/registrations/jane@example.com/status":                               "/registrations/{redacted}/status",
+		"/webhooks/cvent/Invitee.Accepted/abc":                                 "/webhooks/cvent/{redacted}/{redacted}",
+		"/livez":                                                               "/livez",
+		"/jdoe":                                                                "/{redacted}",
 	} {
 		assert.Equal(t, want, PathTemplate(path), path)
 	}

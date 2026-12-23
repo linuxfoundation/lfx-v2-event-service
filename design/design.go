@@ -204,6 +204,139 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("create-registration-on-behalf", func() {
+		dsl.Description("Register someone else, named by email, for an approved, free ticket. The caller enters " +
+			"the attendee's details and answers for them. The registration is the attendee's: it is theirs in My " +
+			"Events, they get the confirmation email and only they can read, edit or cancel it. The attempt records " +
+			"who made it, and that caller may read its status. The confirmation number is never returned here.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("idempotency_key", dsl.String, "Caller-generated key for this submission. "+
+				"Reuse it to recover a lost response; use a new one for a new submission.", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("attendee_email", dsl.String, "The attendee's email: the verified primary or a linked "+
+				"address of their LFX account. Never stored or logged.", func() {
+				dsl.Format(dsl.FormatEmail)
+				dsl.MaxLength(254)
+				dsl.Example("jane.doe@example.com")
+			})
+			dsl.Attribute("registration_type_id", dsl.String, "Registration type ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("admission_item_id", dsl.String, "Admission item ID of the chosen ticket", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("form_revision", dsl.String, "form_revision of the form the answers were given on", func() {
+				dsl.MinLength(1)
+			})
+			dsl.Attribute("answers", dsl.ArrayOf(RegistrationAnswer), "The attendee's answers and consents, "+
+				"given by the caller. They are sent to Cvent and never stored or logged.", func() {
+				dsl.MaxLength(200)
+			})
+			dsl.Attribute("attribution", dsl.MapOf(dsl.String, dsl.String), "As on create", func() {
+				dsl.MaxLength(20)
+				dsl.Key(func() { dsl.MaxLength(40) })
+				dsl.Elem(func() { dsl.MaxLength(200) })
+			})
+			dsl.Attribute("discount_code", dsl.String, "As on create", func() {
+				dsl.MaxLength(64)
+			})
+			dsl.Attribute("contact", ContactDetails, "The attendee's details, as the caller entered them; "+
+				"first_name and last_name are required. Used to create the attendee's Cvent contact when they "+
+				"have none. A contact they already have is not changed, except to fill a missing name. The form's "+
+				"contact is the caller's own and must not be sent here. Never stored or logged.")
+			dsl.Required("idempotency_key", "event_uid", "attendee_email", "registration_type_id",
+				"admission_item_id", "form_revision", "answers", "contact")
+		})
+		dsl.Result(RegistrationAttempt)
+		dsl.Error("BadRequest", BadRequestError, "The request is malformed, does not match the current form or "+
+			"names the caller's own email")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("Forbidden", ForbiddenError, "The caller may not register other people (not_allowed), the ticket "+
+			"is not offered, or the session impersonates the user (impersonation_not_allowed)")
+		dsl.Error("NotFound", NotFoundError, "No LFX account holds the email (attendee_not_found), or the event "+
+			"does not offer native registration (not_found)")
+		dsl.Error("Conflict", ConflictError, "The attendee is already registered (already_registered), cannot be "+
+			"registered here (registration_unavailable), the form changed, or the Idempotency-Key was used for a "+
+			"different request")
+		dsl.Error("RegistrationRejected", RegistrationRejectedError, "The recorded attempt was rejected for a "+
+			"passing reason; no registration was created")
+		dsl.Error("RateLimited", RateLimitedError, "Too many requests by this caller; retry after the given delay")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent, the auth service or the attempt store "+
+			"is unavailable; retry with the same Idempotency-Key")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/registrations/on-behalf")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("attendee_email")
+				dsl.Attribute("registration_type_id")
+				dsl.Attribute("admission_item_id")
+				dsl.Attribute("form_revision")
+				dsl.Attribute("answers")
+				dsl.Attribute("attribution")
+				dsl.Attribute("discount_code")
+				dsl.Attribute("contact")
+				dsl.Required("attendee_email", "registration_type_id", "admission_item_id", "form_revision",
+					"answers", "contact")
+			})
+			dsl.Response(dsl.StatusOK, func() {
+				dsl.Description("The attendee is registered")
+				dsl.Tag("status", "confirmed")
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("next_action")
+					dsl.Required("registration_uid", "status", "next_action")
+					dsl.Example("Confirmed", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":           "confirmed",
+						"next_action":      "none",
+					})
+				})
+			})
+			dsl.Response(dsl.StatusAccepted, func() {
+				dsl.Description("The attempt is recorded; its outcome is pending, uncertain or needs attention")
+				// Listed, so the contract never offers the confirmation number.
+				dsl.Body(func() {
+					dsl.Attribute("registration_uid")
+					dsl.Attribute("status")
+					dsl.Attribute("error_code")
+					dsl.Attribute("next_action")
+					dsl.Attribute("fallback_url")
+					dsl.Required("registration_uid", "status", "next_action")
+					dsl.Example("Awaiting confirmation", map[string]any{
+						"registration_uid": "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+						"status":           "awaiting_confirmation",
+						"next_action":      "check_status",
+					})
+				})
+			})
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("Forbidden", dsl.StatusForbidden)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RegistrationRejected", dsl.StatusUnprocessableEntity)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("check-registration-discount", func() {
 		dsl.Description("Check a discount code against a ticket before submitting: whether it applies and what " +
 			"the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); " +
@@ -1101,7 +1234,7 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
 		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
-			"not_editable", "edit_in_cvent", "edit_in_progress")
+			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {

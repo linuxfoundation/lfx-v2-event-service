@@ -24,8 +24,9 @@ const (
 	actionUseFallback = "use_fallback"
 )
 
-// GetRegistrationStatus returns the signed-in user's own attempt. It reads the
-// attempt store only, so polling it does not spend the Cvent budget.
+// GetRegistrationStatus returns the signed-in user's own attempt, or one they
+// made for someone else, without that person's confirmation number. It reads
+// the attempt store only, so polling it does not spend the Cvent budget.
 func (s *Service) GetRegistrationStatus(ctx context.Context, p *svc.GetRegistrationStatusPayload) (*svc.RegistrationStatus, error) {
 	principal, ok := auth.PrincipalFrom(ctx)
 	if !ok {
@@ -37,7 +38,7 @@ func (s *Service) GetRegistrationStatus(ctx context.Context, p *svc.GetRegistrat
 	if s.registrar == nil {
 		return nil, errRegistrationNotFound()
 	}
-	a, err := s.registrar.Status(ctx, principal.Principal, p.RegistrationUID)
+	a, registrar, err := s.registrar.StatusFor(ctx, principal.Principal, p.RegistrationUID)
 	var state *registration.StateError
 	switch {
 	case errors.Is(err, attempts.ErrNotFound):
@@ -52,6 +53,9 @@ func (s *Service) GetRegistrationStatus(ctx context.Context, p *svc.GetRegistrat
 	case err != nil:
 		slog.ErrorContext(ctx, "registration status failed", "registration_uid", p.RegistrationUID, log.ErrKey, err)
 		return nil, &svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."}
+	}
+	if registrar {
+		return s.registrarStatus(a), nil
 	}
 	action, fallback := s.guidance(a)
 	if a.State == attempts.StateConfirmed && a.Progress.CancelSent() {

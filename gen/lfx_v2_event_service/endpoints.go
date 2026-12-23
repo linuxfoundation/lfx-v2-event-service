@@ -17,21 +17,22 @@ import (
 
 // Endpoints wraps the "lfx_v2_event_service" service endpoints.
 type Endpoints struct {
-	Livez                     goa.Endpoint
-	Readyz                    goa.Endpoint
-	GetRegistrationForm       goa.Endpoint
-	CreateRegistration        goa.Endpoint
-	CheckRegistrationDiscount goa.Endpoint
-	GetRegistrationStatus     goa.Endpoint
-	CancelRegistration        goa.Endpoint
-	GetRegistrationEditForm   goa.Endpoint
-	EditRegistration          goa.Endpoint
-	GetMyRegistration         goa.Endpoint
-	GetEventSettings          goa.Endpoint
-	ResolveEvent              goa.Endpoint
-	ValidateCventWebhook      goa.Endpoint
-	ReceiveCventWebhook       goa.Endpoint
-	ReceiveCventWebhookRouted goa.Endpoint
+	Livez                      goa.Endpoint
+	Readyz                     goa.Endpoint
+	GetRegistrationForm        goa.Endpoint
+	CreateRegistration         goa.Endpoint
+	CreateRegistrationOnBehalf goa.Endpoint
+	CheckRegistrationDiscount  goa.Endpoint
+	GetRegistrationStatus      goa.Endpoint
+	CancelRegistration         goa.Endpoint
+	GetRegistrationEditForm    goa.Endpoint
+	EditRegistration           goa.Endpoint
+	GetMyRegistration          goa.Endpoint
+	GetEventSettings           goa.Endpoint
+	ResolveEvent               goa.Endpoint
+	ValidateCventWebhook       goa.Endpoint
+	ReceiveCventWebhook        goa.Endpoint
+	ReceiveCventWebhookRouted  goa.Endpoint
 }
 
 // ReceiveCventWebhookRequestData holds both the payload and the HTTP request
@@ -58,21 +59,22 @@ func NewEndpoints(s Service) *Endpoints {
 	// Casting service to Auther interface
 	a := s.(Auther)
 	return &Endpoints{
-		Livez:                     NewLivezEndpoint(s),
-		Readyz:                    NewReadyzEndpoint(s),
-		GetRegistrationForm:       NewGetRegistrationFormEndpoint(s, a.JWTAuth),
-		CreateRegistration:        NewCreateRegistrationEndpoint(s, a.JWTAuth),
-		CheckRegistrationDiscount: NewCheckRegistrationDiscountEndpoint(s, a.JWTAuth),
-		GetRegistrationStatus:     NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
-		CancelRegistration:        NewCancelRegistrationEndpoint(s, a.JWTAuth),
-		GetRegistrationEditForm:   NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
-		EditRegistration:          NewEditRegistrationEndpoint(s, a.JWTAuth),
-		GetMyRegistration:         NewGetMyRegistrationEndpoint(s, a.JWTAuth),
-		GetEventSettings:          NewGetEventSettingsEndpoint(s, a.JWTAuth),
-		ResolveEvent:              NewResolveEventEndpoint(s, a.JWTAuth),
-		ValidateCventWebhook:      NewValidateCventWebhookEndpoint(s),
-		ReceiveCventWebhook:       NewReceiveCventWebhookEndpoint(s),
-		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedEndpoint(s),
+		Livez:                      NewLivezEndpoint(s),
+		Readyz:                     NewReadyzEndpoint(s),
+		GetRegistrationForm:        NewGetRegistrationFormEndpoint(s, a.JWTAuth),
+		CreateRegistration:         NewCreateRegistrationEndpoint(s, a.JWTAuth),
+		CreateRegistrationOnBehalf: NewCreateRegistrationOnBehalfEndpoint(s, a.JWTAuth),
+		CheckRegistrationDiscount:  NewCheckRegistrationDiscountEndpoint(s, a.JWTAuth),
+		GetRegistrationStatus:      NewGetRegistrationStatusEndpoint(s, a.JWTAuth),
+		CancelRegistration:         NewCancelRegistrationEndpoint(s, a.JWTAuth),
+		GetRegistrationEditForm:    NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
+		EditRegistration:           NewEditRegistrationEndpoint(s, a.JWTAuth),
+		GetMyRegistration:          NewGetMyRegistrationEndpoint(s, a.JWTAuth),
+		GetEventSettings:           NewGetEventSettingsEndpoint(s, a.JWTAuth),
+		ResolveEvent:               NewResolveEventEndpoint(s, a.JWTAuth),
+		ValidateCventWebhook:       NewValidateCventWebhookEndpoint(s),
+		ReceiveCventWebhook:        NewReceiveCventWebhookEndpoint(s),
+		ReceiveCventWebhookRouted:  NewReceiveCventWebhookRoutedEndpoint(s),
 	}
 }
 
@@ -83,6 +85,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.Readyz = m(e.Readyz)
 	e.GetRegistrationForm = m(e.GetRegistrationForm)
 	e.CreateRegistration = m(e.CreateRegistration)
+	e.CreateRegistrationOnBehalf = m(e.CreateRegistrationOnBehalf)
 	e.CheckRegistrationDiscount = m(e.CheckRegistrationDiscount)
 	e.GetRegistrationStatus = m(e.GetRegistrationStatus)
 	e.CancelRegistration = m(e.CancelRegistration)
@@ -155,6 +158,30 @@ func NewCreateRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) go
 			return nil, err
 		}
 		return s.CreateRegistration(ctx, p)
+	}
+}
+
+// NewCreateRegistrationOnBehalfEndpoint returns an endpoint function that
+// calls the method "create-registration-on-behalf" of service
+// "lfx_v2_event_service".
+func NewCreateRegistrationOnBehalfEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CreateRegistrationOnBehalfPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.CreateRegistrationOnBehalf(ctx, p)
 	}
 }
 

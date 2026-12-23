@@ -29,7 +29,7 @@ const (
 // Registrar creates registrations. It is nil while native registration is off.
 type Registrar interface {
 	Register(ctx context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error)
-	Status(ctx context.Context, principal, uid string) (*attempts.Attempt, error)
+	StatusFor(ctx context.Context, principal, uid string) (*attempts.Attempt, bool, error)
 	FallbackURL(eventUID string) (string, bool)
 }
 
@@ -47,15 +47,9 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	if s.registrar == nil {
 		return nil, errNotFound()
 	}
-	answers := make([]cvent.Answer, 0, len(p.Answers))
-	for _, a := range p.Answers {
-		// Goa's validation skips null entries; dropping one would send a
-		// different submission than the one made.
-		if a == nil {
-			return nil, &svc.BadRequestError{Code: "invalid_request",
-				Message: "Each answer must be an object with question_id and values."}
-		}
-		answers = append(answers, cvent.Answer{QuestionID: a.QuestionID, Values: a.Values})
+	answers, err := submittedAnswers(p.Answers)
+	if err != nil {
+		return nil, err
 	}
 	attempt, err := s.registrar.Register(ctx,
 		registration.Registrant{Principal: principal.Principal, Email: principal.Email},
@@ -119,6 +113,21 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	return out, nil
 }
 
+// submittedAnswers are the request's answers as Cvent takes them.
+func submittedAnswers(in []*svc.RegistrationAnswer) ([]cvent.Answer, error) {
+	answers := make([]cvent.Answer, 0, len(in))
+	for _, a := range in {
+		// Goa's validation skips null entries; dropping one would send a
+		// different submission than the one made.
+		if a == nil {
+			return nil, &svc.BadRequestError{Code: "invalid_request",
+				Message: "Each answer must be an object with question_id and values."}
+		}
+		answers = append(answers, cvent.Answer{QuestionID: a.QuestionID, Values: a.Values})
+	}
+	return answers, nil
+}
+
 func (s *Service) createError(ctx context.Context, eventUID string, err error) error {
 	var (
 		rateLimited *svc.RateLimitedError
@@ -138,6 +147,8 @@ func (s *Service) createError(ctx context.Context, eventUID string, err error) e
 		return errNotFound()
 	case errors.Is(err, registration.ErrNoEmail):
 		return &svc.ForbiddenError{Code: "forbidden", Message: "An email address is required to register."}
+	case errors.Is(err, registration.ErrAlreadyRegistered):
+		return errAlreadyRegistered()
 	case errors.Is(err, registration.ErrTicketNotOffered):
 		return &svc.ForbiddenError{Code: "forbidden", Message: "This ticket is not available to you."}
 	case errors.As(err, &invalid):

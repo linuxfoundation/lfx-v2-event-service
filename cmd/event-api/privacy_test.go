@@ -118,6 +118,7 @@ const (
 func TestPrivacyRegression(t *testing.T) {
 	h := newHarness(t)
 	t.Run("success", h.success)
+	t.Run("on_behalf", h.onBehalf)
 	t.Run("edit", h.edit)
 	t.Run("failure", h.failure)
 	t.Run("timeout", h.timeout)
@@ -162,6 +163,9 @@ type harness struct {
 	// emails are the requests the email service received: the one place the
 	// registrant's address and first name may go.
 	emails []map[string]string
+	// lookups are the emails the auth service was asked about: the other
+	// place an address may go.
+	lookups []string
 
 	canaries  []canary
 	responses []sentRequest
@@ -282,30 +286,31 @@ func newHarness(t *testing.T) *harness {
 	require.NoError(t, err)
 	sfPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: sfDER}))
 	for k, v := range map[string]string{
-		constants.EnvSnowflakeAccount:                 "example-account",
-		constants.EnvSnowflakeUser:                    "LFX_EVENT_SERVICE_USER",
-		constants.EnvSnowflakeRole:                    "LFX_EVENT_SERVICE_USER",
-		constants.EnvSnowflakeWarehouse:               "LFX_EVENT_SERVICE_WH",
-		constants.EnvSnowflakePrivateKey:              sfPEM,
-		constants.EnvJWKSURL:                          jwksSrv.URL,
-		constants.EnvNATSURL:                          ns.ClientURL(),
-		constants.EnvCventBaseURL:                     cventSrv.URL,
-		constants.EnvCventClientID:                    cventClientID,
-		constants.EnvCventClientSecret:                canaryClientSecret,
-		constants.EnvCventTimeout:                     cventTimeout.String(),
-		constants.EnvCventRequestsPerSecond:           "1000",
-		constants.EnvCventBackgroundRequestsPerSecond: "1000",
-		constants.EnvRegistrationEnabled:              "true",
-		constants.EnvEventRegistrationConfig:          string(eventConfig),
-		constants.EnvRegistrationStateKey:             stateKey,
-		constants.EnvRegistrationAllowedPrincipals:    canaryAllowedLFID,
-		constants.EnvCventWebhookToken:                canaryWebhookToken,
-		constants.EnvIndexPublishingEnabled:           "true",
-		constants.EnvRegistrationCancelEnabled:        "true",
-		constants.EnvRegistrationEditEnabled:          "true",
-		constants.EnvConfirmationEmailEnabled:         "true",
-		constants.EnvConfirmationEmailMyEventsURL:     "https://app.example.test/my-events",
-		constants.EnvDebug:                            "",
+		constants.EnvSnowflakeAccount:                      "example-account",
+		constants.EnvSnowflakeUser:                         "LFX_EVENT_SERVICE_USER",
+		constants.EnvSnowflakeRole:                         "LFX_EVENT_SERVICE_USER",
+		constants.EnvSnowflakeWarehouse:                    "LFX_EVENT_SERVICE_WH",
+		constants.EnvSnowflakePrivateKey:                   sfPEM,
+		constants.EnvJWKSURL:                               jwksSrv.URL,
+		constants.EnvNATSURL:                               ns.ClientURL(),
+		constants.EnvCventBaseURL:                          cventSrv.URL,
+		constants.EnvCventClientID:                         cventClientID,
+		constants.EnvCventClientSecret:                     canaryClientSecret,
+		constants.EnvCventTimeout:                          cventTimeout.String(),
+		constants.EnvCventRequestsPerSecond:                "1000",
+		constants.EnvCventBackgroundRequestsPerSecond:      "1000",
+		constants.EnvRegistrationEnabled:                   "true",
+		constants.EnvEventRegistrationConfig:               string(eventConfig),
+		constants.EnvRegistrationStateKey:                  stateKey,
+		constants.EnvRegistrationAllowedPrincipals:         canaryAllowedLFID,
+		constants.EnvRegistrationOnBehalfAllowedPrincipals: "lfx-registrar-user",
+		constants.EnvCventWebhookToken:                     canaryWebhookToken,
+		constants.EnvIndexPublishingEnabled:                "true",
+		constants.EnvRegistrationCancelEnabled:             "true",
+		constants.EnvRegistrationEditEnabled:               "true",
+		constants.EnvConfirmationEmailEnabled:              "true",
+		constants.EnvConfirmationEmailMyEventsURL:          "https://app.example.test/my-events",
+		constants.EnvDebug:                                 "",
 	} {
 		t.Setenv(k, v)
 	}
@@ -384,6 +389,18 @@ func (h *harness) startResponders(t *testing.T, natsURL string) {
 		h.excluded[m.Reply] = true
 		h.captureMu.Unlock()
 		_ = m.Respond(data)
+	})
+	require.NoError(t, err)
+	_, err = nc.Subscribe(constants.AuthEmailToUsernameSubject, func(m *nats.Msg) {
+		h.captureMu.Lock()
+		h.lookups = append(h.lookups, string(m.Data))
+		h.captureMu.Unlock()
+		name, ok := strings.CutPrefix(strings.TrimSuffix(string(m.Data), "@example.test"), canaryMark+"-")
+		if !ok || name == "nobody" {
+			_ = m.Respond([]byte(`{"success":false,"error":"user not found"}`))
+			return
+		}
+		_ = m.Respond([]byte("lfx-" + name + "-user"))
 	})
 	require.NoError(t, err)
 	_, err = nc.Subscribe(confirmation.SendSubject, func(m *nats.Msg) {
@@ -675,6 +692,40 @@ func (h *harness) success(t *testing.T) {
 	published := h.indexedFor(uid)
 	require.Len(t, published, 2)
 	assert.Contains(t, published[1], `"cancelled"`)
+}
+
+// onBehalf: one person registers another by email, and someone with no
+// account; the registrar reads the status, without the confirmation number.
+func (h *harness) onBehalf(t *testing.T) {
+	require.NotEmpty(t, h.revision, "needs the success scenario's form")
+	boss, guest := h.person(t, "registrar"), h.person(t, "guest")
+	path := "/events/" + h.eventUID + "/registrations/on-behalf"
+	body := h.submission(h.answers())
+	body["contact"] = map[string]string{"first_name": canaryGiven, "last_name": canaryFamily, "company": canaryOrg}
+
+	body["attendee_email"] = canaryMark + "-nobody@example.test"
+	h.addCanary("email with no account", canaryMark+"-nobody@example.test")
+	code, res := h.call(t, http.MethodPost, path, boss.token, body, map[string]string{"Idempotency-Key": "behalf-0"})
+	require.Equal(t, http.StatusNotFound, code, "%v", res)
+	assert.Equal(t, "attendee_not_found", res["code"])
+
+	body["attendee_email"] = guest.email
+	code, res = h.call(t, http.MethodPost, path, boss.token, body, map[string]string{"Idempotency-Key": "behalf-1"})
+	require.Equal(t, http.StatusOK, code, "%v", res)
+	assert.Equal(t, "confirmed", res["status"])
+	assert.NotContains(t, res, "confirmation_number")
+	uid, _ := res["registration_uid"].(string)
+	require.NotEmpty(t, uid)
+	assert.NotContains(t, h.status(t, boss, uid), "confirmation_number")
+	assert.NotEmpty(t, h.status(t, guest, uid)["confirmation_number"], "the registration is the attendee's")
+
+	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
+	assert.Len(t, h.emailsTo(guest.email), 1, "the attendee gets the confirmation")
+	assert.Empty(t, h.emailsTo(boss.email))
+
+	code, res = h.call(t, http.MethodPost, path, boss.token, body, map[string]string{"Idempotency-Key": "behalf-2"})
+	require.Equal(t, http.StatusConflict, code, "%v", res)
+	assert.Equal(t, "already_registered", res["code"])
 }
 
 // edit: a confirmed registration's edit form shows only the reusable
@@ -1113,13 +1164,19 @@ func (h *harness) checkSinks(t *testing.T) {
 	}
 	h.captureMu.Lock()
 	for _, m := range h.captured {
-		if h.excluded[m.Subject] || m.Subject == confirmation.SendSubject {
+		if h.excluded[m.Subject] || m.Subject == confirmation.SendSubject ||
+			m.Subject == constants.AuthEmailToUsernameSubject {
 			// Checked below, as the email service received them.
 			continue
 		}
 		sinks["NATS messages"] = append(sinks["NATS messages"], entry{m.Subject, messageText(m.Subject, m.Header, m.Data)})
 	}
 	indexed := len(h.indexed)
+	require.NotEmpty(t, h.lookups)
+	for _, asked := range h.lookups {
+		assert.True(t, strings.HasPrefix(asked, canaryMark+"-") && strings.HasSuffix(asked, "@example.test"),
+			"a lookup carries the email alone: %q", asked)
+	}
 	sinks["emails"] = h.emailEntries(t)
 	h.captureMu.Unlock()
 	sinks["KV bucket"] = h.kvEntries(t)

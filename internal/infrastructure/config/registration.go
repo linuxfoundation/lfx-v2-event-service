@@ -18,7 +18,6 @@ import (
 	"unicode"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
-	"github.com/linuxfoundation/lfx-v2-event-service/pkg/constants"
 )
 
 // Errors returned when an event cannot be registered for natively.
@@ -246,20 +245,22 @@ type Registrations struct {
 	// allowed holds the principals that may register for a restricted
 	// event. They are LFIDs, so the set is never logged (LogValue).
 	allowed map[string]bool
+	// onBehalf holds those who may register other people; the same applies.
+	onBehalf map[string]bool
 }
 
 // LogValue keeps the allowed principals out of logs: only counts are shown.
 func (r *Registrations) LogValue() slog.Value {
 	return slog.GroupValue(slog.Bool("enabled", r.enabled), slog.Int("events", len(r.events)),
-		slog.Int("allowed_principals", len(r.allowed)))
+		slog.Int("allowed_principals", len(r.allowed)), slog.Int("on_behalf_principals", len(r.onBehalf)))
 }
 
-// ParseAllowedPrincipals reads REGISTRATION_ALLOWED_PRINCIPALS: principals
-// (LFID usernames) separated by commas, with spaces around them ignored.
-// An empty string allows no one.
-func ParseAllowedPrincipals(raw string) ([]string, error) {
+// ParseAllowedPrincipals reads the named variable, a list such as
+// REGISTRATION_ALLOWED_PRINCIPALS: principals (LFID usernames) separated by
+// commas, with spaces around them ignored. An empty string allows no one.
+func ParseAllowedPrincipals(name, raw string) ([]string, error) {
 	var out []string
-	bad := fmt.Errorf("%s: a principal holds a space, control or format character", constants.EnvRegistrationAllowedPrincipals)
+	bad := fmt.Errorf("%s: a principal holds a space, control or format character", name)
 	for _, p := range strings.Split(raw, ",") {
 		// Checked before trimming, which would drop a line break or tab
 		// around a principal without a word.
@@ -286,6 +287,22 @@ func (r *Registrations) WithAllowedPrincipals(principals []string) *Registration
 		r.allowed[p] = true
 	}
 	return r
+}
+
+// WithOnBehalfPrincipals sets the principals that may register other people,
+// and returns r.
+func (r *Registrations) WithOnBehalfPrincipals(principals []string) *Registrations {
+	r.onBehalf = make(map[string]bool, len(principals))
+	for _, p := range principals {
+		r.onBehalf[p] = true
+	}
+	return r
+}
+
+// MayRegisterOthers reports whether the principal is on the list of those who
+// may register other people. An empty list allows no one.
+func (r *Registrations) MayRegisterOthers(principal string) bool {
+	return r.onBehalf[principal]
 }
 
 // Admits reports whether the principal may use the event: always, unless

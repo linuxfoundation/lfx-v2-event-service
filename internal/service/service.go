@@ -68,6 +68,14 @@ type Service struct {
 	// resolver finds the event served for a Cvent event, link code or
 	// configured key; nil answers not found.
 	resolver EventResolver
+	// directory finds the account of an email, to register someone else; nil
+	// turns that off.
+	directory Directory
+	// registrars says who may register others; nil allows no one.
+	registrars Registrars
+	// onBehalf bounds how often one principal can register someone else,
+	// which tells them whether an email has an account.
+	onBehalf *principalLimiter
 	// audience says who may register for a restricted event; nil admits
 	// everyone.
 	audience Audience
@@ -95,6 +103,7 @@ func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ..
 		registrar:   registrar,
 		formReads:   newPrincipalLimiter(formReadInterval, formReadBurst),
 		submissions: newPrincipalLimiter(submissionInterval, submissionBurst),
+		onBehalf:    newPrincipalLimiter(submissionInterval, onBehalfBurst),
 
 		discountChecks: newPrincipalLimiter(discountCheckInterval, discountCheckBurst),
 	}

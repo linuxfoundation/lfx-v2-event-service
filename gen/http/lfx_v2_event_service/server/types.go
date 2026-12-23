@@ -50,6 +50,34 @@ type CreateRegistrationRequestBody struct {
 	Contact *ContactDetailsRequestBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
 }
 
+// CreateRegistrationOnBehalfRequestBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// request body.
+type CreateRegistrationOnBehalfRequestBody struct {
+	// The attendee's email: the verified primary or a linked address of their LFX
+	// account. Never stored or logged.
+	AttendeeEmail *string `form:"attendee_email,omitempty" json:"attendee_email,omitempty" xml:"attendee_email,omitempty"`
+	// Registration type ID of the chosen ticket
+	RegistrationTypeID *string `form:"registration_type_id,omitempty" json:"registration_type_id,omitempty" xml:"registration_type_id,omitempty"`
+	// Admission item ID of the chosen ticket
+	AdmissionItemID *string `form:"admission_item_id,omitempty" json:"admission_item_id,omitempty" xml:"admission_item_id,omitempty"`
+	// form_revision of the form the answers were given on
+	FormRevision *string `form:"form_revision,omitempty" json:"form_revision,omitempty" xml:"form_revision,omitempty"`
+	// The attendee's answers and consents, given by the caller. They are sent to
+	// Cvent and never stored or logged.
+	Answers []*RegistrationAnswerRequestBody `form:"answers,omitempty" json:"answers,omitempty" xml:"answers,omitempty"`
+	// As on create
+	Attribution map[string]string `form:"attribution,omitempty" json:"attribution,omitempty" xml:"attribution,omitempty"`
+	// As on create
+	DiscountCode *string `form:"discount_code,omitempty" json:"discount_code,omitempty" xml:"discount_code,omitempty"`
+	// The attendee's details, as the caller entered them; first_name and last_name
+	// are required. Used to create the attendee's Cvent contact when they have
+	// none. A contact they already have is not changed, except to fill a missing
+	// name. The form's contact is the caller's own and must not be sent here.
+	// Never stored or logged.
+	Contact *ContactDetailsRequestBody `form:"contact,omitempty" json:"contact,omitempty" xml:"contact,omitempty"`
+}
+
 // CheckRegistrationDiscountRequestBody is the type of the
 // "lfx_v2_event_service" service "check-registration-discount" endpoint HTTP
 // request body.
@@ -145,6 +173,45 @@ type CreateRegistrationAcceptedResponseBody struct {
 	// shown without a status read. It admits the person at check-in: do not log or
 	// share it.
 	ConfirmationNumber *string `form:"confirmation_number,omitempty" json:"confirmation_number,omitempty" xml:"confirmation_number,omitempty"`
+}
+
+// CreateRegistrationOnBehalfOKResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body.
+type CreateRegistrationOnBehalfOKResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+}
+
+// CreateRegistrationOnBehalfAcceptedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body.
+type CreateRegistrationOnBehalfAcceptedResponseBody struct {
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Where the attempt is. Only confirmed is a registration.
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason, when the status has one
+	ErrorCode *string `form:"error_code,omitempty" json:"error_code,omitempty" xml:"error_code,omitempty"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
 }
 
 // CheckRegistrationDiscountResponseBody is the type of the
@@ -526,6 +593,117 @@ type CreateRegistrationUnauthorizedResponseBody struct {
 // "lfx_v2_event_service" service "create-registration" endpoint HTTP response
 // body for the "UpstreamUnavailable" error.
 type CreateRegistrationUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "BadRequest" error.
+type CreateRegistrationOnBehalfBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "Conflict" error.
+type CreateRegistrationOnBehalfConflictResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CreateRegistrationOnBehalfForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "Forbidden" error.
+type CreateRegistrationOnBehalfForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "InternalServerError" error.
+type CreateRegistrationOnBehalfInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "NotFound" error.
+type CreateRegistrationOnBehalfNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "RateLimited" error.
+type CreateRegistrationOnBehalfRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfRegistrationRejectedResponseBody is the type of
+// the "lfx_v2_event_service" service "create-registration-on-behalf" endpoint
+// HTTP response body for the "RegistrationRejected" error.
+type CreateRegistrationOnBehalfRegistrationRejectedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Registration attempt UID
+	RegistrationUID string `form:"registration_uid" json:"registration_uid" xml:"registration_uid"`
+	// Always rejected
+	Status string `form:"status" json:"status" xml:"status"`
+	// Safe reason the attempt was rejected
+	ErrorCode string `form:"error_code" json:"error_code" xml:"error_code"`
+	// What the client should do: none (finished); check_status (the outcome is
+	// being established, read the status again later); submit_again (nothing was
+	// created, a new submission with a new Idempotency-Key may succeed);
+	// retry_later (nothing was created, but a new submission is refused until an
+	// earlier Cvent write is resolved); use_fallback (register or check through
+	// Cvent, at fallback_url when present).
+	NextAction string `form:"next_action" json:"next_action" xml:"next_action"`
+	// Operator-configured Cvent registration page, for use_fallback when one is
+	// configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CreateRegistrationOnBehalfUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "Unauthorized" error.
+type CreateRegistrationOnBehalfUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateRegistrationOnBehalfUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "create-registration-on-behalf" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type CreateRegistrationOnBehalfUpstreamUnavailableResponseBody struct {
 	// Machine-readable error code
 	Code string `form:"code" json:"code" xml:"code"`
 	// Error message
@@ -1425,6 +1603,32 @@ func NewCreateRegistrationAcceptedResponseBody(res *lfxv2eventservice.Registrati
 	return body
 }
 
+// NewCreateRegistrationOnBehalfOKResponseBody builds the HTTP response body
+// from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfOKResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationOnBehalfOKResponseBody {
+	body := &CreateRegistrationOnBehalfOKResponseBody{
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		NextAction:      res.NextAction,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfAcceptedResponseBody builds the HTTP response
+// body from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfAcceptedResponseBody(res *lfxv2eventservice.RegistrationAttempt) *CreateRegistrationOnBehalfAcceptedResponseBody {
+	body := &CreateRegistrationOnBehalfAcceptedResponseBody{
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
+	}
+	return body
+}
+
 // NewCheckRegistrationDiscountResponseBody builds the HTTP response body from
 // the result of the "check-registration-discount" endpoint of the
 // "lfx_v2_event_service" service.
@@ -1769,6 +1973,112 @@ func NewCreateRegistrationUnauthorizedResponseBody(res *lfxv2eventservice.Unauth
 // "lfx_v2_event_service" service.
 func NewCreateRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CreateRegistrationUpstreamUnavailableResponseBody {
 	body := &CreateRegistrationUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfBadRequestResponseBody builds the HTTP response
+// body from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *CreateRegistrationOnBehalfBadRequestResponseBody {
+	body := &CreateRegistrationOnBehalfBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfConflictResponseBody builds the HTTP response
+// body from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfConflictResponseBody(res *lfxv2eventservice.ConflictError) *CreateRegistrationOnBehalfConflictResponseBody {
+	body := &CreateRegistrationOnBehalfConflictResponseBody{
+		Code:        res.Code,
+		Message:     res.Message,
+		Reason:      res.Reason,
+		FallbackURL: res.FallbackURL,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfForbiddenResponseBody builds the HTTP response
+// body from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *CreateRegistrationOnBehalfForbiddenResponseBody {
+	body := &CreateRegistrationOnBehalfForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfInternalServerErrorResponseBody builds the HTTP
+// response body from the result of the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *CreateRegistrationOnBehalfInternalServerErrorResponseBody {
+	body := &CreateRegistrationOnBehalfInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfNotFoundResponseBody builds the HTTP response
+// body from the result of the "create-registration-on-behalf" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *CreateRegistrationOnBehalfNotFoundResponseBody {
+	body := &CreateRegistrationOnBehalfNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfRateLimitedResponseBody builds the HTTP
+// response body from the result of the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *CreateRegistrationOnBehalfRateLimitedResponseBody {
+	body := &CreateRegistrationOnBehalfRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfRegistrationRejectedResponseBody builds the
+// HTTP response body from the result of the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfRegistrationRejectedResponseBody(res *lfxv2eventservice.RegistrationRejectedError) *CreateRegistrationOnBehalfRegistrationRejectedResponseBody {
+	body := &CreateRegistrationOnBehalfRegistrationRejectedResponseBody{
+		Code:            res.Code,
+		Message:         res.Message,
+		RegistrationUID: res.RegistrationUID,
+		Status:          res.Status,
+		ErrorCode:       res.ErrorCode,
+		NextAction:      res.NextAction,
+		FallbackURL:     res.FallbackURL,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfUnauthorizedResponseBody builds the HTTP
+// response body from the result of the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *CreateRegistrationOnBehalfUnauthorizedResponseBody {
+	body := &CreateRegistrationOnBehalfUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateRegistrationOnBehalfUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "create-registration-on-behalf"
+// endpoint of the "lfx_v2_event_service" service.
+func NewCreateRegistrationOnBehalfUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CreateRegistrationOnBehalfUpstreamUnavailableResponseBody {
+	body := &CreateRegistrationOnBehalfUpstreamUnavailableResponseBody{
 		Code:    res.Code,
 		Message: res.Message,
 	}
@@ -2555,6 +2865,40 @@ func NewCreateRegistrationPayload(body *CreateRegistrationRequestBody, eventUID 
 	return v
 }
 
+// NewCreateRegistrationOnBehalfPayload builds a lfx_v2_event_service service
+// create-registration-on-behalf endpoint payload.
+func NewCreateRegistrationOnBehalfPayload(body *CreateRegistrationOnBehalfRequestBody, eventUID string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.CreateRegistrationOnBehalfPayload {
+	v := &lfxv2eventservice.CreateRegistrationOnBehalfPayload{
+		AttendeeEmail:      *body.AttendeeEmail,
+		RegistrationTypeID: *body.RegistrationTypeID,
+		AdmissionItemID:    *body.AdmissionItemID,
+		FormRevision:       *body.FormRevision,
+		DiscountCode:       body.DiscountCode,
+	}
+	v.Answers = make([]*lfxv2eventservice.RegistrationAnswer, len(body.Answers))
+	for i, val := range body.Answers {
+		if val == nil {
+			v.Answers[i] = nil
+			continue
+		}
+		v.Answers[i] = unmarshalRegistrationAnswerRequestBodyToLfxv2eventserviceRegistrationAnswer(val)
+	}
+	if body.Attribution != nil {
+		v.Attribution = make(map[string]string, len(body.Attribution))
+		for key, val := range body.Attribution {
+			tk := key
+			tv := val
+			v.Attribution[tk] = tv
+		}
+	}
+	v.Contact = unmarshalContactDetailsRequestBodyToLfxv2eventserviceContactDetails(body.Contact)
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v
+}
+
 // NewCheckRegistrationDiscountPayload builds a lfx_v2_event_service service
 // check-registration-discount endpoint payload.
 func NewCheckRegistrationDiscountPayload(body *CheckRegistrationDiscountRequestBody, eventUID string, bearerToken *string) *lfxv2eventservice.CheckRegistrationDiscountPayload {
@@ -2693,6 +3037,77 @@ func ValidateCreateRegistrationRequestBody(body *CreateRegistrationRequestBody) 
 	}
 	if body.Answers == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+	}
+	if body.RegistrationTypeID != nil {
+		if utf8.RuneCountInString(*body.RegistrationTypeID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.registration_type_id", *body.RegistrationTypeID, utf8.RuneCountInString(*body.RegistrationTypeID), 1, true))
+		}
+	}
+	if body.AdmissionItemID != nil {
+		if utf8.RuneCountInString(*body.AdmissionItemID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_id", *body.AdmissionItemID, utf8.RuneCountInString(*body.AdmissionItemID), 1, true))
+		}
+	}
+	if body.FormRevision != nil {
+		if utf8.RuneCountInString(*body.FormRevision) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.form_revision", *body.FormRevision, utf8.RuneCountInString(*body.FormRevision), 1, true))
+		}
+	}
+	if len(body.Answers) > 200 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.answers", body.Answers, len(body.Answers), 200, false))
+	}
+	for _, e := range body.Answers {
+		if e != nil {
+			if err2 := validateRegistrationAnswerRequestBody(e, "body.answers[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	if len(body.Attribution) > 20 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution", body.Attribution, len(body.Attribution), 20, false))
+	}
+	for k, v := range body.Attribution {
+		if utf8.RuneCountInString(k) > 40 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution.key", k, utf8.RuneCountInString(k), 40, false))
+		}
+		if utf8.RuneCountInString(v) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attribution[key]", v, utf8.RuneCountInString(v), 200, false))
+		}
+	}
+	if body.DiscountCode != nil {
+		if utf8.RuneCountInString(*body.DiscountCode) > 64 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.discount_code", *body.DiscountCode, utf8.RuneCountInString(*body.DiscountCode), 64, false))
+		}
+	}
+	return
+}
+
+// ValidateCreateRegistrationOnBehalfRequestBody runs the validations defined
+// on CreateRegistrationOnBehalfRequestBody
+func ValidateCreateRegistrationOnBehalfRequestBody(body *CreateRegistrationOnBehalfRequestBody) (err error) {
+	if body.AttendeeEmail == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("attendee_email", "body"))
+	}
+	if body.RegistrationTypeID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("registration_type_id", "body"))
+	}
+	if body.AdmissionItemID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("admission_item_id", "body"))
+	}
+	if body.FormRevision == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("form_revision", "body"))
+	}
+	if body.Answers == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("answers", "body"))
+	}
+	if body.Contact == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("contact", "body"))
+	}
+	if body.AttendeeEmail != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.attendee_email", *body.AttendeeEmail, goa.FormatEmail))
+		if utf8.RuneCountInString(*body.AttendeeEmail) > 254 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.attendee_email", *body.AttendeeEmail, utf8.RuneCountInString(*body.AttendeeEmail), 254, false))
+		}
 	}
 	if body.RegistrationTypeID != nil {
 		if utf8.RuneCountInString(*body.RegistrationTypeID) < 1 {
