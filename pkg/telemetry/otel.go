@@ -338,7 +338,7 @@ var pathAttributes = []attribute.Key{"url.path", "http.target"}
 
 // pathWords are the literal segments of the service's routes (design/design.go).
 var pathWords = []string{"livez", "readyz", "events", "registration-form", "registrations", "registration",
-	"status", "webhooks", "cvent"}
+	"status", "webhooks", "cvent", "companies", "company-codes"}
 
 // PathTemplate returns path with each UUID replaced by {id} and every other
 // segment that is not a literal of the service's routes by {redacted}, so a

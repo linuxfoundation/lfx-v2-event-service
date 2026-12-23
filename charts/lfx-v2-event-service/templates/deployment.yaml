@@ -88,6 +88,10 @@ spec:
             value: {{ .Values.registrationEdit.enabled | toString | quote }}
           - name: REGISTRATION_DISCOUNTS_ENABLED
             value: {{ .Values.registrationDiscounts.enabled | toString | quote }}
+          - name: COMPANY_CODES_ENABLED
+            value: {{ .Values.companyCodes.enabled | toString | quote }}
+          - name: COMPANY_CODES_BUCKET
+            value: {{ .Values.nats.company_codes_kv_bucket.name | quote }}
           - name: CONFIRMATION_EMAIL_ENABLED
             value: {{ .Values.confirmationEmail.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_FROM

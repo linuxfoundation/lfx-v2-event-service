@@ -291,9 +291,13 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 // did not process the request (4xx, including 429) keep their own reasons.
 func (c *Client) write(ctx context.Context, method, path string, body any, out any) error {
 	log := slog.With("cvent_method", method, "cvent_path", pathTemplate(path))
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fail(ReasonInvalidInput, 0)
+	// A nil body sends none, as Cvent's link operations take none.
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return fail(ReasonInvalidInput, 0)
+		}
 	}
 	if c.quotaPaused() {
 		return fail(ReasonQuotaExhausted, 0)

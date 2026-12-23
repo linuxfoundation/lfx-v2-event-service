@@ -160,6 +160,67 @@ spec:
             values:
               aud: {{ .Values.app.audience }}
     {{- end }}
+    {{- if .Values.companyCodes.enabled }}
+    # Issuing and listing company codes, which answers the codes, is for who
+    # may issue them: companyCodes.issuer, an OpenFGA check, so who may issue
+    # is a permission and not code. The service refuses an impersonated
+    # session (#145).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:issue"
+      match:
+        methods:
+          - GET
+          - POST
+        routes:
+          - path: /events/:event_uid/company-codes
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: {{ required "companyCodes.issuer.relation is required" .Values.companyCodes.issuer.relation | quote }}
+              object: {{ required "companyCodes.issuer.object is required" .Values.companyCodes.issuer.object | quote }}
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    # Revealing a company's code is for that company's writers. The service
+    # checks the path's company against the record (#145).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:reveal"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:event_uid/companies/:company_uid/company-codes/:uid
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: writer
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    {{- end }}
     # Which registration features the service offers for an event. It reads
     # the service's configuration only and says nothing about the caller, so
     # any signed-in user may read it. No OpenFGA relation applies.

@@ -29,6 +29,9 @@ type Endpoints struct {
 	GetMyRegistration         goa.Endpoint
 	GetEventSettings          goa.Endpoint
 	ResolveEvent              goa.Endpoint
+	CreateCompanyCode         goa.Endpoint
+	ListCompanyCodes          goa.Endpoint
+	GetCompanyCode            goa.Endpoint
 	ValidateCventWebhook      goa.Endpoint
 	ReceiveCventWebhook       goa.Endpoint
 	ReceiveCventWebhookRouted goa.Endpoint
@@ -70,6 +73,9 @@ func NewEndpoints(s Service) *Endpoints {
 		GetMyRegistration:         NewGetMyRegistrationEndpoint(s, a.JWTAuth),
 		GetEventSettings:          NewGetEventSettingsEndpoint(s, a.JWTAuth),
 		ResolveEvent:              NewResolveEventEndpoint(s, a.JWTAuth),
+		CreateCompanyCode:         NewCreateCompanyCodeEndpoint(s, a.JWTAuth),
+		ListCompanyCodes:          NewListCompanyCodesEndpoint(s, a.JWTAuth),
+		GetCompanyCode:            NewGetCompanyCodeEndpoint(s, a.JWTAuth),
 		ValidateCventWebhook:      NewValidateCventWebhookEndpoint(s),
 		ReceiveCventWebhook:       NewReceiveCventWebhookEndpoint(s),
 		ReceiveCventWebhookRouted: NewReceiveCventWebhookRoutedEndpoint(s),
@@ -91,6 +97,9 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetMyRegistration = m(e.GetMyRegistration)
 	e.GetEventSettings = m(e.GetEventSettings)
 	e.ResolveEvent = m(e.ResolveEvent)
+	e.CreateCompanyCode = m(e.CreateCompanyCode)
+	e.ListCompanyCodes = m(e.ListCompanyCodes)
+	e.GetCompanyCode = m(e.GetCompanyCode)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
 	e.ReceiveCventWebhookRouted = m(e.ReceiveCventWebhookRouted)
@@ -339,6 +348,75 @@ func NewResolveEventEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endp
 			return nil, err
 		}
 		return s.ResolveEvent(ctx, p)
+	}
+}
+
+// NewCreateCompanyCodeEndpoint returns an endpoint function that calls the
+// method "create-company-code" of service "lfx_v2_event_service".
+func NewCreateCompanyCodeEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*CreateCompanyCodePayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.CreateCompanyCode(ctx, p)
+	}
+}
+
+// NewListCompanyCodesEndpoint returns an endpoint function that calls the
+// method "list-company-codes" of service "lfx_v2_event_service".
+func NewListCompanyCodesEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ListCompanyCodesPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListCompanyCodes(ctx, p)
+	}
+}
+
+// NewGetCompanyCodeEndpoint returns an endpoint function that calls the method
+// "get-company-code" of service "lfx_v2_event_service".
+func NewGetCompanyCodeEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetCompanyCodePayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetCompanyCode(ctx, p)
 	}
 }
 

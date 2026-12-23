@@ -1,0 +1,516 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package companycodes
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"math/big"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// Errors the API maps to responses. None carries a submitted value or a code.
+var (
+	// ErrNotAvailable means the event is not one company codes are issued for.
+	ErrNotAvailable = errors.New("company codes are not available for this event")
+	ErrNotFound     = errors.New("no such company code")
+	ErrInvalid      = errors.New("the company code request is not valid")
+	// ErrConflict means the Idempotency-Key was used for another request.
+	ErrConflict = errors.New("the idempotency key was used for a different request")
+	// ErrUnavailable means Cvent or the store could not complete the call.
+	// The same request may be sent again with the same Idempotency-Key.
+	ErrUnavailable = errors.New("the company code could not be completed")
+)
+
+// Methods a code takes its value off with.
+const (
+	MethodPercent = "percent"
+	MethodAmount  = "amount"
+)
+
+const (
+	codePrefix = "LFX-"
+	// codeAlphabet leaves out 0, O, 1, I and L, which are read for each other.
+	codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+	codeRandom   = 14
+	hintLength   = 4
+
+	maxNameRunes = 200
+	maxItems     = 20
+	maxAmount    = 1_000_000
+
+	// createTimeout bounds creating a code, which goes on after the caller
+	// leaves so what Cvent did is recorded.
+	createTimeout = 60 * time.Second
+	// giveUpAfter is how long a code Cvent may have created is looked for
+	// before it is given up.
+	giveUpAfter = 5 * time.Minute
+)
+
+// companyUID is a Salesforce account id in its 18-character form, the b2b_org
+// uid. It is put in an FGA object and an index tag, so nothing else passes.
+var companyUID = regexp.MustCompile(`^[A-Za-z0-9]{18}$`)
+
+// Events says which events are configured, and their Cvent events.
+type Events interface {
+	ServedAs(key string) (string, bool)
+	CventEventID(eventUID string) (string, bool)
+}
+
+// Cvent is what company codes need of Cvent.
+type Cvent interface {
+	ListAdmissionItems(ctx context.Context, eventID string) ([]cvent.AdmissionItem, error)
+	ListFeeItems(ctx context.Context, eventID string) ([]cvent.FeeItem, error)
+	CreateDiscount(ctx context.Context, discount cvent.NewDiscount) (string, error)
+	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
+	ListDiscountStates(ctx context.Context, eventID string) ([]cvent.DiscountState, error)
+	ListDiscountedItems(ctx context.Context, eventID string) ([]cvent.DiscountedItem, error)
+}
+
+// Request is a code to issue. CreatedBy is the issuer's principal, from
+// their token.
+type Request struct {
+	EventUID, IdempotencyKey, CreatedBy string
+	CompanyUID, CompanyName             string
+	EventSlug, EventName                string
+	Method                              string
+	Value                               float64
+	Capacity                            int
+	ExpiresOn                           string
+	AdmissionItemIDs                    []string
+}
+
+// Code is a company code as its issuer and its company's admins read it.
+type Code struct {
+	UID, EventUID, EventSlug, EventName string
+	CompanyUID, CompanyName             string
+	Method                              string
+	Value                               float64
+	Currency                            string
+	Capacity, Used                      int
+	ExpiresOn                           string
+	Active                              bool
+	CodeHint                            string
+	CreatedAt, UpdatedAt                time.Time
+	// Code is the discount code itself: never log it.
+	Code string
+}
+
+// Codes issues and reads company codes.
+type Codes struct {
+	store  *Store
+	events Events
+	cvent  Cvent
+	now    func() time.Time
+}
+
+// New returns a Codes on the store, calling Cvent with client.
+func New(store *Store, events Events, client Cvent) *Codes {
+	return &Codes{store: store, events: events, cvent: client, now: time.Now}
+}
+
+// today is the last date that is still today somewhere a code may be used.
+func today(now time.Time) string { return now.UTC().Add(-12 * time.Hour).Format(time.DateOnly) }
+
+// event returns the event a key is served under and its Cvent event.
+func (c *Codes) event(key string) (string, string, error) {
+	uid, ok := c.events.ServedAs(key)
+	if !ok {
+		return "", "", ErrNotAvailable
+	}
+	cventID, ok := c.events.CventEventID(uid)
+	if !ok {
+		return "", "", ErrNotAvailable
+	}
+	return uid, cventID, nil
+}
+
+// Create issues a code. The same Idempotency-Key and request return the same
+// code; a create whose outcome is unknown is looked up in Cvent and never
+// sent again.
+func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
+	eventUID, cventID, err := c.event(req.EventUID)
+	if err != nil {
+		return nil, err
+	}
+	req.EventUID = eventUID
+	req.AdmissionItemIDs = slices.Compact(slices.Sorted(slices.Values(req.AdmissionItemIDs)))
+	if err := c.check(req); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createTimeout)
+	defer cancel()
+
+	uid := c.store.uid(eventUID, req.CreatedBy, req.IdempotencyKey)
+	key := c.store.recordKey(eventUID, uid)
+	fingerprint, err := c.fingerprint(req)
+	if err != nil {
+		return nil, err
+	}
+	existing, _, err := c.store.get(ctx, key)
+	if err != nil {
+		return nil, unavailable(ctx, "company code not read", uid, err)
+	}
+	if existing != nil {
+		return c.replay(ctx, key, existing, fingerprint)
+	}
+
+	// An expired code is refused only for a new request: a replay of one
+	// issued before still returns it.
+	if req.ExpiresOn < today(c.now()) {
+		return nil, ErrInvalid
+	}
+	currency, err := c.checkEvent(ctx, cventID, req)
+	if err != nil {
+		return nil, err
+	}
+	code, err := newCode()
+	if err != nil {
+		return nil, unavailable(ctx, "company code not generated", uid, err)
+	}
+	r, err := c.newRecord(req, uid, cventID, currency, code, fingerprint)
+	if err != nil {
+		return nil, unavailable(ctx, "company code not sealed", uid, err)
+	}
+	if err := c.store.create(ctx, r); errors.Is(err, errExists) {
+		// Another request with this key got there first.
+		existing, _, err = c.store.get(ctx, key)
+		if err != nil || existing == nil {
+			return nil, unavailable(ctx, "company code not read", uid, err)
+		}
+		return c.replay(ctx, key, existing, fingerprint)
+	} else if err != nil {
+		return nil, unavailable(ctx, "company code not recorded", uid, err)
+	}
+
+	discountID, err := c.cvent.CreateDiscount(ctx, cvent.NewDiscount{
+		EventID: cventID, Name: discountName(req.CompanyName, r.CodeHint), Code: code,
+		Note: truncate("Issued in LFX to "+req.CompanyName+" ("+req.CompanyUID+")", cvent.MaxDiscountNote),
+		Kind: cvent.DiscountKind(req.Method), Value: req.Value, Capacity: req.Capacity,
+		EffectiveTo: req.ExpiresOn, ForAgendaItems: len(req.AdmissionItemIDs) > 0,
+	})
+	switch {
+	case err == nil:
+		if r, err = c.store.update(ctx, key, func(r *record) bool { r.DiscountID = discountID; return true }); err != nil {
+			return nil, unavailable(ctx, "company code not recorded", uid, err)
+		}
+	case cvent.IsReason(err, cvent.ReasonOutcomeUnknown):
+		logCvent(ctx, "company code create outcome unknown", uid, err)
+	default:
+		// Cvent did not process it, so the key is free again.
+		logCvent(ctx, "company code not created", uid, err)
+		if rerr := c.store.remove(ctx, key); rerr != nil {
+			slog.ErrorContext(ctx, "company code reservation not removed", "code_uid", uid, log.ErrKey, rerr)
+		}
+		if cvent.IsReason(err, cvent.ReasonRejected) || cvent.IsReason(err, cvent.ReasonInvalidInput) {
+			return nil, ErrInvalid
+		}
+		return nil, ErrUnavailable
+	}
+	return c.finish(ctx, key, r, nil)
+}
+
+// replay answers a request whose record already exists.
+func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint string) (*Code, error) {
+	if r.Fingerprint != fingerprint {
+		return nil, ErrConflict
+	}
+	return c.finish(ctx, key, r, nil)
+}
+
+// finish brings a record to ready: it finds a code whose create outcome is
+// unknown, by matching the code in the event's discounts, and links its
+// admission items. states are the event's discounts, read when nil.
+func (c *Codes) finish(ctx context.Context, key string, r *record, states []cvent.DiscountState) (*Code, error) {
+	switch r.State {
+	case stateReady:
+		return c.open(r)
+	case stateFailed:
+		if r.Rejected {
+			return nil, ErrInvalid
+		}
+		return nil, ErrUnavailable
+	}
+	if r.DiscountID == "" {
+		code, err := c.store.sealer.Open(r.Code, r.UID+"/code")
+		if err != nil {
+			return nil, unavailable(ctx, "company code cannot be opened", r.UID, err)
+		}
+		if states == nil {
+			if states, err = c.cvent.ListDiscountStates(ctx, r.CventEventID); err != nil {
+				logCvent(ctx, "company code not looked up", r.UID, err)
+				return nil, ErrUnavailable
+			}
+		}
+		i := slices.IndexFunc(states, func(s cvent.DiscountState) bool { return strings.EqualFold(s.Code, code) })
+		if i < 0 {
+			if c.now().Sub(r.SentAt) > giveUpAfter {
+				slog.ErrorContext(ctx, "company code given up: not found in Cvent", "code_uid", r.UID, "event_uid", r.EventUID)
+				if _, err := c.store.update(ctx, key, func(r *record) bool {
+					if r.State != statePending {
+						return false
+					}
+					r.State = stateFailed
+					return true
+				}); err != nil {
+					slog.ErrorContext(ctx, "company code not recorded", "code_uid", r.UID, log.ErrKey, err)
+				}
+			}
+			return nil, ErrUnavailable
+		}
+		id, uid := states[i].ID, r.UID
+		if r, err = c.store.update(ctx, key, func(r *record) bool { r.DiscountID = id; return true }); err != nil {
+			return nil, unavailable(ctx, "company code not recorded", uid, err)
+		}
+	}
+	for _, item := range r.AdmissionItemIDs {
+		if err := c.cvent.LinkDiscountItem(ctx, r.CventEventID, r.DiscountID, item); err != nil {
+			logCvent(ctx, "company code admission item not linked", r.UID, err)
+			if !cvent.IsReason(err, cvent.ReasonRejected) && !cvent.IsReason(err, cvent.ReasonInvalidInput) {
+				return nil, ErrUnavailable
+			}
+			if _, uerr := c.store.update(ctx, key, func(r *record) bool {
+				r.State, r.Rejected = stateFailed, true
+				return true
+			}); uerr != nil {
+				slog.ErrorContext(ctx, "company code not recorded", "code_uid", r.UID, log.ErrKey, uerr)
+			}
+			return nil, ErrInvalid
+		}
+	}
+	ready, err := c.store.update(ctx, key, func(current *record) bool {
+		if current.State != statePending {
+			return false
+		}
+		current.State, current.Active, current.UpdatedAt = stateReady, true, c.now().UTC()
+		current.Revision++
+		return true
+	})
+	if err != nil {
+		return nil, unavailable(ctx, "company code not recorded", r.UID, err)
+	}
+	slog.InfoContext(ctx, "company code ready", "code_uid", ready.UID, "event_uid", ready.EventUID)
+	return c.open(ready)
+}
+
+// List returns the event's codes, newest first.
+func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
+	eventUID, _, err := c.event(eventKey)
+	if err != nil {
+		return nil, err
+	}
+	records, err := c.store.records(ctx, recordPrefix+c.store.eventKey(eventUID)+".")
+	if err != nil {
+		return nil, unavailable(ctx, "company codes not listed", "", err)
+	}
+	out := []*Code{}
+	for _, r := range records {
+		if r.State != stateReady {
+			continue
+		}
+		code, err := c.open(r)
+		if err != nil {
+			continue
+		}
+		out = append(out, code)
+	}
+	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return out, nil
+}
+
+// Get returns one code of one company. Another company's code is not found.
+func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, error) {
+	eventUID, _, err := c.event(eventKey)
+	if err != nil {
+		return nil, err
+	}
+	if !cvent.IsID(uid) {
+		return nil, ErrNotFound
+	}
+	r, _, err := c.store.get(ctx, c.store.recordKey(eventUID, strings.ToLower(uid)))
+	if err != nil {
+		return nil, unavailable(ctx, "company code not read", uid, err)
+	}
+	if r == nil || r.State != stateReady || r.CompanyUID != company {
+		return nil, ErrNotFound
+	}
+	return c.open(r)
+}
+
+// open returns the record with its code.
+func (c *Codes) open(r *record) (*Code, error) {
+	code, err := c.store.sealer.Open(r.Code, r.UID+"/code")
+	if err != nil {
+		slog.Error("company code cannot be opened", "code_uid", r.UID)
+		return nil, ErrUnavailable
+	}
+	return &Code{
+		UID: r.UID, EventUID: r.EventUID, EventSlug: r.EventSlug, EventName: r.EventName,
+		CompanyUID: r.CompanyUID, CompanyName: r.CompanyName, Method: r.Method, Value: r.Value,
+		Currency: r.Currency, Capacity: r.Capacity, Used: r.Used, ExpiresOn: r.ExpiresOn,
+		Active: r.Active && r.ExpiresOn >= today(c.now()), CodeHint: r.CodeHint,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Code: code,
+	}, nil
+}
+
+// check refuses a request that cannot be a code, before anything is read.
+func (c *Codes) check(req Request) error {
+	switch req.Method {
+	case MethodPercent:
+		if !(req.Value > 0 && req.Value <= 100) {
+			return ErrInvalid
+		}
+	case MethodAmount:
+		cents := req.Value * 100
+		if !(req.Value > 0 && req.Value <= maxAmount) || math.Abs(cents-math.Round(cents)) > 1e-6 {
+			return ErrInvalid
+		}
+	default:
+		return ErrInvalid
+	}
+	if _, err := time.Parse(time.DateOnly, req.ExpiresOn); err != nil {
+		return ErrInvalid
+	}
+	if req.Capacity < 1 || req.Capacity > cvent.MaxDiscountCapacity || !companyUID.MatchString(req.CompanyUID) ||
+		req.IdempotencyKey == "" || req.CreatedBy == "" || len(req.AdmissionItemIDs) > maxItems ||
+		!text(req.CompanyName) || !text(req.EventName) || !text(req.EventSlug) {
+		return ErrInvalid
+	}
+	for _, id := range req.AdmissionItemIDs {
+		if !cvent.IsID(id) {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+// checkEvent checks the admission items against the event's, so no code is
+// created that cannot be limited as asked, and reads the currency of an
+// amount.
+func (c *Codes) checkEvent(ctx context.Context, cventID string, req Request) (string, error) {
+	if len(req.AdmissionItemIDs) > 0 {
+		items, err := c.cvent.ListAdmissionItems(ctx, cventID)
+		if err != nil {
+			logCvent(ctx, "company code admission items not read", "", err)
+			return "", ErrUnavailable
+		}
+		for _, id := range req.AdmissionItemIDs {
+			if !slices.ContainsFunc(items, func(i cvent.AdmissionItem) bool { return cvent.SameID(i.ID, id) }) {
+				return "", ErrInvalid
+			}
+		}
+	}
+	if req.Method != MethodAmount {
+		return "", nil
+	}
+	fees, err := c.cvent.ListFeeItems(ctx, cventID)
+	if err != nil {
+		logCvent(ctx, "company code currency not read", "", err)
+		return "", ErrUnavailable
+	}
+	// An amount means nothing without its currency: the event's fees must
+	// name one, and only one.
+	currency := ""
+	for _, fee := range fees {
+		switch {
+		case fee.Currency == "" || fee.Currency == currency:
+		case currency == "":
+			currency = fee.Currency
+		default:
+			return "", ErrInvalid
+		}
+	}
+	if currency == "" {
+		return "", ErrInvalid
+	}
+	return currency, nil
+}
+
+func (c *Codes) fingerprint(req Request) (string, error) {
+	b, err := json.Marshal([]any{req.CompanyUID, req.CompanyName, req.EventSlug, req.EventName,
+		req.Method, req.Value, req.Capacity, req.ExpiresOn, req.AdmissionItemIDs})
+	if err != nil {
+		return "", err
+	}
+	return c.store.sealer.Hash("request", string(b)), nil
+}
+
+func (c *Codes) newRecord(req Request, uid, cventID, currency, code, fingerprint string) (*record, error) {
+	sealed, err := c.store.sealer.Seal(code, uid+"/code")
+	if err != nil {
+		return nil, err
+	}
+	createdBy, err := c.store.sealer.Seal(req.CreatedBy, uid+"/created_by")
+	if err != nil {
+		return nil, err
+	}
+	now := c.now().UTC()
+	return &record{
+		Version: 1, UID: uid, EventUID: req.EventUID, CventEventID: cventID,
+		EventSlug: req.EventSlug, EventName: req.EventName,
+		CompanyUID: req.CompanyUID, CompanyName: req.CompanyName,
+		Method: req.Method, Value: req.Value, Currency: currency, Capacity: req.Capacity,
+		ExpiresOn: req.ExpiresOn, CodeHint: code[len(code)-hintLength:], Code: sealed, CreatedBy: createdBy,
+		AdmissionItemIDs: req.AdmissionItemIDs, State: statePending, Fingerprint: fingerprint,
+		SentAt: now, CreatedAt: now, UpdatedAt: now,
+	}, nil
+}
+
+func newCode() (string, error) {
+	b := []byte(codePrefix)
+	for range codeRandom {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(codeAlphabet))))
+		if err != nil {
+			return "", err
+		}
+		b = append(b, codeAlphabet[n.Int64()])
+	}
+	return string(b), nil
+}
+
+// discountName is what Cvent's reports show: the company, and the code's
+// hint to tell its codes apart.
+func discountName(company, hint string) string {
+	return truncate("LFX "+company, cvent.MaxDiscountName-hintLength-1) + " " + hint
+}
+
+func truncate(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:limit]))
+}
+
+func text(s string) bool {
+	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= maxNameRunes &&
+		!strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// logCvent logs a failed Cvent call by its reason only. A refusal of the
+// service's own access is an ERROR: only an operator can add a scope.
+func logCvent(ctx context.Context, msg, uid string, err error) {
+	level := slog.LevelWarn
+	if cvent.IsReason(err, cvent.ReasonForbidden) || cvent.IsReason(err, cvent.ReasonUnauthorized) {
+		level = slog.LevelError
+	}
+	slog.Log(ctx, level, msg, "code_uid", uid, "reason", cvent.ReasonOf(err))
+}
+
+func unavailable(ctx context.Context, msg, uid string, err error) error {
+	slog.ErrorContext(ctx, msg, "code_uid", uid, log.ErrKey, err)
+	return fmt.Errorf("%w", ErrUnavailable)
+}

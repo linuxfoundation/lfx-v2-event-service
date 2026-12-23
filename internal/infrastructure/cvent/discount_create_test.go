@@ -1,0 +1,135 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package cvent
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const newCodeValue = "LFX-CANARY234567"
+
+func newDiscount() NewDiscount {
+	return NewDiscount{EventID: eventID, Name: "LFX Example 4567", Code: newCodeValue, Note: "note",
+		Kind: DiscountPercent, Value: 100, Capacity: 5, EffectiveTo: "2027-03-31"}
+}
+
+func TestCreateDiscountSendsTheCodeOnceWithTheLimits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind  DiscountKind
+		value float64
+		items bool
+		want  string
+	}{
+		"percent of any ticket": {DiscountPercent, 100, false, "BY_PERCENTAGE"},
+		"amount off items":      {DiscountAmount, 25.5, true, "BY_AMOUNT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			var got map[string]any
+			c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+				body, _ := io.ReadAll(r.Body)
+				_ = json.Unmarshal(body, &got)
+				writeJSON(w, http.StatusCreated, map[string]any{"id": itemID})
+			})
+			d := newDiscount()
+			d.Kind, d.Value, d.ForAgendaItems = tc.kind, tc.value, tc.items
+
+			id, err := c.CreateDiscount(context.Background(), d)
+
+			require.NoError(t, err)
+			assert.Equal(t, itemID, id)
+			assert.Equal(t, []string{"POST /ea/events/" + eventID + "/discounts"}, fake.calls)
+			assert.Equal(t, map[string]any{
+				"type": "DISCOUNT_CODE", "name": "LFX Example 4567", "code": newCodeValue, "note": "note",
+				"method":   map[string]any{"type": tc.want, "value": tc.value},
+				"capacity": map[string]any{"total": float64(5)}, "includeGuestsTowardsCapacity": true,
+				"effectiveTo": "2027-03-31", "active": true, "stackable": false, "autoApply": false,
+				"applyToAllAgendaItems": tc.items,
+			}, got)
+			assert.NotContains(t, logs.String(), "CANARY")
+		})
+	}
+}
+
+func TestCreateDiscountOutcomes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   map[string]any
+		want   Reason
+	}{
+		"server error":  {http.StatusInternalServerError, nil, ReasonOutcomeUnknown},
+		"no id":         {http.StatusCreated, map[string]any{}, ReasonOutcomeUnknown},
+		"refused":       {http.StatusBadRequest, map[string]any{"message": newCodeValue}, ReasonRejected},
+		"missing scope": {http.StatusForbidden, nil, ReasonForbidden},
+	} {
+		logs := captureLogs(t)
+		c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+			writeJSON(w, tc.status, tc.body)
+		})
+		_, err := c.CreateDiscount(context.Background(), newDiscount())
+		assert.Equal(t, tc.want, reason(t, err), name)
+		assert.Equal(t, 1, fake.callCount(), "%s: a create is never sent again", name)
+		assert.NotContains(t, logs.String(), "CANARY", name)
+		assert.NotContains(t, err.Error(), "CANARY", name)
+	}
+}
+
+func TestLinkDiscountItemSendsNoBody(t *testing.T) {
+	var body []byte
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	require.NoError(t, c.LinkDiscountItem(context.Background(), eventID, itemID, orderItem))
+
+	assert.Equal(t, []string{"PUT /ea/events/" + eventID + "/discounts/" + itemID + "/agenda-items/" + orderItem}, fake.calls)
+	assert.Empty(t, body)
+}
+
+func TestListDiscountStatesAndDiscountedItems(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, n int) {
+		if n == 1 {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": itemID, "code": "A", "active": true, "capacity": map[string]any{"used": 2}},
+				map[string]any{"id": orderID, "type": "VOLUME_DISCOUNT"},
+			}})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": "1", "active": true, "discounts": []any{map[string]any{"id": itemID, "code": "A"}}},
+			map[string]any{"id": "2", "active": false, "deleted": true, "discounts": []any{map[string]any{"code": "A"}}},
+			map[string]any{"id": "3", "active": true},
+		}})
+	})
+
+	states, err := c.ListDiscountStates(context.Background(), eventID)
+	require.NoError(t, err)
+	two, active := 2, true
+	assert.Equal(t, []DiscountState{{ID: itemID, Code: "A", Active: &active, Used: &two}}, states)
+
+	lines, err := c.ListDiscountedItems(context.Background(), eventID)
+	require.NoError(t, err)
+	assert.Equal(t, []DiscountedItem{
+		{Active: true, Discounts: []ItemDiscount{{ID: itemID, Code: "A"}}},
+		{Deleted: true, Discounts: []ItemDiscount{{Code: "A"}}},
+	}, lines)
+}
+
+func TestAnUnreadableDiscountedItemFailsTheCount(t *testing.T) {
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+			map[string]any{"id": "1", "discounts": []any{map[string]any{"code": "A"}}},
+		}})
+	})
+	_, err := c.ListDiscountedItems(context.Background(), eventID)
+	assert.Equal(t, ReasonBadResponse, reason(t, err), "leaving it out would undercount")
+}

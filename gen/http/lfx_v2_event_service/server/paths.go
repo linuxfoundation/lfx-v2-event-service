@@ -69,6 +69,21 @@ func ResolveEventLfxV2EventServicePath() string {
 	return "/events/resolve"
 }
 
+// CreateCompanyCodeLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service create-company-code HTTP endpoint.
+func CreateCompanyCodeLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/company-codes", eventUID)
+}
+
+// ListCompanyCodesLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service list-company-codes HTTP endpoint.
+func ListCompanyCodesLfxV2EventServicePath(eventUID string) string {
+	return fmt.Sprintf("/events/%v/company-codes", eventUID)
+}
+
+// GetCompanyCodeLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-company-code HTTP endpoint.
+func GetCompanyCodeLfxV2EventServicePath(eventUID string, companyUID string, uid string) string {
+	return fmt.Sprintf("/events/%v/companies/%v/company-codes/%v", eventUID, companyUID, uid)
+}
+
 // ValidateCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service validate-cvent-webhook HTTP endpoint.
 func ValidateCventWebhookLfxV2EventServicePath() string {
 	return "/webhooks/cvent"

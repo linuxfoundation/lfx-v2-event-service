@@ -143,6 +143,7 @@ Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND
 | `REGISTRATION_EDIT_ENABLED` | `GET`/`PUT /registrations/{registration_uid}…` (edit) | Native registration |
 | `REGISTRATION_CANCEL_ENABLED` | `DELETE /registrations/{registration_uid}` | Native registration |
 | `REGISTRATION_DISCOUNTS_ENABLED` | `POST /events/{event_uid}/registration-discount-check` and the `discount_code` of a submission | Native registration, and Cvent scopes the production app may lack (see Discount codes) |
+| `COMPANY_CODES_ENABLED` | The company code routes, their use count and their publication to the index (see Company codes) | Native registration, the company codes bucket, `event/event-discounts:write` on the Cvent app, and members of the issuer team |
 | `CVENT_WEBHOOK_TOKEN` | `/webhooks/cvent` and its consumer | The webhook stream; the webhook configured in Cvent |
 | `INDEX_PUBLISHING_ENABLED` | Publishing to the LFX index and FGA | The `event_registration` FGA type (lfx-v2-helm#197) |
 | `CONFIRMATION_EMAIL_ENABLED` | The LFX confirmation email | The email service and `CONFIRMATION_EMAIL_MY_EVENTS_URL` |
@@ -159,6 +160,7 @@ Each replica paces its calls (`CVENT_REQUESTS_PER_SECOND`, and `CVENT_BACKGROUND
 | `internal/attempts/` | The state store: attempts, reservations, claims, marks, quota pause and retention. |
 | `internal/webhook/` | The Cvent webhook receiver, queue and consumer. |
 | `internal/indexing/` | The index and FGA publisher. |
+| `internal/companycodes/` | Company codes: the records, create and reveal, the use count and their publisher. |
 | `internal/confirmation/` | The confirmation email: templates, sender and mailer. |
 | `internal/infrastructure/` | Cvent client, configuration, JWT auth, NATS and the LFX profile reader. |
 | `internal/container/` | Wiring of all of the above from the configuration. |
@@ -520,6 +522,8 @@ The service reads its configuration from environment variables; the Helm chart s
 | `INDEX_PUBLISHING_ENABLED` | `false` | Publishes registrations to the LFX index and FGA (see Index and FGA publication). Needs the state bucket, the platform's OpenFGA model with `event_registration`, and an indexer that answers `lfx.indexer.index.<type>`. |
 | `REGISTRATION_FORM_REUSE` | `5m` | How long an event's form read from Cvent is reused by every replica's form opens and submissions (Go duration, `0` to `1h`), kept in the state bucket. `0` reads Cvent on every form open and submission. A Cvent refusal of an attendee write drops the kept read, so the next one reads Cvent. |
 | `REGISTRATION_DISCOUNTS_ENABLED` | `false` | Turns on discount codes (see Discount codes). Needs native registration and the Cvent scopes listed there; at startup the service warns, naming scopes only, when the Cvent app does not show them. |
+| `COMPANY_CODES_ENABLED` | `false` | Turns on company codes (see Company codes). Needs native registration and the Cvent scopes listed there. |
+| `COMPANY_CODES_BUCKET` | `event-company-codes` | NATS KV bucket of company code records. It must exist and have no TTL. |
 | `REGISTRATION_CANCEL_ENABLED` | `false` | Turns on `DELETE /registrations/{registration_uid}` (see Cancelling a registration). Needs native registration; Cvent sends whatever cancellation email the event is set up to send. |
 | `REGISTRATION_EDIT_ENABLED` | `false` | Turns on `GET /registrations/{registration_uid}/form` and `PUT /registrations/{registration_uid}` (see Editing a registration's answers). Needs native registration; Cvent sends whatever email the event is set up to send for a change. |
 | `CONFIRMATION_EMAIL_ENABLED` | `false` | Sends the LFX confirmation email of each registration made here once Cvent confirms it (see Confirmation email). Needs the state bucket, Cvent, and the email service on `lfx.email-service.send_email`. Production needs it, since Cvent sends none. |
@@ -704,6 +708,7 @@ Behind `REGISTRATION_DISCOUNTS_ENABLED` (off by default; [lfx-self-serve#6555](h
 | `event/orders:read` | the order and its items |
 | `event/discounts:write` | `PUT /events/{id}/orders/{orderId}/items/{itemId}/discounts/{code}` |
 | `event/transactions:write` | `POST /events/{id}/transactions` (the refund) |
+| `event/event-discounts:write` | `POST /events/{id}/discounts` and its agenda item links (company codes only) |
 
 With the flag on, the service logs a warning at startup, naming scopes and nothing secret, when Cvent's token response shows the app lacks one, or does not list scopes so they cannot be checked. Without the scopes, discount checks answer `503` and applies fail; no registration is shown as done.
 
@@ -718,6 +723,26 @@ With the flag on, the service logs a warning at startup, naming scopes and nothi
 **Cancelling** a discounted registration is the usual cancel. The order is left as the discount left it, with nothing owed; what Cvent does with a refunded $0 order on cancel is to be verified on the test event.
 
 **Verify before turning it on.** The order-item lookup (`GET /events/{id}/orders/{orderId}/items`) and the field names of the discounts list are not yet verified against Cvent; see the PR's manual check.
+
+## Company codes
+
+Behind `COMPANY_CODES_ENABLED` (chart: `companyCodes.enabled`, off by default; [#145](https://github.com/linuxfoundation/lfx-v2-event-service/issues/145)). An issuer creates a Cvent discount code for a company; the company's admins read it; the service counts its uses. While off, the routes answer `404` and nothing is counted or published.
+
+| Route | Who (Heimdall) | Answer |
+| --- | --- | --- |
+| `POST /events/{event_uid}/company-codes` (`Idempotency-Key`) | `companyCodes.issuer`, by default `member` of `team:events` | `201`, the record and `code` |
+| `GET /events/{event_uid}/company-codes` | the same | `{codes: [...]}`, newest first |
+| `GET /events/{event_uid}/companies/{company_uid}/company-codes/{uid}` | `writer` of `b2b_org:{company_uid}` | the record and `code`; `404` for another company's |
+
+The create body is `{company_uid, company_name, event_slug, event_name, method: "percent"|"amount", value, capacity, expires_on, admission_item_ids?}`. `company_uid` is the 18-character Salesforce account id. The event must be configured with its Cvent event ID. An amount is in the currency of the event's fees, and is refused when they name none or several. Impersonated sessions are refused on every route. Errors: `400 invalid_request`, `403 impersonation_not_allowed`, `404 not_found`, `409 idempotency_conflict`, `429 rate_limited` (a burst of 10 per issuer, then one per 6 s per replica), `503 upstream_unavailable`.
+
+**In Cvent.** The service generates the code (`LFX-` and 14 random characters), names the discount `LFX <company> <last 4 of the code>`, and creates it never stackable and never applied automatically, counting guests toward its capacity, ending on `expires_on`, and linked to `admission_item_ids` when given. Cvent takes no idempotency key, so a create whose outcome is unknown is looked up in the event's discounts by code and never sent again; the same `Idempotency-Key` finishes it, or after 5 minutes without it in Cvent it is given up and a new key is needed. A code is not returned until its admission items are linked. Editing, deactivating and importing codes made in Cvent are not supported.
+
+**Uses.** Every 15 minutes one replica per event reads the event's order lines (`GET /events/{id}/orders/items`) and counts the active, not deleted lines that carry the code, however the person registered. Cvent's `capacity.used` is compared and a difference logged as `company code use counts differ`, with counts only. A read with a line it cannot read counts nothing, so `used` is never lowered by a partial read.
+
+**Index.** A code is published as `company_event_code` on `lfx.indexer.index.company_event_code` with the record and never the code, readable by the company's `writer`s (which cascades to parent and child companies): `public: false`, tags `b2b_org_uid:{company_uid}` and `event_uid:{event_uid}`, parent `b2b_org:{company_uid}`, and no FGA message. It does not depend on `INDEX_PUBLISHING_ENABLED`. Alert on `company_codes.publications` with outcome `dropped`.
+
+**Records.** The bucket `event-company-codes` is the only record of which company a code belongs to. It has no TTL and nothing is purged. The code and the issuer's LFID are encrypted with a key derived from `REGISTRATION_STATE_KEY`; only the last 4 characters of the code are kept in clear.
 
 ## Reconciliation
 

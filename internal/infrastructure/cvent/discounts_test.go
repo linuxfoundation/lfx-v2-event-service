@@ -375,7 +375,7 @@ func TestGrantedScopesComeFromTheTokenResponse(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, known)
-	assert.Equal(t, []string{"event/discounts:write", "event/transactions:write"},
+	assert.Equal(t, []string{"event/discounts:write", "event/event-discounts:write", "event/transactions:write"},
 		MissingScopes(scopes, RequiredDiscountScopes))
 
 	c, fake, _ = newTestClient(t, func(http.ResponseWriter, *http.Request, int) {})

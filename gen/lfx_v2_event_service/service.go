@@ -116,6 +116,19 @@ type Service interface {
 	// impersonated session may use it, and it is not rate-limited, since its Cvent
 	// reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
+	// Issue a Cvent discount code to a company (#145). Only when company codes are
+	// on; 404 otherwise. Heimdall admits only who may issue codes. The service
+	// generates the code, creates it in Cvent, never stackable or applied
+	// automatically, and records which company it belongs to. Replaying the same
+	// Idempotency-Key returns the same code. A create whose outcome is unknown is
+	// looked up in Cvent and never sent again.
+	CreateCompanyCode(context.Context, *CreateCompanyCodePayload) (res *CompanyCode, err error)
+	// List an event's company codes with the codes, newest first (#145). Only when
+	// company codes are on. Heimdall admits only who may issue codes.
+	ListCompanyCodes(context.Context, *ListCompanyCodesPayload) (res *CompanyCodeList, err error)
+	// Reveal one of a company's codes (#145). Only when company codes are on.
+	// Heimdall admits only the company's writers; a code of another company is 404.
+	GetCompanyCode(context.Context, *GetCompanyCodePayload) (res *CompanyCode, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
 	// the configured webhook token. This route is not behind Heimdall: Heimdall
@@ -160,7 +173,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [15]string{"livez", "readyz", "get-registration-form", "create-registration", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [18]string{"livez", "readyz", "get-registration-form", "create-registration", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -236,6 +249,52 @@ type CheckRegistrationDiscountPayload struct {
 	DiscountCode string
 }
 
+// CompanyCode is the result type of the lfx_v2_event_service service
+// create-company-code method.
+type CompanyCode struct {
+	// Record UID
+	UID string
+	// LFX event UID
+	EventUID string
+	// Event slug
+	EventSlug string
+	// Event name
+	EventName string
+	// The company's b2b_org uid
+	CompanyUID string
+	// Company name
+	CompanyName string
+	// percent or amount
+	Method string
+	// The percentage, or the amount in major units
+	Value float64
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string
+	// How many uses the code has
+	Capacity int
+	// Order lines that carry the code, counted every few minutes
+	Used int
+	// The last day the code works
+	ExpiresOn string
+	// Whether Cvent shows the code active and it has not expired
+	Active bool
+	// The end of the code, to tell codes apart
+	CodeHint string
+	// When it was issued
+	CreatedAt string
+	// When it last changed
+	UpdatedAt string
+	// The discount code. Do not log it or send it to analytics.
+	Code string
+}
+
+// CompanyCodeList is the result type of the lfx_v2_event_service service
+// list-company-codes method.
+type CompanyCodeList struct {
+	// Newest first
+	Codes []*CompanyCode
+}
+
 type ConflictError struct {
 	// Machine-readable error code
 	Code string
@@ -274,6 +333,37 @@ type ContactDetails struct {
 	PostalCode *string
 	// ISO 3166-1 alpha-2 country code
 	CountryCode *string
+}
+
+// CreateCompanyCodePayload is the payload type of the lfx_v2_event_service
+// service create-company-code method.
+type CreateCompanyCodePayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Caller-generated key for this code. Reuse it to recover a lost response; use
+	// a new one for a new code.
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id, the b2b_org uid
+	CompanyUID string
+	// Company name
+	CompanyName string
+	// Event slug
+	EventSlug string
+	// Event name
+	EventName string
+	// How the code takes its value off a price
+	Method string
+	// A percentage above 0 up to 100, or an amount in the event's currency with at
+	// most two decimals
+	Value float64
+	// How many uses the code has
+	Capacity int
+	// The last day the code works
+	ExpiresOn string
+	// The admission items the code is limited to; none means any ticket
+	AdmissionItemIds []string
 }
 
 // CreateRegistrationPayload is the payload type of the lfx_v2_event_service
@@ -458,6 +548,19 @@ type FormTicket struct {
 	RegistrationURL *string
 }
 
+// GetCompanyCodePayload is the payload type of the lfx_v2_event_service
+// service get-company-code method.
+type GetCompanyCodePayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
+	// Company code record UID
+	UID string
+}
+
 // GetEventSettingsPayload is the payload type of the lfx_v2_event_service
 // service get-event-settings method.
 type GetEventSettingsPayload struct {
@@ -508,6 +611,15 @@ type InternalServerError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// ListCompanyCodesPayload is the payload type of the lfx_v2_event_service
+// service list-company-codes method.
+type ListCompanyCodesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
 }
 
 type NotFoundError struct {

@@ -63,6 +63,18 @@ type Client struct {
 	// resolve-event endpoint.
 	ResolveEventDoer goahttp.Doer
 
+	// CreateCompanyCode Doer is the HTTP client used to make requests to the
+	// create-company-code endpoint.
+	CreateCompanyCodeDoer goahttp.Doer
+
+	// ListCompanyCodes Doer is the HTTP client used to make requests to the
+	// list-company-codes endpoint.
+	ListCompanyCodesDoer goahttp.Doer
+
+	// GetCompanyCode Doer is the HTTP client used to make requests to the
+	// get-company-code endpoint.
+	GetCompanyCodeDoer goahttp.Doer
+
 	// ValidateCventWebhook Doer is the HTTP client used to make requests to the
 	// validate-cvent-webhook endpoint.
 	ValidateCventWebhookDoer goahttp.Doer
@@ -115,6 +127,9 @@ func NewClient(
 		GetMyRegistrationDoer:         doer,
 		GetEventSettingsDoer:          doer,
 		ResolveEventDoer:              doer,
+		CreateCompanyCodeDoer:         doer,
+		ListCompanyCodesDoer:          doer,
+		GetCompanyCodeDoer:            doer,
 		ValidateCventWebhookDoer:      doer,
 		ReceiveCventWebhookDoer:       doer,
 		ReceiveCventWebhookRoutedDoer: doer,
@@ -399,6 +414,78 @@ func (c *Client) ResolveEvent() goa.Endpoint {
 		resp, err := c.ResolveEventDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "resolve-event", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// CreateCompanyCode returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service create-company-code server.
+func (c *Client) CreateCompanyCode() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeCreateCompanyCodeRequest(c.encoder)
+		decodeResponse = DecodeCreateCompanyCodeResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildCreateCompanyCodeRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.CreateCompanyCodeDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "create-company-code", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ListCompanyCodes returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service list-company-codes server.
+func (c *Client) ListCompanyCodes() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeListCompanyCodesRequest(c.encoder)
+		decodeResponse = DecodeListCompanyCodesResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildListCompanyCodesRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ListCompanyCodesDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "list-company-codes", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetCompanyCode returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-company-code server.
+func (c *Client) GetCompanyCode() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeGetCompanyCodeRequest(c.encoder)
+		decodeResponse = DecodeGetCompanyCodeResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetCompanyCodeRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetCompanyCodeDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-company-code", err)
 		}
 		return decodeResponse(resp)
 	}

@@ -32,15 +32,19 @@ type protector struct {
 }
 
 func newProtector(key []byte) (*protector, error) {
+	return newDomainProtector(key, "lfx-event-registrations")
+}
+
+func newDomainProtector(key []byte, domain string) (*protector, error) {
 	if len(key) != keyLength {
 		return nil, fmt.Errorf("registration state key must be %d bytes", keyLength)
 	}
 	// Separate keys for hashing and encryption, derived from the one secret.
-	hashKey, err := hkdf.Key(sha256.New, key, nil, "lfx-event-registrations/hash/v1", keyLength)
+	hashKey, err := hkdf.Key(sha256.New, key, nil, domain+"/hash/v1", keyLength)
 	if err != nil {
 		return nil, err
 	}
-	encKey, err := hkdf.Key(sha256.New, key, nil, "lfx-event-registrations/encrypt/v1", keyLength)
+	encKey, err := hkdf.Key(sha256.New, key, nil, domain+"/encrypt/v1", keyLength)
 	if err != nil {
 		return nil, err
 	}
@@ -95,3 +99,26 @@ func (p *protector) open(sealed, aad string) (string, error) {
 	}
 	return string(plaintext), nil
 }
+
+// Sealer protects the values another store of this service keeps, with keys
+// derived from the state key for that store's own domain, so a value sealed
+// there cannot be opened as a registration's, or the other way round.
+type Sealer struct{ p *protector }
+
+// NewSealer derives a sealer for domain from the state key.
+func NewSealer(key []byte, domain string) (*Sealer, error) {
+	p, err := newDomainProtector(key, domain)
+	if err != nil {
+		return nil, err
+	}
+	return &Sealer{p: p}, nil
+}
+
+// Hash returns a hex keyed hash of the parts.
+func (s *Sealer) Hash(parts ...string) string { return s.p.hash("sealer", parts...) }
+
+// Seal encrypts plaintext for the record named by aad.
+func (s *Sealer) Seal(plaintext, aad string) (string, error) { return s.p.seal(plaintext, aad) }
+
+// Open decrypts a value sealed for the record named by aad.
+func (s *Sealer) Open(sealed, aad string) (string, error) { return s.p.open(sealed, aad) }

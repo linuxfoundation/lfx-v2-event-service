@@ -500,6 +500,197 @@ func BuildResolveEventPayload(lfxV2EventServiceResolveEventCventEventID *string,
 	return v, nil
 }
 
+// BuildCreateCompanyCodePayload builds the payload for the
+// lfx_v2_event_service create-company-code endpoint from CLI flags.
+func BuildCreateCompanyCodePayload(lfxV2EventServiceCreateCompanyCodeBody *string, lfxV2EventServiceCreateCompanyCodeEventUID *string, lfxV2EventServiceCreateCompanyCodeBearerToken *string, lfxV2EventServiceCreateCompanyCodeIdempotencyKey *string) (*lfxv2eventservice.CreateCompanyCodePayload, error) {
+	var err error
+	var body CreateCompanyCodeRequestBody
+	{
+		if lfxV2EventServiceCreateCompanyCodeBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*lfxV2EventServiceCreateCompanyCodeBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"admission_item_ids\": [\n         \"Voluptatem atque aspernatur sunt voluptatem assumenda et.\",\n         \"Et eum temporibus consectetur.\",\n         \"Sequi assumenda dolores et aut.\"\n      ],\n      \"capacity\": 5,\n      \"company_name\": \"Example Corp\",\n      \"company_uid\": \"0014100000Te2QKAAZ\",\n      \"event_name\": \"Example Summit 2027\",\n      \"event_slug\": \"example-summit-2027\",\n      \"expires_on\": \"2027-03-31\",\n      \"method\": \"amount\",\n      \"value\": 100\n   }'")
+		}
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.company_uid", body.CompanyUID, "^[A-Za-z0-9]{18}$"))
+		if utf8.RuneCountInString(body.CompanyName) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.company_name", body.CompanyName, utf8.RuneCountInString(body.CompanyName), 1, true))
+		}
+		if utf8.RuneCountInString(body.CompanyName) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.company_name", body.CompanyName, utf8.RuneCountInString(body.CompanyName), 200, false))
+		}
+		if utf8.RuneCountInString(body.EventSlug) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_slug", body.EventSlug, utf8.RuneCountInString(body.EventSlug), 1, true))
+		}
+		if utf8.RuneCountInString(body.EventSlug) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_slug", body.EventSlug, utf8.RuneCountInString(body.EventSlug), 200, false))
+		}
+		if utf8.RuneCountInString(body.EventName) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_name", body.EventName, utf8.RuneCountInString(body.EventName), 1, true))
+		}
+		if utf8.RuneCountInString(body.EventName) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_name", body.EventName, utf8.RuneCountInString(body.EventName), 200, false))
+		}
+		if !(body.Method == "percent" || body.Method == "amount") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.method", body.Method, []any{"percent", "amount"}))
+		}
+		if body.Capacity < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.capacity", body.Capacity, 1, true))
+		}
+		if body.Capacity > 32767 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.capacity", body.Capacity, 32767, false))
+		}
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", body.ExpiresOn, goa.FormatDate))
+		if len(body.AdmissionItemIds) > 20 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_ids", body.AdmissionItemIds, len(body.AdmissionItemIds), 20, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var eventUID string
+	{
+		if lfxV2EventServiceCreateCompanyCodeEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceCreateCompanyCodeEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceCreateCompanyCodeBearerToken != nil {
+			bearerToken = lfxV2EventServiceCreateCompanyCodeBearerToken
+		}
+	}
+	var idempotencyKey string
+	{
+		if lfxV2EventServiceCreateCompanyCodeIdempotencyKey == nil {
+			return nil, fmt.Errorf("missing required flag --idempotency-key")
+		}
+		idempotencyKey = *lfxV2EventServiceCreateCompanyCodeIdempotencyKey
+		if utf8.RuneCountInString(idempotencyKey) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 1, true))
+		}
+		if utf8.RuneCountInString(idempotencyKey) > 255 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 255, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &lfxv2eventservice.CreateCompanyCodePayload{
+		CompanyUID:  body.CompanyUID,
+		CompanyName: body.CompanyName,
+		EventSlug:   body.EventSlug,
+		EventName:   body.EventName,
+		Method:      body.Method,
+		Value:       body.Value,
+		Capacity:    body.Capacity,
+		ExpiresOn:   body.ExpiresOn,
+	}
+	if body.AdmissionItemIds != nil {
+		v.AdmissionItemIds = make([]string, len(body.AdmissionItemIds))
+		for i, val := range body.AdmissionItemIds {
+			v.AdmissionItemIds[i] = val
+		}
+	}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v, nil
+}
+
+// BuildListCompanyCodesPayload builds the payload for the lfx_v2_event_service
+// list-company-codes endpoint from CLI flags.
+func BuildListCompanyCodesPayload(lfxV2EventServiceListCompanyCodesEventUID *string, lfxV2EventServiceListCompanyCodesBearerToken *string) (*lfxv2eventservice.ListCompanyCodesPayload, error) {
+	var err error
+	var eventUID string
+	{
+		if lfxV2EventServiceListCompanyCodesEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceListCompanyCodesEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceListCompanyCodesBearerToken != nil {
+			bearerToken = lfxV2EventServiceListCompanyCodesBearerToken
+		}
+	}
+	v := &lfxv2eventservice.ListCompanyCodesPayload{}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
+// BuildGetCompanyCodePayload builds the payload for the lfx_v2_event_service
+// get-company-code endpoint from CLI flags.
+func BuildGetCompanyCodePayload(lfxV2EventServiceGetCompanyCodeEventUID *string, lfxV2EventServiceGetCompanyCodeCompanyUID *string, lfxV2EventServiceGetCompanyCodeUID *string, lfxV2EventServiceGetCompanyCodeBearerToken *string) (*lfxv2eventservice.GetCompanyCodePayload, error) {
+	var err error
+	var eventUID string
+	{
+		if lfxV2EventServiceGetCompanyCodeEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceGetCompanyCodeEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var companyUID string
+	{
+		if lfxV2EventServiceGetCompanyCodeCompanyUID == nil {
+			return nil, fmt.Errorf("missing required flag --company-uid")
+		}
+		companyUID = *lfxV2EventServiceGetCompanyCodeCompanyUID
+		err = goa.MergeErrors(err, goa.ValidatePattern("company_uid", companyUID, "^[A-Za-z0-9]{18}$"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var uid string
+	{
+		if lfxV2EventServiceGetCompanyCodeUID == nil {
+			return nil, fmt.Errorf("missing required flag --uid")
+		}
+		uid = *lfxV2EventServiceGetCompanyCodeUID
+		err = goa.MergeErrors(err, goa.ValidateFormat("uid", uid, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceGetCompanyCodeBearerToken != nil {
+			bearerToken = lfxV2EventServiceGetCompanyCodeBearerToken
+		}
+	}
+	v := &lfxv2eventservice.GetCompanyCodePayload{}
+	v.EventUID = eventUID
+	v.CompanyUID = companyUID
+	v.UID = uid
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildValidateCventWebhookPayload builds the payload for the
 // lfx_v2_event_service validate-cvent-webhook endpoint from CLI flags.
 func BuildValidateCventWebhookPayload(lfxV2EventServiceValidateCventWebhookToken *string) (*lfxv2eventservice.ValidateCventWebhookPayload, error) {

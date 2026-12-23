@@ -629,6 +629,140 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("create-company-code", func() {
+		dsl.Description("Issue a Cvent discount code to a company (#145). Only when company codes are on; " +
+			"404 otherwise. Heimdall admits only who may issue codes. The service generates the code, creates " +
+			"it in Cvent, never stackable or applied automatically, and records which company it belongs to. " +
+			"Replaying the same Idempotency-Key returns the same code. A create whose outcome is unknown is " +
+			"looked up in Cvent and never sent again.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("idempotency_key", dsl.String, "Caller-generated key for this code. Reuse it to "+
+				"recover a lost response; use a new one for a new code.", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("5f1c2a3e-8d4b-4c6e-9f0a-1b2c3d4e5f60")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("company_uid", dsl.String, "The company's 18-character Salesforce account id, the b2b_org uid", func() {
+				dsl.Pattern(companyUIDPattern)
+				dsl.Example("0014100000Te2QKAAZ")
+			})
+			companyCodeName("company_name", "Company name", "Example Corp")
+			companyCodeName("event_slug", "Event slug", "example-summit-2027")
+			companyCodeName("event_name", "Event name", "Example Summit 2027")
+			dsl.Attribute("method", dsl.String, "How the code takes its value off a price", func() {
+				dsl.Enum("percent", "amount")
+			})
+			dsl.Attribute("value", dsl.Float64, "A percentage above 0 up to 100, or an amount in the event's "+
+				"currency with at most two decimals", func() {
+				dsl.Example(100)
+			})
+			dsl.Attribute("capacity", dsl.Int, "How many uses the code has", func() {
+				dsl.Minimum(1)
+				dsl.Maximum(32767)
+				dsl.Example(5)
+			})
+			dsl.Attribute("expires_on", dsl.String, "The last day the code works", func() {
+				dsl.Format(dsl.FormatDate)
+				dsl.Example("2027-03-31")
+			})
+			dsl.Attribute("admission_item_ids", dsl.ArrayOf(dsl.String), "The admission items the code is "+
+				"limited to; none means any ticket", func() {
+				dsl.MaxLength(20)
+			})
+			dsl.Required("idempotency_key", "event_uid", "company_uid", "company_name", "event_slug",
+				"event_name", "method", "value", "capacity", "expires_on")
+		})
+		dsl.Result(CompanyCode)
+		companyCodeErrors()
+		dsl.Error("BadRequest", BadRequestError, "The discount, number of uses, date or another value is not valid")
+		dsl.Error("Conflict", ConflictError, "The Idempotency-Key was used for a different request (idempotency_conflict)")
+		dsl.Error("RateLimited", RateLimitedError, "Too many codes issued by this caller; retry after the given delay")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/company-codes")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				for _, name := range []string{"company_uid", "company_name", "event_slug", "event_name", "method",
+					"value", "capacity", "expires_on", "admission_item_ids"} {
+					dsl.Attribute(name)
+				}
+				dsl.Required("company_uid", "company_name", "event_slug", "event_name", "method", "value",
+					"capacity", "expires_on")
+			})
+			dsl.Response(dsl.StatusCreated)
+			companyCodeResponses()
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+		})
+	})
+
+	dsl.Method("list-company-codes", func() {
+		dsl.Description("List an event's company codes with the codes, newest first (#145). Only when " +
+			"company codes are on. Heimdall admits only who may issue codes.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Required("event_uid")
+		})
+		dsl.Result(CompanyCodeList)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/company-codes")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
+	dsl.Method("get-company-code", func() {
+		dsl.Description("Reveal one of a company's codes (#145). Only when company codes are on. Heimdall " +
+			"admits only the company's writers; a code of another company is 404.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+				dsl.MinLength(1)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Attribute("company_uid", dsl.String, "The company's 18-character Salesforce account id", func() {
+				dsl.Pattern(companyUIDPattern)
+				dsl.Example("0014100000Te2QKAAZ")
+			})
+			dsl.Attribute("uid", dsl.String, "Company code record UID", func() {
+				dsl.Format(dsl.FormatUUID)
+				dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+			})
+			dsl.Required("event_uid", "company_uid", "uid")
+		})
+		dsl.Result(CompanyCode)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/companies/{company_uid}/company-codes/{uid}")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
 	dsl.Method("validate-cvent-webhook", func() {
 		dsl.Description("Cvent's check of the webhook endpoint, sent when a webhook configuration is " +
 			"activated or validated. It answers 200 when the Authorization header holds the configured " +
@@ -664,6 +798,65 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 		cventDelivery("/webhooks/cvent/{*route}")
 	})
+})
+
+// companyUIDPattern is an 18-character Salesforce account id.
+const companyUIDPattern = "^[A-Za-z0-9]{18}$"
+
+func companyCodeName(name, description, example string) {
+	dsl.Attribute(name, dsl.String, description, func() {
+		dsl.MinLength(1)
+		dsl.MaxLength(200)
+		dsl.Example(example)
+	})
+}
+
+// companyCodeErrors are the errors every company code route answers.
+func companyCodeErrors() {
+	dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+	dsl.Error("Forbidden", ForbiddenError, "The session impersonates the user (impersonation_not_allowed)")
+	dsl.Error("NotFound", NotFoundError, "Company codes are off or not available for this event, or there is no such code")
+	dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "Cvent or the code store could not complete the call; retry")
+	dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+}
+
+func companyCodeResponses() {
+	dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+	dsl.Response("Forbidden", dsl.StatusForbidden)
+	dsl.Response("NotFound", dsl.StatusNotFound)
+	dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+	dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+}
+
+// CompanyCode is a company's discount code and its record.
+var CompanyCode = dsl.Type("CompanyCode", func() {
+	dsl.Attribute("uid", dsl.String, "Record UID")
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
+	dsl.Attribute("event_slug", dsl.String, "Event slug")
+	dsl.Attribute("event_name", dsl.String, "Event name")
+	dsl.Attribute("company_uid", dsl.String, "The company's b2b_org uid")
+	dsl.Attribute("company_name", dsl.String, "Company name")
+	dsl.Attribute("method", dsl.String, "percent or amount", func() { dsl.Enum("percent", "amount") })
+	dsl.Attribute("value", dsl.Float64, "The percentage, or the amount in major units")
+	dsl.Attribute("currency", dsl.String, "ISO 4217 currency of an amount; empty for a percentage")
+	dsl.Attribute("capacity", dsl.Int, "How many uses the code has")
+	dsl.Attribute("used", dsl.Int, "Order lines that carry the code, counted every few minutes")
+	dsl.Attribute("expires_on", dsl.String, "The last day the code works", func() { dsl.Format(dsl.FormatDate) })
+	dsl.Attribute("active", dsl.Boolean, "Whether Cvent shows the code active and it has not expired")
+	dsl.Attribute("code_hint", dsl.String, "The end of the code, to tell codes apart")
+	dsl.Attribute("created_at", dsl.String, "When it was issued", func() { dsl.Format(dsl.FormatDateTime) })
+	dsl.Attribute("updated_at", dsl.String, "When it last changed", func() { dsl.Format(dsl.FormatDateTime) })
+	dsl.Attribute("code", dsl.String, "The discount code. Do not log it or send it to analytics.", func() {
+		dsl.Example("LFX-EXAMPLE")
+	})
+	dsl.Required("uid", "event_uid", "event_slug", "event_name", "company_uid", "company_name", "method", "value",
+		"currency", "capacity", "used", "expires_on", "active", "code_hint", "created_at", "updated_at", "code")
+})
+
+// CompanyCodeList is an event's company codes.
+var CompanyCodeList = dsl.Type("CompanyCodeList", func() {
+	dsl.Attribute("codes", dsl.ArrayOf(CompanyCode), "Newest first")
+	dsl.Required("codes")
 })
 
 // cventDeliveryDescription is what both Cvent delivery routes do.
