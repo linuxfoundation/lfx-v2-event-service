@@ -22,6 +22,9 @@ const (
 	// countLease keeps other replicas from counting an event again within an
 	// interval.
 	countLease = CountInterval - time.Minute
+	// countRenew is how often a count still reading extends its lease: a large
+	// event takes longer to read than the lease lasts.
+	countRenew = countLease / 3
 	// countedDays is how long after its expiry a code is still counted, for
 	// orders cancelled late.
 	countedDays = 30
@@ -81,19 +84,44 @@ func (c *Codes) Count(ctx context.Context) error {
 		}
 		// Read the clock again: earlier events' reads take time.
 		claimed := c.now()
-		ok, err := c.store.claimCount(ctx, eventUID, claimed, claimed.Add(countLease))
+		claim, err := c.store.claimCount(ctx, eventUID, claimed, claimed.Add(countLease))
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok {
-			errs = append(errs, c.countEvent(ctx, eventUID, codes))
+		if claim != nil {
+			errs = append(errs, c.countClaimed(ctx, claim, eventUID, codes))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (c *Codes) countEvent(ctx context.Context, eventUID string, codes []*record) error {
+// countClaimed counts an event, renewing its lease until done. A lease lost to
+// another replica stops the count.
+func (c *Codes) countClaimed(ctx context.Context, claim *countClaim, eventUID string, codes []*record) error {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(countRenew)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := claim.renew(ctx, c.now().Add(countLease)); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	return c.countEvent(ctx, claim, eventUID, codes)
+}
+
+func (c *Codes) countEvent(ctx context.Context, claim *countClaim, eventUID string, codes []*record) error {
 	cventID := codes[0].CventEventID
 	states, err := c.cvent.ListDiscountStates(ctx, cventID)
 	if err != nil {
@@ -107,6 +135,11 @@ func (c *Codes) countEvent(ctx context.Context, eventUID string, codes []*record
 	}
 	lines, err := c.cvent.ListDiscountedItems(ctx, cventID)
 	if err != nil {
+		return err
+	}
+	// Only the holder saves: a replica that took the lease over may already
+	// have saved a newer count.
+	if err := claim.renew(ctx, c.now().Add(countLease)); err != nil {
 		return err
 	}
 	var errs []error

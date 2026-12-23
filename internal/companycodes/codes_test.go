@@ -55,8 +55,8 @@ type fakeCvent struct {
 	// lost makes a create with an unknown outcome still land.
 	landed  bool
 	linkErr error
-	// onLink runs while a link is in flight.
-	onLink func()
+	// onLink and onLines run while those calls are in flight.
+	onLink, onLines func()
 }
 
 func (f *fakeCvent) CreateDiscount(_ context.Context, d cvent.NewDiscount) (string, error) {
@@ -87,6 +87,9 @@ func (f *fakeCvent) ListDiscountStates(context.Context, string) ([]cvent.Discoun
 }
 
 func (f *fakeCvent) ListDiscountedItems(context.Context, string) ([]cvent.DiscountedItem, error) {
+	if f.onLines != nil {
+		f.onLines()
+	}
 	return f.lines, nil
 }
 
@@ -381,6 +384,25 @@ func TestTheIssuerIsNotStored(t *testing.T) {
 
 	assert.NotContains(t, f.stored(t), "issuer-lfid")
 	assert.Contains(t, f.stored(t), f.codes.store.sealer.Hash("created_by", "issuer-lfid"))
+}
+
+func TestACountThatLostItsLeaseSavesNothing(t *testing.T) {
+	f := newFixture(t)
+	code := f.create(t, request("k1"))
+	f.cvent.lines = []cvent.DiscountedItem{{Active: true, Discounts: []cvent.ItemDiscount{{ID: f.cvent.states[0].ID}}}}
+	f.cvent.onLines = func() {
+		// The read outlasts the lease and another replica claims the event.
+		later := f.now.Add(countLease + time.Second)
+		claim, err := f.codes.store.claimCount(context.Background(), event, later, later.Add(countLease))
+		require.NoError(t, err)
+		require.NotNil(t, claim)
+	}
+
+	assert.Error(t, f.codes.Count(context.Background()))
+
+	got, err := f.codes.Get(context.Background(), event, company, code.UID)
+	require.NoError(t, err)
+	assert.Zero(t, got.Used)
 }
 
 func TestRevealIsForTheCodesCompanyOnly(t *testing.T) {

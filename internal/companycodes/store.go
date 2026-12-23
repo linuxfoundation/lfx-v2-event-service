@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -222,27 +223,54 @@ func (s *Store) records(ctx context.Context, prefix string) ([]*record, error) {
 	return out, nil
 }
 
-// claimCount takes the event's counting lease until the given time.
-func (s *Store) claimCount(ctx context.Context, eventUID string, now, until time.Time) (bool, error) {
+// countClaim is a replica's hold on an event's counting.
+type countClaim struct {
+	kv  jetstream.KeyValue
+	key string
+	mu  sync.Mutex
+	rev uint64
+}
+
+// claimCount takes the event's counting lease until the given time. It returns
+// nil when another replica holds it.
+func (s *Store) claimCount(ctx context.Context, eventUID string, now, until time.Time) (*countClaim, error) {
 	key := countPrefix + s.eventKey(eventUID)
-	value := []byte(until.UTC().Format(time.RFC3339))
+	value := leaseValue(until)
+	var rev uint64
 	entry, err := s.kv.Get(ctx, key)
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
-		_, err = s.kv.Create(ctx, key, value)
+		rev, err = s.kv.Create(ctx, key, value)
 	case err != nil:
-		return false, err
+		return nil, err
 	default:
 		if held, perr := time.Parse(time.RFC3339, string(entry.Value())); perr == nil && held.After(now) {
-			return false, nil
+			return nil, nil
 		}
-		_, err = s.kv.Update(ctx, key, value, entry.Revision())
+		rev, err = s.kv.Update(ctx, key, value, entry.Revision())
 	}
 	if conflict(err) {
-		return false, nil
+		return nil, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return nil, err
+	}
+	return &countClaim{kv: s.kv, key: key, rev: rev}, nil
 }
+
+// renew extends the lease, and fails if another replica has taken it since.
+func (c *countClaim) renew(ctx context.Context, until time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rev, err := c.kv.Update(ctx, c.key, leaseValue(until), c.rev)
+	if err != nil {
+		return fmt.Errorf("company code counting lease not held: %w", err)
+	}
+	c.rev = rev
+	return nil
+}
+
+func leaseValue(until time.Time) []byte { return []byte(until.UTC().Format(time.RFC3339)) }
 
 // conflict reports a write that lost a race. Replicated buckets report an
 // Update as ErrKeyRevisionMismatch, which does not match ErrKeyExists.
