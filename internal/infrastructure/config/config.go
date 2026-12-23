@@ -51,6 +51,10 @@ type Config struct {
 	// of a submission. Needs native registration and Cvent scopes the
 	// registration app may lack (README).
 	RegistrationDiscounts bool
+	// CompanyCodes turns on company codes (#145). It needs native registration.
+	CompanyCodes bool
+	// CompanyCodesBucket is the KV bucket of company code records.
+	CompanyCodesBucket string
 	// FormReuse is how long an event's form read from Cvent is reused by
 	// form opens and submissions on every replica; 0 reads Cvent every time.
 	FormReuse time.Duration
@@ -367,6 +371,8 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
 	cfg.RegistrationDiscounts = boolean(constants.EnvRegistrationDiscountsEnabled)
+	cfg.CompanyCodes = boolean(constants.EnvCompanyCodesEnabled)
+	cfg.CompanyCodesBucket = env(constants.EnvCompanyCodesBucket, constants.DefaultCompanyCodesBucket)
 	cfg.FormReuse = constants.DefaultRegistrationFormReuse
 	if v := getenv(constants.EnvRegistrationFormReuse); v != "" {
 		d, err := time.ParseDuration(v)

@@ -137,6 +137,25 @@ nats:
     # The service purges records past retention itself (issue #27).
     ttl: ""
 
+  # company_codes_kv_bucket holds which company each issued discount code belongs to,
+  # with the code sealed (REGISTRATION_STATE_KEY). It is the only such record.
+  company_codes_kv_bucket:
+    # creation creates the bucket with the NACK KeyValue resource, only while
+    # companyCodes.enabled is true.
+    creation: true
+    # keep preserves the bucket during helm uninstall.
+    keep: true
+    # name is the bucket name (COMPANY_CODES_BUCKET)
+    name: event-company-codes
+    history: 1
+    storage: file
+    maxValueSize: 16384
+    maxBytes: 268435456  # 256MiB
+    compression: true
+    replicas: 1
+    # ttl must stay empty: records are never expired.
+    ttl: ""
+
 # app is the configuration for the application
 app:
   # use_oidc_contextualizer is a boolean to determine if the OIDC contextualizer should be used.
@@ -388,6 +407,20 @@ registrationOnBehalf:
 # registration.
 registrationEdit:
   enabled: false
+
+# companyCodes lets the events team issue a Cvent discount code to a company, which the
+# company's admins read, through POST and GET /events/{event_uid}/company-codes and GET
+# /events/{event_uid}/companies/{company_uid}/company-codes/{uid} (COMPANY_CODES_ENABLED;
+# see the README). The codes are published to the index without the code, on this switch
+# alone. The Cvent app needs event/event-discounts:write, event/event-discounts:read and
+# event/orders:read. It needs native registration. Off by default.
+companyCodes:
+  enabled: false
+  # issuer is the OpenFGA check Heimdall makes to issue and list codes: who may issue is
+  # who holds relation on object. The events team needs members in team:events.
+  issuer:
+    object: team:events
+    relation: member
 
 # confirmationEmail sends the LFX confirmation email of each registration made here once
 # Cvent confirms it, through lfx-v2-email-service (CONFIRMATION_EMAIL_ENABLED; see the

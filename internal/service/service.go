@@ -55,6 +55,10 @@ type Service struct {
 	// discountChecks bounds how often one principal can try codes, which are
 	// guessable.
 	discountChecks *principalLimiter
+	// companyCodes issues and reads company codes; nil turns them off.
+	companyCodes CompanyCodes
+	// codeIssues bounds how often one principal can issue a code.
+	codeIssues *principalLimiter
 	// canceller cancels registrations; nil turns cancellation off.
 	canceller Canceller
 	// editor edits registrations' answers; nil turns editing off.
@@ -106,6 +110,7 @@ func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ..
 		onBehalf:    newPrincipalLimiter(submissionInterval, onBehalfBurst),
 
 		discountChecks: newPrincipalLimiter(discountCheckInterval, discountCheckBurst),
+		codeIssues:     newPrincipalLimiter(companyCodeInterval, companyCodeBurst),
 	}
 }
 

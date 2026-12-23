@@ -14,6 +14,7 @@ import (
 
 	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/companycodes"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/indexing"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
@@ -51,6 +52,10 @@ type Container struct {
 	// IndexPublisher publishes registrations to the LFX index and FGA. It is
 	// set while index publishing is on and the registration state is open.
 	IndexPublisher *indexing.Publisher
+	// CompanyCodes counts company codes' uses, and CodePublisher publishes
+	// them to the index. Both are set while company codes are on (#145).
+	CompanyCodes  *companycodes.Codes
+	CodePublisher *companycodes.Publisher
 	// EmailSender sends the LFX confirmation emails of registrations made
 	// here (#17). It is nil while they are off.
 	EmailSender *confirmation.Sender
@@ -73,6 +78,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		"webhook", cfg.Webhook,
 		"index_publishing", cfg.IndexPublishing,
 		"registration_discounts", cfg.RegistrationDiscounts,
+		"company_codes", cfg.CompanyCodes,
 		"registration_cancel", cfg.RegistrationCancel,
 		"registration_edit", cfg.RegistrationEdit,
 		"form_reuse", cfg.FormReuse,
@@ -239,13 +245,31 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	switch {
 	case cfg.RegistrationDiscounts && apiRegistrar != nil:
 		svcImpl.WithDiscounts(apiRegistrar)
+	case cfg.RegistrationDiscounts:
+		slog.WarnContext(ctx, "discount codes are on but native registration is off; they stay off")
+	}
+	var codes *companycodes.Codes
+	var codePublisher *companycodes.Publisher
+	switch {
+	case cfg.CompanyCodes && apiRegistrar != nil:
+		// A missing bucket stops startup, like a missing state bucket.
+		store, err := openCompanyCodes(ctx, natsClient, cfg)
+		if err != nil {
+			return fail(err)
+		}
+		svcImpl.WithCompanyCodes(companycodes.New(store, cfg.Registrations, cventClient))
+		// Uses are counted on the background client's slower pace.
+		codes = companycodes.New(store, cfg.Registrations, backgroundClient)
+		codePublisher = companycodes.NewPublisher(store, indexing.NATSSender(natsClient.Conn()))
+	case cfg.CompanyCodes:
+		slog.WarnContext(ctx, "company codes are on but native registration is off; they stay off")
+	}
+	if apiRegistrar != nil && (cfg.RegistrationDiscounts || cfg.CompanyCodes) {
 		if scopes, ok := cventClient.(interface {
 			GrantedScopes(ctx context.Context) ([]string, bool, error)
 		}); ok {
 			warnDiscountScopes(ctx, scopes)
 		}
-	case cfg.RegistrationDiscounts:
-		slog.WarnContext(ctx, "discount codes are on but native registration is off; they stay off")
 	}
 	switch {
 	case cfg.RegistrationCancel && apiRegistrar != nil:
@@ -310,6 +334,8 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		Registrar:      background,
 		WebhookWorker:  worker,
 		IndexPublisher: publisher,
+		CompanyCodes:   codes,
+		CodePublisher:  codePublisher,
 		EmailSender:    emails,
 		EventMap:       eventMap,
 		Service:        svcImpl,
@@ -366,6 +392,14 @@ func openWebhookQueue(ctx context.Context, natsClient *nats.Client, stream strin
 	return webhook.OpenQueue(ctx, natsClient.Conn(), stream)
 }
 
+func openCompanyCodes(ctx context.Context, natsClient *nats.Client, cfg *config.Config) (*companycodes.Store, error) {
+	js, err := jetstream.New(natsClient.Conn())
+	if err != nil {
+		return nil, err
+	}
+	return companycodes.Open(ctx, js, cfg.CompanyCodesBucket, cfg.State.Key)
+}
+
 func openAttempts(ctx context.Context, natsClient *nats.Client, state config.StateConfig, emails bool) (*attempts.Store, error) {
 	js, err := jetstream.New(natsClient.Conn())
 	if err != nil {
@@ -393,15 +427,15 @@ func warnDiscountScopes(ctx context.Context, client interface {
 		granted, known, err := client.GrantedScopes(ctx)
 		switch {
 		case err != nil:
-			slog.WarnContext(ctx, "discount codes are on; could not check the Cvent app's scopes",
+			slog.WarnContext(ctx, "discount or company codes are on; could not check the Cvent app's scopes",
 				"required_scopes", required, "reason", cvent.ReasonOf(err))
 		case !known:
-			slog.WarnContext(ctx, "discount codes are on; Cvent's token response does not list scopes, so confirm "+
-				"the Cvent app has them or discount codes will fail", "required_scopes", required)
+			slog.WarnContext(ctx, "discount or company codes are on; Cvent's token response does not list scopes, so confirm "+
+				"the Cvent app has them or those codes will fail", "required_scopes", required)
 		default:
 			if missing := cvent.MissingScopes(granted, required); len(missing) > 0 {
-				slog.WarnContext(ctx, "discount codes are on but the Cvent app lacks scopes they need; "+
-					"discount checks and applies will fail until they are added", "missing_scopes", missing)
+				slog.WarnContext(ctx, "the Cvent app lacks scopes discount or company codes need; "+
+					"what needs them fails until they are added", "missing_scopes", missing)
 			}
 		}
 	}()

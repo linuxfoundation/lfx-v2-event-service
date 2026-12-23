@@ -52,6 +52,11 @@ const (
 	EnvRegistrationOnBehalfAllowedPrincipals = "REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS"
 	// EnvRegistrationStateBucket is the NATS KV bucket of registration attempts.
 	EnvRegistrationStateBucket = "REGISTRATION_STATE_BUCKET"
+	// EnvCompanyCodesEnabled turns on company codes (#145): creating, listing
+	// and revealing them, counting their uses and publishing them to the index.
+	EnvCompanyCodesEnabled = "COMPANY_CODES_ENABLED"
+	// EnvCompanyCodesBucket is the NATS KV bucket of company code records.
+	EnvCompanyCodesBucket = "COMPANY_CODES_BUCKET"
 	// EnvRegistrationStateKey is the base64 32-byte key protecting identity in
 	// registration attempt state.
 	EnvRegistrationStateKey = "REGISTRATION_STATE_KEY"
@@ -136,7 +141,9 @@ const (
 	DefaultCventBackgroundRequestsPerSecond = 1.0
 
 	DefaultRegistrationStateBucket = "event-registrations"
-	DefaultCventWebhookStream      = "event-cvent-webhooks"
+	// DefaultCompanyCodesBucket is the NATS KV bucket of company code records.
+	DefaultCompanyCodesBucket = "event-company-codes"
+	DefaultCventWebhookStream = "event-cvent-webhooks"
 
 	// DefaultSnowflakeTimeout bounds one read of the event mapping.
 	DefaultSnowflakeTimeout = time.Minute

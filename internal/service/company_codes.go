@@ -1,0 +1,133 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	svc "github.com/linuxfoundation/lfx-v2-event-service/gen/lfx_v2_event_service"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/companycodes"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
+)
+
+// Each code is a write on Cvent's shared quota, so each issuer gets a small
+// burst and a slow refill. The limit is per replica.
+const (
+	companyCodeBurst    = 10
+	companyCodeInterval = 6 * time.Second
+)
+
+// CompanyCodes issues and reads company codes. It is nil while they are off.
+type CompanyCodes interface {
+	Create(ctx context.Context, req companycodes.Request) (*companycodes.Code, error)
+	List(ctx context.Context, eventUID string) ([]*companycodes.Code, error)
+	Get(ctx context.Context, eventUID, companyUID, uid string) (*companycodes.Code, error)
+}
+
+// WithCompanyCodes turns on the company code routes (#145). Who may call each
+// is decided by Heimdall.
+func (s *Service) WithCompanyCodes(c CompanyCodes) *Service {
+	s.companyCodes = c
+	return s
+}
+
+// companyCodeCaller refuses a request with no caller, an impersonated session
+// and, while company codes are off, any request.
+func (s *Service) companyCodeCaller(ctx context.Context, method string) (auth.Principal, error) {
+	principal, ok := auth.PrincipalFrom(ctx)
+	switch {
+	case !ok:
+		return principal, errUnauthorized()
+	case principal.Impersonated:
+		return principal, errImpersonated(ctx, method)
+	case s.companyCodes == nil:
+		return principal, errNoCompanyCodes()
+	}
+	return principal, nil
+}
+
+// CreateCompanyCode issues a code to a company.
+func (s *Service) CreateCompanyCode(ctx context.Context, p *svc.CreateCompanyCodePayload) (*svc.CompanyCode, error) {
+	principal, err := s.companyCodeCaller(ctx, "create-company-code")
+	if err != nil {
+		return nil, err
+	}
+	if allowed, retryAfter := s.codeIssues.allow(principal.Principal); !allowed {
+		slog.InfoContext(ctx, "company code create rate limited", "event_uid", p.EventUID)
+		return nil, &svc.RateLimitedError{Code: "rate_limited", Message: "Too many requests. Try again later.",
+			RetryAfter: retryAfter}
+	}
+	code, err := s.companyCodes.Create(ctx, companycodes.Request{
+		EventUID: p.EventUID, IdempotencyKey: p.IdempotencyKey, CreatedBy: principal.Principal,
+		CompanyUID: p.CompanyUID, CompanyName: p.CompanyName, EventSlug: p.EventSlug, EventName: p.EventName,
+		Method: p.Method, Value: p.Value, Capacity: p.Capacity, ExpiresOn: p.ExpiresOn,
+		AdmissionItemIDs: p.AdmissionItemIds,
+	})
+	if err != nil {
+		return nil, companyCodeError(ctx, err)
+	}
+	return companyCodeResult(code), nil
+}
+
+// ListCompanyCodes lists an event's codes.
+func (s *Service) ListCompanyCodes(ctx context.Context, p *svc.ListCompanyCodesPayload) (*svc.CompanyCodeList, error) {
+	if _, err := s.companyCodeCaller(ctx, "list-company-codes"); err != nil {
+		return nil, err
+	}
+	codes, err := s.companyCodes.List(ctx, p.EventUID)
+	if err != nil {
+		return nil, companyCodeError(ctx, err)
+	}
+	list := &svc.CompanyCodeList{Codes: make([]*svc.CompanyCode, 0, len(codes))}
+	for _, code := range codes {
+		list.Codes = append(list.Codes, companyCodeResult(code))
+	}
+	return list, nil
+}
+
+// GetCompanyCode reveals one of a company's codes.
+func (s *Service) GetCompanyCode(ctx context.Context, p *svc.GetCompanyCodePayload) (*svc.CompanyCode, error) {
+	if _, err := s.companyCodeCaller(ctx, "get-company-code"); err != nil {
+		return nil, err
+	}
+	code, err := s.companyCodes.Get(ctx, p.EventUID, p.CompanyUID, p.UID)
+	if err != nil {
+		return nil, companyCodeError(ctx, err)
+	}
+	return companyCodeResult(code), nil
+}
+
+func errNoCompanyCodes() error {
+	return &svc.NotFoundError{Code: "not_found", Message: "Company codes are not available for this event."}
+}
+
+func companyCodeError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, companycodes.ErrNotAvailable), errors.Is(err, companycodes.ErrNotFound):
+		return errNoCompanyCodes()
+	case errors.Is(err, companycodes.ErrInvalid):
+		return &svc.BadRequestError{Code: "invalid_request", Message: "Check the discount, number of uses and date."}
+	case errors.Is(err, companycodes.ErrConflict):
+		return &svc.ConflictError{Code: "idempotency_conflict", Message: "This code was already requested with different details."}
+	case errors.Is(err, companycodes.ErrUnavailable):
+		return &svc.UpstreamUnavailableError{Code: "upstream_unavailable",
+			Message: "The registration system could not be reached. Try again shortly."}
+	}
+	slog.ErrorContext(ctx, "company code request failed", log.ErrKey, err)
+	return &svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."}
+}
+
+func companyCodeResult(c *companycodes.Code) *svc.CompanyCode {
+	return &svc.CompanyCode{
+		UID: c.UID, EventUID: c.EventUID, EventSlug: c.EventSlug, EventName: c.EventName,
+		CompanyUID: c.CompanyUID, CompanyName: c.CompanyName, Method: c.Method, Value: c.Value,
+		Currency: c.Currency, Capacity: c.Capacity, Used: c.Used, ExpiresOn: c.ExpiresOn, Active: c.Active,
+		CodeHint: c.CodeHint, CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339), Code: c.Code,
+	}
+}

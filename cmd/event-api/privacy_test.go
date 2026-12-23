@@ -125,6 +125,7 @@ func TestPrivacyRegression(t *testing.T) {
 	t.Run("retry", h.retry)
 	t.Run("webhook_dead_letter", h.webhookDeadLetter)
 	t.Run("restricted", h.restricted)
+	t.Run("company_codes", h.companyCodes)
 	h.checkSinks(t)
 }
 
@@ -148,6 +149,8 @@ type harness struct {
 
 	js jetstream.JetStream
 	kv jetstream.KeyValue
+	// codesKV holds the company code records.
+	codesKV jetstream.KeyValue
 
 	logs   *syncBuffer
 	spans  *tracetest.InMemoryExporter
@@ -211,6 +214,11 @@ func newHarness(t *testing.T) *harness {
 		Name: constants.DefaultCventWebhookStream, Subjects: []string{webhook.SubjectPrefix + ".>"},
 		Retention: jetstream.WorkQueuePolicy, Discard: jetstream.DiscardNew, Storage: jetstream.FileStorage,
 		Replicas: 1, MaxBytes: 268435456, MaxMsgSize: 4096, Duplicates: time.Hour,
+	})
+	require.NoError(t, err)
+	h.codesKV, err = h.js.CreateKeyValue(ctx, jetstream.KeyValueConfig{
+		Bucket: constants.DefaultCompanyCodesBucket, History: 1, Storage: jetstream.FileStorage,
+		MaxValueSize: 16384, MaxBytes: 1 << 28, Compression: true, Replicas: 1,
 	})
 	require.NoError(t, err)
 	h.startResponders(t, ns.ClientURL())
@@ -306,6 +314,7 @@ func newHarness(t *testing.T) *harness {
 		constants.EnvRegistrationOnBehalfAllowedPrincipals: "lfx-registrar-user",
 		constants.EnvCventWebhookToken:                     canaryWebhookToken,
 		constants.EnvIndexPublishingEnabled:                "true",
+		constants.EnvCompanyCodesEnabled:                   "true",
 		constants.EnvRegistrationCancelEnabled:             "true",
 		constants.EnvRegistrationEditEnabled:               "true",
 		constants.EnvConfirmationEmailEnabled:              "true",
@@ -324,6 +333,8 @@ func newHarness(t *testing.T) *harness {
 	require.NotNil(t, h.cont.WebhookWorker)
 	require.NotNil(t, h.cont.IndexPublisher)
 	require.NotNil(t, h.cont.EmailSender)
+	require.NotNil(t, h.cont.CompanyCodes)
+	require.NotNil(t, h.cont.CodePublisher)
 
 	apiSrv := httptest.NewServer(newHandler(cfg, svc.NewEndpoints(h.cont.Service)))
 	t.Cleanup(apiSrv.Close)
@@ -1179,7 +1190,7 @@ func (h *harness) checkSinks(t *testing.T) {
 	}
 	sinks["emails"] = h.emailEntries(t)
 	h.captureMu.Unlock()
-	sinks["KV bucket"] = h.kvEntries(t)
+	sinks["KV bucket"] = append(h.kvEntries(t), h.codeEntries(t)...)
 	sinks["streams"] = h.streamEntries(t)
 
 	// The sinks hold what the scenarios did, so finding no canary means
@@ -1439,6 +1450,77 @@ func (h *harness) kvEntries(t *testing.T) []entry {
 	return out
 }
 
+func (h *harness) codeEntries(t *testing.T) []entry {
+	lister, err := h.codesKV.ListKeys(h.ctx)
+	require.NoError(t, err)
+	defer func() { _ = lister.Stop() }()
+	var out []entry
+	for key := range lister.Keys() {
+		e, err := h.codesKV.Get(h.ctx, key)
+		require.NoError(t, err)
+		out = append(out, entry{"key " + key, key + "\n" + string(e.Value())})
+	}
+	require.NotEmpty(t, out, "company codes were recorded")
+	return out
+}
+
+// companyCodes drives issuing, listing, revealing, counting and publishing a
+// company code, and Cvent refusing and losing a create. The codes are
+// canaries: they belong to the responses that answer them, and nowhere else.
+func (h *harness) companyCodes(t *testing.T) {
+	issuer := h.person(t, "issuer")
+	h.addCanary("issuer principal", issuer.principal)
+	const company = "0014100000Te2QKAAZ"
+	body := map[string]any{"company_uid": company, "company_name": "Synthetic Corp", "event_slug": "summit",
+		"event_name": "Synthetic Privacy Summit", "method": "percent", "value": 100, "capacity": 5,
+		"expires_on": time.Now().AddDate(0, 1, 0).Format(time.DateOnly)}
+	path := "/events/" + h.eventUID + "/company-codes"
+	create := func(key string) (int, map[string]any) {
+		return h.call(t, http.MethodPost, path, issuer.token, body, map[string]string{"Idempotency-Key": key}, "code")
+	}
+	canary := func(code string) {
+		require.True(t, strings.HasPrefix(code, "LFX-"), "a code was issued")
+		h.addCanary("company code", code)
+		h.addCanary("company code (random part)", strings.TrimPrefix(code, "LFX-"))
+	}
+
+	// Cvent refuses a create and echoes the code, then loses one.
+	for _, answer := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		hook := h.cvent.hook(true, func(r *http.Request, _ []byte) bool {
+			return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/discounts")
+		}, func(w http.ResponseWriter, _ *http.Request, sent []byte) {
+			var d struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(sent, &d)
+			canary(d.Code)
+			writeJSON(w, answer, map[string]string{"code": d.Code, "message": d.Code})
+		})
+		status, _ := create(fmt.Sprintf("failed-%d", answer))
+		assert.NotEqual(t, http.StatusCreated, status)
+		assert.Equal(t, 1, h.cvent.hits(hook))
+		h.cvent.unhook(hook)
+	}
+
+	status, made := create("code-1")
+	require.Equal(t, http.StatusCreated, status)
+	code, _ := made["code"].(string)
+	canary(code)
+	uid, _ := made["uid"].(string)
+	status, _ = h.call(t, http.MethodGet, path, issuer.token, nil, nil, "codes")
+	require.Equal(t, http.StatusOK, status)
+	reveal := "/events/" + h.eventUID + "/companies/" + company + "/company-codes/" + uid
+	status, got := h.call(t, http.MethodGet, reveal, issuer.token, nil, nil, "code")
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, code, got["code"])
+	status, _ = h.call(t, http.MethodGet, strings.Replace(reveal, company, "0014100000Te2QLAAZ", 1),
+		issuer.token, nil, nil)
+	require.Equal(t, http.StatusNotFound, status)
+
+	require.NoError(t, h.cont.CompanyCodes.Count(h.ctx))
+	require.NoError(t, h.cont.CodePublisher.PublishPending(h.ctx))
+}
+
 func (h *harness) streamEntries(t *testing.T) []entry {
 	var out []entry
 	names := h.js.StreamNames(h.ctx)
@@ -1509,6 +1591,8 @@ type fakeCvent struct {
 	hooks     []*cventHook
 	// requests is what Cvent received: method, path, query and body.
 	requests []string
+	// discounts are the codes created.
+	discounts []any
 }
 
 func newFakeCvent() *fakeCvent {
@@ -1622,6 +1706,9 @@ func (f *fakeCvent) serve(w http.ResponseWriter, r *http.Request, body []byte) {
 		return
 	}
 	ids := f.ids
+	if f.serveDiscounts(w, r, body) {
+		return
+	}
 	seg := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	filter := r.URL.Query().Get("filter")
 	get := r.Method == http.MethodGet
@@ -1723,6 +1810,40 @@ func (f *fakeCvent) serve(w http.ResponseWriter, r *http.Request, body []byte) {
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "not found"})
 	}
+}
+
+// serveDiscounts answers the company code calls: the create, the list and the
+// order items, one of which carries each code.
+func (f *fakeCvent) serveDiscounts(w http.ResponseWriter, r *http.Request, body []byte) bool {
+	path := strings.TrimPrefix(r.URL.Path, "/events/"+f.ids.event)
+	switch {
+	case r.Method == http.MethodPost && path == "/discounts":
+		var d struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(body, &d)
+		id := uuid.NewString()
+		f.mu.Lock()
+		f.discounts = append(f.discounts, map[string]any{"id": id, "code": d.Code, "active": true,
+			"capacity": map[string]any{"total": 5, "used": 0}})
+		f.mu.Unlock()
+		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+	case r.Method == http.MethodGet && path == "/discounts":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		page(w, f.discounts)
+	case r.Method == http.MethodGet && path == "/orders/items":
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		items := []any{}
+		for _, d := range f.discounts {
+			items = append(items, map[string]any{"id": uuid.NewString(), "active": true, "discounts": []any{d}})
+		}
+		page(w, items)
+	default:
+		return false
+	}
+	return true
 }
 
 var filterPattern = regexp.MustCompile(`([A-Za-z.]+) eq '((?:[^']|'')*)'`)

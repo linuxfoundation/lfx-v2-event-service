@@ -44,3 +44,11 @@ func TestDebugPayloadLogsNeverCarryContactDetails(t *testing.T) {
 	assert.Contains(t, logged, "rev-1", "the event's form is still logged")
 	assert.NotNil(t, form.Contact, "the response itself is untouched")
 }
+
+func TestDebugPayloadLogsNeverCarryACompanyCode(t *testing.T) {
+	code := &svc.CompanyCode{UID: "uid-1", Code: "LFX-EXAMPLE"}
+
+	for _, v := range []any{code, &svc.CompanyCodeList{Codes: []*svc.CompanyCode{code}}} {
+		assert.NotContains(t, redactedPayload(context.Background(), v), "EXAMPLE")
+	}
+}

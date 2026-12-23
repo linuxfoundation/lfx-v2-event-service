@@ -38,6 +38,8 @@ const (
 	// authorization identifies the service to the indexer, which does not
 	// validate it on unversioned messages.
 	authorization = "Bearer lfx-v2-event-service"
+	// Authorization is that header value, for the service's other publisher.
+	Authorization = authorization
 
 	// RequestTimeout is how long a request waits for the indexer's reply. It
 	// must outlast the indexer's own timeout (48.2 s by default), or a

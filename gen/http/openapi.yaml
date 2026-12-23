@@ -12,6 +12,276 @@ produces:
     - application/xml
     - application/gob
 paths:
+    /events/{event_uid}/companies/{company_uid}/company-codes/{uid}:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: get-company-code lfx_v2_event_service
+            description: Reveal one of a company's codes (#145). Only when company codes are on. Heimdall admits only the company's writers; a code of another company is 404.
+            operationId: lfx_v2_event_service#get-company-code
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCode'
+                        required:
+                            - uid
+                            - event_uid
+                            - event_slug
+                            - event_name
+                            - company_uid
+                            - company_name
+                            - method
+                            - value
+                            - currency
+                            - capacity
+                            - used
+                            - expires_on
+                            - active
+                            - code_hint
+                            - created_at
+                            - updated_at
+                            - code
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/company-codes:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-company-codes lfx_v2_event_service
+            description: List an event's company codes with the codes, newest first (#145). Only when company codes are on. Heimdall admits only who may issue codes.
+            operationId: lfx_v2_event_service#list-company-codes
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeList'
+                        required:
+                            - codes
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: create-company-code lfx_v2_event_service
+            description: Issue a Cvent discount code to a company (#145). Only when company codes are on; 404 otherwise. Heimdall admits only who may issue codes. The service generates the code, creates it in Cvent, never stackable or applied automatically, and records which company it belongs to. Replaying the same Idempotency-Key returns the same code. A create whose outcome is unknown is looked up in Cvent and never sent again.
+            operationId: lfx_v2_event_service#create-company-code
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: Idempotency-Key
+                  in: header
+                  description: Caller-generated key for this code. Reuse it to recover a lost response; use a new one for a new code.
+                  required: true
+                  type: string
+                  maxLength: 255
+                  minLength: 1
+                - name: Create-Company-CodeRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceCreateCompanyCodeRequestBody'
+                    required:
+                        - company_uid
+                        - company_name
+                        - event_slug
+                        - event_name
+                        - method
+                        - value
+                        - capacity
+                        - expires_on
+            responses:
+                "201":
+                    description: Created response.
+                    schema:
+                        $ref: '#/definitions/CompanyCode'
+                        required:
+                            - uid
+                            - event_uid
+                            - event_slug
+                            - event_name
+                            - company_uid
+                            - company_name
+                            - method
+                            - value
+                            - currency
+                            - capacity
+                            - used
+                            - expires_on
+                            - active
+                            - code_hint
+                            - created_at
+                            - updated_at
+                            - code
+                "400":
+                    description: 'BadRequest: The discount, number of uses, date or another value is not valid'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: The Idempotency-Key was used for a different request (idempotency_conflict)'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many codes issued by this caller; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/registration:
         get:
             tags:
@@ -1246,6 +1516,239 @@ definitions:
         required:
             - code
             - message
+    CompanyCode:
+        title: CompanyCode
+        type: object
+        properties:
+            active:
+                type: boolean
+                description: Whether Cvent shows the code active and it has not expired
+                example: true
+            capacity:
+                type: integer
+                description: How many uses the code has
+                example: 8426118519358516960
+                format: int64
+            code:
+                type: string
+                description: The discount code. Do not log it or send it to analytics.
+                example: LFX-EXAMPLE
+            code_hint:
+                type: string
+                description: The end of the code, to tell codes apart
+                example: Odit veniam et architecto culpa vero distinctio.
+            company_name:
+                type: string
+                description: Company name
+                example: Ut enim ea.
+            company_uid:
+                type: string
+                description: The company's b2b_org uid
+                example: Harum ut.
+            created_at:
+                type: string
+                description: When it was issued
+                example: "2012-03-27T08:44:55Z"
+                format: date-time
+            currency:
+                type: string
+                description: ISO 4217 currency of an amount; empty for a percentage
+                example: Numquam deserunt impedit recusandae eos.
+            event_name:
+                type: string
+                description: Event name
+                example: Nulla maxime id ut.
+            event_slug:
+                type: string
+                description: Event slug
+                example: Atque aut ut consequatur asperiores vitae mollitia.
+            event_uid:
+                type: string
+                description: LFX event UID
+                example: Voluptatibus ea unde voluptatem aspernatur.
+            expires_on:
+                type: string
+                description: The last day the code works
+                example: "1983-08-13"
+                format: date
+            method:
+                type: string
+                description: percent or amount
+                example: amount
+                enum:
+                    - percent
+                    - amount
+            uid:
+                type: string
+                description: Record UID
+                example: Ut iusto.
+            updated_at:
+                type: string
+                description: When it last changed
+                example: "1988-11-30T11:28:53Z"
+                format: date-time
+            used:
+                type: integer
+                description: Order lines that carry the code, counted every few minutes
+                example: 3253620791950113049
+                format: int64
+            value:
+                type: number
+                description: The percentage, or the amount in major units
+                example: 0.36339220190902355
+                format: double
+        example:
+            active: true
+            capacity: 8426118519358516960
+            code: LFX-EXAMPLE
+            code_hint: Odit veniam et architecto culpa vero distinctio.
+            company_name: Ut enim ea.
+            company_uid: Harum ut.
+            created_at: "2012-03-27T08:44:55Z"
+            currency: Numquam deserunt impedit recusandae eos.
+            event_name: Nulla maxime id ut.
+            event_slug: Atque aut ut consequatur asperiores vitae mollitia.
+            event_uid: Voluptatibus ea unde voluptatem aspernatur.
+            expires_on: "1983-08-13"
+            method: amount
+            uid: Ut iusto.
+            updated_at: "1988-11-30T11:28:53Z"
+            used: 3253620791950113049
+            value: 0.36339220190902355
+        required:
+            - uid
+            - event_uid
+            - event_slug
+            - event_name
+            - company_uid
+            - company_name
+            - method
+            - value
+            - currency
+            - capacity
+            - used
+            - expires_on
+            - active
+            - code_hint
+            - created_at
+            - updated_at
+            - code
+    CompanyCodeList:
+        title: CompanyCodeList
+        type: object
+        properties:
+            codes:
+                type: array
+                items:
+                    $ref: '#/definitions/CompanyCode'
+                description: Newest first
+                example:
+                    - active: true
+                      capacity: 7855121967166199454
+                      code: LFX-EXAMPLE
+                      code_hint: Est in enim omnis distinctio fugit voluptas.
+                      company_name: Facilis ipsam maiores tempora.
+                      company_uid: Quidem et sequi.
+                      created_at: "2014-11-21T11:57:29Z"
+                      currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                      event_name: Molestiae deleniti nam repudiandae et sit et.
+                      event_slug: Quis dolorem nobis iure velit ut dolor.
+                      event_uid: Optio neque dolores.
+                      expires_on: "2014-12-16"
+                      method: amount
+                      uid: Optio corrupti officiis odit accusamus qui.
+                      updated_at: "2014-07-15T02:20:09Z"
+                      used: 2207402694471650013
+                      value: 0.3041964483569568
+                    - active: true
+                      capacity: 7855121967166199454
+                      code: LFX-EXAMPLE
+                      code_hint: Est in enim omnis distinctio fugit voluptas.
+                      company_name: Facilis ipsam maiores tempora.
+                      company_uid: Quidem et sequi.
+                      created_at: "2014-11-21T11:57:29Z"
+                      currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                      event_name: Molestiae deleniti nam repudiandae et sit et.
+                      event_slug: Quis dolorem nobis iure velit ut dolor.
+                      event_uid: Optio neque dolores.
+                      expires_on: "2014-12-16"
+                      method: amount
+                      uid: Optio corrupti officiis odit accusamus qui.
+                      updated_at: "2014-07-15T02:20:09Z"
+                      used: 2207402694471650013
+                      value: 0.3041964483569568
+                    - active: true
+                      capacity: 7855121967166199454
+                      code: LFX-EXAMPLE
+                      code_hint: Est in enim omnis distinctio fugit voluptas.
+                      company_name: Facilis ipsam maiores tempora.
+                      company_uid: Quidem et sequi.
+                      created_at: "2014-11-21T11:57:29Z"
+                      currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                      event_name: Molestiae deleniti nam repudiandae et sit et.
+                      event_slug: Quis dolorem nobis iure velit ut dolor.
+                      event_uid: Optio neque dolores.
+                      expires_on: "2014-12-16"
+                      method: amount
+                      uid: Optio corrupti officiis odit accusamus qui.
+                      updated_at: "2014-07-15T02:20:09Z"
+                      used: 2207402694471650013
+                      value: 0.3041964483569568
+        example:
+            codes:
+                - active: true
+                  capacity: 7855121967166199454
+                  code: LFX-EXAMPLE
+                  code_hint: Est in enim omnis distinctio fugit voluptas.
+                  company_name: Facilis ipsam maiores tempora.
+                  company_uid: Quidem et sequi.
+                  created_at: "2014-11-21T11:57:29Z"
+                  currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                  event_name: Molestiae deleniti nam repudiandae et sit et.
+                  event_slug: Quis dolorem nobis iure velit ut dolor.
+                  event_uid: Optio neque dolores.
+                  expires_on: "2014-12-16"
+                  method: amount
+                  uid: Optio corrupti officiis odit accusamus qui.
+                  updated_at: "2014-07-15T02:20:09Z"
+                  used: 2207402694471650013
+                  value: 0.3041964483569568
+                - active: true
+                  capacity: 7855121967166199454
+                  code: LFX-EXAMPLE
+                  code_hint: Est in enim omnis distinctio fugit voluptas.
+                  company_name: Facilis ipsam maiores tempora.
+                  company_uid: Quidem et sequi.
+                  created_at: "2014-11-21T11:57:29Z"
+                  currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                  event_name: Molestiae deleniti nam repudiandae et sit et.
+                  event_slug: Quis dolorem nobis iure velit ut dolor.
+                  event_uid: Optio neque dolores.
+                  expires_on: "2014-12-16"
+                  method: amount
+                  uid: Optio corrupti officiis odit accusamus qui.
+                  updated_at: "2014-07-15T02:20:09Z"
+                  used: 2207402694471650013
+                  value: 0.3041964483569568
+                - active: true
+                  capacity: 7855121967166199454
+                  code: LFX-EXAMPLE
+                  code_hint: Est in enim omnis distinctio fugit voluptas.
+                  company_name: Facilis ipsam maiores tempora.
+                  company_uid: Quidem et sequi.
+                  created_at: "2014-11-21T11:57:29Z"
+                  currency: Sapiente culpa voluptatem quidem placeat nostrum quam.
+                  event_name: Molestiae deleniti nam repudiandae et sit et.
+                  event_slug: Quis dolorem nobis iure velit ut dolor.
+                  event_uid: Optio neque dolores.
+                  expires_on: "2014-12-16"
+                  method: amount
+                  uid: Optio corrupti officiis odit accusamus qui.
+                  updated_at: "2014-07-15T02:20:09Z"
+                  used: 2207402694471650013
+                  value: 0.3041964483569568
+        required:
+            - codes
     ConflictError:
         title: ConflictError
         type: object
@@ -1743,6 +2246,90 @@ definitions:
             - registration_type_id
             - admission_item_id
             - discount_code
+    LfxV2EventServiceCreateCompanyCodeRequestBody:
+        title: LfxV2EventServiceCreateCompanyCodeRequestBody
+        type: object
+        properties:
+            admission_item_ids:
+                type: array
+                items:
+                    type: string
+                    example: Voluptatem atque aspernatur sunt voluptatem assumenda et.
+                description: The admission items the code is limited to; none means any ticket
+                example:
+                    - Voluptatem atque aspernatur sunt voluptatem assumenda et.
+                    - Et eum temporibus consectetur.
+                    - Sequi assumenda dolores et aut.
+                maxItems: 20
+            capacity:
+                type: integer
+                description: How many uses the code has
+                example: 5
+                format: int64
+                minimum: 1
+                maximum: 32767
+            company_name:
+                type: string
+                description: Company name
+                example: Example Corp
+                minLength: 1
+                maxLength: 200
+            company_uid:
+                type: string
+                description: The company's 18-character Salesforce account id, the b2b_org uid
+                example: 0014100000Te2QKAAZ
+                pattern: ^[A-Za-z0-9]{18}$
+            event_name:
+                type: string
+                description: Event name
+                example: Example Summit 2027
+                minLength: 1
+                maxLength: 200
+            event_slug:
+                type: string
+                description: Event slug
+                example: example-summit-2027
+                minLength: 1
+                maxLength: 200
+            expires_on:
+                type: string
+                description: The last day the code works
+                example: "2027-03-31"
+                format: date
+            method:
+                type: string
+                description: How the code takes its value off a price
+                example: amount
+                enum:
+                    - percent
+                    - amount
+            value:
+                type: number
+                description: A percentage above 0 up to 100, or an amount in the event's currency with at most two decimals
+                example: 100
+                format: double
+        example:
+            admission_item_ids:
+                - Voluptatem atque aspernatur sunt voluptatem assumenda et.
+                - Et eum temporibus consectetur.
+                - Sequi assumenda dolores et aut.
+            capacity: 5
+            company_name: Example Corp
+            company_uid: 0014100000Te2QKAAZ
+            event_name: Example Summit 2027
+            event_slug: example-summit-2027
+            expires_on: "2027-03-31"
+            method: amount
+            value: 100
+        required:
+            - company_uid
+            - company_name
+            - event_slug
+            - event_name
+            - method
+            - value
+            - capacity
+            - expires_on
     LfxV2EventServiceCreateRegistrationOKResponseBody:
         title: LfxV2EventServiceCreateRegistrationOKResponseBody
         type: object

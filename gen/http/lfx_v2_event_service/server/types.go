@@ -100,6 +100,30 @@ type EditRegistrationRequestBody struct {
 	Answers []*EditAnswerRequestBody `form:"answers,omitempty" json:"answers,omitempty" xml:"answers,omitempty"`
 }
 
+// CreateCompanyCodeRequestBody is the type of the "lfx_v2_event_service"
+// service "create-company-code" endpoint HTTP request body.
+type CreateCompanyCodeRequestBody struct {
+	// The company's 18-character Salesforce account id, the b2b_org uid
+	CompanyUID *string `form:"company_uid,omitempty" json:"company_uid,omitempty" xml:"company_uid,omitempty"`
+	// Company name
+	CompanyName *string `form:"company_name,omitempty" json:"company_name,omitempty" xml:"company_name,omitempty"`
+	// Event slug
+	EventSlug *string `form:"event_slug,omitempty" json:"event_slug,omitempty" xml:"event_slug,omitempty"`
+	// Event name
+	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`
+	// How the code takes its value off a price
+	Method *string `form:"method,omitempty" json:"method,omitempty" xml:"method,omitempty"`
+	// A percentage above 0 up to 100, or an amount in the event's currency with at
+	// most two decimals
+	Value *float64 `form:"value,omitempty" json:"value,omitempty" xml:"value,omitempty"`
+	// How many uses the code has
+	Capacity *int `form:"capacity,omitempty" json:"capacity,omitempty" xml:"capacity,omitempty"`
+	// The last day the code works
+	ExpiresOn *string `form:"expires_on,omitempty" json:"expires_on,omitempty" xml:"expires_on,omitempty"`
+	// The admission items the code is limited to; none means any ticket
+	AdmissionItemIds []string `form:"admission_item_ids,omitempty" json:"admission_item_ids,omitempty" xml:"admission_item_ids,omitempty"`
+}
+
 // GetRegistrationFormResponseBody is the type of the "lfx_v2_event_service"
 // service "get-registration-form" endpoint HTTP response body.
 type GetRegistrationFormResponseBody struct {
@@ -412,6 +436,91 @@ type ResolveEventResponseBody struct {
 	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
 	// The event's Cvent event ID, when it has one
 	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+}
+
+// CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
+// service "create-company-code" endpoint HTTP response body.
+type CreateCompanyCodeResponseBody struct {
+	// Record UID
+	UID string `form:"uid" json:"uid" xml:"uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Event slug
+	EventSlug string `form:"event_slug" json:"event_slug" xml:"event_slug"`
+	// Event name
+	EventName string `form:"event_name" json:"event_name" xml:"event_name"`
+	// The company's b2b_org uid
+	CompanyUID string `form:"company_uid" json:"company_uid" xml:"company_uid"`
+	// Company name
+	CompanyName string `form:"company_name" json:"company_name" xml:"company_name"`
+	// percent or amount
+	Method string `form:"method" json:"method" xml:"method"`
+	// The percentage, or the amount in major units
+	Value float64 `form:"value" json:"value" xml:"value"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string `form:"currency" json:"currency" xml:"currency"`
+	// How many uses the code has
+	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
+	// Order lines that carry the code, counted every few minutes
+	Used int `form:"used" json:"used" xml:"used"`
+	// The last day the code works
+	ExpiresOn string `form:"expires_on" json:"expires_on" xml:"expires_on"`
+	// Whether Cvent shows the code active and it has not expired
+	Active bool `form:"active" json:"active" xml:"active"`
+	// The end of the code, to tell codes apart
+	CodeHint string `form:"code_hint" json:"code_hint" xml:"code_hint"`
+	// When it was issued
+	CreatedAt string `form:"created_at" json:"created_at" xml:"created_at"`
+	// When it last changed
+	UpdatedAt string `form:"updated_at" json:"updated_at" xml:"updated_at"`
+	// The discount code. Do not log it or send it to analytics.
+	Code string `form:"code" json:"code" xml:"code"`
+}
+
+// ListCompanyCodesResponseBody is the type of the "lfx_v2_event_service"
+// service "list-company-codes" endpoint HTTP response body.
+type ListCompanyCodesResponseBody struct {
+	// Newest first
+	Codes []*CompanyCodeResponseBody `form:"codes" json:"codes" xml:"codes"`
+}
+
+// GetCompanyCodeResponseBody is the type of the "lfx_v2_event_service" service
+// "get-company-code" endpoint HTTP response body.
+type GetCompanyCodeResponseBody struct {
+	// Record UID
+	UID string `form:"uid" json:"uid" xml:"uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Event slug
+	EventSlug string `form:"event_slug" json:"event_slug" xml:"event_slug"`
+	// Event name
+	EventName string `form:"event_name" json:"event_name" xml:"event_name"`
+	// The company's b2b_org uid
+	CompanyUID string `form:"company_uid" json:"company_uid" xml:"company_uid"`
+	// Company name
+	CompanyName string `form:"company_name" json:"company_name" xml:"company_name"`
+	// percent or amount
+	Method string `form:"method" json:"method" xml:"method"`
+	// The percentage, or the amount in major units
+	Value float64 `form:"value" json:"value" xml:"value"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string `form:"currency" json:"currency" xml:"currency"`
+	// How many uses the code has
+	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
+	// Order lines that carry the code, counted every few minutes
+	Used int `form:"used" json:"used" xml:"used"`
+	// The last day the code works
+	ExpiresOn string `form:"expires_on" json:"expires_on" xml:"expires_on"`
+	// Whether Cvent shows the code active and it has not expired
+	Active bool `form:"active" json:"active" xml:"active"`
+	// The end of the code, to tell codes apart
+	CodeHint string `form:"code_hint" json:"code_hint" xml:"code_hint"`
+	// When it was issued
+	CreatedAt string `form:"created_at" json:"created_at" xml:"created_at"`
+	// When it last changed
+	UpdatedAt string `form:"updated_at" json:"updated_at" xml:"updated_at"`
+	// The discount code. Do not log it or send it to analytics.
+	Code string `form:"code" json:"code" xml:"code"`
 }
 
 // ReadyzServiceUnavailableResponseBody is the type of the
@@ -1258,6 +1367,191 @@ type ResolveEventUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// CreateCompanyCodeBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "BadRequest" error.
+type CreateCompanyCodeBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "Conflict" error.
+type CreateCompanyCodeConflictResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// CreateCompanyCodeForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "Forbidden" error.
+type CreateCompanyCodeForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "InternalServerError" error.
+type CreateCompanyCodeInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "NotFound" error.
+type CreateCompanyCodeNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "RateLimited" error.
+type CreateCompanyCodeRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "Unauthorized" error.
+type CreateCompanyCodeUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// CreateCompanyCodeUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type CreateCompanyCodeUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListCompanyCodesForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-codes" endpoint HTTP response
+// body for the "Forbidden" error.
+type ListCompanyCodesForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListCompanyCodesInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-codes" endpoint HTTP response
+// body for the "InternalServerError" error.
+type ListCompanyCodesInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListCompanyCodesNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-codes" endpoint HTTP response
+// body for the "NotFound" error.
+type ListCompanyCodesNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListCompanyCodesUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-codes" endpoint HTTP response
+// body for the "Unauthorized" error.
+type ListCompanyCodesUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListCompanyCodesUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-codes" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type ListCompanyCodesUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetCompanyCodeForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "get-company-code" endpoint HTTP response
+// body for the "Forbidden" error.
+type GetCompanyCodeForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetCompanyCodeInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-company-code" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetCompanyCodeInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetCompanyCodeNotFoundResponseBody is the type of the "lfx_v2_event_service"
+// service "get-company-code" endpoint HTTP response body for the "NotFound"
+// error.
+type GetCompanyCodeNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetCompanyCodeUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "get-company-code" endpoint HTTP response
+// body for the "Unauthorized" error.
+type GetCompanyCodeUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// GetCompanyCodeUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "get-company-code" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type GetCompanyCodeUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // ValidateCventWebhookNotFoundResponseBody is the type of the
 // "lfx_v2_event_service" service "validate-cvent-webhook" endpoint HTTP
 // response body for the "NotFound" error.
@@ -1491,6 +1785,44 @@ type RegistrationAnswerResponseBody struct {
 	// One value, or several for a MultiChoice question. A choice is answered with
 	// its text.
 	Values []string `form:"values" json:"values" xml:"values"`
+}
+
+// CompanyCodeResponseBody is used to define fields on response body types.
+type CompanyCodeResponseBody struct {
+	// Record UID
+	UID string `form:"uid" json:"uid" xml:"uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Event slug
+	EventSlug string `form:"event_slug" json:"event_slug" xml:"event_slug"`
+	// Event name
+	EventName string `form:"event_name" json:"event_name" xml:"event_name"`
+	// The company's b2b_org uid
+	CompanyUID string `form:"company_uid" json:"company_uid" xml:"company_uid"`
+	// Company name
+	CompanyName string `form:"company_name" json:"company_name" xml:"company_name"`
+	// percent or amount
+	Method string `form:"method" json:"method" xml:"method"`
+	// The percentage, or the amount in major units
+	Value float64 `form:"value" json:"value" xml:"value"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string `form:"currency" json:"currency" xml:"currency"`
+	// How many uses the code has
+	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
+	// Order lines that carry the code, counted every few minutes
+	Used int `form:"used" json:"used" xml:"used"`
+	// The last day the code works
+	ExpiresOn string `form:"expires_on" json:"expires_on" xml:"expires_on"`
+	// Whether Cvent shows the code active and it has not expired
+	Active bool `form:"active" json:"active" xml:"active"`
+	// The end of the code, to tell codes apart
+	CodeHint string `form:"code_hint" json:"code_hint" xml:"code_hint"`
+	// When it was issued
+	CreatedAt string `form:"created_at" json:"created_at" xml:"created_at"`
+	// When it last changed
+	UpdatedAt string `form:"updated_at" json:"updated_at" xml:"updated_at"`
+	// The discount code. Do not log it or send it to analytics.
+	Code string `form:"code" json:"code" xml:"code"`
 }
 
 // RegistrationAnswerRequestBody is used to define fields on request body types.
@@ -1791,6 +2123,77 @@ func NewResolveEventResponseBody(res *lfxv2eventservice.EventIdentity) *ResolveE
 	body := &ResolveEventResponseBody{
 		EventUID:     res.EventUID,
 		CventEventID: res.CventEventID,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeResponseBody builds the HTTP response body from the
+// result of the "create-company-code" endpoint of the "lfx_v2_event_service"
+// service.
+func NewCreateCompanyCodeResponseBody(res *lfxv2eventservice.CompanyCode) *CreateCompanyCodeResponseBody {
+	body := &CreateCompanyCodeResponseBody{
+		UID:         res.UID,
+		EventUID:    res.EventUID,
+		EventSlug:   res.EventSlug,
+		EventName:   res.EventName,
+		CompanyUID:  res.CompanyUID,
+		CompanyName: res.CompanyName,
+		Method:      res.Method,
+		Value:       res.Value,
+		Currency:    res.Currency,
+		Capacity:    res.Capacity,
+		Used:        res.Used,
+		ExpiresOn:   res.ExpiresOn,
+		Active:      res.Active,
+		CodeHint:    res.CodeHint,
+		CreatedAt:   res.CreatedAt,
+		UpdatedAt:   res.UpdatedAt,
+		Code:        res.Code,
+	}
+	return body
+}
+
+// NewListCompanyCodesResponseBody builds the HTTP response body from the
+// result of the "list-company-codes" endpoint of the "lfx_v2_event_service"
+// service.
+func NewListCompanyCodesResponseBody(res *lfxv2eventservice.CompanyCodeList) *ListCompanyCodesResponseBody {
+	body := &ListCompanyCodesResponseBody{}
+	if res.Codes != nil {
+		body.Codes = make([]*CompanyCodeResponseBody, len(res.Codes))
+		for i, val := range res.Codes {
+			if val == nil {
+				body.Codes[i] = nil
+				continue
+			}
+			body.Codes[i] = marshalLfxv2eventserviceCompanyCodeToCompanyCodeResponseBody(val)
+		}
+	} else {
+		body.Codes = []*CompanyCodeResponseBody{}
+	}
+	return body
+}
+
+// NewGetCompanyCodeResponseBody builds the HTTP response body from the result
+// of the "get-company-code" endpoint of the "lfx_v2_event_service" service.
+func NewGetCompanyCodeResponseBody(res *lfxv2eventservice.CompanyCode) *GetCompanyCodeResponseBody {
+	body := &GetCompanyCodeResponseBody{
+		UID:         res.UID,
+		EventUID:    res.EventUID,
+		EventSlug:   res.EventSlug,
+		EventName:   res.EventName,
+		CompanyUID:  res.CompanyUID,
+		CompanyName: res.CompanyName,
+		Method:      res.Method,
+		Value:       res.Value,
+		Currency:    res.Currency,
+		Capacity:    res.Capacity,
+		Used:        res.Used,
+		ExpiresOn:   res.ExpiresOn,
+		Active:      res.Active,
+		CodeHint:    res.CodeHint,
+		CreatedAt:   res.CreatedAt,
+		UpdatedAt:   res.UpdatedAt,
+		Code:        res.Code,
 	}
 	return body
 }
@@ -2666,6 +3069,206 @@ func NewResolveEventUpstreamUnavailableResponseBody(res *lfxv2eventservice.Upstr
 	return body
 }
 
+// NewCreateCompanyCodeBadRequestResponseBody builds the HTTP response body
+// from the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *CreateCompanyCodeBadRequestResponseBody {
+	body := &CreateCompanyCodeBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeConflictResponseBody builds the HTTP response body from
+// the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeConflictResponseBody(res *lfxv2eventservice.ConflictError) *CreateCompanyCodeConflictResponseBody {
+	body := &CreateCompanyCodeConflictResponseBody{
+		Code:        res.Code,
+		Message:     res.Message,
+		Reason:      res.Reason,
+		FallbackURL: res.FallbackURL,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeForbiddenResponseBody builds the HTTP response body from
+// the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *CreateCompanyCodeForbiddenResponseBody {
+	body := &CreateCompanyCodeForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeInternalServerErrorResponseBody builds the HTTP response
+// body from the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *CreateCompanyCodeInternalServerErrorResponseBody {
+	body := &CreateCompanyCodeInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeNotFoundResponseBody builds the HTTP response body from
+// the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *CreateCompanyCodeNotFoundResponseBody {
+	body := &CreateCompanyCodeNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeRateLimitedResponseBody builds the HTTP response body
+// from the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *CreateCompanyCodeRateLimitedResponseBody {
+	body := &CreateCompanyCodeRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *CreateCompanyCodeUnauthorizedResponseBody {
+	body := &CreateCompanyCodeUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewCreateCompanyCodeUpstreamUnavailableResponseBody builds the HTTP response
+// body from the result of the "create-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewCreateCompanyCodeUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *CreateCompanyCodeUpstreamUnavailableResponseBody {
+	body := &CreateCompanyCodeUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListCompanyCodesForbiddenResponseBody builds the HTTP response body from
+// the result of the "list-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+func NewListCompanyCodesForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *ListCompanyCodesForbiddenResponseBody {
+	body := &ListCompanyCodesForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListCompanyCodesInternalServerErrorResponseBody builds the HTTP response
+// body from the result of the "list-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+func NewListCompanyCodesInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *ListCompanyCodesInternalServerErrorResponseBody {
+	body := &ListCompanyCodesInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListCompanyCodesNotFoundResponseBody builds the HTTP response body from
+// the result of the "list-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+func NewListCompanyCodesNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *ListCompanyCodesNotFoundResponseBody {
+	body := &ListCompanyCodesNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListCompanyCodesUnauthorizedResponseBody builds the HTTP response body
+// from the result of the "list-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+func NewListCompanyCodesUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *ListCompanyCodesUnauthorizedResponseBody {
+	body := &ListCompanyCodesUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListCompanyCodesUpstreamUnavailableResponseBody builds the HTTP response
+// body from the result of the "list-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+func NewListCompanyCodesUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *ListCompanyCodesUpstreamUnavailableResponseBody {
+	body := &ListCompanyCodesUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetCompanyCodeForbiddenResponseBody builds the HTTP response body from
+// the result of the "get-company-code" endpoint of the "lfx_v2_event_service"
+// service.
+func NewGetCompanyCodeForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *GetCompanyCodeForbiddenResponseBody {
+	body := &GetCompanyCodeForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetCompanyCodeInternalServerErrorResponseBody builds the HTTP response
+// body from the result of the "get-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetCompanyCodeInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *GetCompanyCodeInternalServerErrorResponseBody {
+	body := &GetCompanyCodeInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetCompanyCodeNotFoundResponseBody builds the HTTP response body from the
+// result of the "get-company-code" endpoint of the "lfx_v2_event_service"
+// service.
+func NewGetCompanyCodeNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *GetCompanyCodeNotFoundResponseBody {
+	body := &GetCompanyCodeNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetCompanyCodeUnauthorizedResponseBody builds the HTTP response body from
+// the result of the "get-company-code" endpoint of the "lfx_v2_event_service"
+// service.
+func NewGetCompanyCodeUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *GetCompanyCodeUnauthorizedResponseBody {
+	body := &GetCompanyCodeUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewGetCompanyCodeUpstreamUnavailableResponseBody builds the HTTP response
+// body from the result of the "get-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+func NewGetCompanyCodeUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *GetCompanyCodeUpstreamUnavailableResponseBody {
+	body := &GetCompanyCodeUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewValidateCventWebhookNotFoundResponseBody builds the HTTP response body
 // from the result of the "validate-cvent-webhook" endpoint of the
 // "lfx_v2_event_service" service.
@@ -2995,6 +3598,54 @@ func NewResolveEventPayload(cventEventID *string, linkCode *string, slug *string
 	return v
 }
 
+// NewCreateCompanyCodePayload builds a lfx_v2_event_service service
+// create-company-code endpoint payload.
+func NewCreateCompanyCodePayload(body *CreateCompanyCodeRequestBody, eventUID string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.CreateCompanyCodePayload {
+	v := &lfxv2eventservice.CreateCompanyCodePayload{
+		CompanyUID:  *body.CompanyUID,
+		CompanyName: *body.CompanyName,
+		EventSlug:   *body.EventSlug,
+		EventName:   *body.EventName,
+		Method:      *body.Method,
+		Value:       *body.Value,
+		Capacity:    *body.Capacity,
+		ExpiresOn:   *body.ExpiresOn,
+	}
+	if body.AdmissionItemIds != nil {
+		v.AdmissionItemIds = make([]string, len(body.AdmissionItemIds))
+		for i, val := range body.AdmissionItemIds {
+			v.AdmissionItemIds[i] = val
+		}
+	}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v
+}
+
+// NewListCompanyCodesPayload builds a lfx_v2_event_service service
+// list-company-codes endpoint payload.
+func NewListCompanyCodesPayload(eventUID string, bearerToken *string) *lfxv2eventservice.ListCompanyCodesPayload {
+	v := &lfxv2eventservice.ListCompanyCodesPayload{}
+	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewGetCompanyCodePayload builds a lfx_v2_event_service service
+// get-company-code endpoint payload.
+func NewGetCompanyCodePayload(eventUID string, companyUID string, uid string, bearerToken *string) *lfxv2eventservice.GetCompanyCodePayload {
+	v := &lfxv2eventservice.GetCompanyCodePayload{}
+	v.EventUID = eventUID
+	v.CompanyUID = companyUID
+	v.UID = uid
+	v.BearerToken = bearerToken
+
+	return v
+}
+
 // NewValidateCventWebhookPayload builds a lfx_v2_event_service service
 // validate-cvent-webhook endpoint payload.
 func NewValidateCventWebhookPayload(token *string) *lfxv2eventservice.ValidateCventWebhookPayload {
@@ -3212,6 +3863,82 @@ func ValidateEditRegistrationRequestBody(body *EditRegistrationRequestBody) (err
 				err = goa.MergeErrors(err, err2)
 			}
 		}
+	}
+	return
+}
+
+// ValidateCreateCompanyCodeRequestBody runs the validations defined on
+// CreateCompanyCodeRequestBody
+func ValidateCreateCompanyCodeRequestBody(body *CreateCompanyCodeRequestBody) (err error) {
+	if body.CompanyUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_uid", "body"))
+	}
+	if body.CompanyName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_name", "body"))
+	}
+	if body.EventSlug == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_slug", "body"))
+	}
+	if body.EventName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_name", "body"))
+	}
+	if body.Method == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("method", "body"))
+	}
+	if body.Value == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("value", "body"))
+	}
+	if body.Capacity == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("capacity", "body"))
+	}
+	if body.ExpiresOn == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("expires_on", "body"))
+	}
+	if body.CompanyUID != nil {
+		err = goa.MergeErrors(err, goa.ValidatePattern("body.company_uid", *body.CompanyUID, "^[A-Za-z0-9]{18}$"))
+	}
+	if body.CompanyName != nil {
+		if utf8.RuneCountInString(*body.CompanyName) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.company_name", *body.CompanyName, utf8.RuneCountInString(*body.CompanyName), 1, true))
+		}
+		if utf8.RuneCountInString(*body.CompanyName) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.company_name", *body.CompanyName, utf8.RuneCountInString(*body.CompanyName), 200, false))
+		}
+	}
+	if body.EventSlug != nil {
+		if utf8.RuneCountInString(*body.EventSlug) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_slug", *body.EventSlug, utf8.RuneCountInString(*body.EventSlug), 1, true))
+		}
+		if utf8.RuneCountInString(*body.EventSlug) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_slug", *body.EventSlug, utf8.RuneCountInString(*body.EventSlug), 200, false))
+		}
+	}
+	if body.EventName != nil {
+		if utf8.RuneCountInString(*body.EventName) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_name", *body.EventName, utf8.RuneCountInString(*body.EventName), 1, true))
+		}
+		if utf8.RuneCountInString(*body.EventName) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("body.event_name", *body.EventName, utf8.RuneCountInString(*body.EventName), 200, false))
+		}
+	}
+	if body.Method != nil {
+		if !(*body.Method == "percent" || *body.Method == "amount") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.method", *body.Method, []any{"percent", "amount"}))
+		}
+	}
+	if body.Capacity != nil {
+		if *body.Capacity < 1 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.capacity", *body.Capacity, 1, true))
+		}
+		if *body.Capacity > 32767 {
+			err = goa.MergeErrors(err, goa.InvalidRangeError("body.capacity", *body.Capacity, 32767, false))
+		}
+	}
+	if body.ExpiresOn != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", *body.ExpiresOn, goa.FormatDate))
+	}
+	if len(body.AdmissionItemIds) > 20 {
+		err = goa.MergeErrors(err, goa.InvalidLengthError("body.admission_item_ids", body.AdmissionItemIds, len(body.AdmissionItemIds), 20, false))
 	}
 	return
 }

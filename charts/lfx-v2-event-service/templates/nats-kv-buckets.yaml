@@ -28,3 +28,30 @@ spec:
   replicas: {{ .replicas }}
 {{- end }}
 {{- end }}
+{{- with .Values.nats.company_codes_kv_bucket }}
+{{- if .ttl }}
+{{- fail "nats.company_codes_kv_bucket.ttl is not supported: the bucket holds the only record of which company each code belongs to" }}
+{{- end }}
+{{- if and .creation $.Values.companyCodes.enabled }}
+---
+apiVersion: jetstream.nats.io/v1beta2
+kind: KeyValue
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  {{- if .keep }}
+  annotations:
+    "helm.sh/resource-policy": keep
+  {{- end }}
+  labels:
+    {{- include "lfx-v2-event-service.labels" $ | nindent 4 }}
+spec:
+  bucket: {{ .name }}
+  history: {{ .history }}
+  storage: {{ .storage }}
+  maxValueSize: {{ .maxValueSize | int64 }}
+  maxBytes: {{ .maxBytes | int64 }}
+  compression: {{ .compression }}
+  replicas: {{ .replicas }}
+{{- end }}
+{{- end }}

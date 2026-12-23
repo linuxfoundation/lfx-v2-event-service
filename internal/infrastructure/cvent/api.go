@@ -39,5 +39,9 @@ type API interface {
 	ListDiscounts(ctx context.Context, eventID string) ([]Discount, error)
 	ListOrderItems(ctx context.Context, eventID, orderID string) ([]OrderItem, error)
 	ApplyDiscount(ctx context.Context, application DiscountApplication) error
+	CreateDiscount(ctx context.Context, discount NewDiscount) (string, error)
+	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
+	ListDiscountStates(ctx context.Context, eventID string) ([]DiscountState, error)
+	ListDiscountedItems(ctx context.Context, eventID string) ([]DiscountedItem, error)
 	RefundOverpayment(ctx context.Context, refund Refund) error
 }

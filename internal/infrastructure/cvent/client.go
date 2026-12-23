@@ -291,9 +291,13 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 // did not process the request (4xx, including 429) keep their own reasons.
 func (c *Client) write(ctx context.Context, method, path string, body any, out any) error {
 	log := slog.With("cvent_method", method, "cvent_path", pathTemplate(path))
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fail(ReasonInvalidInput, 0)
+	// A nil body sends none, as Cvent's link operations take none.
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return fail(ReasonInvalidInput, 0)
+		}
 	}
 	if c.quotaPaused() {
 		return fail(ReasonQuotaExhausted, 0)
@@ -572,14 +576,19 @@ type listPage struct {
 	} `json:"paging"`
 }
 
-// list reads every page of a list. Any failed page fails the whole read, and
-// a list that does not end within maxPages, or repeats a page token, is a bad
-// response: a partial list is never returned as complete.
+// list reads every page of a list of at most maxPages.
 func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]json.RawMessage, error) {
+	return c.listUpTo(ctx, maxPages, path, query)
+}
+
+// listUpTo reads every page of a list. Any failed page fails the whole read,
+// and a list that does not end within limit pages, or repeats a page token, is
+// a bad response: a partial list is never returned as complete.
+func (c *Client) listUpTo(ctx context.Context, limit int, path string, query [][2]string) ([]json.RawMessage, error) {
 	var items []json.RawMessage
 	seen := map[string]bool{}
 	next := ""
-	for range maxPages {
+	for range limit {
 		params := query
 		if next != "" {
 			params = append(append([][2]string{}, query...), [2]string{"token", next})
@@ -615,7 +624,7 @@ func (c *Client) list(ctx context.Context, path string, query [][2]string) ([]js
 		}
 		seen[next] = true
 	}
-	slog.WarnContext(ctx, "cvent list exceeded the page bound", "cvent_path", pathTemplate(path), "pages", maxPages)
+	slog.WarnContext(ctx, "cvent list exceeded the page bound", "cvent_path", pathTemplate(path), "pages", limit)
 	return nil, fail(ReasonBadResponse, 0)
 }
 
