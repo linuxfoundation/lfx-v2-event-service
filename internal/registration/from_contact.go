@@ -53,7 +53,11 @@ func (c *create) answerFromContact(ctx context.Context, sel *Selection, answers 
 	case c.details != nil:
 		details = *c.details
 	case c.r.profiles != nil:
-		p, err := c.r.profiles.Profile(ctx, c.who.Principal)
+		read := c.profile
+		if read == nil {
+			read = func() (profile.Profile, error) { return c.r.profiles.Profile(ctx, c.who.Principal) }
+		}
+		p, err := read()
 		if err != nil {
 			slog.WarnContext(ctx, "questions not answered from the contact: the profile cannot be read",
 				"registration_uid", c.uid, log.ErrKey, err)
@@ -64,7 +68,7 @@ func (c *create) answerFromContact(ctx context.Context, sel *Selection, answers 
 	for _, f := range sel.fromContact {
 		value, ok := contactValue(f, details)
 		if !ok {
-			slog.WarnContext(ctx, "question not answered from the contact: it has no choice for the detail",
+			slog.WarnContext(ctx, "question not answered from the contact: it cannot take the detail",
 				"registration_uid", c.uid, "question_id", f.question.ID)
 		}
 		if value != "" {
@@ -75,8 +79,9 @@ func (c *create) answerFromContact(ctx context.Context, sel *Selection, answers 
 }
 
 // contactValue is the contact's answer to the question, empty when the detail
-// is. ok is false when the question takes a choice and none is the detail. A
-// country is matched by its name or code.
+// is. ok is false when the question is of a type the service does not answer,
+// or takes a choice and none is the detail. A country is matched by its name
+// or code.
 func contactValue(f contactQuestion, d ContactDetails) (value string, ok bool) {
 	var spellings []string
 	switch f.field {
@@ -92,7 +97,11 @@ func contactValue(f contactQuestion, d ContactDetails) (value string, ok bool) {
 	if len(spellings) == 0 {
 		return "", true
 	}
-	if needsChoices := supportedQuestionTypes[f.question.Type]; !needsChoices {
+	// The form's type check covers only the questions it asks.
+	if !questionSupported(f.question) {
+		return "", false
+	}
+	if !supportedQuestionTypes[f.question.Type] {
 		return spellings[0], true
 	}
 	for _, s := range spellings {

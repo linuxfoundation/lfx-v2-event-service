@@ -12,6 +12,7 @@ import (
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 )
 
 const fromContactConfig = `{
@@ -55,6 +56,11 @@ func TestAContactAnswerFitsTheQuestion(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "75001", value)
 
+	upload := contactQuestion{question: cvent.Question{Type: "FileUpload"}, field: config.ContactPostalCode}
+	value, ok = contactValue(upload, ContactDetails{PostalCode: "75001"})
+	assert.False(t, ok, "an unsupported type is not answered")
+	assert.Empty(t, value)
+
 	value, ok = contactValue(zip, ContactDetails{})
 	assert.True(t, ok)
 	assert.Empty(t, value)
@@ -67,4 +73,23 @@ func TestAContactQuestionCventNoLongerHasMakesTheFormUnavailable(t *testing.T) {
 	_, err := newTicketsRequiring(t, true, fake, fromContactConfig).Form(context.Background(), eventUID)
 
 	assert.Equal(t, ReasonFormConfigMismatch, reason(t, err))
+}
+
+func TestContactAnswersUseTheProfileReadForTheNewContact(t *testing.T) {
+	h := newHarness(t)
+	h.reader.questions = newShownFake().questions
+	h.r.tickets = newTicketsRequiring(t, true, h.reader, fromContactConfig)
+	profiles := &fakeProfiles{profile: profile.Profile{GivenName: "Ada", FamilyName: "Lovelace", Country: "France"}}
+	h.r.profiles = profiles
+	form, err := h.r.tickets.Form(context.Background(), eventUID)
+	require.NoError(t, err)
+
+	req := h.request("key-1")
+	req.Submission.FormRevision, req.Submission.Answers = form.Revision, nil
+	_, err = h.r.Register(context.Background(), Registrant{Principal: lfid, Email: "ada@example.org"}, req)
+	require.NoError(t, err)
+
+	require.Len(t, h.writer.attendeeCreates, 1)
+	assert.Equal(t, []cvent.Answer{{QuestionID: countryQ, Values: []string{"France"}}}, h.writer.attendeeCreates[0].Answers)
+	assert.Len(t, profiles.reads, 1)
 }

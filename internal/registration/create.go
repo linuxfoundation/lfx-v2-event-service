@@ -814,6 +814,8 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	if err != nil {
 		return contact, err
 	}
+	// Kept for the questions answered from the contact.
+	c.profile = func() (profile.Profile, error) { return p, nil }
 	contact = detailsFromProfile(p).contact(c.who.Email, c.who.Principal)
 	if strings.TrimSpace(contact.FirstName) == "" || strings.TrimSpace(contact.LastName) == "" {
 		return contact, errProfileIncomplete
