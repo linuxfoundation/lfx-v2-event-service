@@ -41,7 +41,7 @@ func TestOnBehalfTheRegistrationIsTheAttendees(t *testing.T) {
 	a := h.registerOnBehalf(t, "key-1")
 
 	assert.Equal(t, lfid, a.Principal)
-	assert.Equal(t, registrar, a.RegisteredBy)
+	assert.True(t, h.store.IsRegistrar(a, registrar))
 	assert.False(t, a.CreatedAt.IsZero())
 	require.Len(t, h.writer.contactCreates, 1)
 	assert.Equal(t, lfid, h.writer.contactCreates[0].SourceID)
@@ -53,13 +53,21 @@ func TestOnBehalfTheRegistrationIsTheAttendees(t *testing.T) {
 	exported, err := h.store.Export(context.Background(), lfid, eventUID)
 	require.NoError(t, err)
 	require.Len(t, exported, 1, "the attendee's export covers attempts made for them")
-	assert.Equal(t, registrar, exported[0].RegisteredBy)
+	assert.True(t, h.store.IsRegistrar(exported[0], registrar))
 
 	for _, key := range h.keys(t) {
 		entry, err := h.kv.Get(context.Background(), key)
 		require.NoError(t, err)
-		assert.NotContains(t, string(entry.Value()), registrar, "who registered is sealed")
+		assert.NotContains(t, string(entry.Value()), registrar, "who registered is not kept")
 	}
+}
+
+func TestTheRegistrarsHashLinksNoTwoAttempts(t *testing.T) {
+	a := newHarness(t).registerOnBehalf(t, "key-1")
+	b := newHarness(t).registerOnBehalf(t, "key-1")
+
+	assert.Len(t, a.RegisteredByHash, 64)
+	assert.NotEqual(t, a.RegisteredByHash, b.RegisteredByHash, "one registrar, two attempts")
 }
 
 func TestOnBehalfLeavesTheAttendeesContactAsItIs(t *testing.T) {
@@ -152,7 +160,7 @@ func TestOnBehalfWithACodeThatBringsThePriceToZero(t *testing.T) {
 	a, err := h.r.Register(context.Background(), onBehalfOf, req)
 
 	require.NoError(t, err)
-	assert.Equal(t, registrar, a.RegisteredBy)
+	assert.True(t, h.store.IsRegistrar(a, registrar))
 	assert.Len(t, h.writer.disc.applies, 1)
 }
 

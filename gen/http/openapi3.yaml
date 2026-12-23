@@ -686,7 +686,7 @@ paths:
                                 code: unauthorized
                                 message: Authentication is required.
                 "403":
-                    description: 'Forbidden: The ticket is not offered, or the session impersonates the user (impersonation_not_allowed)'
+                    description: 'Forbidden: The caller may not register other people (not_allowed), the ticket is not offered, or the session impersonates the user (impersonation_not_allowed)'
                     content:
                         application/json:
                             schema:

@@ -262,8 +262,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Error("BadRequest", BadRequestError, "The request is malformed, does not match the current form or "+
 			"names the caller's own email")
 		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
-		dsl.Error("Forbidden", ForbiddenError, "The ticket is not offered, or the session impersonates the user "+
-			"(impersonation_not_allowed)")
+		dsl.Error("Forbidden", ForbiddenError, "The caller may not register other people (not_allowed), the ticket "+
+			"is not offered, or the session impersonates the user (impersonation_not_allowed)")
 		dsl.Error("NotFound", NotFoundError, "No LFX account holds the email (attendee_not_found), or the event "+
 			"does not offer native registration (not_found)")
 		dsl.Error("Conflict", ConflictError, "The attendee is already registered (already_registered), cannot be "+

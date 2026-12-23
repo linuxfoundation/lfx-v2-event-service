@@ -71,6 +71,8 @@ type Service struct {
 	// directory finds the account of an email, to register someone else; nil
 	// turns that off.
 	directory Directory
+	// registrars says who may register others; nil allows no one.
+	registrars Registrars
 	// onBehalf bounds how often one principal can register someone else,
 	// which tells them whether an email has an account.
 	onBehalf *principalLimiter

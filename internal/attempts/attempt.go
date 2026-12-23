@@ -70,10 +70,9 @@ type Attempt struct {
 	UID       string
 	EventUID  string
 	Principal string
-	// RegisteredBy is the principal who registered the person, when someone
-	// else did; empty when they registered themselves. CreatedAt is when.
-	// Protect it like identity.
-	RegisteredBy       string
+	// RegisteredByHash is set when someone else registered the person; see
+	// Store.IsRegistrar. Who they were is not kept.
+	RegisteredByHash   string
 	State              State
 	ErrorCode          string
 	RegistrationTypeID string

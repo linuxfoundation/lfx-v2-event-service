@@ -126,7 +126,7 @@ func (c *Client) CreateRegistration(ctx context.Context, p *CreateRegistrationPa
 // CreateRegistrationOnBehalf may return the following errors:
 //   - "BadRequest" (type *BadRequestError): The request is malformed, does not match the current form or names the caller's own email
 //   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
-//   - "Forbidden" (type *ForbiddenError): The ticket is not offered, or the session impersonates the user (impersonation_not_allowed)
+//   - "Forbidden" (type *ForbiddenError): The caller may not register other people (not_allowed), the ticket is not offered, or the session impersonates the user (impersonation_not_allowed)
 //   - "NotFound" (type *NotFoundError): No LFX account holds the email (attendee_not_found), or the event does not offer native registration (not_found)
 //   - "Conflict" (type *ConflictError): The attendee is already registered (already_registered), cannot be registered here (registration_unavailable), the form changed, or the Idempotency-Key was used for a different request
 //   - "RegistrationRejected" (type *RegistrationRejectedError): The recorded attempt was rejected for a passing reason; no registration was created

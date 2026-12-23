@@ -186,6 +186,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	svcImpl := service.NewService(jwtAuth, forms, registrar, natsClient.Ready)
 	svcImpl.WithEventConfig(cfg.Registrations)
 	svcImpl.WithAudience(cfg.Registrations)
+	svcImpl.WithRegistrars(cfg.Registrations)
 	if enabled {
 		// Registering someone else finds their account by email.
 		svcImpl.WithDirectory(profile.NewReader(natsClient.Conn()))

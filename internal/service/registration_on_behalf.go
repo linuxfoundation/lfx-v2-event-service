@@ -35,11 +35,27 @@ func (s *Service) WithDirectory(d Directory) *Service {
 	return s
 }
 
+// Registrars says who may register other people.
+type Registrars interface {
+	MayRegisterOthers(principal string) bool
+}
+
+// WithRegistrars sets who may register others; without one, no one may.
+func (s *Service) WithRegistrars(r Registrars) *Service {
+	s.registrars = r
+	return s
+}
+
 // authorizeOnBehalf says whether the principal may register others for the
-// event. Every authenticated principal may for now: LFX decides who is offered
-// it. A role check (team:events, ED, OSPO; #90) goes here.
-func (s *Service) authorizeOnBehalf(_ context.Context, _, _ string) error {
-	return nil
+// event: for now, one named on the configured list, whatever the event. A role
+// check (team:events, ED, OSPO; #90) replaces the list here.
+func (s *Service) authorizeOnBehalf(ctx context.Context, principal, eventUID string) error {
+	if s.registrars != nil && s.registrars.MayRegisterOthers(principal) {
+		return nil
+	}
+	// The principal is an LFID: it is not logged.
+	slog.InfoContext(ctx, "registration on behalf refused: the caller is not allowed", "event_uid", eventUID)
+	return &svc.ForbiddenError{Code: "not_allowed", Message: "You may not register other people."}
 }
 
 // CreateRegistrationOnBehalf registers the holder of an email, for the

@@ -129,7 +129,7 @@ stateDiagram-v2
 
 ### What is stored
 
-The state bucket (`event-registrations`) holds, per person and event, one record of their attempts: states, timestamps, the Cvent contact and attendee IDs, the confirmation number and the attribution sent to Cvent. The principal (LFID), who registered them when someone else did, the confirmation number and the attribution are encrypted with a key derived from `REGISTRATION_STATE_KEY`, and keys are keyed hashes, so a key names no one. It never holds answers, contact details, raw Cvent responses or tokens. The webhook stream holds only message, attendee and event IDs. See [docs/privacy.md](docs/privacy.md) for every data item, where it goes and how long it is kept.
+The state bucket (`event-registrations`) holds, per person and event, one record of their attempts: states, timestamps, the Cvent contact and attendee IDs, the confirmation number and the attribution sent to Cvent. The principal (LFID), the confirmation number and the attribution are encrypted with a key derived from `REGISTRATION_STATE_KEY`, and keys are keyed hashes, so a key names no one. When someone else registered the person, only a keyed hash of who did is kept, to scope their status read. It never holds answers, contact details, raw Cvent responses or tokens. The webhook stream holds only message, attendee and event IDs. See [docs/privacy.md](docs/privacy.md) for every data item, where it goes and how long it is kept.
 
 ### Cvent usage
 
@@ -433,7 +433,7 @@ As Cvent's "Someone Else" does: the caller enters the attendee's details and ans
 | `429 rate_limited` | 5 requests in a burst, then one every 30 seconds, per caller and replica, replays included. |
 | `503 upstream_unavailable` | Cvent, the auth service or the state store is unavailable; retry with the **same** key. |
 
-`403`, `404 not_found`, `409 form_changed` and `409 idempotency_conflict` are as on submit. There is no role check in the service yet ([#90](https://github.com/linuxfoundation/lfx-v2-event-service/issues/90)): any signed-in, not impersonated, user may call it, and LFX decides whom it offers it to.
+`403`, `404 not_found`, `409 form_changed` and `409 idempotency_conflict` are as on submit. Only the principals in `REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS` may call it; anyone else gets `403 not_allowed` before any account is looked up, and an unset or empty list refuses everyone. LFX also decides in its UI whom it offers it to. A role check replaces the list later ([#90](https://github.com/linuxfoundation/lfx-v2-event-service/issues/90)). The status of an attempt already made stays readable by whoever made it, listed or not.
 
 ### 4. Follow the outcome
 
@@ -552,6 +552,7 @@ The service reads its configuration from environment variables; the Helm chart s
 | `REGISTRATION_ENABLED` | `false` | Global switch for native registration. When `true`, the Cvent settings above are required. |
 | `EVENT_REGISTRATION_CONFIG` | `{}` | Per-event settings as JSON, keyed by LFX event UID; see `eventRegistration` in the chart's `values.yaml`. |
 | `REGISTRATION_ALLOWED_PRINCIPALS` | unset | Principals (LFID usernames), separated by commas, who may register for an event configured with `restricted: true`; unset admits no one to such an event. It names people: provide it from a secret (the chart refuses a plain value). It is never logged. |
+| `REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS` | unset | Principals (LFID usernames) who may [register someone else](#register-someone-else), in the same form; unset allows no one. The chart takes it from `registrationOnBehalf.allowedPrincipals`, a secret reference only. It is never logged. |
 | `REGISTRATION_STATE_BUCKET` | `event-registrations` | NATS KV bucket of registration attempt state, provisioned by the chart. The service does not start without it while registration is enabled. |
 | `REGISTRATION_STATE_KEY` | unset | 32 random bytes, base64 encoded, protecting identity in that state. Required when registration is enabled; provide it from a secret. Changing it makes existing state unreadable. |
 | `CVENT_WEBHOOK_TOKEN` | unset | The token configured for the Cvent webhook, sent by Cvent in the `Authorization` header: 32 to 150 printable ASCII characters without spaces. Unset turns the webhook endpoints off. Provide it from a secret. |

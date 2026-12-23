@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,11 @@ func (f *fakeDirectory) Username(_ context.Context, email string) (string, error
 	f.emails = append(f.emails, email)
 	return f.username, f.err
 }
+
+// allowed names those who may register others.
+type allowed []string
+
+func (a allowed) MayRegisterOthers(principal string) bool { return slices.Contains(a, principal) }
 
 func onBehalfHandler(s *Service) http.Handler {
 	mux := goahttp.NewMuxer()
@@ -81,7 +87,7 @@ func TestOnBehalfRegistersTheHolderOfTheEmail(t *testing.T) {
 	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed,
 		ConfirmationNumber: "ABC123"}}
 	d := &fakeDirectory{username: "asmith"}
-	h := onBehalfHandler(NewService(fakeAuth{}, nil, r).WithDirectory(d))
+	h := onBehalfHandler(NewService(fakeAuth{}, nil, r).WithRegistrars(allowed{"jdoe"}).WithDirectory(d))
 
 	rec, body := onBehalf(t, h, "good", "ASmith@Example.com")
 
@@ -95,6 +101,33 @@ func TestOnBehalfRegistersTheHolderOfTheEmail(t *testing.T) {
 	assert.Equal(t, "FREE", r.req.Submission.DiscountCode)
 	for _, personal := range []string{attendeeEmail, "asmith", "jdoe", "ABC123"} {
 		assert.NotContains(t, strings.ToLower(logs.String()), strings.ToLower(personal))
+	}
+}
+
+func TestOnlyNamedPrincipalsMayRegisterOthers(t *testing.T) {
+	for name, list := range map[string]Registrars{
+		"no list set":   nil,
+		"an empty list": allowed{},
+		"not on it":     allowed{"asmith", "JDoe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			r := &fakeRegistrar{}
+			d := &fakeDirectory{username: "asmith"}
+			s := NewService(fakeAuth{}, nil, r).WithDirectory(d)
+			if list != nil {
+				s.WithRegistrars(list)
+			}
+
+			rec, body := onBehalf(t, onBehalfHandler(s), "good", attendeeEmail)
+
+			assert.Equal(t, http.StatusForbidden, rec.Code, "%v", body)
+			assert.Equal(t, "not_allowed", body["code"])
+			assert.Empty(t, d.emails, "no account is looked up")
+			assert.Empty(t, r.who.Principal)
+			assert.NotContains(t, logs.String(), "jdoe")
+			assert.NotContains(t, logs.String(), attendeeEmail)
+		})
 	}
 }
 
@@ -143,7 +176,7 @@ func TestOnBehalfRefusals(t *testing.T) {
 			if tt.email == "" {
 				tt.email = attendeeEmail
 			}
-			s := NewService(fakeAuth{}, nil, tt.registrar).WithDirectory(tt.directory)
+			s := NewService(fakeAuth{}, nil, tt.registrar).WithRegistrars(allowed{"jdoe"}).WithDirectory(tt.directory)
 
 			rec, body := onBehalf(t, onBehalfHandler(s), tt.token, tt.email)
 
@@ -162,11 +195,11 @@ func TestOnBehalfOfARestrictedEventAdmitsTheAttendee(t *testing.T) {
 	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed}}
 	d := &fakeDirectory{username: "asmith"}
 
-	rec, _ := onBehalf(t, onBehalfHandler(NewService(fakeAuth{}, nil, r).WithDirectory(d).
+	rec, _ := onBehalf(t, onBehalfHandler(NewService(fakeAuth{}, nil, r).WithRegistrars(allowed{"jdoe"}).WithDirectory(d).
 		WithAudience(onlyAudience{"asmith"})), "good", attendeeEmail)
 	assert.Equal(t, http.StatusOK, rec.Code, "the attendee is admitted, though the caller is not")
 
-	rec, body := onBehalf(t, onBehalfHandler(NewService(fakeAuth{}, nil, r).WithDirectory(d).
+	rec, body := onBehalf(t, onBehalfHandler(NewService(fakeAuth{}, nil, r).WithRegistrars(allowed{"jdoe"}).WithDirectory(d).
 		WithAudience(onlyAudience{"jdoe"})), "good", attendeeEmail)
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, "registration_unavailable", body["code"])
@@ -175,7 +208,7 @@ func TestOnBehalfOfARestrictedEventAdmitsTheAttendee(t *testing.T) {
 
 func TestOnBehalfLimitsEmailLookups(t *testing.T) {
 	d := &fakeDirectory{err: profile.ErrNoAccount}
-	h := onBehalfHandler(NewService(fakeAuth{}, nil, &fakeRegistrar{}).WithDirectory(d))
+	h := onBehalfHandler(NewService(fakeAuth{}, nil, &fakeRegistrar{}).WithRegistrars(allowed{"jdoe"}).WithDirectory(d))
 	for range onBehalfBurst {
 		rec, _ := onBehalf(t, h, "good", attendeeEmail)
 		require.Equal(t, http.StatusNotFound, rec.Code)

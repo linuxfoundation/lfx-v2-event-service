@@ -46,6 +46,10 @@ const (
 	// principals (LFIDs) that may register for an event configured as
 	// restricted. Set it from a Secret: it names people.
 	EnvRegistrationAllowedPrincipals = "REGISTRATION_ALLOWED_PRINCIPALS"
+	// EnvRegistrationOnBehalfAllowedPrincipals lists, in the same form, the
+	// principals that may register other people. Empty allows no one. Set it
+	// from a Secret: it names people.
+	EnvRegistrationOnBehalfAllowedPrincipals = "REGISTRATION_ON_BEHALF_ALLOWED_PRINCIPALS"
 	// EnvRegistrationStateBucket is the NATS KV bucket of registration attempts.
 	EnvRegistrationStateBucket = "REGISTRATION_STATE_BUCKET"
 	// EnvRegistrationStateKey is the base64 32-byte key protecting identity in

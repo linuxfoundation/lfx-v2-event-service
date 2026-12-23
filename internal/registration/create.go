@@ -47,6 +47,7 @@ type Attempts interface {
 	Lookup(ctx context.Context, req attempts.Request) (*attempts.Attempt, error)
 	Claim(ctx context.Context, req attempts.Request) (*attempts.Claim, error)
 	Get(ctx context.Context, uid string) (*attempts.Attempt, error)
+	IsRegistrar(a *attempts.Attempt, principal string) bool
 	RecordContact(ctx context.Context, uid, leaseToken, contactID string) (*attempts.Attempt, error)
 	MarkCreating(ctx context.Context, uid, leaseToken string) (*attempts.Attempt, error)
 	MarkAwaiting(ctx context.Context, uid, attendeeID string) (*attempts.Attempt, error)
@@ -279,7 +280,7 @@ func (r *Registrar) StatusFor(ctx context.Context, principal, uid string) (a *at
 		return nil, false, &StateError{Err: err}
 	case principal != "" && a.Principal == principal:
 		return a, false, nil
-	case principal == "" || a.RegisteredBy != principal:
+	case !r.store.IsRegistrar(a, principal):
 		return nil, false, ErrNotOwner
 	case a.State == attempts.StateCancelled:
 		return nil, false, attempts.ErrNotFound
