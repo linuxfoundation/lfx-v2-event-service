@@ -419,7 +419,7 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, "COMMAND:")
 	fmt.Fprintln(os.Stderr, `    livez: Liveness probe.`)
 	fmt.Fprintln(os.Stderr, `    readyz: Readiness probe.`)
-	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
+	fmt.Fprintln(os.Stderr, `    get-registration-form: Read an event's registration form live from Cvent: the approved tickets that are open and free, and the questions the form asks. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
 	fmt.Fprintln(os.Stderr, `    create-registration: Register the signed-in user for an approved, free ticket. Identity comes from the token. The answers are sent to Cvent once, synchronously, and are never stored. Replaying the same Idempotency-Key returns the recorded attempt without contacting Cvent again. A recorded attempt is not a confirmed registration: 202 means the outcome is still being established.`)
 	fmt.Fprintln(os.Stderr, `    create-registration-on-behalf: Register someone else, named by email, for an approved, free ticket. The caller enters the attendee's details and answers for them. The registration is the attendee's: it is theirs in My Events, they get the confirmation email and only they can read, edit or cancel it. The attempt records who made it, and that caller may read its status. The confirmation number is never returned here.`)
 	fmt.Fprintln(os.Stderr, `    check-registration-discount: Check a discount code against a ticket before submitting: whether it applies and what the price is before and after it. Only when discount codes are on (REGISTRATION_DISCOUNTS_ENABLED); 404 otherwise. The code travels in the body, never the URL. A code that brings the price to zero is registered for here (route native); one that leaves a price above zero is bought on Cvent (route cvent, with fallback_url and the code to enter there). Nothing is written.`)
@@ -481,7 +481,7 @@ func lfxV2EventServiceGetRegistrationFormUsage() {
 
 	// Description
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, `Read an event's registration form live from Cvent: the approved tickets that are open and free, and the event's questions. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
+	fmt.Fprintln(os.Stderr, `Read an event's registration form live from Cvent: the approved tickets that are open and free, and the questions the form asks. Nothing is cached. Cvent's API does not say which questions are required or when they apply: questions are marked required from LFX's per-event configuration, and the form does not reproduce Cvent's conditional rules.`)
 
 	// Flags list
 	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)

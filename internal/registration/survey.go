@@ -55,7 +55,8 @@ func SurveyEvent(ctx context.Context, reader Reader, cventEventID string) (*Surv
 		return nil, err
 	}
 	s := &Survey{Event: d.event}
-	if err := d.check(); err != nil {
+	// The survey has no configuration, so it judges every question.
+	if err := d.check(d.questions); err != nil {
 		s.Problem, _ = UnavailableReason(err)
 	}
 	for _, rt := range d.types {

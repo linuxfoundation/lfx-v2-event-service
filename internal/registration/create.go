@@ -475,6 +475,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	}
 	c.current = a
 
+	answers = c.answerFromContact(ctx, sel, answers)
+
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
 	cancelledID := c.cancelled[strings.ToLower(contactID)]
@@ -812,6 +814,8 @@ func (c *create) newContact(ctx context.Context) (cvent.NewContact, error) {
 	if err != nil {
 		return contact, err
 	}
+	// Kept for the questions answered from the contact.
+	c.profile = func() (profile.Profile, error) { return p, nil }
 	contact = detailsFromProfile(p).contact(c.who.Email, c.who.Principal)
 	if strings.TrimSpace(contact.FirstName) == "" || strings.TrimSpace(contact.LastName) == "" {
 		return contact, errProfileIncomplete

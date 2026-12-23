@@ -471,6 +471,15 @@ eventRegistration:
   #     # Required questions, by Cvent question ID (Cvent's API does not say
   #     # which are required). Required when enabled; {} means none.
   #     questions:
+  #       # The questions Cvent's registration form asks (Cvent's API does
+  #       # not say which of the event's questions those are). Leave out what
+  #       # the contact details answer, such as country. Must include every
+  #       # required and linked question; without it, all are asked.
+  #       shown: [<Cvent question ID>]
+  #       # Questions Cvent's form asks that the contact answers: not asked,
+  #       # sent with the registration. country_code or postal_code.
+  #       from_contact:
+  #         <Cvent question ID>: country_code
   #       # lf-standard slots: industry, job_function, areas_of_interest,
   #       # shirt_size, each mapped to this event's choice question.
   #       template: lf-standard

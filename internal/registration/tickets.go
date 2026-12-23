@@ -93,6 +93,8 @@ type Selection struct {
 	// applied.
 	DiscountPriceMinor int64
 	DiscountCurrency   string
+	// fromContact are the questions answered from the contact details.
+	fromContact []contactQuestion
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -252,7 +254,7 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	if err := data.check(); err != nil {
+	if err := data.check(form.questions); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -293,7 +295,7 @@ func (t *Tickets) Offer(ctx context.Context, eventUID string) (*Offer, error) {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: data.questions,
+	return &Offer{CventEventID: event.CventEventID, Tickets: tickets, Questions: form.questions,
 		Required: form.required, Links: form.links}, nil
 }
 
@@ -344,7 +346,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 			return nil, err
 		}
 	}
-	if err := data.check(); err != nil {
+	if err := data.check(form.questions); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
@@ -367,7 +369,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: data.questions, Required: form.required,
+	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: form.questions, Required: form.required, fromContact: form.fromContact,
 		DiscountCode: discountCode}
 	if priced != nil {
 		sel.DiscountPriceMinor, sel.DiscountCurrency = priced.PriceBeforeMinor, priced.Currency
@@ -510,12 +512,12 @@ func (d *cventData) checkRead() error {
 }
 
 // check applies the event-wide conditions: the event is open and every
-// question can be presented.
-func (d *cventData) check() error {
+// question the form asks can be presented.
+func (d *cventData) check(questions []cvent.Question) error {
 	if d.event.Status != activeEventStatus {
 		return &UnavailableError{Reason: ReasonEventClosed}
 	}
-	for _, q := range d.questions {
+	for _, q := range questions {
 		if !questionSupported(q) {
 			return &UnavailableError{Reason: ReasonUnsupportedQuestion}
 		}
@@ -533,14 +535,22 @@ func questionSupported(q cvent.Question) bool {
 // formConfig is what the event's configuration says about its form, with
 // question IDs as Cvent spells them.
 type formConfig struct {
-	required []string
-	links    map[string]string
+	// questions are those the form asks, in Cvent's order.
+	questions []cvent.Question
+	required  []string
+	links     map[string]string
+	// fromContact are the questions answered from the contact details.
+	fromContact []contactQuestion
 }
 
 // configOnForm checks the event's question configuration against the form:
-// every required or linked question is on it, and each template slot is still
-// a choice question.
+// every shown, required or linked question is on it, and each template slot is
+// still a choice question. It returns the questions the form asks.
 func (d *cventData) configOnForm(event config.EventRegistration) (formConfig, error) {
+	questions, err := d.shownOnForm(event)
+	if err != nil {
+		return formConfig{}, err
+	}
 	required, err := d.requiredOnForm(event.RequiredQuestions())
 	if err != nil {
 		return formConfig{}, err
@@ -556,7 +566,33 @@ func (d *cventData) configOnForm(event config.EventRegistration) (formConfig, er
 		}
 		links[d.questions[i].ID] = link
 	}
-	return formConfig{required: required, links: links}, nil
+	fromContact, err := d.fromContactOnForm(event)
+	if err != nil {
+		return formConfig{}, err
+	}
+	return formConfig{questions: questions, required: required, links: links, fromContact: fromContact}, nil
+}
+
+// shownOnForm returns the event's questions the configuration shows, in
+// Cvent's order, or all of them when it lists none. A listed question that
+// Cvent no longer has is drift, like a required one. The read is shared, so it
+// is not modified.
+func (d *cventData) shownOnForm(event config.EventRegistration) ([]cvent.Question, error) {
+	ids, ok := event.ShownQuestions()
+	if !ok {
+		return d.questions, nil
+	}
+	out := make([]cvent.Question, 0, len(ids))
+	for _, q := range d.questions {
+		if slices.ContainsFunc(ids, func(id string) bool { return cvent.SameID(q.ID, id) }) {
+			out = append(out, q)
+		}
+	}
+	// Both lists name a question once (see checkRead and validateShown).
+	if len(out) != len(ids) {
+		return nil, &UnavailableError{Reason: ReasonFormConfigMismatch}
+	}
+	return out, nil
 }
 
 // requiredOnForm checks that every required question is on the form and that

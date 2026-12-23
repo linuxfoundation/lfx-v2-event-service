@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,7 +101,27 @@ type Questions struct {
 	// accessibility, diversity or allergy question: its answer is never read
 	// back or prefilled (#14).
 	Reusable []string `json:"reusable,omitempty"`
+	// Shown lists the question IDs Cvent's registration form asks. Cvent's
+	// API does not say which of an event's questions are on that form (rather
+	// than the cancellation form, or another registration type's), so only
+	// the listed ones are asked, in Cvent's order. Leave out the questions the
+	// contact details already answer, such as country. Absent means every
+	// question of the event; an empty list means none. It must include every
+	// required and linked question.
+	Shown []string `json:"shown,omitempty"`
+	// FromContact maps the ID of a question Cvent's form asks, but the
+	// contact details already answer, to the contact detail that answers it:
+	// country_code (sent as the country's name) or postal_code. It is not
+	// asked; the service sends the answer when registering. It needs shown,
+	// and the question cannot also be shown, required or linked.
+	FromContact map[string]string `json:"from_contact,omitempty"`
 }
+
+// The contact details that can answer a question.
+const (
+	ContactCountry    = "country_code"
+	ContactPostalCode = "postal_code"
+)
 
 // maxLinkLength bounds a question link, in bytes.
 const maxLinkLength = 2000
@@ -195,6 +216,14 @@ func validateQuestions(q *Questions) error {
 		}
 		reusable[strings.ToLower(id)] = true
 	}
+	if err := validateFromContact(q); err != nil {
+		return err
+	}
+	if q.Shown != nil {
+		if err := validateShown(q); err != nil {
+			return err
+		}
+	}
 	// Two keys naming one question in different case are refused before
 	// decoding, by checkDuplicateKeys.
 	for id, link := range q.Links {
@@ -206,6 +235,59 @@ func validateQuestions(q *Questions) error {
 		}
 		if err := validateHTTPSURL(link); err != nil {
 			return fmt.Errorf("questions: links: question %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// validateFromContact checks the questions answered from the contact. One
+// that is asked, required or linked would be answered twice, or be required
+// of a person who is not asked it.
+func validateFromContact(q *Questions) error {
+	if len(q.FromContact) == 0 {
+		return nil
+	}
+	if q.Shown == nil {
+		return errors.New("questions: from_contact needs shown")
+	}
+	asked := slices.Concat(q.Shown, q.Required, slices.Collect(maps.Keys(q.Links)), slices.Collect(maps.Values(q.Slots)))
+	for _, id := range slices.Sorted(maps.Keys(q.FromContact)) {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: from_contact: %q is not a Cvent question ID", id)
+		}
+		if field := q.FromContact[id]; field != ContactCountry && field != ContactPostalCode {
+			return fmt.Errorf("questions: from_contact: question %s: %q is not %s or %s",
+				id, field, ContactCountry, ContactPostalCode)
+		}
+		if slices.ContainsFunc(asked, func(other string) bool { return strings.EqualFold(other, id) }) {
+			return fmt.Errorf("questions: from_contact: question %s is also shown, required or linked", id)
+		}
+	}
+	return nil
+}
+
+// validateShown checks the shown list, and that it hides no question that is
+// required or linked: a person cannot answer a question they are not asked.
+func validateShown(q *Questions) error {
+	shown := map[string]bool{}
+	for _, id := range q.Shown {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: shown: %q is not a Cvent question ID", id)
+		}
+		if shown[strings.ToLower(id)] {
+			return fmt.Errorf("questions: shown: question %s is listed twice", id)
+		}
+		shown[strings.ToLower(id)] = true
+	}
+	event := EventRegistration{Questions: q}
+	for _, r := range event.RequiredQuestions() {
+		if !shown[strings.ToLower(r.ID)] {
+			return fmt.Errorf("questions: shown: required question %s is not listed", r.ID)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(q.Links)) {
+		if !shown[strings.ToLower(id)] {
+			return fmt.Errorf("questions: shown: linked question %s is not listed", id)
 		}
 	}
 	return nil
@@ -226,6 +308,24 @@ func (e EventRegistration) ReusableQuestions() []string {
 		}
 	}
 	return append(out, q.Reusable...)
+}
+
+// ShownQuestions returns the IDs of the questions the form asks. ok is false
+// when the event lists none, and so asks every question.
+func (e EventRegistration) ShownQuestions() (ids []string, ok bool) {
+	if e.Questions == nil || e.Questions.Shown == nil {
+		return nil, false
+	}
+	return e.Questions.Shown, true
+}
+
+// ContactQuestions returns the questions answered from the contact details,
+// by question ID as configured.
+func (e EventRegistration) ContactQuestions() map[string]string {
+	if e.Questions == nil {
+		return nil
+	}
+	return e.Questions.FromContact
 }
 
 // QuestionLinks returns the event's question links, by question ID as
@@ -388,6 +488,30 @@ func (r *Registrations) RestrictedWithNoOneAllowed() []string {
 		}
 	}
 	return out
+}
+
+// AskingEveryQuestion returns the events served natively that list no shown
+// questions, so their form asks every question of the Cvent event: one key
+// per event. Each key has its own settings, so an alias is reported when it
+// lists none and the event it names is not already reported.
+func (r *Registrations) AskingEveryQuestion() []string {
+	// found maps an event's own key to the key reported for it.
+	found := map[string]string{}
+	for _, uid := range slices.Sorted(maps.Keys(r.events)) {
+		event, err := r.Native(uid)
+		if err != nil {
+			continue
+		}
+		if _, ok := event.ShownQuestions(); ok {
+			continue
+		}
+		name := cmp.Or(event.AliasOf, uid)
+		// The event's own key is preferred to an alias of it.
+		if _, seen := found[name]; !seen || uid == name {
+			found[name] = uid
+		}
+	}
+	return slices.Sorted(maps.Values(found))
 }
 
 // validateAlias checks that an alias names another configured event, one

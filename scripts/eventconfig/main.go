@@ -177,6 +177,13 @@ func render(w io.Writer, key string, s *registration.Survey, now time.Time) erro
 		p("    #   - %s  # %s (%s)", q.ID, oneLine(q.Text), oneLine(q.Type))
 	}
 	p("    reusable:")
+	p("    # Cvent's API does not say which questions its registration form asks. Open that form, then")
+	p("    # uncomment shown and the questions on it, leaving out those the contact details answer,")
+	p("    # such as country. Without shown, every question above is asked.")
+	p("    # shown:")
+	for _, q := range s.Questions {
+		p("    #   - %s  # %s (%s)", q.ID, oneLine(q.Text), oneLine(q.Type))
+	}
 	return werr
 }
 

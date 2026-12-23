@@ -149,11 +149,12 @@ func (t *Tickets) CheckDiscount(ctx context.Context, eventUID, registrationTypeI
 	if err != nil {
 		return nil, err
 	}
-	if _, err := data.configOnForm(event); err != nil {
+	form, err := data.configOnForm(event)
+	if err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	if err := data.check(); err != nil {
+	if err := data.check(form.questions); err != nil {
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
