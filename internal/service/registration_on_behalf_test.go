@@ -124,6 +124,8 @@ func TestOnBehalfRefusals(t *testing.T) {
 			status: 409, code: "registration_unavailable"},
 		{name: "passing failure", registrar: rejected(registration.CodeUpstreamUnavailable),
 			status: 422, code: "registration_rejected"},
+		{name: "write cvent refused", registrar: rejected(registration.CodeCventRejected),
+			status: 422, code: "registration_rejected"},
 		{name: "replay of a cancelled one", registrar: &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1",
 			State: attempts.StateCancelled}}, status: 404, code: "not_found"},
 	}

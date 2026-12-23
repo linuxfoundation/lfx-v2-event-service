@@ -171,7 +171,9 @@ func (s *Service) registrarStatus(a *attempts.Attempt) *svc.RegistrationStatus {
 		code, status.NextAction = a.ErrorCode, actionNone
 	case a.ErrorCode == registration.CodeUpstreamUnavailable, a.ErrorCode == attempts.ErrorAbandonedBeforeCreate:
 		code = a.ErrorCode
-	case a.ErrorCode == registration.CodeContactOutcomeUnknown:
+	case a.ErrorCode == registration.CodeContactOutcomeUnknown, a.ErrorCode == registration.CodeCventRejected:
+		// A refused write may pass on another try, as an item Cvent
+		// throttled does; create tells its own caller to submit again too.
 		code = registration.CodeUpstreamUnavailable
 	case a.State == attempts.StateRejected:
 		code, status.NextAction = codeRegistrationUnavailable, actionUseFallback
