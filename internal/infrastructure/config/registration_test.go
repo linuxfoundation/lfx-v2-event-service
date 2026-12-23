@@ -516,6 +516,9 @@ func TestShownQuestionsAreValidatedAtLoad(t *testing.T) {
 		"hides a linked one":   {`{"shown": [], "links": {"` + a + `": "https://example.org"}}`, "linked question"},
 		"hides a slot's": {`{"template": "lf-standard", "shown": [],
 			"slots": {"industry": "` + a + `"}, "not_required": ["job_function", "areas_of_interest", "shirt_size"]}`, "required question"},
+		"contact without shown":  {`{"from_contact": {"` + a + `": "postal_code"}}`, "needs shown"},
+		"unknown contact detail": {`{"shown": [], "from_contact": {"` + a + `": "city"}}`, "is not country_code or postal_code"},
+		"asked and from contact": {`{"shown": ["` + a + `"], "from_contact": {"` + a + `": "postal_code"}}`, "also shown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parse(tc.questions)

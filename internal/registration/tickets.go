@@ -93,6 +93,8 @@ type Selection struct {
 	// applied.
 	DiscountPriceMinor int64
 	DiscountCurrency   string
+	// fromContact are the questions answered from the contact details.
+	fromContact []contactQuestion
 }
 
 // Reason says why native registration is unavailable. Reasons are safe to log
@@ -367,7 +369,7 @@ func (t *Tickets) checkSelection(ctx context.Context, eventUID, registrationType
 		logUnavailable(ctx, eventUID, err)
 		return nil, err
 	}
-	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: form.questions, Required: form.required,
+	sel := &Selection{CventEventID: event.CventEventID, Ticket: ticket, Questions: form.questions, Required: form.required, fromContact: form.fromContact,
 		DiscountCode: discountCode}
 	if priced != nil {
 		sel.DiscountPriceMinor, sel.DiscountCurrency = priced.PriceBeforeMinor, priced.Currency
@@ -537,6 +539,8 @@ type formConfig struct {
 	questions []cvent.Question
 	required  []string
 	links     map[string]string
+	// fromContact are the questions answered from the contact details.
+	fromContact []contactQuestion
 }
 
 // configOnForm checks the event's question configuration against the form:
@@ -562,7 +566,11 @@ func (d *cventData) configOnForm(event config.EventRegistration) (formConfig, er
 		}
 		links[d.questions[i].ID] = link
 	}
-	return formConfig{questions: questions, required: required, links: links}, nil
+	fromContact, err := d.fromContactOnForm(event)
+	if err != nil {
+		return formConfig{}, err
+	}
+	return formConfig{questions: questions, required: required, links: links, fromContact: fromContact}, nil
 }
 
 // shownOnForm returns the event's questions the configuration shows, in

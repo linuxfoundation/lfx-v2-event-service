@@ -108,7 +108,19 @@ type Questions struct {
 	// question of the event; an empty list means none. It must include every
 	// required and linked question.
 	Shown []string `json:"shown,omitempty"`
+	// FromContact maps the ID of a question Cvent's form asks, but the
+	// contact details already answer, to the contact detail that answers it:
+	// country_code (sent as the country's name) or postal_code. It is not
+	// asked; the service sends the answer when registering. It needs shown,
+	// and the question cannot also be shown, required or linked.
+	FromContact map[string]string `json:"from_contact,omitempty"`
 }
+
+// The contact details that can answer a question.
+const (
+	ContactCountry    = "country_code"
+	ContactPostalCode = "postal_code"
+)
 
 // maxLinkLength bounds a question link, in bytes.
 const maxLinkLength = 2000
@@ -203,6 +215,9 @@ func validateQuestions(q *Questions) error {
 		}
 		reusable[strings.ToLower(id)] = true
 	}
+	if err := validateFromContact(q); err != nil {
+		return err
+	}
 	if q.Shown != nil {
 		if err := validateShown(q); err != nil {
 			return err
@@ -219,6 +234,32 @@ func validateQuestions(q *Questions) error {
 		}
 		if err := validateHTTPSURL(link); err != nil {
 			return fmt.Errorf("questions: links: question %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// validateFromContact checks the questions answered from the contact. One
+// that is asked, required or linked would be answered twice, or be required
+// of a person who is not asked it.
+func validateFromContact(q *Questions) error {
+	if len(q.FromContact) == 0 {
+		return nil
+	}
+	if q.Shown == nil {
+		return errors.New("questions: from_contact needs shown")
+	}
+	asked := slices.Concat(q.Shown, q.Required, slices.Collect(maps.Keys(q.Links)), slices.Collect(maps.Values(q.Slots)))
+	for _, id := range slices.Sorted(maps.Keys(q.FromContact)) {
+		if !cvent.IsID(id) {
+			return fmt.Errorf("questions: from_contact: %q is not a Cvent question ID", id)
+		}
+		if field := q.FromContact[id]; field != ContactCountry && field != ContactPostalCode {
+			return fmt.Errorf("questions: from_contact: question %s: %q is not %s or %s",
+				id, field, ContactCountry, ContactPostalCode)
+		}
+		if slices.ContainsFunc(asked, func(other string) bool { return strings.EqualFold(other, id) }) {
+			return fmt.Errorf("questions: from_contact: question %s is also shown, required or linked", id)
 		}
 	}
 	return nil
@@ -275,6 +316,15 @@ func (e EventRegistration) ShownQuestions() (ids []string, ok bool) {
 		return nil, false
 	}
 	return e.Questions.Shown, true
+}
+
+// ContactQuestions returns the questions answered from the contact details,
+// by question ID as configured.
+func (e EventRegistration) ContactQuestions() map[string]string {
+	if e.Questions == nil {
+		return nil
+	}
+	return e.Questions.FromContact
 }
 
 // QuestionLinks returns the event's question links, by question ID as

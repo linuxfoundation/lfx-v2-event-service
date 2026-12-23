@@ -475,6 +475,8 @@ func (c *create) run(ctx context.Context, eventUID string, sel *Selection, answe
 	}
 	c.current = a
 
+	answers = c.answerFromContact(ctx, sel, answers)
+
 	// From here the attendee may exist in Cvent, so the outcome is recorded
 	// even if the caller goes away.
 	cancelledID := c.cancelled[strings.ToLower(contactID)]

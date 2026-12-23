@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,19 @@ func (p Profile) CountryCode() string {
 		}
 	}
 	return ""
+}
+
+// CountryNames returns the names the LFX profile form uses for an ISO 3166-1
+// alpha-2 code, in alphabetical order.
+func CountryNames(code string) []string {
+	var out []string
+	for name, c := range countryCodes {
+		if c == code {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // IsCountryCode reports whether code is one of the ISO 3166-1 alpha-2 codes
