@@ -255,7 +255,8 @@ func (c *Codes) finish(ctx context.Context, key string, r *record, states []cven
 			if c.now().Sub(r.SentAt) > giveUpAfter {
 				slog.ErrorContext(ctx, "company code given up: not found in Cvent", "code_uid", r.UID, "event_uid", r.EventUID)
 				if _, err := c.store.update(ctx, key, func(r *record) bool {
-					if r.State != statePending {
+					// Another request may have found it in Cvent meanwhile.
+					if r.State != statePending || r.DiscountID != "" {
 						return false
 					}
 					r.State = stateFailed

@@ -56,7 +56,7 @@ type fakeCvent struct {
 	landed  bool
 	linkErr error
 	// onLink and onLines run while those calls are in flight.
-	onLink, onLines func()
+	onLink, onLines, onStates func()
 }
 
 func (f *fakeCvent) CreateDiscount(_ context.Context, d cvent.NewDiscount) (string, error) {
@@ -83,6 +83,9 @@ func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error
 }
 
 func (f *fakeCvent) ListDiscountStates(context.Context, string) ([]cvent.DiscountState, error) {
+	if f.onStates != nil {
+		f.onStates()
+	}
 	return f.states, nil
 }
 
@@ -403,6 +406,32 @@ func TestACountThatLostItsLeaseSavesNothing(t *testing.T) {
 	got, err := f.codes.Get(context.Background(), event, company, code.UID)
 	require.NoError(t, err)
 	assert.Zero(t, got.Used)
+}
+
+func TestAStaleLookupDoesNotGiveUpACodeFoundElsewhere(t *testing.T) {
+	f := newFixture(t)
+	f.cvent.createErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	req := request("k1")
+	_, err := f.codes.Create(context.Background(), req)
+	require.ErrorIs(t, err, ErrUnavailable)
+	key := f.codes.store.recordKey(event, f.codes.store.uid(event, req.CreatedBy, req.IdempotencyKey))
+	f.now = f.now.Add(giveUpAfter + time.Second)
+	// Another request finds the code while this lookup, which misses it, is
+	// in flight.
+	f.cvent.onStates = func() {
+		_, err := f.codes.store.update(context.Background(), key, func(r *record) bool {
+			r.DiscountID = itemA
+			return true
+		})
+		require.NoError(t, err)
+	}
+
+	_, err = f.codes.Create(context.Background(), req)
+
+	require.ErrorIs(t, err, ErrUnavailable)
+	r, _, err := f.codes.store.get(context.Background(), key)
+	require.NoError(t, err)
+	assert.Equal(t, statePending, r.State)
 }
 
 func TestRevealIsForTheCodesCompanyOnly(t *testing.T) {
