@@ -48,6 +48,27 @@ func TestServerSpansDoNotKeepTheClientAddress(t *testing.T) {
 	assert.Contains(t, keys, "client.address", "the instrumentation records it, blanked")
 }
 
+// A caller can put anything in a query string, such as an email, on any route,
+// and the instrumentation records it.
+func TestServerSpansDoNotKeepTheQuery(t *testing.T) {
+	exported := tracetest.NewInMemoryExporter()
+	tp := exportingTracerProvider(exported, nil, 1)
+	h := otelhttp.NewHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "api",
+		otelhttp.WithTracerProvider(tp))
+	req := httptest.NewRequest(http.MethodGet, "/registrations/r1/status?email=jane%40example.com", nil)
+
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	require.NoError(t, tp.ForceFlush(context.Background()))
+
+	require.Len(t, exported.GetSpans(), 1)
+	var keys []string
+	for _, kv := range exported.GetSpans()[0].Attributes {
+		keys = append(keys, string(kv.Key))
+		assert.NotContains(t, kv.Value.String(), "jane", "%s", kv.Key)
+	}
+	assert.Contains(t, keys, "url.query", "the instrumentation records it, blanked")
+}
+
 func TestPathTemplateKeepsOnlyRouteWordsAndIDs(t *testing.T) {
 	for path, want := range map[string]string{
 		"/events/6f1c2a1e-7d3b-4c5a-9e8f-0a1b2c3d4e5f/registration-form":       "/events/{id}/registration-form",
