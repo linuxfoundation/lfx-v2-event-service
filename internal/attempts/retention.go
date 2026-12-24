@@ -5,6 +5,7 @@ package attempts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -122,6 +123,16 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if rec == nil {
 			continue
 		}
+		if !s.emails {
+			rev, err = s.dropRegistrarEmails(ctx, key, rec, rev)
+			if conflict(err) {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("drop registrar addresses of %s: %w", key, err))
+				continue
+			}
+		}
 		// A purge that stopped after removing the pointers leaves a record
 		// that may since have changed and no longer expire.
 		if err := s.restorePointers(ctx, key, attemptUIDs(rec)); err != nil {
@@ -167,6 +178,26 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		errs = append(errs, err)
 	}
 	return purged, errors.Join(errs...)
+}
+
+// dropRegistrarEmails removes the addresses of registrar notices that will
+// not be sent, emails being off, and returns the record's revision. It is not
+// a change for retention or reconciliation.
+func (s *Store) dropRegistrarEmails(ctx context.Context, key string, rec *record, rev uint64) (uint64, error) {
+	held := false
+	for i := range rec.Attempts {
+		if a := &rec.Attempts[i]; a.RegistrarEmail != "" {
+			a.RegistrarEmail, held = "", true
+		}
+	}
+	if !held {
+		return rev, nil
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return rev, err
+	}
+	return s.kv.Update(ctx, key, data, rev)
 }
 
 // pointerGrace is how old a pointer must be before it can be removed as an

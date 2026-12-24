@@ -320,3 +320,24 @@ func TestTheNoticeIsMarkedRestoredAndRemovedWithItsRecord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, s.marked(t, noticePrefix))
 }
+
+func TestPendingRegistrarAddressesAreDroppedOnceEmailsAreOff(t *testing.T) {
+	ctx := context.Background()
+	s := emailStore(t, nil)
+	a := onBehalfConfirmed(t, s)
+	open := (&ends{open: map[string]bool{"lfx-event": true}}).read
+	_, err := s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+	require.NotEmpty(t, registrarEmail(t, s, a.UID), "kept while emails are on")
+	before, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+
+	s.emails = false
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+
+	assert.Empty(t, registrarEmail(t, s, a.UID))
+	after, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+}
