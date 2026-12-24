@@ -341,3 +341,45 @@ func TestPendingRegistrarAddressesAreDroppedOnceEmailsAreOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
 }
+
+func TestAnAbandonedSubmissionKeepsNoRegistrarAddress(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := emailStore(t, c)
+	claim, err := s.Claim(ctx, onBehalfRequest())
+	require.NoError(t, err)
+	uid := claim.Attempt.UID
+	open := (&ends{open: map[string]bool{"lfx-event": true}}).read
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+	require.NotEmpty(t, registrarEmail(t, s, uid), "kept while its lease lasts")
+	before, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+
+	c.Advance(DefaultLease)
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+
+	assert.Empty(t, registrarEmail(t, s, uid))
+	after, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+}
+
+func TestANoticeClaimedBeforeEmailsWentOffIsNotSent(t *testing.T) {
+	ctx := context.Background()
+	s := emailStore(t, nil)
+	a := onBehalfConfirmed(t, s)
+	require.NoError(t, claimEmail(t, s, a.UID).Finish(ctx, EmailSent))
+	notice, ok, err := s.ClaimNotice(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, notice.Check(ctx))
+
+	// Another replica, with emails off, runs the scan.
+	s.emails = false
+	_, err = s.PurgeExpired(ctx, (&ends{open: map[string]bool{"lfx-event": true}}).read, DefaultRetention)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, notice.Check(ctx), ErrEmailClaimLost)
+}
