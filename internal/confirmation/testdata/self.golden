@@ -1,0 +1,43 @@
+Subject: Your registration for Open Source Summit is confirmed
+--- text
+Hi Janecanary,
+
+Your registration for Open Source Summit is confirmed.
+
+Dates: Tuesday, February 2, 2027 – Thursday, February 4, 2027
+Venue: Convention Center, 1 Main St, Denver
+Ticket: Attendee
+Confirmation number: CONF-98765
+
+See your registration in My Events: https://app.example.org/my-events
+
+You are receiving this email because you registered for this event on LFX.
+--- html
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0; padding: 0; background-color: #eff0f2;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #eff0f2;">
+<tr><td align="center" style="padding: 0;">
+<table role="presentation" width="700" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 700px; background-color: #ffffff; font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000;">
+<tr><td align="center" style="padding: 24px 20px 12px; font-size: 22px; font-weight: bold; color: #003764; letter-spacing: 1px;">THE LINUX FOUNDATION</td></tr>
+<tr><td style="padding: 12px 20px;">
+<p style="margin: 0 0 12px;">Hi Janecanary,</p>
+<p style="margin: 0;">Thank you for registering for <strong>Open Source Summit</strong>. Your registration is confirmed.</p>
+</td></tr>
+<tr><td align="center" style="padding: 8px 20px; background-color: #0077cc; color: #ffffff; font-size: 16px; font-weight: bold;">EVENT DETAILS</td></tr>
+<tr><td style="padding: 16px 20px;"><strong>Event:</strong> Open Source Summit<br><strong>Dates:</strong> Tuesday, February 2, 2027 – Thursday, February 4, 2027<br><strong>Venue:</strong> Convention Center, 1 Main St, Denver<br>
+</td></tr>
+<tr><td align="center" style="padding: 8px 20px; background-color: #0077cc; color: #ffffff; font-size: 16px; font-weight: bold;">REGISTRATION DETAILS</td></tr>
+<tr><td style="padding: 16px 20px;"><strong>Ticket:</strong> Attendee<br>
+<strong>Confirmation number:</strong> CONF-98765
+</td></tr>
+<tr><td align="center" style="padding: 4px 20px 24px;">
+<a href="https://app.example.org/my-events" style="display: inline-block; padding: 10px 20px; background-color: #06789a; border: 1px solid #000000; border-radius: 10px; color: #ffffff; font-size: 14px; font-weight: bold; text-decoration: none;">SEE YOUR REGISTRATION IN MY EVENTS</a>
+</td></tr>
+<tr><td style="padding: 16px 20px 24px; border-top: 1px solid #eff0f2; font-size: 12px; color: #666666;">You are receiving this email because you registered for this event on LFX.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

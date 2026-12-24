@@ -276,6 +276,9 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 		if err := s.forgetPointer(ctx, emailPrefix+uid); err != nil {
 			return err
 		}
+		if err := s.forgetPointer(ctx, noticePrefix+uid); err != nil {
+			return err
+		}
 	}
 	return s.forgetAttendees(ctx, key, rec)
 }

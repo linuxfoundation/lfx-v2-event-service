@@ -252,3 +252,16 @@ func TestStatusForTheRegistrarHidesTheAttendeesDetails(t *testing.T) {
 	assert.NotContains(t, body, "error_code")
 	assert.Equal(t, "check_status", body["next_action"])
 }
+
+func TestOnBehalfTakesTheRegistrarEmailFromTheirToken(t *testing.T) {
+	logs := captureLogs(t)
+	r := &fakeRegistrar{attempt: &attempts.Attempt{UID: "uid-1", State: attempts.StateConfirmed}}
+	h := onBehalfHandler(NewService(fakeAuth{}, nil, r).WithRegistrars(allowed{"jdoe"}).
+		WithDirectory(&fakeDirectory{username: "asmith"}))
+
+	rec, body := onBehalf(t, h, "verified", attendeeEmail)
+
+	assert.Equal(t, http.StatusOK, rec.Code, "%v", body)
+	assert.Equal(t, "jdoe@example.com", r.who.RegisteredByEmail)
+	assert.NotContains(t, logs.String(), "jdoe@example.com")
+}

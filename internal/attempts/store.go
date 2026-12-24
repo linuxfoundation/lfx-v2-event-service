@@ -143,6 +143,9 @@ type stored struct {
 	// someone else did. It only scopes that registrar's status read; their
 	// identity is not kept.
 	RegisteredByHash string `json:"registered_by_hash,omitempty"`
+	// RegistrarEmail is sealed: where the registrar's notice goes. It is kept
+	// only while that notice can still be sent (#161).
+	RegistrarEmail string `json:"registrar_email,omitempty"`
 	// ConfirmationNumber is sealed.
 	ConfirmationNumber string    `json:"confirmation_number,omitempty"`
 	LeaseToken         string    `json:"lease_token,omitempty"`
@@ -174,6 +177,9 @@ func (a *stored) changed() time.Time {
 // than bookkeeping.
 func substantive(before, after stored) bool {
 	before.Progress, after.Progress = Progress{}, Progress{}
+	// The notice's address is bookkeeping too: clearing it must not restart
+	// retention.
+	before.RegistrarEmail, after.RegistrarEmail = "", ""
 	return before != after
 }
 
@@ -345,8 +351,15 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 			return nil, err
 		}
 		var registeredByHash string
+		var registrarEmail string
 		if req.RegisteredBy != "" {
 			registeredByHash = s.registrarHash(uid, req.RegisteredBy)
+			// Kept only for a notice this store would send.
+			if s.emails {
+				if registrarEmail, err = s.p.seal(req.RegistrarEmail, registrarEmailAAD(key, uid)); err != nil {
+					return nil, err
+				}
+			}
 		}
 		var progress Progress
 		if req.DiscountSend != "" {
@@ -357,6 +370,7 @@ func (s *Store) Claim(ctx context.Context, req Request) (*Claim, error) {
 		rec.Attempts = append(rec.Attempts, stored{
 			DiscountCode:       discount,
 			RegisteredByHash:   registeredByHash,
+			RegistrarEmail:     registrarEmail,
 			Progress:           progress,
 			UID:                uid,
 			KeyHash:            s.keyHash(req),
@@ -512,6 +526,8 @@ func (s *Store) Confirm(ctx context.Context, uid, confirmationNumber string) (*A
 		// not email registrations made before.
 		if s.emails {
 			a.Progress.EmailDueSince = now
+		} else {
+			a.RegistrarEmail = ""
 		}
 		return nil
 	})
@@ -667,6 +683,9 @@ func (s *Store) Erase(ctx context.Context, principal, eventUID string) error {
 	}
 	// Whether or not emails are on, as for a purge.
 	if err := s.purgeMarks(ctx, emailPrefix, key); err != nil {
+		return err
+	}
+	if err := s.purgeMarks(ctx, noticePrefix, key); err != nil {
 		return err
 	}
 	return s.purgeMarks(ctx, reconcilePrefix, key)
@@ -894,6 +913,7 @@ func (s *Store) updateWithKey(ctx context.Context, uid string, key *string, chan
 		s.markReconcile(ctx, k, uid, from, a.State)
 		s.markPublish(ctx, k, uid, a, from)
 		s.markEmail(ctx, k, uid, a, from)
+		s.markNotice(ctx, k, uid, a, before)
 		if a.AttendeeID != "" && !strings.EqualFold(a.AttendeeID, before.AttendeeID) {
 			s.indexAttendee(ctx, k, a.AttendeeID)
 		}
@@ -935,6 +955,13 @@ func (s *Store) load(ctx context.Context, key string) (*record, uint64, error) {
 // save writes the record if it is still at revision rev; rev 0 creates it.
 // A concurrent change fails with an error that conflict reports.
 func (s *Store) save(ctx context.Context, key string, rec *record, rev uint64) error {
+	// A rejected or cancelled attempt is never confirmed again, so no notice
+	// follows: its registrar's address goes, however it got there.
+	for i := range rec.Attempts {
+		if a := &rec.Attempts[i]; !a.State.holdsReservation() {
+			a.RegistrarEmail = ""
+		}
+	}
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err

@@ -105,7 +105,8 @@ func (s *Service) CreateRegistrationOnBehalf(ctx context.Context,
 			Message: "This is your own email. Register yourself instead."}
 	}
 	attempt, err := s.registrar.Register(ctx,
-		registration.Registrant{Principal: attendee, Email: email, RegisteredBy: principal.Principal},
+		registration.Registrant{Principal: attendee, Email: email, RegisteredBy: principal.Principal,
+			RegisteredByEmail: principal.Email},
 		registration.CreateRequest{
 			EventUID:       p.EventUID,
 			IdempotencyKey: p.IdempotencyKey,
