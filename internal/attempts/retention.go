@@ -5,6 +5,7 @@ package attempts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -122,6 +123,14 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		if rec == nil {
 			continue
 		}
+		rev, err = s.dropRegistrarEmails(ctx, key, rec, rev)
+		if conflict(err) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("drop registrar addresses of %s: %w", key, err))
+			continue
+		}
 		// A purge that stopped after removing the pointers leaves a record
 		// that may since have changed and no longer expire.
 		if err := s.restorePointers(ctx, key, attemptUIDs(rec)); err != nil {
@@ -167,6 +176,33 @@ func (s *Store) PurgeExpired(ctx context.Context, eventEnd EventEnd, r Retention
 		errs = append(errs, err)
 	}
 	return purged, errors.Join(errs...)
+}
+
+// dropRegistrarEmails removes the addresses of registrar notices that will
+// not be sent, and returns the record's revision: all of them while emails are
+// off, else those of started attempts whose lease expired, which no one
+// confirms. A claim of such a notice ends with its address, so a sender that
+// has not sent yet does not. It is not a change for retention or
+// reconciliation.
+func (s *Store) dropRegistrarEmails(ctx context.Context, key string, rec *record, rev uint64) (uint64, error) {
+	held := false
+	now := s.now().UTC()
+	for i := range rec.Attempts {
+		a := &rec.Attempts[i]
+		if a.RegistrarEmail == "" || s.emails && (a.State != StateStarted || a.leaseLive(now)) {
+			continue
+		}
+		a.RegistrarEmail, held = "", true
+		a.Progress.NoticeToken, a.Progress.NoticeExpires = "", time.Time{}
+	}
+	if !held {
+		return rev, nil
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return rev, err
+	}
+	return s.kv.Update(ctx, key, data, rev)
 }
 
 // pointerGrace is how old a pointer must be before it can be removed as an
@@ -274,6 +310,9 @@ func (s *Store) purgeRecord(ctx context.Context, key string, rev uint64, rec *re
 		// Whether or not emails are on: a mark left while they are off is
 		// never claimed, and would outlive its record.
 		if err := s.forgetPointer(ctx, emailPrefix+uid); err != nil {
+			return err
+		}
+		if err := s.forgetPointer(ctx, noticePrefix+uid); err != nil {
 			return err
 		}
 	}

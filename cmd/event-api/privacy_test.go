@@ -731,8 +731,16 @@ func (h *harness) onBehalf(t *testing.T) {
 	assert.NotEmpty(t, h.status(t, guest, uid)["confirmation_number"], "the registration is the attendee's")
 
 	require.NoError(t, h.cont.EmailSender.SendPending(h.ctx))
-	assert.Len(t, h.emailsTo(guest.email), 1, "the attendee gets the confirmation")
-	assert.Empty(t, h.emailsTo(boss.email))
+	attendee := h.emailsTo(guest.email)
+	require.Len(t, attendee, 1, "the attendee gets the confirmation")
+	assert.Contains(t, attendee[0]["subject"], "You've been registered for")
+	notice := h.emailsTo(boss.email)
+	require.Len(t, notice, 1, "the registrar gets the notice")
+	number, _ := h.status(t, guest, uid)["confirmation_number"].(string)
+	for _, field := range []string{"subject", "text", "html"} {
+		assert.NotContains(t, notice[0][field], number)
+		assert.NotContains(t, notice[0][field], guest.email)
+	}
 
 	code, res = h.call(t, http.MethodPost, path, boss.token, body, map[string]string{"Idempotency-Key": "behalf-2"})
 	require.Equal(t, http.StatusConflict, code, "%v", res)
@@ -1205,6 +1213,7 @@ func (h *harness) checkSinks(t *testing.T) {
 		"attempts were recorded")
 	assert.True(t, containsAny(sinks["logs"], "registration confirmed"))
 	assert.True(t, containsAny(sinks["logs"], "confirmation email sent"))
+	assert.True(t, containsAny(sinks["logs"], "registrar notice sent"))
 
 	names := make([]string, 0, len(sinks))
 	for name := range sinks {
@@ -1230,7 +1239,8 @@ func (h *harness) emailsTo(address string) []map[string]string {
 }
 
 // emailEntries returns the email requests without what they are meant to
-// carry: the registrant's address, as the recipient, and first name. Any
+// carry: the recipient's address, a registrant's or their registrar's, and
+// the registrant's first name. Any
 // other canary, such as an answer or the profile's address, must not be in
 // an email. Called with captureMu held.
 func (h *harness) emailEntries(t *testing.T) []entry {

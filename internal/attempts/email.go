@@ -22,6 +22,9 @@ import (
 // is written again by the retention scan.
 const (
 	emailPrefix = "email."
+	// noticePrefix marks an attempt whose registrar is still owed their
+	// notice (#161).
+	noticePrefix = "notice."
 	// EmailLease is how long a claimed send holds the attempt. It must
 	// outlast the Cvent reads and the send's own timeout, so two replicas
 	// never send the same email at once.
@@ -54,6 +57,65 @@ var (
 	ErrEmailLeaseOver = errors.New("confirmation email claim lease over")
 )
 
+// The registrar's notice (#161).
+//
+// Someone who registered another person is told so, once, by email, after
+// that person's confirmation email is sent: the notice says it was. The
+// address comes from their token at submit, is sealed in the attempt and is
+// cleared as soon as no notice can follow. notice.<uid> marks an attempt
+// whose notice is owed. It is claimed, retried and finished like the
+// confirmation email, on its own fields, so neither holds up or repeats the
+// other. A replica older than the notice drops the address and these fields
+// together when it rewrites a record, which leaves no notice to send.
+
+// emailKind is one of the two emails an attempt can owe.
+type emailKind int
+
+const (
+	confirmationEmail emailKind = iota
+	registrarNotice
+)
+
+// emailState is one email's claim and outcome in an attempt's progress.
+type emailState struct {
+	token, result *string
+	expires       *time.Time
+	tries         *int
+	unsure        *bool
+}
+
+func (k emailKind) state(p *Progress) emailState {
+	if k == registrarNotice {
+		return emailState{token: &p.NoticeToken, result: &p.NoticeResult, expires: &p.NoticeExpires,
+			tries: &p.NoticeTries, unsure: &p.NoticeUnsure}
+	}
+	return emailState{token: &p.EmailToken, result: &p.EmailResult, expires: &p.EmailExpires,
+		tries: &p.EmailTries, unsure: &p.EmailUnsure}
+}
+
+func (k emailKind) prefix() string {
+	if k == registrarNotice {
+		return noticePrefix
+	}
+	return emailPrefix
+}
+
+// owed reports whether the email is still to be sent.
+func (k emailKind) owed(a *stored) bool {
+	if k == registrarNotice {
+		return toNotify(a)
+	}
+	return toEmail(a)
+}
+
+// toNotify reports whether the attempt's registrar is owed their notice.
+func toNotify(a *stored) bool {
+	return a.RegistrarEmail != "" && a.Progress.EmailResult == EmailSent && a.Progress.NoticeResult == "" &&
+		a.State == StateConfirmed
+}
+
+func registrarEmailAAD(key, uid string) string { return key + "/" + uid + "/registrar-email" }
+
 // toEmail reports whether the attempt's confirmation email is owed and not
 // finished. A registration cancelled before it was sent is not emailed.
 func toEmail(a *stored) bool {
@@ -74,6 +136,14 @@ func (s *Store) markEmail(ctx context.Context, key, uid string, a *stored, from 
 	}
 }
 
+// markNotice writes the attempt's mark when a change made its registrar's
+// notice owed. Failures are left to the retention scan.
+func (s *Store) markNotice(ctx context.Context, key, uid string, a *stored, before stored) {
+	if s.emails && toNotify(a) && !toNotify(&before) {
+		_, _ = s.kv.Put(ctx, noticePrefix+uid, []byte(key))
+	}
+}
+
 // ensureEmailMarks writes the missing marks of the record's attempts whose
 // email is owed, such as one lost to a crash.
 func (s *Store) ensureEmailMarks(ctx context.Context, key string, rec *record) error {
@@ -81,8 +151,12 @@ func (s *Store) ensureEmailMarks(ctx context.Context, key string, rec *record) e
 		return nil
 	}
 	for i := range rec.Attempts {
-		if a := &rec.Attempts[i]; toEmail(a) {
-			_, err := s.kv.Create(ctx, emailPrefix+a.UID, []byte(key))
+		a := &rec.Attempts[i]
+		for _, k := range []emailKind{confirmationEmail, registrarNotice} {
+			if !k.owed(a) {
+				continue
+			}
+			_, err := s.kv.Create(ctx, k.prefix()+a.UID, []byte(key))
 			if err != nil && !errors.Is(err, jetstream.ErrKeyExists) {
 				return err
 			}
@@ -97,15 +171,27 @@ func (s *Store) ToEmail(ctx context.Context) ([]string, error) {
 	return s.listKeys(ctx, emailPrefix)
 }
 
-// EmailClaim is a claimed send of one attempt's confirmation email.
+// ToNotify returns the UIDs of the attempts marked for their registrar's
+// notice.
+func (s *Store) ToNotify(ctx context.Context) ([]string, error) {
+	return s.listKeys(ctx, noticePrefix)
+}
+
+// EmailClaim is a claimed send of one of an attempt's emails.
 type EmailClaim struct {
 	s     *Store
+	kind  emailKind
 	token string
-	// Attempt is the attempt, as read when claimed. Its Progress.EmailTries
-	// counts this claim.
+	// Attempt is the attempt, as read when claimed.
 	Attempt *Attempt
-	// Unsure is whether an earlier send may have reached the registrant.
+	// Tries counts the claims of this email, this one included.
+	Tries int
+	// Unsure is whether an earlier send may have reached its recipient.
 	Unsure bool
+	// To is the registrar's address for their notice; empty for the
+	// confirmation email, whose address is read from Cvent. Protect it like
+	// identity: never log it.
+	To string
 }
 
 // ClaimEmail claims the send of the attempt's confirmation email. It
@@ -115,21 +201,36 @@ type EmailClaim struct {
 // sent (EmailUnsure) before it is, so a send cut short is never repeated.
 // A claim is bookkeeping: it does not postpone reconciliation.
 func (s *Store) ClaimEmail(ctx context.Context, uid string) (*EmailClaim, bool, error) {
-	token := uuid.NewString()
-	var unsure, waiting bool
-	rev := s.markRevision(ctx, emailPrefix+uid)
-	a, err := s.update(keepSchedule(ctx), uid, func(a *stored, now time.Time) error {
+	return s.claim(ctx, uid, confirmationEmail)
+}
+
+// ClaimNotice is ClaimEmail for the registrar's notice.
+func (s *Store) ClaimNotice(ctx context.Context, uid string) (*EmailClaim, bool, error) {
+	return s.claim(ctx, uid, registrarNotice)
+}
+
+func (s *Store) claim(ctx context.Context, uid string, k emailKind) (*EmailClaim, bool, error) {
+	c := &EmailClaim{s: s, kind: k, token: uuid.NewString()}
+	var waiting bool
+	var sealed, key string
+	rev := s.markRevision(ctx, k.prefix()+uid)
+	a, err := s.updateWithKey(keepSchedule(ctx), uid, &key, func(a *stored, now time.Time) error {
+		st := k.state(&a.Progress)
 		switch {
-		case !toEmail(a):
+		case !k.owed(a):
 			return errNotDue
-		case now.Before(a.Progress.EmailExpires):
+		case now.Before(*st.expires):
 			waiting = true
 			return errNotDue
 		}
-		unsure = a.Progress.EmailUnsure
-		a.Progress.EmailToken, a.Progress.EmailExpires = token, now.Add(EmailLease)
-		a.Progress.EmailTries++
-		a.Progress.EmailUnsure = true
+		c.Unsure = *st.unsure
+		*st.token, *st.expires = c.token, now.Add(EmailLease)
+		*st.tries++
+		*st.unsure = true
+		c.Tries = *st.tries
+		if k == registrarNotice {
+			sealed = a.RegistrarEmail
+		}
 		return nil
 	})
 	switch {
@@ -137,17 +238,23 @@ func (s *Store) ClaimEmail(ctx context.Context, uid string) (*EmailClaim, bool, 
 		return nil, false, nil
 	case errors.Is(err, errNotDue), errors.Is(err, ErrNotFound):
 		// Only the mark read before: a change since may have written it anew.
-		_ = s.forgetRevision(ctx, emailPrefix+uid, rev)
+		_ = s.forgetRevision(ctx, k.prefix()+uid, rev)
 		return nil, false, nil
 	case err != nil:
 		return nil, false, err
 	}
-	return &EmailClaim{s: s, token: token, Attempt: a, Unsure: unsure}, true, nil
+	c.Attempt = a
+	if sealed != "" {
+		// An address that cannot be opened leaves To empty, and the sender
+		// gives the notice up.
+		c.To, _ = s.p.open(sealed, registrarEmailAAD(key, uid))
+	}
+	return c, true, nil
 }
 
 // Check reads the attempt again just before the send: ErrEmailNotOwed when
-// its email is no longer owed, as after a cancellation recorded while the
-// email was prepared; ErrEmailClaimLost when the claim was taken again;
+// the email is no longer owed, as after a cancellation recorded while it was
+// prepared; ErrEmailClaimLost when the claim was taken again;
 // ErrEmailLeaseOver when it is still held but its lease ran out, so another
 // replica may take it at any moment: the email is not sent, and Retry
 // releases it as not sent.
@@ -160,44 +267,53 @@ func (c *EmailClaim) Check(ctx context.Context) error {
 		return err
 	}
 	p := a.Progress
+	st := c.kind.state(&p)
 	switch {
-	case p.EmailToken != c.token:
+	case *st.token != c.token:
 		return ErrEmailClaimLost
-	case !c.s.now().Before(p.EmailExpires):
+	case !c.s.now().Before(*st.expires):
 		return ErrEmailLeaseOver
-	case p.EmailDueSince.IsZero() || p.EmailResult != "" || a.State != StateConfirmed:
+	case p.EmailDueSince.IsZero() || *st.result != "" || a.State != StateConfirmed:
 		return ErrEmailNotOwed
 	}
 	return nil
 }
 
 // Finish records how the email ended, releases the claim and removes the
-// mark: no email is sent for the attempt again.
+// mark: it is not sent for the attempt again. The registrar's address is
+// cleared once their notice ends, or once the confirmation email ends in any
+// way but sent, after which there is no notice.
 func (c *EmailClaim) Finish(ctx context.Context, result string) error {
-	rev := c.s.markRevision(ctx, emailPrefix+c.Attempt.UID)
+	mark := c.kind.prefix() + c.Attempt.UID
+	rev := c.s.markRevision(ctx, mark)
 	_, err := c.s.update(keepSchedule(ctx), c.Attempt.UID, func(a *stored, _ time.Time) error {
-		if a.Progress.EmailToken != c.token {
+		st := c.kind.state(&a.Progress)
+		if *st.token != c.token {
 			return ErrEmailClaimLost
 		}
-		a.Progress.EmailToken, a.Progress.EmailExpires = "", time.Time{}
-		a.Progress.EmailResult = result
+		*st.token, *st.expires = "", time.Time{}
+		*st.result = result
+		if c.kind == registrarNotice || result != EmailSent {
+			a.RegistrarEmail = ""
+		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	return c.s.forgetRevision(ctx, emailPrefix+c.Attempt.UID, rev)
+	return c.s.forgetRevision(ctx, mark, rev)
 }
 
 // Retry releases the claim of an email known not to have been sent, keeping
 // the mark, so it is claimed again from at.
 func (c *EmailClaim) Retry(ctx context.Context, at time.Time) error {
 	_, err := c.s.update(keepSchedule(ctx), c.Attempt.UID, func(a *stored, _ time.Time) error {
-		if a.Progress.EmailToken != c.token {
+		st := c.kind.state(&a.Progress)
+		if *st.token != c.token {
 			return ErrEmailClaimLost
 		}
-		a.Progress.EmailToken, a.Progress.EmailExpires = "", at.UTC()
-		a.Progress.EmailUnsure = false
+		*st.token, *st.expires = "", at.UTC()
+		*st.unsure = false
 		return nil
 	})
 	return err

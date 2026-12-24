@@ -165,6 +165,10 @@ type Registrant struct {
 	// are not the same; Principal and Email are then the attendee's, resolved
 	// from the email the registrar gave.
 	RegisteredBy string
+	// RegisteredByEmail is RegisteredBy's address, from their token, where
+	// they are told the person was registered; empty for no notice. It is
+	// never sent to Cvent or logged.
+	RegisteredByEmail string
 }
 
 // ErrAlreadyRegistered means the attendee holds a registration, or an attempt
@@ -328,6 +332,7 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 	}
 	areq := attempts.Request{
 		RegisteredBy:       who.RegisteredBy,
+		RegistrarEmail:     who.RegisteredByEmail,
 		DiscountCode:       code,
 		Principal:          who.Principal,
 		EventUID:           req.EventUID,

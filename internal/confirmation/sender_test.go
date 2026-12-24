@@ -147,6 +147,7 @@ type harness struct {
 	cvent  *fakeCvent
 	mailer *fakeMailer
 	s      *Sender
+	kv     jetstream.KeyValue
 	reader *sdkmetric.ManualReader
 	// skew moves the clock ahead of the real time.
 	skew atomic.Int64
@@ -169,10 +170,10 @@ func newHarness(t *testing.T) *harness {
 	js, err := jetstream.New(nc)
 	require.NoError(t, err)
 	ctx := context.Background()
-	_, err = js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
+	kv, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "registrations"})
 	require.NoError(t, err)
 
-	h := &harness{cvent: newCvent(), mailer: &fakeMailer{}, reader: sdkmetric.NewManualReader()}
+	h := &harness{kv: kv, cvent: newCvent(), mailer: &fakeMailer{}, reader: sdkmetric.NewManualReader()}
 	now := func() time.Time { return time.Now().Add(time.Duration(h.skew.Load())) }
 	h.store, err = attempts.Open(ctx, js, "registrations", []byte("0123456789abcdef0123456789abcdef"),
 		attempts.WithClock(now), attempts.WithConfirmationEmails())
@@ -188,9 +189,17 @@ func (h *harness) advance(d time.Duration) { h.skew.Add(int64(d)) }
 // confirmed records a registration made here and confirmed in Cvent.
 func (h *harness) confirmed(t *testing.T) *attempts.Attempt {
 	t.Helper()
+	return h.register(t, "", "")
+}
+
+// register records a confirmed registration, by someone else when
+// registeredBy is set.
+func (h *harness) register(t *testing.T, registeredBy, registrarEmail string) *attempts.Attempt {
+	t.Helper()
 	ctx := context.Background()
 	h.keys++
 	c, err := h.store.Claim(ctx, attempts.Request{Principal: fmt.Sprintf("jdoe-%d", h.keys), EventUID: eventUID,
+		RegisteredBy: registeredBy, RegistrarEmail: registrarEmail,
 		IdempotencyKey: "key-1", RegistrationTypeID: "type-1", AdmissionItemID: "item-1", FormRevision: "rev-1"})
 	require.NoError(t, err)
 	_, err = h.store.RecordContact(ctx, c.Attempt.UID, c.LeaseToken, contactID)
@@ -237,7 +246,7 @@ func (h *harness) counts(t *testing.T) map[string]int64 {
 			}
 			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
 				v, _ := dp.Attributes.Value(attribute.Key("outcome"))
-				out[v.AsString()] = dp.Value
+				out[v.AsString()] += dp.Value
 			}
 		}
 	}

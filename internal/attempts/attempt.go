@@ -208,6 +208,14 @@ type Progress struct {
 	EmailUnsure bool `json:"email_unsure,omitempty"`
 	// EmailResult is how the email ended: EmailSent, or why none will be.
 	EmailResult string `json:"email_result,omitempty"`
+	// NoticeToken, NoticeExpires, NoticeTries, NoticeUnsure and NoticeResult
+	// are the same for the notice owed to whoever registered this person,
+	// once their confirmation email is sent (#161).
+	NoticeToken   string    `json:"notice_token,omitempty"`
+	NoticeExpires time.Time `json:"notice_expires,omitzero"`
+	NoticeTries   int       `json:"notice_tries,omitempty"`
+	NoticeUnsure  bool      `json:"notice_unsure,omitempty"`
+	NoticeResult  string    `json:"notice_result,omitempty"`
 	// Discount is the progress of the attempt's discount code, if it has one.
 	Discount DiscountProgress `json:"discount,omitzero"`
 }
@@ -236,7 +244,10 @@ type Request struct {
 	Principal string
 	// RegisteredBy is set when Principal is registered by someone else. It is
 	// part of what identifies a replay.
-	RegisteredBy       string
+	RegisteredBy string
+	// RegistrarEmail is where RegisteredBy is told the person was registered,
+	// empty for no notice. It is stored sealed, and only until then (#161).
+	RegistrarEmail     string
 	EventUID           string
 	IdempotencyKey     string
 	RegistrationTypeID string

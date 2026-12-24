@@ -3,7 +3,9 @@
 
 // Package confirmation sends the LFX confirmation email of a registration
 // made here once Cvent confirms it (#17), through lfx-v2-email-service.
-// Cvent sends none: attendees are created with sendEmail false.
+// Cvent sends none: attendees are created with sendEmail false. Someone who
+// registered another person also gets a notice, once that person's email is
+// sent (#161).
 //
 // Each email is sent at most once: a send is claimed in the registration
 // state first, and recorded as one that may have gone before it is sent. An
@@ -11,7 +13,8 @@
 // (a lost reply, a delivery error, a send cut short) is given up as unknown
 // and alerted on, since the email service cannot tell whether it went. The
 // recipient's address is read from the Cvent contact when sending and never
-// stored or logged.
+// stored or logged. A registrar's address comes from their token, is stored
+// sealed until their notice ends, and is never logged.
 package confirmation
 
 import (
@@ -47,14 +50,16 @@ const (
 	acceptedStatus = "Accepted"
 )
 
-// MetricEmails counts confirmation emails by outcome: sent, suppressed,
-// retried, failed, unknown.
+// MetricEmails counts the emails by outcome (sent, suppressed, retried,
+// failed, unknown) and by email: confirmation or registrar_notice.
 const MetricEmails = "registration.confirmation_emails"
 
 // Store is the attempt store's email bookkeeping.
 type Store interface {
 	ToEmail(ctx context.Context) ([]string, error)
 	ClaimEmail(ctx context.Context, uid string) (*attempts.EmailClaim, bool, error)
+	ToNotify(ctx context.Context) ([]string, error)
+	ClaimNotice(ctx context.Context, uid string) (*attempts.EmailClaim, bool, error)
 }
 
 // Cvent is what the sender reads from Cvent.
@@ -102,7 +107,7 @@ func WithClock(now func() time.Time) Option {
 func counter(mp metric.MeterProvider) metric.Int64Counter {
 	// Creation only fails on an invalid name, which this constant is not.
 	c, _ := mp.Meter("github.com/linuxfoundation/lfx-v2-event-service/confirmation").Int64Counter(MetricEmails,
-		metric.WithDescription("Registration confirmation emails, by outcome. Alert on failed and unknown."))
+		metric.WithDescription("Registration confirmation emails and registrar notices, by outcome. Alert on failed and unknown."))
 	return c
 }
 
@@ -133,26 +138,42 @@ func (s *Sender) Run(ctx context.Context) {
 	}
 }
 
-// SendPending sends the emails owed. An attempt that cannot be claimed, such
-// as one whose record cannot be read, is reported and does not hold up the
-// others.
+// email is one of the two the sender sends.
+type email struct {
+	// name is how logs call it, attr its metric attribute.
+	name, attr string
+	list       func(context.Context) ([]string, error)
+	claim      func(context.Context, string) (*attempts.EmailClaim, bool, error)
+	message    func(context.Context, *attempts.EmailClaim) (Message, error)
+}
+
+// SendPending sends the emails owed: the confirmations first, then the
+// registrars' notices, which a sent confirmation makes owed. An attempt that
+// cannot be claimed, such as one whose record cannot be read, is reported and
+// does not hold up the others.
 func (s *Sender) SendPending(ctx context.Context) error {
-	uids, err := s.store.ToEmail(ctx)
-	if err != nil {
-		return err
-	}
 	var errs []error
-	for _, uid := range uids {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		claim, ok, err := s.store.ClaimEmail(ctx, uid)
+	for _, e := range []email{
+		{"confirmation email", "confirmation", s.store.ToEmail, s.store.ClaimEmail, s.confirmation},
+		{"registrar notice", "registrar_notice", s.store.ToNotify, s.store.ClaimNotice, s.notice},
+	} {
+		uids, err := e.list(ctx)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok {
-			s.send(ctx, claim)
+		for _, uid := range uids {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			claim, ok, err := e.claim(ctx, uid)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if ok {
+				s.send(ctx, e, claim)
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -160,79 +181,89 @@ func (s *Sender) SendPending(ctx context.Context) error {
 
 // send sends the claimed email and records the outcome. The bookkeeping
 // outlives a shutdown that cut the send short.
-func (s *Sender) send(ctx context.Context, c *attempts.EmailClaim) {
+func (s *Sender) send(ctx context.Context, e email, c *attempts.EmailClaim) {
 	a := c.Attempt
-	tries := a.Progress.EmailTries
-	logger := slog.With("registration_uid", a.UID, "event_uid", a.EventUID, "try", tries)
+	logger := slog.With("registration_uid", a.UID, "event_uid", a.EventUID, "try", c.Tries)
 	bctx := context.WithoutCancel(ctx)
-	late := tries > maxTries
+	late := c.Tries > maxTries
 
 	if c.Unsure {
 		// An earlier send may have reached the person, and the email
 		// service cannot tell: it is never sent twice.
-		s.finish(bctx, logger, c, attempts.EmailUnknown)
+		s.finish(bctx, logger, e, c, attempts.EmailUnknown)
 		return
 	}
 	if late {
-		s.finish(bctx, logger, c, attempts.EmailFailed)
+		s.finish(bctx, logger, e, c, attempts.EmailFailed)
 		return
 	}
 
-	msg, err := s.message(ctx, a)
+	msg, err := e.message(ctx, c)
 	if err != nil {
-		s.retry(bctx, logger, c, err)
+		s.retry(bctx, logger, e, c, err)
 		return
 	}
 	// A cancellation recorded while the email was prepared stops it.
 	switch err := c.Check(ctx); {
 	case errors.Is(err, attempts.ErrEmailNotOwed):
 		// Released, so the next pass removes its mark.
-		logger.InfoContext(ctx, "confirmation email not sent: no longer owed")
+		logger.InfoContext(ctx, e.name+" not sent: no longer owed")
 		if err := c.Retry(bctx, s.now()); err != nil {
-			logger.WarnContext(ctx, "confirmation email release not recorded", log.ErrKey, err)
+			logger.WarnContext(ctx, e.name+" release not recorded", log.ErrKey, err)
 		}
 		return
 	case errors.Is(err, attempts.ErrEmailClaimLost):
-		logger.WarnContext(ctx, "confirmation email not sent: its claim was lost", log.ErrKey, err)
+		logger.WarnContext(ctx, e.name+" not sent: its claim was lost", log.ErrKey, err)
 		return
 	case err != nil:
-		s.retry(bctx, logger, c, err)
+		s.retry(bctx, logger, e, c, err)
 		return
 	}
 	id, err := s.mailer.Send(ctx, msg)
 	switch {
 	case err == nil && id != "":
-		s.finish(bctx, logger, c, attempts.EmailSent, "email_id", id)
+		s.finish(bctx, logger, e, c, attempts.EmailSent, "email_id", id)
 	case err == nil:
-		s.finish(bctx, logger, c, attempts.EmailSuppressed)
+		s.finish(bctx, logger, e, c, attempts.EmailSuppressed)
 	case errors.Is(err, ErrRefused), errors.Is(err, ErrNotDelivered):
-		s.retry(bctx, logger, c, err)
+		s.retry(bctx, logger, e, c, err)
 	default:
 		// It may have been sent: given up now, never sent twice.
-		s.finish(bctx, logger, c, attempts.EmailUnknown, log.ErrKey, err)
+		s.finish(bctx, logger, e, c, attempts.EmailUnknown, log.ErrKey, err)
 	}
 }
 
-// message reads the registration from Cvent and renders its email.
-func (s *Sender) message(ctx context.Context, a *attempts.Attempt) (Message, error) {
-	ctx, cancel := context.WithTimeout(ctx, readBudget)
-	defer cancel()
+// attendee reads the registration's attendee from Cvent, refusing one that is
+// no longer the registration's, or not accepted.
+func (s *Sender) attendee(ctx context.Context, a *attempts.Attempt) (*cvent.Attendee, error) {
 	attendee, err := s.cvent.GetAttendee(ctx, a.AttendeeID)
 	if err != nil {
-		return Message{}, err
+		return nil, err
 	}
 	switch {
 	case !cvent.SameID(attendee.ID, a.AttendeeID):
 		// An attendee without its event fails the read below.
-		return Message{}, errors.New("cvent attendee does not match the registration")
+		return nil, errors.New("cvent attendee does not match the registration")
 	case !cvent.SameID(attendee.ContactID, a.ContactID):
 		// Cvent moved the attendee to another person: reconciliation records
 		// the registration cancelled, which ends the email. The new person
 		// is never sent this registration's email.
-		return Message{}, errors.New("cvent attendee belongs to another contact")
+		return nil, errors.New("cvent attendee belongs to another contact")
 	case attendee.Status != acceptedStatus:
 		// Reconciliation records a cancellation, which ends the email.
-		return Message{}, errors.New("cvent attendee is not accepted")
+		return nil, errors.New("cvent attendee is not accepted")
+	}
+	return attendee, nil
+}
+
+// confirmation reads the registration from Cvent and renders its email.
+func (s *Sender) confirmation(ctx context.Context, c *attempts.EmailClaim) (Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
+	defer cancel()
+	a := c.Attempt
+	attendee, err := s.attendee(ctx, a)
+	if err != nil {
+		return Message{}, err
 	}
 	contact, err := s.cvent.GetContact(ctx, attendee.ContactID)
 	if err != nil {
@@ -246,44 +277,76 @@ func (s *Sender) message(ctx context.Context, a *attempts.Attempt) (Message, err
 		return Message{}, err
 	}
 	d := newDetails(event, attendee, a.ConfirmationNumber, s.cfg.MyEventsURL)
+	d.OnBehalf = a.RegisteredByHash != ""
 	text, html, err := d.render()
 	if err != nil {
 		return Message{}, err
 	}
-	return Message{To: contact.Email, Subject: d.subject(), HTML: html, Text: text,
-		From: s.cfg.From, FromName: s.cfg.FromName, ReplyTo: s.cfg.ReplyTo}, nil
+	return s.from(Message{To: contact.Email, Subject: d.subject(), HTML: html, Text: text}), nil
 }
 
-func (s *Sender) finish(ctx context.Context, logger *slog.Logger, c *attempts.EmailClaim, result string, args ...any) {
-	s.count(ctx, result)
+// notice renders the registrar's notice. The attendee's contact is not read:
+// the notice does not use their address.
+func (s *Sender) notice(ctx context.Context, c *attempts.EmailClaim) (Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, readBudget)
+	defer cancel()
+	if c.To == "" {
+		return Message{}, errors.New("registrar address is unreadable")
+	}
+	attendee, err := s.attendee(ctx, c.Attempt)
+	if err != nil {
+		return Message{}, err
+	}
+	event, err := s.cvent.GetEvent(ctx, attendee.EventID)
+	if err != nil {
+		return Message{}, err
+	}
+	d := noticeDetails(event, attendee)
+	text, html, err := d.renderNotice()
+	if err != nil {
+		return Message{}, err
+	}
+	return s.from(Message{To: c.To, Subject: d.noticeSubject(), HTML: html, Text: text}), nil
+}
+
+// from fills in the configured sender.
+func (s *Sender) from(m Message) Message {
+	m.From, m.FromName, m.ReplyTo = s.cfg.From, s.cfg.FromName, s.cfg.ReplyTo
+	return m
+}
+
+func (s *Sender) finish(ctx context.Context, logger *slog.Logger, e email, c *attempts.EmailClaim,
+	result string, args ...any) {
+	s.count(ctx, e, result)
 	args = append(args, "result", result)
 	switch result {
 	case attempts.EmailSent:
-		logger.InfoContext(ctx, "confirmation email sent", args...)
+		logger.InfoContext(ctx, e.name+" sent", args...)
 	case attempts.EmailSuppressed:
-		logger.WarnContext(ctx, "confirmation email suppressed by the email service", args...)
+		logger.WarnContext(ctx, e.name+" suppressed by the email service", args...)
 	default:
-		logger.ErrorContext(ctx, "confirmation email given up; needs attention", args...)
+		logger.ErrorContext(ctx, e.name+" given up; needs attention", args...)
 	}
 	if err := c.Finish(ctx, result); err != nil {
 		// The claim expires, and the next one gives the email up as
 		// unknown rather than send it again.
-		logger.WarnContext(ctx, "confirmation email outcome not recorded", log.ErrKey, err)
+		logger.WarnContext(ctx, e.name+" outcome not recorded", log.ErrKey, err)
 	}
 }
 
 // retry releases the claim of an email known not to have been sent, for
 // another try after a growing wait.
-func (s *Sender) retry(ctx context.Context, logger *slog.Logger, c *attempts.EmailClaim, cause error) {
-	s.count(ctx, "retried")
-	wait := firstRetry << min(c.Attempt.Progress.EmailTries-1, 6)
+func (s *Sender) retry(ctx context.Context, logger *slog.Logger, e email, c *attempts.EmailClaim, cause error) {
+	s.count(ctx, e, "retried")
+	wait := firstRetry << min(c.Tries-1, 6)
 	wait = min(wait, maxRetryWait)
-	logger.WarnContext(ctx, "confirmation email not sent; retrying later", "retry_in", wait.String(), log.ErrKey, cause)
+	logger.WarnContext(ctx, e.name+" not sent; retrying later", "retry_in", wait.String(), log.ErrKey, cause)
 	if err := c.Retry(ctx, s.now().Add(wait)); err != nil {
-		logger.WarnContext(ctx, "confirmation email retry not recorded", log.ErrKey, err)
+		logger.WarnContext(ctx, e.name+" retry not recorded", log.ErrKey, err)
 	}
 }
 
-func (s *Sender) count(ctx context.Context, outcome string) {
-	s.emails.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+func (s *Sender) count(ctx context.Context, e email, outcome string) {
+	s.emails.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome),
+		attribute.String("email", e.attr)))
 }

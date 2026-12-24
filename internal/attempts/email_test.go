@@ -237,3 +237,149 @@ func TestAPurgedRegistrationLeavesNoEmailMarkWhileEmailsAreOff(t *testing.T) {
 	assert.Equal(t, 1, n)
 	assert.Empty(t, s.marked(t, emailPrefix))
 }
+
+func onBehalfRequest() Request {
+	return Request{Principal: principal, RegisteredBy: "lfx-registrar", RegistrarEmail: "rita@example.com",
+		EventUID: "lfx-event", IdempotencyKey: "key-1", RegistrationTypeID: "type-1", AdmissionItemID: "item-1",
+		FormRevision: "rev-1"}
+}
+
+// onBehalfConfirmed records a confirmed registration made for someone else.
+func onBehalfConfirmed(t *testing.T, s *Store) *Attempt {
+	t.Helper()
+	ctx := context.Background()
+	c, err := s.Claim(ctx, onBehalfRequest())
+	require.NoError(t, err)
+	_, err = s.MarkCreating(ctx, c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(ctx, c.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	a, err := s.Confirm(ctx, c.Attempt.UID, "ABC123")
+	require.NoError(t, err)
+	return a
+}
+
+func registrarEmail(t *testing.T, s *Store, uid string) string {
+	t.Helper()
+	ctx := context.Background()
+	key, err := s.pointer(ctx, uid)
+	require.NoError(t, err)
+	rec, _, err := s.load(ctx, key)
+	require.NoError(t, err)
+	for _, a := range rec.Attempts {
+		if a.UID == uid {
+			return a.RegistrarEmail
+		}
+	}
+	return ""
+}
+
+func TestNoRegistrarAddressIsKeptWhileEmailsAreOff(t *testing.T) {
+	s := newStore(t, newBucket(t)(), nil)
+	a := onBehalfConfirmed(t, s)
+	assert.Empty(t, registrarEmail(t, s, a.UID))
+
+	// Stored by a replica with emails on, confirmed by one with them off.
+	s = emailStore(t, nil)
+	c, err := s.Claim(context.Background(), onBehalfRequest())
+	require.NoError(t, err)
+	require.NotEmpty(t, registrarEmail(t, s, c.Attempt.UID))
+	_, err = s.MarkCreating(context.Background(), c.Attempt.UID, c.LeaseToken)
+	require.NoError(t, err)
+	_, err = s.MarkAwaiting(context.Background(), c.Attempt.UID, "attendee-1")
+	require.NoError(t, err)
+	s.emails = false
+	_, err = s.Confirm(context.Background(), c.Attempt.UID, "ABC123")
+	require.NoError(t, err)
+	assert.Empty(t, registrarEmail(t, s, c.Attempt.UID))
+}
+
+func TestTheNoticeIsMarkedRestoredAndRemovedWithItsRecord(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := emailStore(t, c)
+	a := onBehalfConfirmed(t, s)
+	assert.Empty(t, s.marked(t, noticePrefix), "not owed before the confirmation email is sent")
+
+	before, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	require.NoError(t, claimEmail(t, s, a.UID).Finish(ctx, EmailSent))
+	assert.Equal(t, []string{a.UID}, s.marked(t, noticePrefix))
+
+	require.NoError(t, s.kv.Purge(ctx, noticePrefix+a.UID))
+	open := (&ends{open: map[string]bool{"lfx-event": true}}).read
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+	assert.Equal(t, []string{a.UID}, s.marked(t, noticePrefix))
+	after, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt, "bookkeeping does not reschedule reconciliation")
+
+	_, err = s.PurgeExpired(ctx, (&ends{at: map[string]time.Time{"lfx-event": retentionStart.Add(-100 * day)}}).read,
+		DefaultRetention)
+	require.NoError(t, err)
+	assert.Empty(t, s.marked(t, noticePrefix))
+}
+
+func TestPendingRegistrarAddressesAreDroppedOnceEmailsAreOff(t *testing.T) {
+	ctx := context.Background()
+	s := emailStore(t, nil)
+	a := onBehalfConfirmed(t, s)
+	open := (&ends{open: map[string]bool{"lfx-event": true}}).read
+	_, err := s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+	require.NotEmpty(t, registrarEmail(t, s, a.UID), "kept while emails are on")
+	before, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+
+	s.emails = false
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+
+	assert.Empty(t, registrarEmail(t, s, a.UID))
+	after, err := s.Get(ctx, a.UID)
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+}
+
+func TestAnAbandonedSubmissionKeepsNoRegistrarAddress(t *testing.T) {
+	ctx := context.Background()
+	c := &clock{now: retentionStart}
+	s := emailStore(t, c)
+	claim, err := s.Claim(ctx, onBehalfRequest())
+	require.NoError(t, err)
+	uid := claim.Attempt.UID
+	open := (&ends{open: map[string]bool{"lfx-event": true}}).read
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+	require.NotEmpty(t, registrarEmail(t, s, uid), "kept while its lease lasts")
+	before, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+
+	c.Advance(DefaultLease)
+	_, err = s.PurgeExpired(ctx, open, DefaultRetention)
+	require.NoError(t, err)
+
+	assert.Empty(t, registrarEmail(t, s, uid))
+	after, err := s.Get(ctx, uid)
+	require.NoError(t, err)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+}
+
+func TestANoticeClaimedBeforeEmailsWentOffIsNotSent(t *testing.T) {
+	ctx := context.Background()
+	s := emailStore(t, nil)
+	a := onBehalfConfirmed(t, s)
+	require.NoError(t, claimEmail(t, s, a.UID).Finish(ctx, EmailSent))
+	notice, ok, err := s.ClaimNotice(ctx, a.UID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, notice.Check(ctx))
+
+	// Another replica, with emails off, runs the scan.
+	s.emails = false
+	_, err = s.PurgeExpired(ctx, (&ends{open: map[string]bool{"lfx-event": true}}).read, DefaultRetention)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, notice.Check(ctx), ErrEmailClaimLost)
+}
