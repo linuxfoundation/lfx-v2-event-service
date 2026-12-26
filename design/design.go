@@ -675,6 +675,39 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("list-events", func() {
+		dsl.Description("List a project's events this service serves: those configured with the project_uid " +
+			"and enabled, with their details as last read from Cvent. An alias is not listed on its own; it is " +
+			"one of its event's keys. It reads only the configuration and the details cache: it never calls " +
+			"Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may use it. " +
+			"A project with no such event gets an empty list.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+				dsl.Example("eyJhbGci...")
+			})
+			dsl.Attribute("project_uid", dsl.String, "LFX v2 project UID", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(200)
+				dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+			})
+			dsl.Required("project_uid")
+		})
+		dsl.Result(EventList)
+		dsl.Error("BadRequest", BadRequestError, "project_uid is missing or malformed")
+		dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/events")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Param("project_uid")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Unauthorized", dsl.StatusUnauthorized)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("get-event-settings", func() {
 		dsl.Description("Read which registration features the service offers for an event, so the client " +
 			"knows what to show before it asks for more. It reads the service's configuration only: it " +
@@ -1029,6 +1062,7 @@ var EventSettings = dsl.Type("EventSettings", func() {
 		"registration form may be requested. When false, send the person to Cvent.")
 	dsl.Attribute("registration_lookup", dsl.Boolean, "The person's registration can be read with "+
 		"get-my-registration, whether it was made here or on Cvent's own site.")
+	dsl.Attribute("details", EventDetails, "The event's details, when the service has read them")
 	dsl.Required("native_registration", "registration_lookup")
 })
 
@@ -1041,7 +1075,48 @@ var EventIdentity = dsl.Type("EventIdentity", func() {
 	dsl.Attribute("cvent_event_id", dsl.String, "The event's Cvent event ID, when it has one", func() {
 		dsl.Example("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042")
 	})
+	dsl.Attribute("details", EventDetails, "The event's details, when the service has read them")
 	dsl.Required("event_uid")
+})
+
+// EventDetails is what Cvent says about an event.
+var EventDetails = dsl.Type("EventDetails", func() {
+	dsl.Description("An event's details as last read from Cvent, which the service reads about once a day. " +
+		"A field Cvent does not give is absent.")
+	dsl.Attribute("name", dsl.String, "Event name")
+	dsl.Attribute("start_date", dsl.String, "Event start, ISO 8601", func() { dsl.Example("2027-02-02T23:00:00.000Z") })
+	dsl.Attribute("end_date", dsl.String, "Event end, ISO 8601", func() { dsl.Example("2027-02-03T03:00:00.000Z") })
+	dsl.Attribute("timezone", dsl.String, "Event time zone as Cvent returns it", func() {
+		dsl.Example("America/New_York")
+	})
+	dsl.Attribute("venue_name", dsl.String, "Name of the event's first venue")
+	dsl.Attribute("venue_city", dsl.String, "City of the event's first venue")
+	dsl.Attribute("status", dsl.String, "Cvent event status", func() { dsl.Example("Active") })
+})
+
+// ListedEvent is one event of a project's event list.
+var ListedEvent = dsl.Type("ListedEvent", func() {
+	dsl.Attribute("event_uid", dsl.String, "The event_uid to call the service's other endpoints with", func() {
+		dsl.Example("lfmZSsBde09Nb7LMue")
+	})
+	dsl.Attribute("keys", dsl.ArrayOf(dsl.String), "Other keys the event is configured with, such as its "+
+		"slug; empty when it has none", func() {
+		dsl.Example([]string{"test-one-page-form-2027"})
+	})
+	dsl.Attribute("cvent_event_id", dsl.String, "The event's Cvent event ID", func() {
+		dsl.Example("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042")
+	})
+	dsl.Attribute("details", EventDetails, "The event's details, when the service has read them")
+	dsl.Attribute("native_registration", dsl.Boolean, "Native registration is on for the event, as in "+
+		"get-event-settings")
+	dsl.Attribute("company_codes", dsl.Boolean, "Company codes are on in this service; the same for every event")
+	dsl.Required("event_uid", "keys", "cvent_event_id", "native_registration", "company_codes")
+})
+
+// EventList is a project's events.
+var EventList = dsl.Type("EventList", func() {
+	dsl.Attribute("events", dsl.ArrayOf(ListedEvent), "The project's events, in event_uid order")
+	dsl.Required("events")
 })
 
 // AcceptedRegistration is a person's accepted Cvent registration for an event.

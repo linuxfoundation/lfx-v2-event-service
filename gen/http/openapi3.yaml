@@ -6,6 +6,120 @@ servers:
     - url: http://localhost:80
       description: Default server for lfx-v2-event-service
 paths:
+    /events:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-events lfx_v2_event_service
+            description: 'List a project''s events this service serves: those configured with the project_uid and enabled, with their details as last read from Cvent. An alias is not listed on its own; it is one of its event''s keys. It reads only the configuration and the details cache: it never calls Cvent, is not rate-limited and says nothing about the caller, so an impersonated session may use it. A project with no such event gets an empty list.'
+            operationId: lfx_v2_event_service#list-events
+            parameters:
+                - name: project_uid
+                  in: query
+                  description: LFX v2 project UID
+                  allowEmptyValue: true
+                  required: true
+                  schema:
+                    type: string
+                    description: LFX v2 project UID
+                    example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+                    minLength: 1
+                    maxLength: 200
+                  example: 7cad5a8d-19d0-41a4-81a6-043453daf9ee
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/EventList'
+                            example:
+                                events:
+                                    - company_codes: true
+                                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                      details:
+                                        end_date: "2027-02-03T03:00:00.000Z"
+                                        name: Voluptatem laudantium.
+                                        start_date: "2027-02-02T23:00:00.000Z"
+                                        status: Active
+                                        timezone: America/New_York
+                                        venue_city: Velit nobis.
+                                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                                      event_uid: lfmZSsBde09Nb7LMue
+                                      keys:
+                                        - test-one-page-form-2027
+                                      native_registration: true
+                                    - company_codes: true
+                                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                      details:
+                                        end_date: "2027-02-03T03:00:00.000Z"
+                                        name: Voluptatem laudantium.
+                                        start_date: "2027-02-02T23:00:00.000Z"
+                                        status: Active
+                                        timezone: America/New_York
+                                        venue_city: Velit nobis.
+                                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                                      event_uid: lfmZSsBde09Nb7LMue
+                                      keys:
+                                        - test-one-page-form-2027
+                                      native_registration: true
+                                    - company_codes: true
+                                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                      details:
+                                        end_date: "2027-02-03T03:00:00.000Z"
+                                        name: Voluptatem laudantium.
+                                        start_date: "2027-02-02T23:00:00.000Z"
+                                        status: Active
+                                        timezone: America/New_York
+                                        venue_city: Velit nobis.
+                                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                                      event_uid: lfmZSsBde09Nb7LMue
+                                      keys:
+                                        - test-one-page-form-2027
+                                      native_registration: true
+                                    - company_codes: true
+                                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                      details:
+                                        end_date: "2027-02-03T03:00:00.000Z"
+                                        name: Voluptatem laudantium.
+                                        start_date: "2027-02-02T23:00:00.000Z"
+                                        status: Active
+                                        timezone: America/New_York
+                                        venue_city: Velit nobis.
+                                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                                      event_uid: lfmZSsBde09Nb7LMue
+                                      keys:
+                                        - test-one-page-form-2027
+                                      native_registration: true
+                "400":
+                    description: 'BadRequest: project_uid is missing or malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnauthorizedError'
+                            example:
+                                code: unauthorized
+                                message: Authentication is required.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/companies/{company_uid}/company-codes/{uid}:
         get:
             tags:
@@ -1185,6 +1299,14 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/EventSettings'
                             example:
+                                details:
+                                    end_date: "2027-02-03T03:00:00.000Z"
+                                    name: Voluptatem laudantium.
+                                    start_date: "2027-02-02T23:00:00.000Z"
+                                    status: Active
+                                    timezone: America/New_York
+                                    venue_city: Velit nobis.
+                                    venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
                                 native_registration: true
                                 registration_lookup: true
                 "401":
@@ -1263,6 +1385,14 @@ paths:
                                 $ref: '#/components/schemas/EventIdentity'
                             example:
                                 cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                                details:
+                                    end_date: "2027-02-03T03:00:00.000Z"
+                                    name: Voluptatem laudantium.
+                                    start_date: "2027-02-02T23:00:00.000Z"
+                                    status: Active
+                                    timezone: America/New_York
+                                    venue_city: Velit nobis.
+                                    venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
                                 event_uid: lfmZSsBde09Nb7LMue
                 "400":
                     description: 'BadRequest: Not exactly one of cvent_event_id, link_code and slug, or one is malformed'
@@ -2876,6 +3006,46 @@ components:
             required:
                 - form_revision
                 - answers
+        EventDetails:
+            type: object
+            properties:
+                end_date:
+                    type: string
+                    description: Event end, ISO 8601
+                    example: "2027-02-03T03:00:00.000Z"
+                name:
+                    type: string
+                    description: Event name
+                    example: Voluptatem laudantium.
+                start_date:
+                    type: string
+                    description: Event start, ISO 8601
+                    example: "2027-02-02T23:00:00.000Z"
+                status:
+                    type: string
+                    description: Cvent event status
+                    example: Active
+                timezone:
+                    type: string
+                    description: Event time zone as Cvent returns it
+                    example: America/New_York
+                venue_city:
+                    type: string
+                    description: City of the event's first venue
+                    example: Velit nobis.
+                venue_name:
+                    type: string
+                    description: Name of the event's first venue
+                    example: Eum quibusdam iusto impedit repudiandae omnis repellat.
+            description: An event's details as last read from Cvent, which the service reads about once a day. A field Cvent does not give is absent.
+            example:
+                end_date: "2027-02-03T03:00:00.000Z"
+                name: Voluptatem laudantium.
+                start_date: "2027-02-02T23:00:00.000Z"
+                status: Active
+                timezone: America/New_York
+                venue_city: Velit nobis.
+                venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
         EventIdentity:
             type: object
             properties:
@@ -2883,15 +3053,150 @@ components:
                     type: string
                     description: The event's Cvent event ID, when it has one
                     example: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                details:
+                    $ref: '#/components/schemas/EventDetails'
                 event_uid:
                     type: string
                     description: 'The event_uid to call the service''s other endpoints with: the LFX event ID, or whatever key the event is configured under'
                     example: lfmZSsBde09Nb7LMue
             example:
                 cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                details:
+                    end_date: "2027-02-03T03:00:00.000Z"
+                    name: Voluptatem laudantium.
+                    start_date: "2027-02-02T23:00:00.000Z"
+                    status: Active
+                    timezone: America/New_York
+                    venue_city: Velit nobis.
+                    venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
                 event_uid: lfmZSsBde09Nb7LMue
             required:
                 - event_uid
+        EventList:
+            type: object
+            properties:
+                events:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ListedEvent'
+                    description: The project's events, in event_uid order
+                    example:
+                        - company_codes: true
+                          cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                          details:
+                            end_date: "2027-02-03T03:00:00.000Z"
+                            name: Voluptatem laudantium.
+                            start_date: "2027-02-02T23:00:00.000Z"
+                            status: Active
+                            timezone: America/New_York
+                            venue_city: Velit nobis.
+                            venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                          event_uid: lfmZSsBde09Nb7LMue
+                          keys:
+                            - test-one-page-form-2027
+                          native_registration: true
+                        - company_codes: true
+                          cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                          details:
+                            end_date: "2027-02-03T03:00:00.000Z"
+                            name: Voluptatem laudantium.
+                            start_date: "2027-02-02T23:00:00.000Z"
+                            status: Active
+                            timezone: America/New_York
+                            venue_city: Velit nobis.
+                            venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                          event_uid: lfmZSsBde09Nb7LMue
+                          keys:
+                            - test-one-page-form-2027
+                          native_registration: true
+                        - company_codes: true
+                          cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                          details:
+                            end_date: "2027-02-03T03:00:00.000Z"
+                            name: Voluptatem laudantium.
+                            start_date: "2027-02-02T23:00:00.000Z"
+                            status: Active
+                            timezone: America/New_York
+                            venue_city: Velit nobis.
+                            venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                          event_uid: lfmZSsBde09Nb7LMue
+                          keys:
+                            - test-one-page-form-2027
+                          native_registration: true
+                        - company_codes: true
+                          cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                          details:
+                            end_date: "2027-02-03T03:00:00.000Z"
+                            name: Voluptatem laudantium.
+                            start_date: "2027-02-02T23:00:00.000Z"
+                            status: Active
+                            timezone: America/New_York
+                            venue_city: Velit nobis.
+                            venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                          event_uid: lfmZSsBde09Nb7LMue
+                          keys:
+                            - test-one-page-form-2027
+                          native_registration: true
+            example:
+                events:
+                    - company_codes: true
+                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                      details:
+                        end_date: "2027-02-03T03:00:00.000Z"
+                        name: Voluptatem laudantium.
+                        start_date: "2027-02-02T23:00:00.000Z"
+                        status: Active
+                        timezone: America/New_York
+                        venue_city: Velit nobis.
+                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                      event_uid: lfmZSsBde09Nb7LMue
+                      keys:
+                        - test-one-page-form-2027
+                      native_registration: true
+                    - company_codes: true
+                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                      details:
+                        end_date: "2027-02-03T03:00:00.000Z"
+                        name: Voluptatem laudantium.
+                        start_date: "2027-02-02T23:00:00.000Z"
+                        status: Active
+                        timezone: America/New_York
+                        venue_city: Velit nobis.
+                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                      event_uid: lfmZSsBde09Nb7LMue
+                      keys:
+                        - test-one-page-form-2027
+                      native_registration: true
+                    - company_codes: true
+                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                      details:
+                        end_date: "2027-02-03T03:00:00.000Z"
+                        name: Voluptatem laudantium.
+                        start_date: "2027-02-02T23:00:00.000Z"
+                        status: Active
+                        timezone: America/New_York
+                        venue_city: Velit nobis.
+                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                      event_uid: lfmZSsBde09Nb7LMue
+                      keys:
+                        - test-one-page-form-2027
+                      native_registration: true
+                    - company_codes: true
+                      cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                      details:
+                        end_date: "2027-02-03T03:00:00.000Z"
+                        name: Voluptatem laudantium.
+                        start_date: "2027-02-02T23:00:00.000Z"
+                        status: Active
+                        timezone: America/New_York
+                        venue_city: Velit nobis.
+                        venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                      event_uid: lfmZSsBde09Nb7LMue
+                      keys:
+                        - test-one-page-form-2027
+                      native_registration: true
+            required:
+                - events
         EventNotServedError:
             type: object
             properties:
@@ -2931,6 +3236,8 @@ components:
         EventSettings:
             type: object
             properties:
+                details:
+                    $ref: '#/components/schemas/EventDetails'
                 native_registration:
                     type: boolean
                     description: 'Native registration is on for the event: the registration form may be requested. When false, send the person to Cvent.'
@@ -2940,6 +3247,14 @@ components:
                     description: The person's registration can be read with get-my-registration, whether it was made here or on Cvent's own site.
                     example: true
             example:
+                details:
+                    end_date: "2027-02-03T03:00:00.000Z"
+                    name: Voluptatem laudantium.
+                    start_date: "2027-02-02T23:00:00.000Z"
+                    status: Active
+                    timezone: America/New_York
+                    venue_city: Velit nobis.
+                    venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
                 native_registration: true
                 registration_lookup: true
             required:
@@ -3286,6 +3601,56 @@ components:
                 - registration_uid
                 - status
                 - next_action
+        ListedEvent:
+            type: object
+            properties:
+                company_codes:
+                    type: boolean
+                    description: Company codes are on in this service; the same for every event
+                    example: true
+                cvent_event_id:
+                    type: string
+                    description: The event's Cvent event ID
+                    example: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                details:
+                    $ref: '#/components/schemas/EventDetails'
+                event_uid:
+                    type: string
+                    description: The event_uid to call the service's other endpoints with
+                    example: lfmZSsBde09Nb7LMue
+                keys:
+                    type: array
+                    items:
+                        type: string
+                        example: Sapiente sapiente quam doloremque.
+                    description: Other keys the event is configured with, such as its slug; empty when it has none
+                    example:
+                        - test-one-page-form-2027
+                native_registration:
+                    type: boolean
+                    description: Native registration is on for the event, as in get-event-settings
+                    example: true
+            example:
+                company_codes: true
+                cvent_event_id: 6b0e14bf-42c2-4621-a35c-9d0b3eeb8042
+                details:
+                    end_date: "2027-02-03T03:00:00.000Z"
+                    name: Voluptatem laudantium.
+                    start_date: "2027-02-02T23:00:00.000Z"
+                    status: Active
+                    timezone: America/New_York
+                    venue_city: Velit nobis.
+                    venue_name: Eum quibusdam iusto impedit repudiandae omnis repellat.
+                event_uid: lfmZSsBde09Nb7LMue
+                keys:
+                    - test-one-page-form-2027
+                native_registration: true
+            required:
+                - event_uid
+                - keys
+                - cvent_event_id
+                - native_registration
+                - company_codes
         NotFoundError:
             type: object
             properties:

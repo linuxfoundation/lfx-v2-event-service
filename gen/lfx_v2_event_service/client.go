@@ -27,6 +27,7 @@ type Client struct {
 	GetRegistrationEditFormEndpoint    goa.Endpoint
 	EditRegistrationEndpoint           goa.Endpoint
 	GetMyRegistrationEndpoint          goa.Endpoint
+	ListEventsEndpoint                 goa.Endpoint
 	GetEventSettingsEndpoint           goa.Endpoint
 	ResolveEventEndpoint               goa.Endpoint
 	CreateCompanyCodeEndpoint          goa.Endpoint
@@ -39,7 +40,7 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                      livez,
 		ReadyzEndpoint:                     readyz,
@@ -52,6 +53,7 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, createReg
 		GetRegistrationEditFormEndpoint:    getRegistrationEditForm,
 		EditRegistrationEndpoint:           editRegistration,
 		GetMyRegistrationEndpoint:          getMyRegistration,
+		ListEventsEndpoint:                 listEvents,
 		GetEventSettingsEndpoint:           getEventSettings,
 		ResolveEventEndpoint:               resolveEvent,
 		CreateCompanyCodeEndpoint:          createCompanyCode,
@@ -269,6 +271,22 @@ func (c *Client) GetMyRegistration(ctx context.Context, p *GetMyRegistrationPayl
 		return
 	}
 	return ires.(*AcceptedRegistration), nil
+}
+
+// ListEvents calls the "list-events" endpoint of the "lfx_v2_event_service"
+// service.
+// ListEvents may return the following errors:
+//   - "BadRequest" (type *BadRequestError): project_uid is missing or malformed
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) ListEvents(ctx context.Context, p *ListEventsPayload) (res *EventList, err error) {
+	var ires any
+	ires, err = c.ListEventsEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*EventList), nil
 }
 
 // GetEventSettings calls the "get-event-settings" endpoint of the

@@ -62,6 +62,9 @@ type Container struct {
 	// EventMap reads the platform's LFX to Cvent event mapping from
 	// Snowflake. It is nil while Snowflake is not configured.
 	EventMap *registration.EventMap
+	// Resolver finds served events, and reads configured events' details in
+	// the background.
+	Resolver *registration.Resolver
 
 	Service svc.Service
 
@@ -211,6 +214,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	resolver := registration.NewResolver(cfg.Registrations, cventClient)
 	if backgroundClient != nil {
 		resolver.ListWith(backgroundClient)
+		resolver.ReadDetailsWith(backgroundClient)
 	}
 	// The platform's event table names the LFX event ID of a Cvent event
 	// not served here, so the client can link to its LFX page. Such an
@@ -232,6 +236,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		eventMap = resolver.MapEvents(snowflake.NewEventTable(client))
 	}
 	svcImpl.WithEventResolver(resolver)
+	svcImpl.WithEventDetails(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
 		switch {
@@ -342,6 +347,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		CodePublisher:  codePublisher,
 		EmailSender:    emails,
 		EventMap:       eventMap,
+		Resolver:       resolver,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil

@@ -59,6 +59,10 @@ type Client struct {
 	// get-my-registration endpoint.
 	GetMyRegistrationDoer goahttp.Doer
 
+	// ListEvents Doer is the HTTP client used to make requests to the list-events
+	// endpoint.
+	ListEventsDoer goahttp.Doer
+
 	// GetEventSettings Doer is the HTTP client used to make requests to the
 	// get-event-settings endpoint.
 	GetEventSettingsDoer goahttp.Doer
@@ -130,6 +134,7 @@ func NewClient(
 		GetRegistrationEditFormDoer:    doer,
 		EditRegistrationDoer:           doer,
 		GetMyRegistrationDoer:          doer,
+		ListEventsDoer:                 doer,
 		GetEventSettingsDoer:           doer,
 		ResolveEventDoer:               doer,
 		CreateCompanyCodeDoer:          doer,
@@ -395,6 +400,30 @@ func (c *Client) GetMyRegistration() goa.Endpoint {
 		resp, err := c.GetMyRegistrationDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-my-registration", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ListEvents returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service list-events server.
+func (c *Client) ListEvents() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeListEventsRequest(c.encoder)
+		decodeResponse = DecodeListEventsResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildListEventsRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ListEventsDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "list-events", err)
 		}
 		return decodeResponse(resp)
 	}
