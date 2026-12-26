@@ -101,9 +101,11 @@ type Service interface {
 	// List a project's events this service serves: those configured with the
 	// project_uid and enabled, with their details as last read from Cvent. An
 	// alias is not listed on its own; it is one of its event's keys. It reads only
-	// the configuration and the details cache: it never calls Cvent, is not
-	// rate-limited and says nothing about the caller, so an impersonated session
-	// may use it. A project with no such event gets an empty list.
+	// the configuration and the details cache: it never calls Cvent and is not
+	// rate-limited. An event configured as restricted is listed only to a caller
+	// allowed to register for it. An impersonated session may use it, and sees
+	// what the person it acts as would. A project with no such event gets an empty
+	// list.
 	ListEvents(context.Context, *ListEventsPayload) (res *EventList, err error)
 	// Read which registration features the service offers for an event, so the
 	// client knows what to show before it asks for more. It reads the service's

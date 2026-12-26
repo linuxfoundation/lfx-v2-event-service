@@ -130,3 +130,36 @@ func TestTheEventListIsEmptyForAnotherProjectAndNeedsAToken(t *testing.T) {
 	}
 	assert.Zero(t, reader.calls.Load())
 }
+
+// A restricted event is listed only to a principal allowed to register for
+// it; an unrestricted one to everyone.
+func TestARestrictedEventIsListedOnlyToAnAllowedPrincipal(t *testing.T) {
+	regs, err := config.ParseRegistrations(true, `{
+		"open": {"enabled": true, "project_uid": "p1", "cvent_event_id": "`+testCventEvent+`", "tickets": [
+			{"registration_type_id": "t1", "admission_item_id": "a1", "eligibility": "public"}], "questions": {}},
+		"limited": {"enabled": true, "restricted": true, "project_uid": "p1", "cvent_event_id": "`+unservedCventEvent+`",
+			"tickets": [{"registration_type_id": "t1", "admission_item_id": "a1", "eligibility": "public"}],
+			"questions": {}}
+	}`)
+	require.NoError(t, err)
+	regs.WithAllowedPrincipals([]string{"jdoe"}) // the principal of "good"
+	reader := &linkCodes{}
+	resolver := registration.NewResolver(regs, reader)
+	s := NewService(fakeAuth{}, nil, nil)
+	s.WithEventConfig(regs)
+	s.WithAudience(regs)
+	s.WithEventDetails(resolver)
+	mux := goahttp.NewMuxer()
+	svcsvr.Mount(mux, svcsvr.New(svc.NewEndpoints(s), mux, goahttp.RequestDecoder, ResponseEncoder, nil, ErrorFormatter))
+
+	for token, want := range map[string][]string{"good": {"limited", "open"}, "other": {"open"}} {
+		code, out := getEvents(t, mux, "/events?project_uid=p1", token)
+		require.Equal(t, http.StatusOK, code, token)
+		var got []string
+		for _, e := range out["events"].([]any) {
+			got = append(got, e.(map[string]any)["event_uid"].(string))
+		}
+		assert.Equal(t, want, got, token)
+	}
+	assert.Zero(t, reader.calls.Load(), "no request calls Cvent")
+}

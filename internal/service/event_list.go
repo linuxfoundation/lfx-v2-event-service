@@ -24,10 +24,12 @@ func (s *Service) WithEventDetails(d EventDetails) *Service {
 	return s
 }
 
-// ListEvents lists a project's configured, enabled events. Like
-// GetEventSettings it calls no Cvent and says nothing about the caller.
+// ListEvents lists a project's configured, enabled events. A restricted one
+// is listed only to a principal allowed to register for it. Like
+// GetEventSettings it calls no Cvent.
 func (s *Service) ListEvents(ctx context.Context, p *svc.ListEventsPayload) (*svc.EventList, error) {
-	if _, ok := auth.PrincipalFrom(ctx); !ok {
+	principal, ok := auth.PrincipalFrom(ctx)
+	if !ok {
 		return nil, errUnauthorized()
 	}
 	out := &svc.EventList{Events: []*svc.ListedEvent{}}
@@ -35,6 +37,10 @@ func (s *Service) ListEvents(ctx context.Context, p *svc.ListEventsPayload) (*sv
 		return out, nil
 	}
 	for _, e := range s.events.ProjectEvents(p.ProjectUID) {
+		// Not admitted(), which logs a refused registration.
+		if s.audience != nil && !s.audience.Admits(e.EventUID, principal.Principal) {
+			continue
+		}
 		out.Events = append(out.Events, &svc.ListedEvent{
 			EventUID:           e.EventUID,
 			Keys:               append([]string{}, e.Keys...),
