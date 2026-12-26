@@ -419,6 +419,13 @@ type GetMyRegistrationResponseBody struct {
 	CanCancel *bool `form:"can_cancel,omitempty" json:"can_cancel,omitempty" xml:"can_cancel,omitempty"`
 }
 
+// ListEventsResponseBody is the type of the "lfx_v2_event_service" service
+// "list-events" endpoint HTTP response body.
+type ListEventsResponseBody struct {
+	// The project's events, in event_uid order
+	Events []*ListedEventResponseBody `form:"events,omitempty" json:"events,omitempty" xml:"events,omitempty"`
+}
+
 // GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
 // service "get-event-settings" endpoint HTTP response body.
 type GetEventSettingsResponseBody struct {
@@ -428,6 +435,8 @@ type GetEventSettingsResponseBody struct {
 	// The person's registration can be read with get-my-registration, whether it
 	// was made here or on Cvent's own site.
 	RegistrationLookup *bool `form:"registration_lookup,omitempty" json:"registration_lookup,omitempty" xml:"registration_lookup,omitempty"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
 }
 
 // ResolveEventResponseBody is the type of the "lfx_v2_event_service" service
@@ -438,6 +447,8 @@ type ResolveEventResponseBody struct {
 	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
 	// The event's Cvent event ID, when it has one
 	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
 }
 
 // CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -1281,6 +1292,35 @@ type GetMyRegistrationUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// ListEventsBadRequestResponseBody is the type of the "lfx_v2_event_service"
+// service "list-events" endpoint HTTP response body for the "BadRequest" error.
+type ListEventsBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventsInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "list-events" endpoint HTTP response body for
+// the "InternalServerError" error.
+type ListEventsInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventsUnauthorizedResponseBody is the type of the "lfx_v2_event_service"
+// service "list-events" endpoint HTTP response body for the "Unauthorized"
+// error.
+type ListEventsUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // GetEventSettingsInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
 // body for the "InternalServerError" error.
@@ -1787,6 +1827,41 @@ type RegistrationAnswerResponseBody struct {
 	// One value, or several for a MultiChoice question. A choice is answered with
 	// its text.
 	Values []string `form:"values,omitempty" json:"values,omitempty" xml:"values,omitempty"`
+}
+
+// ListedEventResponseBody is used to define fields on response body types.
+type ListedEventResponseBody struct {
+	// The event_uid to call the service's other endpoints with
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// Other keys the event is configured with, such as its slug; empty when it has
+	// none
+	Keys []string `form:"keys,omitempty" json:"keys,omitempty" xml:"keys,omitempty"`
+	// The event's Cvent event ID
+	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
+	// Native registration is on for the event, as in get-event-settings
+	NativeRegistration *bool `form:"native_registration,omitempty" json:"native_registration,omitempty" xml:"native_registration,omitempty"`
+	// Company codes are on in this service; the same for every event
+	CompanyCodes *bool `form:"company_codes,omitempty" json:"company_codes,omitempty" xml:"company_codes,omitempty"`
+}
+
+// EventDetailsResponseBody is used to define fields on response body types.
+type EventDetailsResponseBody struct {
+	// Event name
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// Event start, ISO 8601
+	StartDate *string `form:"start_date,omitempty" json:"start_date,omitempty" xml:"start_date,omitempty"`
+	// Event end, ISO 8601
+	EndDate *string `form:"end_date,omitempty" json:"end_date,omitempty" xml:"end_date,omitempty"`
+	// Event time zone as Cvent returns it
+	Timezone *string `form:"timezone,omitempty" json:"timezone,omitempty" xml:"timezone,omitempty"`
+	// Name of the event's first venue
+	VenueName *string `form:"venue_name,omitempty" json:"venue_name,omitempty" xml:"venue_name,omitempty"`
+	// City of the event's first venue
+	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
+	// Cvent event status
+	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
 }
 
 // CompanyCodeResponseBody is used to define fields on response body types.
@@ -3015,12 +3090,64 @@ func NewGetMyRegistrationUpstreamUnavailable(body *GetMyRegistrationUpstreamUnav
 	return v
 }
 
+// NewListEventsEventListOK builds a "lfx_v2_event_service" service
+// "list-events" endpoint result from a HTTP "OK" response.
+func NewListEventsEventListOK(body *ListEventsResponseBody) *lfxv2eventservice.EventList {
+	v := &lfxv2eventservice.EventList{}
+	v.Events = make([]*lfxv2eventservice.ListedEvent, len(body.Events))
+	for i, val := range body.Events {
+		if val == nil {
+			v.Events[i] = nil
+			continue
+		}
+		v.Events[i] = unmarshalListedEventResponseBodyToLfxv2eventserviceListedEvent(val)
+	}
+
+	return v
+}
+
+// NewListEventsBadRequest builds a lfx_v2_event_service service list-events
+// endpoint BadRequest error.
+func NewListEventsBadRequest(body *ListEventsBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventsInternalServerError builds a lfx_v2_event_service service
+// list-events endpoint InternalServerError error.
+func NewListEventsInternalServerError(body *ListEventsInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventsUnauthorized builds a lfx_v2_event_service service list-events
+// endpoint Unauthorized error.
+func NewListEventsUnauthorized(body *ListEventsUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // NewGetEventSettingsEventSettingsOK builds a "lfx_v2_event_service" service
 // "get-event-settings" endpoint result from a HTTP "OK" response.
 func NewGetEventSettingsEventSettingsOK(body *GetEventSettingsResponseBody) *lfxv2eventservice.EventSettings {
 	v := &lfxv2eventservice.EventSettings{
 		NativeRegistration: *body.NativeRegistration,
 		RegistrationLookup: *body.RegistrationLookup,
+	}
+	if body.Details != nil {
+		v.Details = unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(body.Details)
 	}
 
 	return v
@@ -3065,6 +3192,9 @@ func NewResolveEventEventIdentityOK(body *ResolveEventResponseBody) *lfxv2events
 	v := &lfxv2eventservice.EventIdentity{
 		EventUID:     *body.EventUID,
 		CventEventID: body.CventEventID,
+	}
+	if body.Details != nil {
+		v.Details = unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(body.Details)
 	}
 
 	return v
@@ -3914,6 +4044,22 @@ func ValidateGetMyRegistrationResponseBody(body *GetMyRegistrationResponseBody) 
 	if body.Status != nil {
 		if !(*body.Status == "Accepted") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.status", *body.Status, []any{"Accepted"}))
+		}
+	}
+	return
+}
+
+// ValidateListEventsResponseBody runs the validations defined on
+// ListEventsResponseBody
+func ValidateListEventsResponseBody(body *ListEventsResponseBody) (err error) {
+	if body.Events == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("events", "body"))
+	}
+	for _, e := range body.Events {
+		if e != nil {
+			if err2 := validateListedEventResponseBody(e, "body.events[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
 		}
 	}
 	return
@@ -5070,6 +5216,42 @@ func ValidateGetMyRegistrationUpstreamUnavailableResponseBody(body *GetMyRegistr
 	return
 }
 
+// ValidateListEventsBadRequestResponseBody runs the validations defined on
+// ListEventsBadRequestResponseBody
+func ValidateListEventsBadRequestResponseBody(body *ListEventsBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventsInternalServerErrorResponseBody runs the validations
+// defined on ListEventsInternalServerErrorResponseBody
+func ValidateListEventsInternalServerErrorResponseBody(body *ListEventsInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventsUnauthorizedResponseBody runs the validations defined on
+// ListEventsUnauthorizedResponseBody
+func ValidateListEventsUnauthorizedResponseBody(body *ListEventsUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
 // ValidateGetEventSettingsInternalServerErrorResponseBody runs the validations
 // defined on GetEventSettingsInternalServerErrorResponseBody
 func ValidateGetEventSettingsInternalServerErrorResponseBody(body *GetEventSettingsInternalServerErrorResponseBody) (err error) {
@@ -5792,6 +5974,47 @@ func validateRegistrationAnswerResponseBody(body *RegistrationAnswerResponseBody
 	}
 	if len(body.Values) > 100 {
 		err = goa.MergeErrors(err, goa.InvalidLengthError(path+".values", body.Values, len(body.Values), 100, false))
+	}
+	return
+}
+
+// ValidateListedEventResponseBody runs the validations defined on ListedEvent
+func ValidateListedEventResponseBody(body *ListedEventResponseBody) (err error) {
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.Keys == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("keys", "body"))
+	}
+	if body.CventEventID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("cvent_event_id", "body"))
+	}
+	if body.NativeRegistration == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("native_registration", "body"))
+	}
+	if body.CompanyCodes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_codes", "body"))
+	}
+	return
+}
+
+// validateListedEventResponseBody checks ListedEvent and reports errors using
+// the path supplied by its caller
+func validateListedEventResponseBody(body *ListedEventResponseBody, path string) (err error) {
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", path))
+	}
+	if body.Keys == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("keys", path))
+	}
+	if body.CventEventID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("cvent_event_id", path))
+	}
+	if body.NativeRegistration == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("native_registration", path))
+	}
+	if body.CompanyCodes == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_codes", path))
 	}
 	return
 }

@@ -98,6 +98,13 @@ type Service interface {
 	// settled (Cvent may show it Accepted at full price before the discount and
 	// its refund are done), even when native registration is off.
 	GetMyRegistration(context.Context, *GetMyRegistrationPayload) (res *AcceptedRegistration, err error)
+	// List a project's events this service serves: those configured with the
+	// project_uid and enabled, with their details as last read from Cvent. An
+	// alias is not listed on its own; it is one of its event's keys. It reads only
+	// the configuration and the details cache: it never calls Cvent, is not
+	// rate-limited and says nothing about the caller, so an impersonated session
+	// may use it. A project with no such event gets an empty list.
+	ListEvents(context.Context, *ListEventsPayload) (res *EventList, err error)
 	// Read which registration features the service offers for an event, so the
 	// client knows what to show before it asks for more. It reads the service's
 	// configuration only: it never calls Cvent, is not rate-limited and says
@@ -180,7 +187,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [19]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [20]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -496,6 +503,25 @@ type EditRegistrationPayload struct {
 	Answers []*EditAnswer
 }
 
+// An event's details as last read from Cvent, which the service reads about
+// once a day. A field Cvent does not give is absent.
+type EventDetails struct {
+	// Event name
+	Name *string
+	// Event start, ISO 8601
+	StartDate *string
+	// Event end, ISO 8601
+	EndDate *string
+	// Event time zone as Cvent returns it
+	Timezone *string
+	// Name of the event's first venue
+	VenueName *string
+	// City of the event's first venue
+	VenueCity *string
+	// Cvent event status
+	Status *string
+}
+
 // EventIdentity is the result type of the lfx_v2_event_service service
 // resolve-event method.
 type EventIdentity struct {
@@ -504,6 +530,15 @@ type EventIdentity struct {
 	EventUID string
 	// The event's Cvent event ID, when it has one
 	CventEventID *string
+	// The event's details, when the service has read them
+	Details *EventDetails
+}
+
+// EventList is the result type of the lfx_v2_event_service service list-events
+// method.
+type EventList struct {
+	// The project's events, in event_uid order
+	Events []*ListedEvent
 }
 
 type EventNotServedError struct {
@@ -530,6 +565,8 @@ type EventSettings struct {
 	// The person's registration can be read with get-my-registration, whether it
 	// was made here or on Cvent's own site.
 	RegistrationLookup bool
+	// The event's details, when the service has read them
+	Details *EventDetails
 }
 
 type ForbiddenError struct {
@@ -661,6 +698,31 @@ type ListCompanyCodesPayload struct {
 	BearerToken *string
 	// LFX event UID
 	EventUID string
+}
+
+// ListEventsPayload is the payload type of the lfx_v2_event_service service
+// list-events method.
+type ListEventsPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX v2 project UID
+	ProjectUID string
+}
+
+type ListedEvent struct {
+	// The event_uid to call the service's other endpoints with
+	EventUID string
+	// Other keys the event is configured with, such as its slug; empty when it has
+	// none
+	Keys []string
+	// The event's Cvent event ID
+	CventEventID string
+	// The event's details, when the service has read them
+	Details *EventDetails
+	// Native registration is on for the event, as in get-event-settings
+	NativeRegistration bool
+	// Company codes are on in this service; the same for every event
+	CompanyCodes bool
 }
 
 type NotFoundError struct {

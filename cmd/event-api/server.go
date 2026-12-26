@@ -80,6 +80,10 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.EmailSender.Run(ctx) }()
 	}
+	if cont.Resolver != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.Resolver.RunDetails(ctx) }()
+	}
 	if cont.EventMap != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.EventMap.Run(ctx) }()

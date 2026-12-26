@@ -38,6 +38,9 @@ func (e *InCventError) Is(target error) bool { return target == ErrEventNotServe
 // opEventResolve labels the Cvent reads that learn events' link codes.
 const opEventResolve = "event_resolve"
 
+// opEventDetails labels the background Cvent reads of events' details.
+const opEventDetails = "event_details"
+
 const (
 	// linkCodeTTL is how long an event's link code is used before it is read
 	// again. Cvent keeps an event's links, so a day is plenty.
@@ -105,6 +108,13 @@ type Resolver struct {
 	listRead *eventListRead
 	// eventMap is the platform's LFX to Cvent event mapping; nil when off.
 	eventMap *EventMap
+	// detailsReader reads events' details in the background; the reader,
+	// unless ReadDetailsWith set another.
+	detailsReader EventGetter
+	// details holds each configured Cvent event's details as last read, and
+	// detailsDue when it is read next, both by lower-case Cvent event ID.
+	details    map[string]EventDetails
+	detailsDue map[string]time.Time
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -133,6 +143,9 @@ type linkCodeEntry struct {
 	read bool
 	// next is when the event is read again.
 	next time.Time
+	// refreshes counts the background reads stored here, so a request's
+	// read that started before one does not overwrite it.
+	refreshes int
 }
 
 // linkCodeRead is one read of an event's link code, joined by every request
@@ -148,9 +161,11 @@ type linkCodeRead struct {
 func NewResolver(events *config.Registrations, reader EventReader) *Resolver {
 	r := &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
 		readTimeout: formReadTimeout, now: time.Now, codes: map[string]linkCodeEntry{},
-		reads: map[string]*linkCodeRead{}, listTimeout: eventListReadTimeout}
+		reads: map[string]*linkCodeRead{}, listTimeout: eventListReadTimeout,
+		details: map[string]EventDetails{}, detailsDue: map[string]time.Time{}}
 	if reader != nil {
 		r.lister = reader
+		r.detailsReader = reader
 	}
 	return r
 }
@@ -432,6 +447,7 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 	}
 	read := &linkCodeRead{done: make(chan struct{})}
 	r.reads[key] = read
+	refreshes := entry.refreshes
 	// No request owns the read: it has its own deadline, so a request that
 	// ends cannot make the next one read again.
 	readCtx, done := r.metrics.measure(context.WithoutCancel(ctx), opEventResolve)
@@ -444,6 +460,10 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 		defer r.mu.Unlock()
 		entry := r.codes[key]
 		switch {
+		case entry.refreshes != refreshes:
+			// The background read stored this entry while this one ran:
+			// its answer is kept.
+			err = nil
 		case err == nil:
 			entry = linkCodeEntry{code: event.LinkCode, read: true, next: r.now().Add(linkCodeTTL)}
 		case notFound(err):

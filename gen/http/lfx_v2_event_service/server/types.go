@@ -419,6 +419,13 @@ type GetMyRegistrationResponseBody struct {
 	CanCancel *bool `form:"can_cancel,omitempty" json:"can_cancel,omitempty" xml:"can_cancel,omitempty"`
 }
 
+// ListEventsResponseBody is the type of the "lfx_v2_event_service" service
+// "list-events" endpoint HTTP response body.
+type ListEventsResponseBody struct {
+	// The project's events, in event_uid order
+	Events []*ListedEventResponseBody `form:"events" json:"events" xml:"events"`
+}
+
 // GetEventSettingsResponseBody is the type of the "lfx_v2_event_service"
 // service "get-event-settings" endpoint HTTP response body.
 type GetEventSettingsResponseBody struct {
@@ -428,6 +435,8 @@ type GetEventSettingsResponseBody struct {
 	// The person's registration can be read with get-my-registration, whether it
 	// was made here or on Cvent's own site.
 	RegistrationLookup bool `form:"registration_lookup" json:"registration_lookup" xml:"registration_lookup"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
 }
 
 // ResolveEventResponseBody is the type of the "lfx_v2_event_service" service
@@ -438,6 +447,8 @@ type ResolveEventResponseBody struct {
 	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
 	// The event's Cvent event ID, when it has one
 	CventEventID *string `form:"cvent_event_id,omitempty" json:"cvent_event_id,omitempty" xml:"cvent_event_id,omitempty"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
 }
 
 // CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -1281,6 +1292,35 @@ type GetMyRegistrationUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// ListEventsBadRequestResponseBody is the type of the "lfx_v2_event_service"
+// service "list-events" endpoint HTTP response body for the "BadRequest" error.
+type ListEventsBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListEventsInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "list-events" endpoint HTTP response body for
+// the "InternalServerError" error.
+type ListEventsInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ListEventsUnauthorizedResponseBody is the type of the "lfx_v2_event_service"
+// service "list-events" endpoint HTTP response body for the "Unauthorized"
+// error.
+type ListEventsUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // GetEventSettingsInternalServerErrorResponseBody is the type of the
 // "lfx_v2_event_service" service "get-event-settings" endpoint HTTP response
 // body for the "InternalServerError" error.
@@ -1789,6 +1829,41 @@ type RegistrationAnswerResponseBody struct {
 	Values []string `form:"values" json:"values" xml:"values"`
 }
 
+// ListedEventResponseBody is used to define fields on response body types.
+type ListedEventResponseBody struct {
+	// The event_uid to call the service's other endpoints with
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Other keys the event is configured with, such as its slug; empty when it has
+	// none
+	Keys []string `form:"keys" json:"keys" xml:"keys"`
+	// The event's Cvent event ID
+	CventEventID string `form:"cvent_event_id" json:"cvent_event_id" xml:"cvent_event_id"`
+	// The event's details, when the service has read them
+	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
+	// Native registration is on for the event, as in get-event-settings
+	NativeRegistration bool `form:"native_registration" json:"native_registration" xml:"native_registration"`
+	// Company codes are on in this service; the same for every event
+	CompanyCodes bool `form:"company_codes" json:"company_codes" xml:"company_codes"`
+}
+
+// EventDetailsResponseBody is used to define fields on response body types.
+type EventDetailsResponseBody struct {
+	// Event name
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// Event start, ISO 8601
+	StartDate *string `form:"start_date,omitempty" json:"start_date,omitempty" xml:"start_date,omitempty"`
+	// Event end, ISO 8601
+	EndDate *string `form:"end_date,omitempty" json:"end_date,omitempty" xml:"end_date,omitempty"`
+	// Event time zone as Cvent returns it
+	Timezone *string `form:"timezone,omitempty" json:"timezone,omitempty" xml:"timezone,omitempty"`
+	// Name of the event's first venue
+	VenueName *string `form:"venue_name,omitempty" json:"venue_name,omitempty" xml:"venue_name,omitempty"`
+	// City of the event's first venue
+	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
+	// Cvent event status
+	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+}
+
 // CompanyCodeResponseBody is used to define fields on response body types.
 type CompanyCodeResponseBody struct {
 	// Record UID
@@ -2108,6 +2183,25 @@ func NewGetMyRegistrationResponseBody(res *lfxv2eventservice.AcceptedRegistratio
 	return body
 }
 
+// NewListEventsResponseBody builds the HTTP response body from the result of
+// the "list-events" endpoint of the "lfx_v2_event_service" service.
+func NewListEventsResponseBody(res *lfxv2eventservice.EventList) *ListEventsResponseBody {
+	body := &ListEventsResponseBody{}
+	if res.Events != nil {
+		body.Events = make([]*ListedEventResponseBody, len(res.Events))
+		for i, val := range res.Events {
+			if val == nil {
+				body.Events[i] = nil
+				continue
+			}
+			body.Events[i] = marshalLfxv2eventserviceListedEventToListedEventResponseBody(val)
+		}
+	} else {
+		body.Events = []*ListedEventResponseBody{}
+	}
+	return body
+}
+
 // NewGetEventSettingsResponseBody builds the HTTP response body from the
 // result of the "get-event-settings" endpoint of the "lfx_v2_event_service"
 // service.
@@ -2115,6 +2209,9 @@ func NewGetEventSettingsResponseBody(res *lfxv2eventservice.EventSettings) *GetE
 	body := &GetEventSettingsResponseBody{
 		NativeRegistration: res.NativeRegistration,
 		RegistrationLookup: res.RegistrationLookup,
+	}
+	if res.Details != nil {
+		body.Details = marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody(res.Details)
 	}
 	return body
 }
@@ -2125,6 +2222,9 @@ func NewResolveEventResponseBody(res *lfxv2eventservice.EventIdentity) *ResolveE
 	body := &ResolveEventResponseBody{
 		EventUID:     res.EventUID,
 		CventEventID: res.CventEventID,
+	}
+	if res.Details != nil {
+		body.Details = marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody(res.Details)
 	}
 	return body
 }
@@ -2982,6 +3082,37 @@ func NewGetMyRegistrationUpstreamUnavailableResponseBody(res *lfxv2eventservice.
 	return body
 }
 
+// NewListEventsBadRequestResponseBody builds the HTTP response body from the
+// result of the "list-events" endpoint of the "lfx_v2_event_service" service.
+func NewListEventsBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *ListEventsBadRequestResponseBody {
+	body := &ListEventsBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListEventsInternalServerErrorResponseBody builds the HTTP response body
+// from the result of the "list-events" endpoint of the "lfx_v2_event_service"
+// service.
+func NewListEventsInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *ListEventsInternalServerErrorResponseBody {
+	body := &ListEventsInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewListEventsUnauthorizedResponseBody builds the HTTP response body from the
+// result of the "list-events" endpoint of the "lfx_v2_event_service" service.
+func NewListEventsUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *ListEventsUnauthorizedResponseBody {
+	body := &ListEventsUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewGetEventSettingsInternalServerErrorResponseBody builds the HTTP response
 // body from the result of the "get-event-settings" endpoint of the
 // "lfx_v2_event_service" service.
@@ -3573,6 +3704,16 @@ func NewEditRegistrationPayload(body *EditRegistrationRequestBody, registrationU
 func NewGetMyRegistrationPayload(eventUID string, bearerToken *string) *lfxv2eventservice.GetMyRegistrationPayload {
 	v := &lfxv2eventservice.GetMyRegistrationPayload{}
 	v.EventUID = eventUID
+	v.BearerToken = bearerToken
+
+	return v
+}
+
+// NewListEventsPayload builds a lfx_v2_event_service service list-events
+// endpoint payload.
+func NewListEventsPayload(projectUID string, bearerToken *string) *lfxv2eventservice.ListEventsPayload {
+	v := &lfxv2eventservice.ListEventsPayload{}
+	v.ProjectUID = projectUID
 	v.BearerToken = bearerToken
 
 	return v

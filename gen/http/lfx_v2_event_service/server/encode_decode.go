@@ -1693,6 +1693,114 @@ func EncodeGetMyRegistrationError(encoder func(context.Context, http.ResponseWri
 	}
 }
 
+// EncodeListEventsResponse returns an encoder for responses returned by the
+// lfx_v2_event_service list-events endpoint.
+func EncodeListEventsResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.EventList)
+		enc := encoder(ctx, w)
+		body := NewListEventsResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeListEventsRequest returns a decoder for requests sent to the
+// lfx_v2_event_service list-events endpoint.
+func DecodeListEventsRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ListEventsPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ListEventsPayload, error) {
+		var payload *lfxv2eventservice.ListEventsPayload
+		var (
+			projectUID  string
+			bearerToken *string
+			err         error
+		)
+		projectUID = r.URL.Query().Get("project_uid")
+		if projectUID == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("project_uid", "query string"))
+		}
+		if utf8.RuneCountInString(projectUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("project_uid", projectUID, utf8.RuneCountInString(projectUID), 1, true))
+		}
+		if utf8.RuneCountInString(projectUID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("project_uid", projectUID, utf8.RuneCountInString(projectUID), 200, false))
+		}
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewListEventsPayload(projectUID, bearerToken)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeListEventsError returns an encoder for errors returned by the
+// list-events lfx_v2_event_service endpoint.
+func EncodeListEventsError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventsBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventsInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventsUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // EncodeGetEventSettingsResponse returns an encoder for responses returned by
 // the lfx_v2_event_service get-event-settings endpoint.
 func EncodeGetEventSettingsResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
@@ -2887,6 +2995,48 @@ func unmarshalEditAnswerRequestBodyToLfxv2eventserviceEditAnswer(v *EditAnswerRe
 	res.Values = make([]string, len(v.Values))
 	for i, val := range v.Values {
 		res.Values[i] = val
+	}
+
+	return res
+}
+
+// marshalLfxv2eventserviceListedEventToListedEventResponseBody builds a value
+// of type *ListedEventResponseBody from a value of type
+// *lfxv2eventservice.ListedEvent.
+func marshalLfxv2eventserviceListedEventToListedEventResponseBody(v *lfxv2eventservice.ListedEvent) *ListedEventResponseBody {
+	res := &ListedEventResponseBody{
+		EventUID:           v.EventUID,
+		CventEventID:       v.CventEventID,
+		NativeRegistration: v.NativeRegistration,
+		CompanyCodes:       v.CompanyCodes,
+	}
+	if v.Keys != nil {
+		res.Keys = make([]string, len(v.Keys))
+		for i, val := range v.Keys {
+			res.Keys[i] = val
+		}
+	} else {
+		res.Keys = []string{}
+	}
+	if v.Details != nil {
+		res.Details = marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody(v.Details)
+	}
+
+	return res
+}
+
+// marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody builds a
+// value of type *EventDetailsResponseBody from a value of type
+// *lfxv2eventservice.EventDetails.
+func marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody(v *lfxv2eventservice.EventDetails) *EventDetailsResponseBody {
+	res := &EventDetailsResponseBody{
+		Name:      v.Name,
+		StartDate: v.StartDate,
+		EndDate:   v.EndDate,
+		Timezone:  v.Timezone,
+		VenueName: v.VenueName,
+		VenueCity: v.VenueCity,
+		Status:    v.Status,
 	}
 
 	return res
