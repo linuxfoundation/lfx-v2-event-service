@@ -143,6 +143,9 @@ type linkCodeEntry struct {
 	read bool
 	// next is when the event is read again.
 	next time.Time
+	// refreshes counts the background reads stored here, so a request's
+	// read that started before one does not overwrite it.
+	refreshes int
 }
 
 // linkCodeRead is one read of an event's link code, joined by every request
@@ -444,6 +447,7 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 	}
 	read := &linkCodeRead{done: make(chan struct{})}
 	r.reads[key] = read
+	refreshes := entry.refreshes
 	// No request owns the read: it has its own deadline, so a request that
 	// ends cannot make the next one read again.
 	readCtx, done := r.metrics.measure(context.WithoutCancel(ctx), opEventResolve)
@@ -456,6 +460,10 @@ func (r *Resolver) linkCode(ctx context.Context, cventEventID string) (linkCodeE
 		defer r.mu.Unlock()
 		entry := r.codes[key]
 		switch {
+		case entry.refreshes != refreshes:
+			// The background read stored this entry while this one ran:
+			// its answer is kept.
+			err = nil
 		case err == nil:
 			entry = linkCodeEntry{code: event.LinkCode, read: true, next: r.now().Add(linkCodeTTL)}
 		case notFound(err):

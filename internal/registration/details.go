@@ -115,7 +115,7 @@ func (r *Resolver) readDetails(ctx context.Context, cventEventID string) {
 		r.details[key] = EventDetails{Name: event.Name, StartDate: event.StartDate, EndDate: event.EndDate,
 			Timezone: event.Timezone, VenueName: event.Venue.Name, VenueCity: event.Venue.City, Status: event.Status}
 		r.codes[key] = linkCodeEntry{code: event.LinkCode, read: true,
-			next: now.Add(detailsTTL + detailsLinkCodeGrace)}
+			next: now.Add(detailsTTL + detailsLinkCodeGrace), refreshes: r.codes[key].refreshes + 1}
 	case notFound(err), cvent.IsReason(err, cvent.ReasonInvalidInput):
 		// A configuration error, not an outage: details read before are
 		// kept, and there is no use in asking again soon.
@@ -128,5 +128,12 @@ func (r *Resolver) readDetails(ctx context.Context, cventEventID string) {
 			level = slog.LevelError
 		}
 		slog.Log(ctx, level, "event details not read", "cvent_event_id", cventEventID, log.ErrKey, err)
+	}
+	// A link code read before stays current until past the next background
+	// try, so requests do not retry alongside it. One never read is still
+	// read on request.
+	if entry := r.codes[key]; err != nil && entry.read {
+		entry.next = r.detailsDue[key].Add(detailsLinkCodeGrace)
+		r.codes[key] = entry
 	}
 }

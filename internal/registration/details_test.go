@@ -113,3 +113,49 @@ func TestRunDetailsReadsAtOnceAndStops(t *testing.T) {
 		t.Fatal("RunDetails did not stop")
 	}
 }
+
+// A request's read that started before the background one, and ends after it,
+// does not put its older link code back.
+func TestAnOlderRequestReadDoesNotOverwriteTheRefresh(t *testing.T) {
+	for name, older := range map[string]error{"older answer": nil, "older failure": errors.New("cvent is down")} {
+		t.Run(name, func(t *testing.T) {
+			requests := &eventReader{codes: map[string]string{resolveA: "old111"},
+				errs: map[string]error{resolveA: older}, reads: map[string]int{}}
+			gate := requests.hold()
+			r, _ := detailsResolver(t, requests)
+			r.ReadDetailsWith(&detailsReader{event: cvent.Event{Name: "Event", LinkCode: "new222"}})
+			ctx := context.Background()
+
+			_, read := r.linkCode(ctx, resolveA)
+			require.NotNil(t, read)
+			r.refreshDetails(ctx)
+			close(gate)
+			<-read.done
+
+			assert.Equal(t, "new222", read.entry.code)
+			entry, again := r.linkCode(ctx, resolveA)
+			assert.Equal(t, "new222", entry.code)
+			assert.Nil(t, again)
+		})
+	}
+}
+
+// While the background read keeps failing, a link code read before is served
+// without requests reading the event alongside it.
+func TestFailingRefreshesKeepTheLinkCodeOffTheRequestPath(t *testing.T) {
+	reader := &detailsReader{event: cvent.Event{Name: "Event", LinkCode: "abc123"}}
+	r, now := detailsResolver(t, reader)
+	ctx := context.Background()
+	r.refreshDetails(ctx)
+
+	reader.err = errors.New("cvent is down")
+	*now = now.Add(detailsTTL)
+	for range 3 {
+		r.refreshDetails(ctx)
+		*now = now.Add(2 * detailsLinkCodeGrace)
+		r.refreshDetails(ctx)
+		entry, read := r.linkCode(ctx, resolveA)
+		assert.Equal(t, "abc123", entry.code)
+		assert.Nil(t, read)
+	}
+}
