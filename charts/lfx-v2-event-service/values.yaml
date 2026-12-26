@@ -451,6 +451,9 @@ eventRegistration:
   #   <event-uid>:
   #     enabled: true
   #     cvent_event_id: <Cvent event ID>
+  #     # Optional LFX v2 project UID the event belongs to: GET /events lists a
+  #     # project's enabled events. An alias (alias_of) takes its event's.
+  #     project_uid: <LFX project UID>
   #     tickets:
   #       - registration_type_id: <Cvent registration type ID>
   #         admission_item_id: <Cvent admission item ID>

@@ -83,7 +83,8 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 		slog.ErrorContext(ctx, "event resolve failed", log.ErrKey, err)
 		return nil, &svc.InternalServerError{Code: "internal_error", Message: "An unexpected error occurred."}
 	}
-	return &svc.EventIdentity{EventUID: id.EventUID, CventEventID: optional(id.CventEventID)}, nil
+	return &svc.EventIdentity{EventUID: id.EventUID, CventEventID: optional(id.CventEventID),
+		Details: s.eventDetails(id.CventEventID)}, nil
 }
 
 func errEventNotServed() error {

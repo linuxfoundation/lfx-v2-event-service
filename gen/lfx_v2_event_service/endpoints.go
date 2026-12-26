@@ -28,6 +28,7 @@ type Endpoints struct {
 	GetRegistrationEditForm    goa.Endpoint
 	EditRegistration           goa.Endpoint
 	GetMyRegistration          goa.Endpoint
+	ListEvents                 goa.Endpoint
 	GetEventSettings           goa.Endpoint
 	ResolveEvent               goa.Endpoint
 	CreateCompanyCode          goa.Endpoint
@@ -73,6 +74,7 @@ func NewEndpoints(s Service) *Endpoints {
 		GetRegistrationEditForm:    NewGetRegistrationEditFormEndpoint(s, a.JWTAuth),
 		EditRegistration:           NewEditRegistrationEndpoint(s, a.JWTAuth),
 		GetMyRegistration:          NewGetMyRegistrationEndpoint(s, a.JWTAuth),
+		ListEvents:                 NewListEventsEndpoint(s, a.JWTAuth),
 		GetEventSettings:           NewGetEventSettingsEndpoint(s, a.JWTAuth),
 		ResolveEvent:               NewResolveEventEndpoint(s, a.JWTAuth),
 		CreateCompanyCode:          NewCreateCompanyCodeEndpoint(s, a.JWTAuth),
@@ -98,6 +100,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.GetRegistrationEditForm = m(e.GetRegistrationEditForm)
 	e.EditRegistration = m(e.EditRegistration)
 	e.GetMyRegistration = m(e.GetMyRegistration)
+	e.ListEvents = m(e.ListEvents)
 	e.GetEventSettings = m(e.GetEventSettings)
 	e.ResolveEvent = m(e.ResolveEvent)
 	e.CreateCompanyCode = m(e.CreateCompanyCode)
@@ -329,6 +332,29 @@ func NewGetMyRegistrationEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa
 			return nil, err
 		}
 		return s.GetMyRegistration(ctx, p)
+	}
+}
+
+// NewListEventsEndpoint returns an endpoint function that calls the method
+// "list-events" of service "lfx_v2_event_service".
+func NewListEventsEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ListEventsPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListEvents(ctx, p)
 	}
 }
 

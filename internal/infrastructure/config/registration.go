@@ -74,6 +74,10 @@ type EventRegistration struct {
 	// REGISTRATION_ALLOWED_PRINCIPALS, as for a dry run or a soft launch;
 	// everyone else is told no ticket is eligible, before Cvent is read.
 	Restricted bool `json:"restricted,omitempty"`
+	// ProjectUID is the LFX v2 project the event belongs to, for listing a
+	// project's events. An alias belongs to the project of the event it
+	// names: it may omit the value or repeat it.
+	ProjectUID *string `json:"project_uid,omitempty"`
 }
 
 // Questions is an event's required-question configuration: an optional
@@ -533,12 +537,20 @@ func validateAlias(uid string, event EventRegistration, events map[string]EventR
 	if strings.TrimSpace(event.CventEventID) == "" || !strings.EqualFold(event.CventEventID, target.CventEventID) {
 		return fmt.Errorf("event %s: an alias needs the cvent_event_id of the event it names", uid)
 	}
+	// A YAML merge (<<: *event) copies project_uid onto the alias, so the
+	// same value is accepted.
+	if event.ProjectUID != nil && (target.ProjectUID == nil || *event.ProjectUID != *target.ProjectUID) {
+		return fmt.Errorf("event %s: an alias takes the project_uid of the event it names", uid)
+	}
 	return nil
 }
 
 func validateEvent(uid string, event EventRegistration) error {
 	if strings.TrimSpace(uid) == "" {
 		return errors.New("event registration config: empty event UID")
+	}
+	if p := event.ProjectUID; p != nil && (*p == "" || strings.TrimSpace(*p) != *p) {
+		return fmt.Errorf("event %s: project_uid is empty or has surrounding spaces", uid)
 	}
 	if event.FallbackURL != "" {
 		if err := validateHTTPSURL(event.FallbackURL); err != nil {
@@ -684,6 +696,36 @@ func (r *Registrations) EventForCvent(cventEventID string) (string, bool) {
 		found = uid
 	}
 	return found, found != ""
+}
+
+// ListedEvent is an event as a project's event list names it.
+type ListedEvent struct {
+	EventUID     string
+	CventEventID string
+	// Keys are the aliases of the event, such as its slug.
+	Keys []string
+}
+
+// ProjectEvents returns the project's enabled events, in LFX event UID
+// order. Aliases are not events of their own: they are the keys of the event
+// they name.
+func (r *Registrations) ProjectEvents(projectUID string) []ListedEvent {
+	keys := map[string][]string{}
+	for uid, event := range r.events {
+		if event.AliasOf != "" {
+			keys[event.AliasOf] = append(keys[event.AliasOf], uid)
+		}
+	}
+	var out []ListedEvent
+	for _, uid := range slices.Sorted(maps.Keys(r.events)) {
+		event := r.events[uid]
+		if !event.Enabled || event.AliasOf != "" || event.ProjectUID == nil || *event.ProjectUID != projectUID {
+			continue
+		}
+		slices.Sort(keys[uid])
+		out = append(out, ListedEvent{EventUID: uid, CventEventID: event.CventEventID, Keys: keys[uid]})
+	}
+	return out
 }
 
 // FallbackURL returns the event's configured Cvent registration page, if any.

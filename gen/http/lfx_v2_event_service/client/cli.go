@@ -553,6 +553,39 @@ func BuildGetMyRegistrationPayload(lfxV2EventServiceGetMyRegistrationEventUID *s
 	return v, nil
 }
 
+// BuildListEventsPayload builds the payload for the lfx_v2_event_service
+// list-events endpoint from CLI flags.
+func BuildListEventsPayload(lfxV2EventServiceListEventsProjectUID *string, lfxV2EventServiceListEventsBearerToken *string) (*lfxv2eventservice.ListEventsPayload, error) {
+	var err error
+	var projectUID string
+	{
+		if lfxV2EventServiceListEventsProjectUID == nil {
+			return nil, fmt.Errorf("missing required flag --project-uid")
+		}
+		projectUID = *lfxV2EventServiceListEventsProjectUID
+		if utf8.RuneCountInString(projectUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("project_uid", projectUID, utf8.RuneCountInString(projectUID), 1, true))
+		}
+		if utf8.RuneCountInString(projectUID) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("project_uid", projectUID, utf8.RuneCountInString(projectUID), 200, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceListEventsBearerToken != nil {
+			bearerToken = lfxV2EventServiceListEventsBearerToken
+		}
+	}
+	v := &lfxv2eventservice.ListEventsPayload{}
+	v.ProjectUID = projectUID
+	v.BearerToken = bearerToken
+
+	return v, nil
+}
+
 // BuildGetEventSettingsPayload builds the payload for the lfx_v2_event_service
 // get-event-settings endpoint from CLI flags.
 func BuildGetEventSettingsPayload(lfxV2EventServiceGetEventSettingsEventUID *string, lfxV2EventServiceGetEventSettingsBearerToken *string) (*lfxv2eventservice.GetEventSettingsPayload, error) {

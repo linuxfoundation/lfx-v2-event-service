@@ -2324,6 +2324,143 @@ func DecodeGetMyRegistrationResponse(decoder func(*http.Response) goahttp.Decode
 	}
 }
 
+// BuildListEventsRequest instantiates a HTTP request object with method and
+// path set to call the "lfx_v2_event_service" service "list-events" endpoint
+func (c *Client) BuildListEventsRequest(ctx context.Context, v any) (*http.Request, error) {
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ListEventsLfxV2EventServicePath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "list-events", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeListEventsRequest returns an encoder for requests sent to the
+// lfx_v2_event_service list-events server.
+func EncodeListEventsRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ListEventsPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "list-events", "*lfxv2eventservice.ListEventsPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		values := req.URL.Query()
+		values.Add("project_uid", p.ProjectUID)
+		req.URL.RawQuery = values.Encode()
+		return nil
+	}
+}
+
+// DecodeListEventsResponse returns a decoder for responses returned by the
+// lfx_v2_event_service list-events endpoint. restoreBody controls whether the
+// response body should be restored after having been read.
+// DecodeListEventsResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - error: internal error
+func DecodeListEventsResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ListEventsResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			err = ValidateListEventsResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-events", err)
+			}
+			res := NewListEventsEventListOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body ListEventsBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			err = ValidateListEventsBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-events", err)
+			}
+			return nil, NewListEventsBadRequest(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ListEventsInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			err = ValidateListEventsInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-events", err)
+			}
+			return nil, NewListEventsInternalServerError(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ListEventsUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			err = ValidateListEventsUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-events", err)
+			}
+			return nil, NewListEventsUnauthorized(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-events", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "list-events", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildGetEventSettingsRequest instantiates a HTTP request object with method
 // and path set to call the "lfx_v2_event_service" service "get-event-settings"
 // endpoint
@@ -3951,6 +4088,44 @@ func marshalEditAnswerRequestBodyToLfxv2eventserviceEditAnswer(v *EditAnswerRequ
 		}
 	} else {
 		res.Values = []string{}
+	}
+
+	return res
+}
+
+// unmarshalListedEventResponseBodyToLfxv2eventserviceListedEvent builds a
+// value of type *lfxv2eventservice.ListedEvent from a value of type
+// *ListedEventResponseBody.
+func unmarshalListedEventResponseBodyToLfxv2eventserviceListedEvent(v *ListedEventResponseBody) *lfxv2eventservice.ListedEvent {
+	res := &lfxv2eventservice.ListedEvent{
+		EventUID:           *v.EventUID,
+		CventEventID:       *v.CventEventID,
+		NativeRegistration: *v.NativeRegistration,
+		CompanyCodes:       *v.CompanyCodes,
+	}
+	res.Keys = make([]string, len(v.Keys))
+	for i, val := range v.Keys {
+		res.Keys[i] = val
+	}
+	if v.Details != nil {
+		res.Details = unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(v.Details)
+	}
+
+	return res
+}
+
+// unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails builds a
+// value of type *lfxv2eventservice.EventDetails from a value of type
+// *EventDetailsResponseBody.
+func unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(v *EventDetailsResponseBody) *lfxv2eventservice.EventDetails {
+	res := &lfxv2eventservice.EventDetails{
+		Name:      v.Name,
+		StartDate: v.StartDate,
+		EndDate:   v.EndDate,
+		Timezone:  v.Timezone,
+		VenueName: v.VenueName,
+		VenueCity: v.VenueCity,
+		Status:    v.Status,
 	}
 
 	return res

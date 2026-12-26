@@ -72,6 +72,8 @@ type Service struct {
 	// resolver finds the event served for a Cvent event, link code or
 	// configured key; nil answers not found.
 	resolver EventResolver
+	// details reads events' cached details; nil gives none.
+	details EventDetails
 	// directory finds the account of an email, to register someone else; nil
 	// turns that off.
 	directory Directory

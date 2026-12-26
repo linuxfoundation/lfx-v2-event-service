@@ -95,3 +95,12 @@ func TestChartCompanyCodeRules(t *testing.T) {
 	assert.NotContains(t, off, "/company-codes")
 	assert.NotContains(t, off, "bucket: event-company-codes")
 }
+
+// The event list has its own rule, on the exact path, for signed-in users.
+func TestChartEventListRule(t *testing.T) {
+	rule := ruleFor(render(t), "GET", "/events")
+	require.NotEmpty(t, rule)
+	assert.Contains(t, rule, "events:list")
+	assert.Contains(t, rule, "authenticator: oidc")
+	assert.Contains(t, rule, "authorizer: allow_all")
+}
