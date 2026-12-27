@@ -86,6 +86,7 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 	}
 	slog.InfoContext(ctx, "registration attempt", "event_uid", p.EventUID,
 		"registration_uid", attempt.UID, "state", attempt.State, "error_code", attempt.ErrorCode)
+	s.redeemed(ctx, attempt, deref(p.DiscountCode), principal.Email)
 	action, fallback := s.guidance(attempt)
 	if attempt.State == attempts.StateRejected {
 		return nil, &svc.RegistrationRejectedError{

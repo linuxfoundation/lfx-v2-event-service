@@ -34,6 +34,10 @@ type Endpoints struct {
 	CreateCompanyCode          goa.Endpoint
 	ListCompanyCodes           goa.Endpoint
 	GetCompanyCode             goa.Endpoint
+	ShareCompanyCode           goa.Endpoint
+	ListCompanyCodeShares      goa.Endpoint
+	ListEventCompanyCodeShares goa.Endpoint
+	ListMyCompanyCodes         goa.Endpoint
 	ValidateCventWebhook       goa.Endpoint
 	ReceiveCventWebhook        goa.Endpoint
 	ReceiveCventWebhookRouted  goa.Endpoint
@@ -80,6 +84,10 @@ func NewEndpoints(s Service) *Endpoints {
 		CreateCompanyCode:          NewCreateCompanyCodeEndpoint(s, a.JWTAuth),
 		ListCompanyCodes:           NewListCompanyCodesEndpoint(s, a.JWTAuth),
 		GetCompanyCode:             NewGetCompanyCodeEndpoint(s, a.JWTAuth),
+		ShareCompanyCode:           NewShareCompanyCodeEndpoint(s, a.JWTAuth),
+		ListCompanyCodeShares:      NewListCompanyCodeSharesEndpoint(s, a.JWTAuth),
+		ListEventCompanyCodeShares: NewListEventCompanyCodeSharesEndpoint(s, a.JWTAuth),
+		ListMyCompanyCodes:         NewListMyCompanyCodesEndpoint(s, a.JWTAuth),
 		ValidateCventWebhook:       NewValidateCventWebhookEndpoint(s),
 		ReceiveCventWebhook:        NewReceiveCventWebhookEndpoint(s),
 		ReceiveCventWebhookRouted:  NewReceiveCventWebhookRoutedEndpoint(s),
@@ -106,6 +114,10 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.CreateCompanyCode = m(e.CreateCompanyCode)
 	e.ListCompanyCodes = m(e.ListCompanyCodes)
 	e.GetCompanyCode = m(e.GetCompanyCode)
+	e.ShareCompanyCode = m(e.ShareCompanyCode)
+	e.ListCompanyCodeShares = m(e.ListCompanyCodeShares)
+	e.ListEventCompanyCodeShares = m(e.ListEventCompanyCodeShares)
+	e.ListMyCompanyCodes = m(e.ListMyCompanyCodes)
 	e.ValidateCventWebhook = m(e.ValidateCventWebhook)
 	e.ReceiveCventWebhook = m(e.ReceiveCventWebhook)
 	e.ReceiveCventWebhookRouted = m(e.ReceiveCventWebhookRouted)
@@ -470,6 +482,99 @@ func NewGetCompanyCodeEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.En
 			return nil, err
 		}
 		return s.GetCompanyCode(ctx, p)
+	}
+}
+
+// NewShareCompanyCodeEndpoint returns an endpoint function that calls the
+// method "share-company-code" of service "lfx_v2_event_service".
+func NewShareCompanyCodeEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ShareCompanyCodePayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ShareCompanyCode(ctx, p)
+	}
+}
+
+// NewListCompanyCodeSharesEndpoint returns an endpoint function that calls the
+// method "list-company-code-shares" of service "lfx_v2_event_service".
+func NewListCompanyCodeSharesEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ListCompanyCodeSharesPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListCompanyCodeShares(ctx, p)
+	}
+}
+
+// NewListEventCompanyCodeSharesEndpoint returns an endpoint function that
+// calls the method "list-event-company-code-shares" of service
+// "lfx_v2_event_service".
+func NewListEventCompanyCodeSharesEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ListEventCompanyCodeSharesPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListEventCompanyCodeShares(ctx, p)
+	}
+}
+
+// NewListMyCompanyCodesEndpoint returns an endpoint function that calls the
+// method "list-my-company-codes" of service "lfx_v2_event_service".
+func NewListMyCompanyCodesEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ListMyCompanyCodesPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ListMyCompanyCodes(ctx, p)
 	}
 }
 

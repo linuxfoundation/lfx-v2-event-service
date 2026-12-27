@@ -3392,6 +3392,786 @@ func DecodeGetCompanyCodeResponse(decoder func(*http.Response) goahttp.Decoder, 
 	}
 }
 
+// BuildShareCompanyCodeRequest instantiates a HTTP request object with method
+// and path set to call the "lfx_v2_event_service" service "share-company-code"
+// endpoint
+func (c *Client) BuildShareCompanyCodeRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID   string
+		companyUID string
+		uid        string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.ShareCompanyCodePayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "share-company-code", "*lfxv2eventservice.ShareCompanyCodePayload", v)
+		}
+		eventUID = p.EventUID
+		companyUID = p.CompanyUID
+		uid = p.UID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/companies/%v/company-codes/%v/shares", url.PathEscape(fmt.Sprint(eventUID)), url.PathEscape(fmt.Sprint(companyUID)), url.PathEscape(fmt.Sprint(uid)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ShareCompanyCodeLfxV2EventServicePath(eventUID, companyUID, uid), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "share-company-code", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeShareCompanyCodeRequest returns an encoder for requests sent to the
+// lfx_v2_event_service share-company-code server.
+func EncodeShareCompanyCodeRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ShareCompanyCodePayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "share-company-code", "*lfxv2eventservice.ShareCompanyCodePayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		{
+			head := p.IdempotencyKey
+			req.Header.Set("Idempotency-Key", head)
+		}
+		body := NewShareCompanyCodeRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("lfx_v2_event_service", "share-company-code", err)
+		}
+		return nil
+	}
+}
+
+// DecodeShareCompanyCodeResponse returns a decoder for responses returned by
+// the lfx_v2_event_service share-company-code endpoint. restoreBody controls
+// whether the response body should be restored after having been read.
+// DecodeShareCompanyCodeResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeShareCompanyCodeResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ShareCompanyCodeResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			res := NewShareCompanyCodeCompanyCodeShareResultOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body ShareCompanyCodeBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body ShareCompanyCodeConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body ShareCompanyCodeForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ShareCompanyCodeInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ShareCompanyCodeNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body ShareCompanyCodeRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body ShareCompanyCodeUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ShareCompanyCodeUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			err = ValidateShareCompanyCodeUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, NewShareCompanyCodeUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "share-company-code", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "share-company-code", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildListCompanyCodeSharesRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "list-company-code-shares" endpoint
+func (c *Client) BuildListCompanyCodeSharesRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID   string
+		companyUID string
+		uid        string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.ListCompanyCodeSharesPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "list-company-code-shares", "*lfxv2eventservice.ListCompanyCodeSharesPayload", v)
+		}
+		eventUID = p.EventUID
+		companyUID = p.CompanyUID
+		uid = p.UID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/companies/%v/company-codes/%v/shares", url.PathEscape(fmt.Sprint(eventUID)), url.PathEscape(fmt.Sprint(companyUID)), url.PathEscape(fmt.Sprint(uid)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ListCompanyCodeSharesLfxV2EventServicePath(eventUID, companyUID, uid), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "list-company-code-shares", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeListCompanyCodeSharesRequest returns an encoder for requests sent to
+// the lfx_v2_event_service list-company-code-shares server.
+func EncodeListCompanyCodeSharesRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ListCompanyCodeSharesPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "list-company-code-shares", "*lfxv2eventservice.ListCompanyCodeSharesPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeListCompanyCodeSharesResponse returns a decoder for responses returned
+// by the lfx_v2_event_service list-company-code-shares endpoint. restoreBody
+// controls whether the response body should be restored after having been read.
+// DecodeListCompanyCodeSharesResponse may return the following errors:
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeListCompanyCodeSharesResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ListCompanyCodeSharesResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			res := NewListCompanyCodeSharesCompanyCodeShareListOK(&body)
+			return res, nil
+		case http.StatusForbidden:
+			var (
+				body ListCompanyCodeSharesForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, NewListCompanyCodeSharesForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ListCompanyCodeSharesInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, NewListCompanyCodeSharesInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ListCompanyCodeSharesNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, NewListCompanyCodeSharesNotFound(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ListCompanyCodeSharesUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, NewListCompanyCodeSharesUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ListCompanyCodeSharesUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			err = ValidateListCompanyCodeSharesUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, NewListCompanyCodeSharesUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-company-code-shares", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "list-company-code-shares", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildListEventCompanyCodeSharesRequest instantiates a HTTP request object
+// with method and path set to call the "lfx_v2_event_service" service
+// "list-event-company-code-shares" endpoint
+func (c *Client) BuildListEventCompanyCodeSharesRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+		uid      string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.ListEventCompanyCodeSharesPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "list-event-company-code-shares", "*lfxv2eventservice.ListEventCompanyCodeSharesPayload", v)
+		}
+		eventUID = p.EventUID
+		uid = p.UID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/company-codes/%v/shares", url.PathEscape(fmt.Sprint(eventUID)), url.PathEscape(fmt.Sprint(uid)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ListEventCompanyCodeSharesLfxV2EventServicePath(eventUID, uid), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "list-event-company-code-shares", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeListEventCompanyCodeSharesRequest returns an encoder for requests sent
+// to the lfx_v2_event_service list-event-company-code-shares server.
+func EncodeListEventCompanyCodeSharesRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ListEventCompanyCodeSharesPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "list-event-company-code-shares", "*lfxv2eventservice.ListEventCompanyCodeSharesPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeListEventCompanyCodeSharesResponse returns a decoder for responses
+// returned by the lfx_v2_event_service list-event-company-code-shares
+// endpoint. restoreBody controls whether the response body should be restored
+// after having been read.
+// DecodeListEventCompanyCodeSharesResponse may return the following errors:
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeListEventCompanyCodeSharesResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ListEventCompanyCodeSharesResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			res := NewListEventCompanyCodeSharesCompanyCodeShareListOK(&body)
+			return res, nil
+		case http.StatusForbidden:
+			var (
+				body ListEventCompanyCodeSharesForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, NewListEventCompanyCodeSharesForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ListEventCompanyCodeSharesInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, NewListEventCompanyCodeSharesInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ListEventCompanyCodeSharesNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, NewListEventCompanyCodeSharesNotFound(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ListEventCompanyCodeSharesUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, NewListEventCompanyCodeSharesUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ListEventCompanyCodeSharesUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			err = ValidateListEventCompanyCodeSharesUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, NewListEventCompanyCodeSharesUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-event-company-code-shares", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "list-event-company-code-shares", resp.StatusCode, string(body))
+		}
+	}
+}
+
+// BuildListMyCompanyCodesRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "list-my-company-codes" endpoint
+func (c *Client) BuildListMyCompanyCodesRequest(ctx context.Context, v any) (*http.Request, error) {
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ListMyCompanyCodesLfxV2EventServicePath()}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "list-my-company-codes", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeListMyCompanyCodesRequest returns an encoder for requests sent to the
+// lfx_v2_event_service list-my-company-codes server.
+func EncodeListMyCompanyCodesRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ListMyCompanyCodesPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "list-my-company-codes", "*lfxv2eventservice.ListMyCompanyCodesPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		return nil
+	}
+}
+
+// DecodeListMyCompanyCodesResponse returns a decoder for responses returned by
+// the lfx_v2_event_service list-my-company-codes endpoint. restoreBody
+// controls whether the response body should be restored after having been read.
+// DecodeListMyCompanyCodesResponse may return the following errors:
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeListMyCompanyCodesResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ListMyCompanyCodesResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			res := NewListMyCompanyCodesMyCompanyCodeListOK(&body)
+			return res, nil
+		case http.StatusForbidden:
+			var (
+				body ListMyCompanyCodesForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, NewListMyCompanyCodesForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ListMyCompanyCodesInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, NewListMyCompanyCodesInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ListMyCompanyCodesNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, NewListMyCompanyCodesNotFound(&body)
+		case http.StatusUnauthorized:
+			var (
+				body ListMyCompanyCodesUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, NewListMyCompanyCodesUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ListMyCompanyCodesUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			err = ValidateListMyCompanyCodesUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, NewListMyCompanyCodesUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "list-my-company-codes", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "list-my-company-codes", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildValidateCventWebhookRequest instantiates a HTTP request object with
 // method and path set to call the "lfx_v2_event_service" service
 // "validate-cvent-webhook" endpoint
@@ -4131,6 +4911,18 @@ func unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(v *EventDe
 	return res
 }
 
+// unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer
+// builds a value of type *lfxv2eventservice.CompanyCodeIssuer from a value of
+// type *CompanyCodeIssuerResponseBody.
+func unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(v *CompanyCodeIssuerResponseBody) *lfxv2eventservice.CompanyCodeIssuer {
+	res := &lfxv2eventservice.CompanyCodeIssuer{
+		Username: *v.Username,
+		Name:     *v.Name,
+	}
+
+	return res
+}
+
 // unmarshalCompanyCodeResponseBodyToLfxv2eventserviceCompanyCode builds a
 // value of type *lfxv2eventservice.CompanyCode from a value of type
 // *CompanyCodeResponseBody.
@@ -4153,6 +4945,67 @@ func unmarshalCompanyCodeResponseBodyToLfxv2eventserviceCompanyCode(v *CompanyCo
 		CreatedAt:   *v.CreatedAt,
 		UpdatedAt:   *v.UpdatedAt,
 		Code:        *v.Code,
+		SharedCount: *v.SharedCount,
+	}
+	if v.IssuedBy != nil {
+		res.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(v.IssuedBy)
+	}
+
+	return res
+}
+
+// unmarshalCompanyCodeRefusalResponseBodyToLfxv2eventserviceCompanyCodeRefusal
+// builds a value of type *lfxv2eventservice.CompanyCodeRefusal from a value of
+// type *CompanyCodeRefusalResponseBody.
+func unmarshalCompanyCodeRefusalResponseBodyToLfxv2eventserviceCompanyCodeRefusal(v *CompanyCodeRefusalResponseBody) *lfxv2eventservice.CompanyCodeRefusal {
+	res := &lfxv2eventservice.CompanyCodeRefusal{
+		Email:  *v.Email,
+		Reason: *v.Reason,
+	}
+
+	return res
+}
+
+// unmarshalCompanyCodeShareResponseBodyToLfxv2eventserviceCompanyCodeShare
+// builds a value of type *lfxv2eventservice.CompanyCodeShare from a value of
+// type *CompanyCodeShareResponseBody.
+func unmarshalCompanyCodeShareResponseBodyToLfxv2eventserviceCompanyCodeShare(v *CompanyCodeShareResponseBody) *lfxv2eventservice.CompanyCodeShare {
+	res := &lfxv2eventservice.CompanyCodeShare{
+		Email:      *v.Email,
+		SentAt:     *v.SentAt,
+		SentByName: *v.SentByName,
+		Status:     *v.Status,
+	}
+
+	return res
+}
+
+// unmarshalMyCompanyCodeResponseBodyToLfxv2eventserviceMyCompanyCode builds a
+// value of type *lfxv2eventservice.MyCompanyCode from a value of type
+// *MyCompanyCodeResponseBody.
+func unmarshalMyCompanyCodeResponseBodyToLfxv2eventserviceMyCompanyCode(v *MyCompanyCodeResponseBody) *lfxv2eventservice.MyCompanyCode {
+	res := &lfxv2eventservice.MyCompanyCode{
+		EventUID:    *v.EventUID,
+		EventName:   *v.EventName,
+		Start:       *v.Start,
+		End:         *v.End,
+		ExpiresAt:   *v.ExpiresAt,
+		CompanyName: *v.CompanyName,
+		RegisterURL: *v.RegisterURL,
+	}
+	res.Discount = unmarshalCompanyCodeDiscountResponseBodyToLfxv2eventserviceCompanyCodeDiscount(v.Discount)
+
+	return res
+}
+
+// unmarshalCompanyCodeDiscountResponseBodyToLfxv2eventserviceCompanyCodeDiscount
+// builds a value of type *lfxv2eventservice.CompanyCodeDiscount from a value
+// of type *CompanyCodeDiscountResponseBody.
+func unmarshalCompanyCodeDiscountResponseBodyToLfxv2eventserviceCompanyCodeDiscount(v *CompanyCodeDiscountResponseBody) *lfxv2eventservice.CompanyCodeDiscount {
+	res := &lfxv2eventservice.CompanyCodeDiscount{
+		Method:   *v.Method,
+		Value:    *v.Value,
+		Currency: *v.Currency,
 	}
 
 	return res

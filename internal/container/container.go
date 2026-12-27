@@ -20,6 +20,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/auth"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/member"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
@@ -278,8 +279,22 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			readEventList = true
 		}
 		svcImpl.WithCompanyCodes(api)
+		if cfg.CompanyCodesRegisterBaseURL == "" {
+			slog.WarnContext(ctx, "company code sharing is off: no registration site is configured")
+		}
+		e := cfg.ConfirmationEmail
+		sharing := companycodes.NewSharing(api, member.NewReader(natsClient.Conn()),
+			confirmation.NewNATSMailer(natsClient.Conn()), companycodes.ShareConfig{
+				From: e.From, FromName: e.FromName, ReplyTo: e.ReplyTo,
+				RegisterBaseURL: cfg.CompanyCodesRegisterBaseURL,
+			})
+		people := profile.NewReader(natsClient.Conn())
+		svcImpl.WithCompanyCodeSharing(sharing, people).WithRedemptions(api)
 		// Uses are counted on the background client's slower pace.
 		codes = companycodes.New(store, cfg.Registrations, backgroundClient)
+		if attemptStore != nil {
+			codes.WithRegistrationStates(registrationStates{attemptStore})
+		}
 		codePublisher = companycodes.NewPublisher(store, indexing.NATSSender(natsClient.Conn()))
 	case cfg.CompanyCodes:
 		slog.WarnContext(ctx, "company codes are on but native registration is off; they stay off")
@@ -461,4 +476,25 @@ func warnDiscountScopes(ctx context.Context, client interface {
 			}
 		}
 	}()
+}
+
+// registrationStates answers company codes from the attempt store.
+type registrationStates struct{ store *attempts.Store }
+
+// RegistrationState implements companycodes.RegistrationStates.
+func (r registrationStates) RegistrationState(ctx context.Context, uid string) (confirmed, over bool, err error) {
+	a, err := r.store.Get(ctx, uid)
+	if errors.Is(err, attempts.ErrNotFound) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	switch a.State {
+	case attempts.StateConfirmed:
+		return true, false, nil
+	case attempts.StateRejected, attempts.StateCancelled:
+		return false, true, nil
+	}
+	return false, false, nil
 }

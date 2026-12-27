@@ -113,6 +113,8 @@ spec:
             value: {{ .Values.companyCodes.enabled | toString | quote }}
           - name: COMPANY_CODES_BUCKET
             value: {{ .Values.nats.company_codes_kv_bucket.name | quote }}
+          - name: COMPANY_CODES_REGISTER_BASE_URL
+            value: {{ .Values.companyCodes.registerBaseURL | quote }}
           - name: CONFIRMATION_EMAIL_ENABLED
             value: {{ .Values.confirmationEmail.enabled | toString | quote }}
           - name: CONFIRMATION_EMAIL_FROM

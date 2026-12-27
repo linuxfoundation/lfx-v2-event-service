@@ -132,6 +132,7 @@ func (s *Service) CreateRegistrationOnBehalf(ctx context.Context,
 	}
 	slog.InfoContext(ctx, "registration attempt on behalf", "event_uid", p.EventUID,
 		"registration_uid", attempt.UID, "state", attempt.State, "error_code", attempt.ErrorCode)
+	s.redeemed(ctx, attempt, deref(p.DiscountCode), email)
 	if attempt.State == attempts.StateCancelled {
 		// A replay of a registration cancelled since: no longer the caller's
 		// to see.

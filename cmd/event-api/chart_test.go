@@ -49,7 +49,7 @@ func companyCodeRoutes(t *testing.T) map[string]string {
 		path := strings.NewReplacer("{", ":", "}", "").Replace(m.Pattern)
 		routes[m.Verb+" "+path] = path
 	}
-	require.Len(t, routes, 3)
+	require.Len(t, routes, 7)
 	return routes
 }
 
@@ -75,10 +75,21 @@ func TestChartCompanyCodeRules(t *testing.T) {
 		method, _, _ := strings.Cut(route, " ")
 		rule := ruleFor(on, method, path)
 		require.NotEmpty(t, rule, "no rule for %s", route)
+		// A person's own codes need no relation: the service answers only
+		// those shared with their verified addresses.
+		if path == "/me/company-codes" {
+			assert.Contains(t, rule, "authenticator: oidc", route)
+			assert.NotContains(t, rule, "anonymous", route)
+			continue
+		}
 		assert.Contains(t, rule, "authorizer: openfga_check", route)
 		assert.NotContains(t, rule, "allow_all", route)
 		if strings.Contains(path, ":company_uid") {
-			assert.Contains(t, rule, `relation: writer`, route)
+			relation := "writer"
+			if route == "GET "+path && strings.HasSuffix(path, "/shares") {
+				relation = "auditor"
+			}
+			assert.Contains(t, rule, "relation: "+relation, route)
 			assert.Contains(t, rule, `object: "b2b_org:{{- .Request.URL.Captures.company_uid -}}"`, route)
 		} else {
 			assert.Contains(t, rule, `relation: "member"`, route)
@@ -90,7 +101,11 @@ func TestChartCompanyCodeRules(t *testing.T) {
 	other := render(t, "companyCodes.enabled=true", "companyCodes.issuer.object=team:other")
 	assert.Contains(t, other, `object: "team:other"`)
 
+	// The gateway sends /me/company-codes here only while codes are on.
+	assert.Contains(t, on, "value: /me/company-codes")
+
 	off := render(t, "eventRegistration.enabled=true")
+	assert.NotContains(t, off, "/me/company-codes")
 	assert.NotContains(t, off, "company-codes/")
 	assert.NotContains(t, off, "/company-codes")
 	assert.NotContains(t, off, "bucket: event-company-codes")

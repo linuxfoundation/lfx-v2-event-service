@@ -59,6 +59,13 @@ type Service struct {
 	companyCodes CompanyCodes
 	// codeIssues bounds how often one principal can issue a code.
 	codeIssues *principalLimiter
+	// shares shares company codes; nil while codes are off. people reads
+	// names and verified addresses, and redemptions marks shares registered.
+	shares      CompanyCodeSharing
+	people      People
+	redemptions Redemptions
+	// codeShares bounds how often one company can share.
+	codeShares *principalLimiter
 	// canceller cancels registrations; nil turns cancellation off.
 	canceller Canceller
 	// editor edits registrations' answers; nil turns editing off.
@@ -113,6 +120,7 @@ func NewService(authn Authenticator, forms Forms, registrar Registrar, checks ..
 
 		discountChecks: newPrincipalLimiter(discountCheckInterval, discountCheckBurst),
 		codeIssues:     newPrincipalLimiter(companyCodeInterval, companyCodeBurst),
+		codeShares:     newPrincipalLimiter(codeShareInterval, codeShareBurst),
 	}
 }
 

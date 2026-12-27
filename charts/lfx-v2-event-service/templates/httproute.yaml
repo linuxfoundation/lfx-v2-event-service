@@ -32,6 +32,11 @@ spec:
     - path:
         type: PathPrefix
         value: /registrations/
+    {{- if .Values.companyCodes.enabled }}
+    - path:
+        type: Exact
+        value: /me/company-codes
+    {{- end }}
     {{- if .Values.heimdall.enabled }}
     filters:
       - type: ExtensionRef

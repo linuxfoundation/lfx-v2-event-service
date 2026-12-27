@@ -402,6 +402,21 @@ func (h *harness) startResponders(t *testing.T, natsURL string) {
 		_ = m.Respond(data)
 	})
 	require.NoError(t, err)
+	// The member service's organizations, and the auth service's addresses.
+	_, err = nc.Subscribe(constants.MemberB2BOrgLookupSubject, func(m *nats.Msg) {
+		var req map[string]string
+		_ = json.Unmarshal(m.Data, &req)
+		data, _ := json.Marshal(map[string]any{"id": req["id"], "primary_domain": "example.test"})
+		_ = m.Respond(data)
+	})
+	require.NoError(t, err)
+	_, err = nc.Subscribe(constants.AuthUserEmailsSubject, func(m *nats.Msg) {
+		h.captureMu.Lock()
+		h.excluded[m.Reply] = true
+		h.captureMu.Unlock()
+		_ = m.Respond([]byte(`{"success":true,"data":{"alternate_emails":[]}}`))
+	})
+	require.NoError(t, err)
 	_, err = nc.Subscribe(constants.AuthEmailToUsernameSubject, func(m *nats.Msg) {
 		h.captureMu.Lock()
 		h.lookups = append(h.lookups, string(m.Data))
@@ -1188,6 +1203,12 @@ func (h *harness) checkSinks(t *testing.T) {
 			// Checked below, as the email service received them.
 			continue
 		}
+		// The auth service is asked about a person by username, and that
+		// alone.
+		if m.Subject == constants.AuthUserMetadataSubject || m.Subject == constants.AuthUserEmailsSubject {
+			assert.Regexp(t, `^(\{"user":\{"auth_token":")?lfx-[a-z]+-user("\}\})?$`, string(m.Data))
+			continue
+		}
 		sinks["NATS messages"] = append(sinks["NATS messages"], entry{m.Subject, messageText(m.Subject, m.Header, m.Data)})
 	}
 	indexed := len(h.indexed)
@@ -1251,6 +1272,11 @@ func (h *harness) emailEntries(t *testing.T) []entry {
 		require.True(t, strings.HasPrefix(to, canaryMark+"-") && strings.HasSuffix(to, "@example.test"),
 			"an email goes to a registrant: %q", to)
 		delete(e, "to")
+		// A shared code's email is meant to carry the code and the sender's
+		// note: the share scenario checks it.
+		if strings.HasPrefix(e["subject"], "A registration code from ") {
+			continue
+		}
 		data, err := json.Marshal(e)
 		require.NoError(t, err)
 		content := strings.ReplaceAll(string(data), canaryGiven, "")
@@ -1486,7 +1512,8 @@ func (h *harness) companyCodes(t *testing.T) {
 		"expires_on": time.Now().AddDate(0, 1, 0).Format(time.DateOnly)}
 	path := "/events/" + h.eventUID + "/company-codes"
 	create := func(key string) (int, map[string]any) {
-		return h.call(t, http.MethodPost, path, issuer.token, body, map[string]string{"Idempotency-Key": key}, "code")
+		return h.call(t, http.MethodPost, path, issuer.token, body, map[string]string{"Idempotency-Key": key},
+			"code", "issued_by")
 	}
 	canary := func(code string) {
 		require.True(t, strings.HasPrefix(code, "LFX-"), "a code was issued")
@@ -1526,6 +1553,36 @@ func (h *harness) companyCodes(t *testing.T) {
 	status, _ = h.call(t, http.MethodGet, strings.Replace(reveal, company, "0014100000Te2QLAAZ", 1),
 		issuer.token, nil, nil)
 	require.Equal(t, http.StatusNotFound, status)
+
+	// Sharing: the recipients, the note and the code are canaries too.
+	colleague := h.person(t, "colleague")
+	outsider := canaryMark + "-outsider@gmail.com"
+	h.addCanary("outsider email", outsider)
+	note := canaryMark + "-note for the team"
+	h.addCanary("share message", note)
+	share := func(key string) (int, map[string]any) {
+		return h.call(t, http.MethodPost, reveal+"/shares", issuer.token,
+			map[string]any{"emails": []string{colleague.email, outsider}, "message": note},
+			map[string]string{"Idempotency-Key": key}, "sent", "refused")
+	}
+	for range 2 {
+		status, result := share("share-1")
+		require.Equal(t, http.StatusOK, status, "%v", result)
+		require.Equal(t, []any{colleague.email}, result["sent"])
+		require.Len(t, result["refused"], 1)
+	}
+	emails := h.emailsTo(colleague.email)
+	require.Len(t, emails, 1, "a replay sends nothing")
+	assert.Contains(t, emails[0]["text"], code)
+	assert.Contains(t, emails[0]["text"], note)
+	for _, history := range []string{reveal + "/shares", path + "/" + uid + "/shares"} {
+		status, listed := h.call(t, http.MethodGet, history, issuer.token, nil, nil, "shares")
+		require.Equal(t, http.StatusOK, status)
+		require.Len(t, listed["shares"], 1)
+	}
+	status, mine := h.call(t, http.MethodGet, "/me/company-codes", colleague.token, nil, nil, "codes")
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, mine["codes"], 1)
 
 	require.NoError(t, h.cont.CompanyCodes.Count(h.ctx))
 	require.NoError(t, h.cont.CodePublisher.PublishPending(h.ctx))

@@ -66,12 +66,12 @@ func (s *Service) CreateCompanyCode(ctx context.Context, p *svc.CreateCompanyCod
 		EventUID: p.EventUID, IdempotencyKey: p.IdempotencyKey, CreatedBy: principal.Principal,
 		CompanyUID: p.CompanyUID, CompanyName: p.CompanyName, EventSlug: p.EventSlug, EventName: p.EventName,
 		Method: p.Method, Value: p.Value, Capacity: p.Capacity, ExpiresOn: p.ExpiresOn,
-		AdmissionItemIDs: p.AdmissionItemIds,
+		AdmissionItemIDs: p.AdmissionItemIds, CreatedByName: s.personName(ctx, principal.Principal),
 	})
 	if err != nil {
 		return nil, companyCodeError(ctx, err)
 	}
-	return companyCodeResult(code), nil
+	return staffCodeResult(code), nil
 }
 
 // ListCompanyCodes lists an event's codes.
@@ -85,7 +85,7 @@ func (s *Service) ListCompanyCodes(ctx context.Context, p *svc.ListCompanyCodesP
 	}
 	list := &svc.CompanyCodeList{Codes: make([]*svc.CompanyCode, 0, len(codes))}
 	for _, code := range codes {
-		list.Codes = append(list.Codes, companyCodeResult(code))
+		list.Codes = append(list.Codes, staffCodeResult(code))
 	}
 	return list, nil
 }
@@ -128,6 +128,15 @@ func companyCodeResult(c *companycodes.Code) *svc.CompanyCode {
 		CompanyUID: c.CompanyUID, CompanyName: c.CompanyName, Method: c.Method, Value: c.Value,
 		Currency: c.Currency, Capacity: c.Capacity, Used: c.Used, ExpiresOn: c.ExpiresOn, Active: c.Active,
 		CodeHint: c.CodeHint, CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339), Code: c.Code,
+		UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339), Code: c.Code, SharedCount: c.SharedCount,
 	}
+}
+
+// staffCodeResult adds who issued the code, which only the issuer routes say.
+func staffCodeResult(c *companycodes.Code) *svc.CompanyCode {
+	out := companyCodeResult(c)
+	if c.IssuedBy != "" {
+		out.IssuedBy = &svc.CompanyCodeIssuer{Username: c.IssuedBy, Name: c.IssuedByName}
+	}
+	return out
 }
