@@ -472,7 +472,7 @@ func (c *Codes) open(r *record) (*Code, error) {
 	issuedBy, _ := c.store.sealer.Open(r.IssuedBy, r.UID+"/issuer")
 	issuedByName, _ := c.store.sealer.Open(r.IssuedByName, r.UID+"/issuer_name")
 	return &Code{
-		SharedCount: len(r.SharedTo), IssuedBy: issuedBy, IssuedByName: issuedByName,
+		SharedCount: len(r.SharedTo) + r.PurgedShared, IssuedBy: issuedBy, IssuedByName: issuedByName,
 		UID: r.UID, EventUID: r.EventUID, EventSlug: r.EventSlug, EventName: r.EventName,
 		CompanyUID: r.CompanyUID, CompanyName: r.CompanyName, Method: r.Method, Value: r.Value,
 		Currency: r.Currency, Capacity: r.Capacity, Used: r.Used, ExpiresOn: r.ExpiresOn,

@@ -80,16 +80,18 @@ type record struct {
 	RegisteredTo []string `json:"registered_to,omitempty"`
 	// Counted is how many of RegisteredTo there were when Used was last
 	// counted: later ones are not in Used yet.
-	Counted          int               `json:"counted,omitempty"`
-	Sending          map[string][]hold `json:"sending,omitempty"`
-	AdmissionItemIDs []string          `json:"admission_item_ids,omitempty"`
-	DiscountID       string            `json:"discount_id,omitempty"`
-	State            string            `json:"state"`
-	Rejected         bool              `json:"rejected,omitempty"`
-	Fingerprint      string            `json:"fingerprint"`
-	SentAt           time.Time         `json:"sent_at"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
+	Counted int               `json:"counted,omitempty"`
+	Sending map[string][]hold `json:"sending,omitempty"`
+	// PurgedShared is how many of SharedTo retention has deleted.
+	PurgedShared     int       `json:"purged_shared,omitempty"`
+	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
+	DiscountID       string    `json:"discount_id,omitempty"`
+	State            string    `json:"state"`
+	Rejected         bool      `json:"rejected,omitempty"`
+	Fingerprint      string    `json:"fingerprint"`
+	SentAt           time.Time `json:"sent_at"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 	// Revision counts the changes to what the index holds; Published is the
 	// revision the index last accepted, and PublishLease holds it for the
 	// replica sending it.

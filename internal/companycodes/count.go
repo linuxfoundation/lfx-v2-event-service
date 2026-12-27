@@ -95,7 +95,7 @@ func (c *Codes) Count(ctx context.Context) error {
 			errs = append(errs, c.countClaimed(ctx, claim, eventUID, codes))
 		}
 	}
-	errs = append(errs, settleErr)
+	errs = append(errs, settleErr, c.purgeShares(ctx, records))
 	return errors.Join(errs...)
 }
 

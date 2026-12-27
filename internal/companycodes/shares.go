@@ -169,6 +169,9 @@ type shareRecord struct {
 // shareOp is one share request, so that the same request again sends nothing
 // twice.
 type shareOp struct {
+	// CodeUID and EventUID say when retention ends.
+	CodeUID     string      `json:"code_uid"`
+	EventUID    string      `json:"event_uid"`
 	Fingerprint string      `json:"fingerprint"`
 	Items       []shareItem `json:"items"`
 }
@@ -391,7 +394,7 @@ func (s *Sharing) newOp(ctx context.Context, r *record, fingerprint string, emai
 	if len(domains) == 0 {
 		return nil, unavailable(ctx, "company has no email domains", r.UID, errors.New("none returned"))
 	}
-	op := &shareOp{Fingerprint: fingerprint}
+	op := &shareOp{CodeUID: r.UID, EventUID: r.EventUID, Fingerprint: fingerprint}
 	for _, email := range emails {
 		sealed, err := s.codes.store.sealer.Seal(email, r.UID+"/recipient")
 		if err != nil {

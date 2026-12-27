@@ -172,7 +172,7 @@ func document(r *record) map[string]any {
 		"expires_on":   r.ExpiresOn,
 		"active":       r.Active,
 		"code_hint":    r.CodeHint,
-		"shared_count": len(r.SharedTo),
+		"shared_count": len(r.SharedTo) + r.PurgedShared,
 		"created_at":   r.CreatedAt.UTC().Format(time.RFC3339),
 		"updated_at":   r.UpdatedAt.UTC().Format(time.RFC3339),
 	}
