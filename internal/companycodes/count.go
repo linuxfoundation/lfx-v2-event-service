@@ -186,11 +186,15 @@ func (c *Codes) countCventEvent(ctx context.Context, claim *countClaim, eventUID
 			slog.WarnContext(ctx, "company code use counts differ", "event_uid", eventUID, "code_uid", r.UID,
 				"counted", used, "cvent_used", *states[i].Used)
 		}
+		// r was read before the order lines, so they cover its registrations.
+		counted := len(r.RegisteredTo)
 		if _, err := c.store.update(ctx, c.store.recordKey(eventUID, r.UID), func(current *record) bool {
 			if current.Used == used && current.Active == active {
-				return false
+				changed := current.Counted != counted
+				current.Counted = counted
+				return changed
 			}
-			current.Used, current.Active, current.UpdatedAt = used, active, c.now().UTC()
+			current.Used, current.Active, current.UpdatedAt, current.Counted = used, active, c.now().UTC(), counted
 			current.Revision++
 			return true
 		}); err != nil {

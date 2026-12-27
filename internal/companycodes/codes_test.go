@@ -559,9 +559,9 @@ func TestPublishingSendsTheRecordWithoutTheCode(t *testing.T) {
 	cfg := req.IndexingConfig
 	assert.False(t, *cfg.Public)
 	assert.Equal(t, "b2b_org:"+company, cfg.AccessCheckObject)
-	assert.Equal(t, "writer", cfg.AccessCheckRelation)
+	assert.Equal(t, "auditor", cfg.AccessCheckRelation)
 	assert.Equal(t, "b2b_org:"+company, cfg.HistoryCheckObject)
-	assert.Equal(t, "writer", cfg.HistoryCheckRelation)
+	assert.Equal(t, "auditor", cfg.HistoryCheckRelation)
 	assert.Equal(t, []string{"b2b_org:" + company}, cfg.ParentRefs)
 	assert.Equal(t, []string{"b2b_org_uid:" + company, "event_uid:" + event}, cfg.Tags)
 	assert.EqualValues(t, "created", req.Action)

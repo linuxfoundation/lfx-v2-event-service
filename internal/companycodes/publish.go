@@ -21,11 +21,12 @@ import (
 
 const (
 	// ObjectType is the index type of a company code. It has no FGA type: its
-	// documents are read by the company's writers.
+	// documents are read by the company's auditors, writers included.
 	ObjectType  = "company_event_code"
 	companyType = "b2b_org"
-	// companyRelation is who reads a code in the index: the company's admins.
-	companyRelation = "writer"
+	// companyRelation is who reads a code's record in the index: the company's
+	// admins and admin viewers, who read its share history (#168).
+	companyRelation = "auditor"
 
 	// PublishInterval is how often the records left to publish are looked at.
 	PublishInterval = 30 * time.Second
@@ -177,7 +178,7 @@ func document(r *record) map[string]any {
 	}
 }
 
-// indexRequest indexes the code, readable by its company's writers only.
+// indexRequest indexes the code, readable by its company's auditors only.
 func indexRequest(r *record) types.IndexRequest {
 	action := constants.ActionUpdated
 	if r.Published == 0 {

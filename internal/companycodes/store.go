@@ -75,8 +75,11 @@ type record struct {
 	IssuedByName  string  `json:"issued_by_name,omitempty"`
 	// SharedTo and RegisteredTo are the keyed hashes of the addresses the code
 	// was shared with, and of those of them who registered.
-	SharedTo         []string  `json:"shared_to,omitempty"`
-	RegisteredTo     []string  `json:"registered_to,omitempty"`
+	SharedTo     []string `json:"shared_to,omitempty"`
+	RegisteredTo []string `json:"registered_to,omitempty"`
+	// Counted is how many of RegisteredTo there were when Used was last
+	// counted: later ones are not in Used yet.
+	Counted          int       `json:"counted,omitempty"`
 	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
 	DiscountID       string    `json:"discount_id,omitempty"`
 	State            string    `json:"state"`

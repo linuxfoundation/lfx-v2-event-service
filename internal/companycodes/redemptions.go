@@ -123,6 +123,10 @@ func (c *Codes) settleRedemptions(ctx context.Context) error {
 			errs = append(errs, c.markRegistered(ctx, key))
 		case over:
 			errs = append(errs, updateJSON(ctx, c.store, key, func(s *shareRecord) bool {
+				// A registration made since is left pending.
+				if s.RegistrationUID != share.RegistrationUID {
+					return false
+				}
 				s.RegistrationUID = ""
 				return true
 			}))

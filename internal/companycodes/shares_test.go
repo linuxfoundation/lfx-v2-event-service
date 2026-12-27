@@ -276,3 +276,44 @@ func TestIndexDocumentHoldsOnlyTheShareCount(t *testing.T) {
 		assert.NotContains(t, []string{"issued_by", "shared_to", "registered_to", "code"}, key)
 	}
 }
+
+// A registration not yet in the use count still takes its use.
+func TestShareCountsRegistrationsNotYetCounted(t *testing.T) {
+	s := newSharing(t, 2)
+	ctx := context.Background()
+	s.share(t, "s1", "a@example.com", "b@example.com")
+	for _, email := range []string{"a@example.com", "b@example.com"} {
+		require.NoError(t, s.fixture.codes.Redeemed(ctx, event, s.code.Code, email, "reg", true))
+	}
+
+	result := s.share(t, "s2", "c@example.com", "a@example.com")
+
+	assert.Empty(t, result.Sent)
+	assert.Equal(t, []Refusal{{"c@example.com", ReasonOverCapacity}, {"a@example.com", ReasonOverCapacity}},
+		result.Refused, "a used-up code is not sent again either")
+	assert.Len(t, s.mailer.sent, 2)
+}
+
+// hookMailer runs before answering each send.
+type hookMailer func() error
+
+func (h hookMailer) Send(context.Context, confirmation.Message) (string, error) { return "id", h() }
+
+func TestShareWithdrawalKeepsAnotherRequestsShare(t *testing.T) {
+	s := newSharing(t, 1)
+	other := NewSharing(s.fixture.codes, s.domains, s.mailer, ShareConfig{RegisterBaseURL: "https://app.example.org"})
+	// While the first send is failing, another request sends the same address.
+	s.Sharing = NewSharing(s.fixture.codes, s.domains, hookMailer(func() error {
+		_, err := other.Share(context.Background(), s.request("s2", "a@example.com"))
+		require.NoError(t, err)
+		return confirmation.ErrNotDelivered
+	}), ShareConfig{RegisterBaseURL: "https://app.example.org"})
+
+	_, err := s.Share(context.Background(), s.request("s1", "a@example.com"))
+
+	assert.ErrorIs(t, err, ErrUnavailable)
+	assert.Equal(t, 1, s.count(t))
+	history, err := s.History(context.Background(), event, company, s.code.UID)
+	require.NoError(t, err)
+	assert.Len(t, history, 1)
+}

@@ -36,6 +36,7 @@ const (
 	MaxRecipients   = 20
 	MaxMessageRunes = 500
 	maxEmailBytes   = 254
+	maxSenderRunes  = 100
 
 	// shareBudget bounds one request's sends, inside the server's write
 	// timeout: recipients left over are sent by the same request again.
@@ -394,7 +395,7 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 	if err != nil {
 		return unavailable(ctx, "company code cannot be opened", r.UID, err)
 	}
-	if sender = strings.Join(strings.Fields(sender), " "); sender == "" {
+	if sender = truncate(strings.Join(strings.Fields(sender), " "), maxSenderRunes); sender == "" {
 		sender = "A colleague"
 	}
 	mailMessage, err := confirmation.ShareMessage(event, confirmation.Share{
@@ -420,6 +421,23 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 				return true
 			})
 		}
+		emailKey := store.emailKey(email)
+		room, err := s.reserve(ctx, key, emailKey)
+		if err != nil {
+			return unavailable(ctx, "company code share not recorded", r.UID, err)
+		}
+		if !room {
+			if err := set(itemRefused, ReasonOverCapacity); err != nil {
+				return unavailable(ctx, "company code share not recorded", r.UID, err)
+			}
+			continue
+		}
+		created, err := s.putShare(ctx, r, emailKey, email, sender, message, event)
+		if err != nil {
+			return unavailable(ctx, "company code share not recorded", r.UID, err)
+		}
+		// Claimed last: a request that stops before this has sent nothing,
+		// and the same one again sends it.
 		claimed := false
 		if err := updateJSON(ctx, store, opKey, func(op *shareOp) bool {
 			claimed = op.Items[i].State == itemNew
@@ -433,33 +451,22 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		if !claimed {
 			continue
 		}
-		emailKey := store.emailKey(email)
-		room, err := s.reserve(ctx, key, emailKey)
-		if err != nil {
-			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err), set(itemNew, ""))
-		}
-		if !room {
-			if err := set(itemRefused, ReasonOverCapacity); err != nil {
-				return unavailable(ctx, "company code share not recorded", r.UID, err)
-			}
-			continue
-		}
-		created, err := s.putShare(ctx, r, emailKey, email, sender, message, event)
-		if err != nil {
-			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err), set(itemNew, ""))
-		}
 		mailMessage.To = email
 		_, err = s.mailer.Send(ctx, mailMessage)
 		switch {
 		case errors.Is(err, confirmation.ErrRefused), errors.Is(err, confirmation.ErrNotDelivered):
 			// Certainly not sent: the same request may send it later.
 			slog.WarnContext(ctx, "company code email not sent", "code_uid", r.UID, log.ErrKey, err)
-			if created {
-				s.withdraw(context.WithoutCancel(ctx), r, key, emailKey)
+			if created != 0 {
+				s.withdraw(context.WithoutCancel(ctx), r, key, emailKey, created)
 			}
 			return errors.Join(ErrUnavailable, set(itemNew, ""))
 		case err != nil:
 			slog.ErrorContext(ctx, "company code email outcome unknown; not sent again", "code_uid", r.UID, log.ErrKey, err)
+		}
+		// Another request's failed send may have released the use meanwhile.
+		if err := s.hold(context.WithoutCancel(ctx), key, emailKey); err != nil {
+			slog.WarnContext(ctx, "company code share not counted", "code_uid", r.UID, log.ErrKey, err)
 		}
 		if err := set(itemSent, ""); err != nil {
 			// It stays claimed, which also never sends it again.
@@ -473,64 +480,92 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 }
 
 // reserve holds one of the code's uses left for the address, and reports false
-// when none is left. An address it was shared with already needs none. Those
-// who have registered are counted in the code's uses.
+// when none is left. An address it was shared with already needs no other,
+// while the code has a use at all.
 func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (bool, error) {
 	room := false
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
-		if room = slices.Contains(r.SharedTo, emailKey); room {
+		// Registrations since the last count are used up, though not yet in
+		// Used.
+		left := r.Capacity - r.Used - max(0, len(r.RegisteredTo)-r.Counted)
+		if slices.Contains(r.SharedTo, emailKey) {
+			room = left > 0
 			return false
 		}
-		outstanding := len(r.SharedTo) - len(r.RegisteredTo)
-		if room = outstanding < r.Capacity-r.Used; !room {
+		if room = len(r.SharedTo)-len(r.RegisteredTo) < left; !room {
 			return false
 		}
-		r.SharedTo = append(r.SharedTo, emailKey)
-		r.UpdatedAt = s.codes.now().UTC()
-		r.Revision++
+		s.addShared(r, emailKey)
 		return true
 	})
 	return room, err
 }
 
+func (s *Sharing) addShared(r *record, emailKey string) {
+	r.SharedTo = append(r.SharedTo, emailKey)
+	r.UpdatedAt = s.codes.now().UTC()
+	r.Revision++
+}
+
+// hold counts an address as shared with.
+func (s *Sharing) hold(ctx context.Context, key, emailKey string) error {
+	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
+		if slices.Contains(r.SharedTo, emailKey) {
+			return false
+		}
+		s.addShared(r, emailKey)
+		return true
+	})
+	return err
+}
+
 // putShare records the share before it is sent, so history never misses an
-// email that may have gone. It reports whether the record is new.
+// email that may have gone. It returns the record's revision when it is new,
+// and otherwise 0.
 func (s *Sharing) putShare(ctx context.Context, r *record, emailKey, email, sender, message string,
-	event *cvent.Event) (bool, error) {
+	event *cvent.Event) (uint64, error) {
 	store := s.codes.store
 	sealedEmail, err := store.sealer.Seal(email, r.UID+"/share/email")
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	sealedSender, err := store.sealer.Seal(sender, r.UID+"/share/sender")
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	sealedMessage := ""
 	if message != "" {
 		if sealedMessage, err = store.sealer.Seal(message, r.UID+"/share/message"); err != nil {
-			return false, err
+			return 0, err
 		}
 	}
 	share := &shareRecord{Version: 1, CodeUID: r.UID, EventUID: r.EventUID, Email: sealedEmail,
 		SentByName: sealedSender, Message: sealedMessage, SentAt: s.codes.now().UTC(),
 		Start: event.StartDate, End: event.EndDate}
 	shareKey := store.shareKey(emailKey, r.EventUID, r.UID)
-	created, err := store.createJSON(ctx, shareKey, share)
-	if err != nil || created {
-		return created, err
+	value, err := json.Marshal(share)
+	if err != nil {
+		return 0, err
 	}
-	return false, updateJSON(ctx, store, shareKey, func(current *shareRecord) bool {
+	rev, err := store.kv.Create(ctx, shareKey, value)
+	if !conflict(err) {
+		return rev, err
+	}
+	return 0, updateJSON(ctx, store, shareKey, func(current *shareRecord) bool {
 		share.RegistrationUID, share.RegisteredAt = current.RegistrationUID, current.RegisteredAt
 		*current = *share
 		return true
 	})
 }
 
-// withdraw removes a new share whose email was certainly not sent.
-func (s *Sharing) withdraw(ctx context.Context, r *record, key, emailKey string) {
+// withdraw removes a new share whose email was certainly not sent, unless
+// another request has written it since.
+func (s *Sharing) withdraw(ctx context.Context, r *record, key, emailKey string, rev uint64) {
 	store := s.codes.store
-	err := store.kv.Delete(ctx, store.shareKey(emailKey, r.EventUID, r.UID))
+	err := store.kv.Delete(ctx, store.shareKey(emailKey, r.EventUID, r.UID), jetstream.LastRevision(rev))
+	if conflict(err) {
+		return
+	}
 	if err == nil {
 		_, err = store.update(ctx, key, func(r *record) bool {
 			i := slices.Index(r.SharedTo, emailKey)
