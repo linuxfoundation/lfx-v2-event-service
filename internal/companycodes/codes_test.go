@@ -47,8 +47,9 @@ func (fakeEvents) CventEventID(string) (string, bool) { return cventID, true }
 
 // fakeCvent holds the discounts created, as Cvent would.
 type fakeCvent struct {
-	// timezone is the event's.
+	// timezone and status are the event's.
 	timezone  string
+	status    string
 	mu        sync.Mutex
 	created   []cvent.NewDiscount
 	states    []cvent.DiscountState
@@ -86,7 +87,7 @@ func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error
 }
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
-	return &cvent.Event{Timezone: f.timezone}, nil
+	return &cvent.Event{Timezone: f.timezone, Status: f.status}, nil
 }
 
 func (f *fakeCvent) ListDiscountStates(context.Context, string) ([]cvent.DiscountState, error) {

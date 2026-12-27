@@ -56,6 +56,8 @@ const (
 	// createTimeout bounds creating a code, which goes on after the caller
 	// leaves so what Cvent did is recorded.
 	createTimeout = 60 * time.Second
+	// activeStatus is the only Cvent event status that takes registrations.
+	activeStatus = "Active"
 	// giveUpAfter is how long a code Cvent may have created is looked for
 	// before it is given up.
 	giveUpAfter = 5 * time.Minute
@@ -167,26 +169,27 @@ func (c *Codes) event(key string) (string, string, error) {
 	return "", "", ErrNotAvailable
 }
 
-// recordsOf returns the event a key's records are kept under, and whether the
-// event is one codes are issued for now. Records name their own Cvent event,
+// recordsOf returns the event a key's records are kept under, and the Cvent
+// event a new code is created on, empty when codes are not issued for the
+// event now. Records name their own Cvent event,
 // so those of an event no longer issued for, such as one that has closed, are
 // still read. A configured event without a Cvent event has none.
-func (c *Codes) recordsOf(key string) (string, bool, error) {
-	eventUID, _, err := c.event(key)
+func (c *Codes) recordsOf(key string) (string, string, error) {
+	eventUID, cventID, err := c.event(key)
 	if err == nil {
-		return eventUID, true, nil
+		return eventUID, cventID, nil
 	}
 	if _, configured := c.events.ServedAs(key); configured {
-		return "", false, err
+		return "", "", err
 	}
-	return key, false, nil
+	return key, "", nil
 }
 
 // Create issues a code. The same Idempotency-Key and request return the same
 // code; a create whose outcome is unknown is looked up in Cvent and never
 // sent again.
 func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
-	eventUID, cventID, err := c.event(req.EventUID)
+	eventUID, cventID, err := c.recordsOf(req.EventUID)
 	if err != nil {
 		return nil, err
 	}
@@ -209,13 +212,27 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, unavailable(ctx, "company code not read", uid, err)
 	}
 	if existing != nil {
+		// Finishing a pending code writes to Cvent, so while the event is not
+		// one codes are issued for it waits for the count. The caller keeps
+		// the key.
+		if cventID == "" && existing.State == statePending && existing.Fingerprint == fingerprint {
+			return nil, ErrUnavailable
+		}
 		return c.replay(ctx, key, existing, fingerprint)
+	}
+	if cventID == "" {
+		return nil, ErrNotAvailable
 	}
 
 	event, err := c.cvent.GetEvent(ctx, cventID)
 	if err != nil {
 		logCvent(ctx, "company code event not read", uid, err)
 		return nil, ErrUnavailable
+	}
+	// The event list is read at intervals: an event not configured that has
+	// closed since is refused by what Cvent says now.
+	if _, configured := c.events.ServedAs(eventUID); !configured && event.Status != activeStatus {
+		return nil, ErrNotAvailable
 	}
 	// An expired code is refused only for a new request: a replay of one
 	// issued before still returns it.
@@ -374,7 +391,7 @@ func (c *Codes) settled(r *record) (*Code, error) {
 
 // List returns the event's codes, newest first.
 func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
-	eventUID, issued, err := c.recordsOf(eventKey)
+	eventUID, cventID, err := c.recordsOf(eventKey)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +411,7 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		out = append(out, code)
 	}
 	// An event codes are not issued for is answered only while it has some.
-	if !issued && len(out) == 0 {
+	if cventID == "" && len(out) == 0 {
 		return nil, ErrNotAvailable
 	}
 	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })

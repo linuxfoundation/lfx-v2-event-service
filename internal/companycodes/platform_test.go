@@ -63,6 +63,7 @@ func newPlatformFixture(t *testing.T) *platformFixture {
 		"configuredNoCvent": {"enabled": false}}`)
 	require.NoError(t, err)
 	f := newFixture(t)
+	f.cvent.status = "Active"
 	account := &accountCvent{fakeCvent: f.cvent, list: []cvent.EventListing{
 		{ID: cventID, Status: "Active", Test: true},
 		{ID: openID, Status: "Active"},
@@ -187,7 +188,7 @@ func TestCodesAreStillReadOnceTheEventIsNoLongerIssuedFor(t *testing.T) {
 	ctx := context.Background()
 	code := f.create(t, requestFor("lfOpen", "k1"))
 
-	// A restart after the event closed: the list no longer qualifies it.
+	// A restart after the event closed, or before the list is read again.
 	f.codes.platform = nil
 
 	codes, err := f.codes.List(ctx, "lfOpen")
@@ -195,9 +196,42 @@ func TestCodesAreStillReadOnceTheEventIsNoLongerIssuedFor(t *testing.T) {
 	assert.Len(t, codes, 1)
 	_, err = f.codes.Get(ctx, "lfOpen", company, code.UID)
 	require.NoError(t, err)
+	assert.Equal(t, code.Code, f.create(t, requestFor("lfOpen", "k1")).Code, "a replay")
+	changed := requestFor("lfOpen", "k1")
+	changed.Capacity = 6
+	_, err = f.codes.Create(ctx, changed)
+	assert.ErrorIs(t, err, ErrConflict)
 	_, err = f.codes.Create(ctx, requestFor("lfOpen", "k2"))
 	assert.ErrorIs(t, err, ErrNotAvailable)
 	assert.Len(t, f.cvent.created, 1)
+}
+
+func TestNoCodeForAnEventCventSaysHasClosedSinceTheListWasRead(t *testing.T) {
+	f := newPlatformFixture(t)
+	f.load(t)
+	f.cvent.status = "Completed"
+
+	_, err := f.codes.Create(context.Background(), requestFor("lfOpen", "k1"))
+
+	assert.ErrorIs(t, err, ErrNotAvailable)
+	assert.Empty(t, f.cvent.created)
+	assert.Empty(t, f.cvent.linked)
+}
+
+func TestAPendingCodeIsNotFinishedByARequestOnceTheEventIsNoLongerIssuedFor(t *testing.T) {
+	f := newPlatformFixture(t)
+	f.load(t)
+	req := requestFor("lfOpen", "k1")
+	req.AdmissionItemIDs = []string{itemA}
+	f.cvent.linkErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	_, err := f.codes.Create(context.Background(), req)
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	f.codes.platform, f.cvent.linkErr = nil, nil
+	_, err = f.codes.Create(context.Background(), req)
+
+	assert.ErrorIs(t, err, ErrUnavailable)
+	assert.Len(t, f.cvent.linked, 1, "nothing more written to Cvent")
 }
 
 // remapped names one Cvent event for every event.
@@ -218,6 +252,7 @@ func (s *statesRead) ListDiscountStates(ctx context.Context, eventID string) ([]
 
 func TestARemappedEventsCodesAreCountedOnTheirOwnCventEvent(t *testing.T) {
 	f := newFixture(t)
+	f.cvent.status = "Active"
 	counted := &statesRead{fakeCvent: f.cvent}
 	f.codes.cvent = counted
 	for i, id := range []string{openID, closedID} {
