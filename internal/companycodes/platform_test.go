@@ -29,6 +29,8 @@ const (
 	twoEventsBID = "aaaaaaaa-0000-4000-8000-000000000007"
 	unlistedID   = "aaaaaaaa-0000-4000-8000-000000000008"
 	open2ID      = "aaaaaaaa-0000-4000-8000-000000000009"
+	sharedAID    = "aaaaaaaa-0000-4000-8000-00000000000a"
+	sharedBID    = "aaaaaaaa-0000-4000-8000-00000000000b"
 )
 
 // accountCvent is a fakeCvent with the account's event list, counting reads.
@@ -74,6 +76,8 @@ func newPlatformFixture(t *testing.T) *platformFixture {
 		{ID: twoEventsAID, Status: "Active"},
 		{ID: twoEventsBID, Status: "Completed"},
 		{ID: open2ID, Status: "Active"},
+		{ID: sharedAID, Status: "Active", LinkCode: "f0f0f0"},
+		{ID: sharedBID, Status: "Active", LinkCode: "f0f0f0"},
 	}}
 	resolver := registration.NewResolver(regs, account)
 	eventMap := resolver.MapEvents(eventTable{
@@ -86,6 +90,7 @@ func newPlatformFixture(t *testing.T) *platformFixture {
 		{EventUID: "lfTwoEvents", CventEventID: twoEventsAID},
 		{EventUID: "lfTwoEvents", CventEventID: twoEventsBID},
 		{EventUID: "lfUnlisted", CventEventID: unlistedID},
+		{EventUID: "lfSharedLink", CventEventID: sharedAID},
 		// The configured Cvent event under another LFX ID.
 		{EventUID: "lfOtherName", CventEventID: cventID},
 		// The table does not outrank the configuration.
@@ -122,6 +127,11 @@ func TestCodesForAnEventThePlatformMapsToAnActiveCventEvent(t *testing.T) {
 	f.load(t)
 	ctx := context.Background()
 
+	bad := requestFor("lfUnmapped", "bad")
+	bad.Value = 0
+	_, err := f.codes.Create(ctx, bad)
+	assert.ErrorIs(t, err, ErrNotAvailable, "404 before the body is judged")
+
 	code := f.create(t, requestFor("lfOpen", "k1"))
 	assert.Equal(t, openID, f.cvent.created[0].EventID)
 	codes, err := f.codes.List(ctx, "lfOpen")
@@ -144,7 +154,7 @@ func TestNoCodesForAnEventThePlatformCannotName(t *testing.T) {
 	f.load(t)
 	ctx := context.Background()
 	for _, event := range []string{"lfTest", "lfClosed", "lfTableTest", "lfClaim1", "lfClaim2",
-		"lfTwoEvents", "lfUnlisted", "lfUnmapped", "lfOtherName", "lfopen"} {
+		"lfTwoEvents", "lfUnlisted", "lfUnmapped", "lfOtherName", "lfopen", "lfSharedLink"} {
 		_, err := f.codes.Create(ctx, requestFor(event, "k1"))
 		assert.ErrorIs(t, err, ErrNotAvailable, event)
 		_, err = f.codes.List(ctx, event)
@@ -232,6 +242,30 @@ func TestAPendingCodeIsNotFinishedByARequestOnceTheEventIsNoLongerIssuedFor(t *t
 
 	assert.ErrorIs(t, err, ErrUnavailable)
 	assert.Len(t, f.cvent.linked, 1, "nothing more written to Cvent")
+}
+
+func TestAPendingCodeIsNotFinishedAfterARemapOrAClose(t *testing.T) {
+	for name, change := range map[string]func(*platformFixture){
+		"remapped": func(f *platformFixture) { f.codes.platform = remapped(open2ID) },
+		"closed":   func(f *platformFixture) { f.cvent.status = "Completed" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPlatformFixture(t)
+			f.load(t)
+			req := requestFor("lfOpen", "k1")
+			req.AdmissionItemIDs = []string{itemA}
+			f.cvent.linkErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+			_, err := f.codes.Create(context.Background(), req)
+			require.ErrorIs(t, err, ErrUnavailable)
+
+			f.cvent.linkErr = nil
+			change(f)
+			_, err = f.codes.Create(context.Background(), req)
+
+			assert.ErrorIs(t, err, ErrUnavailable)
+			assert.Len(t, f.cvent.linked, 1, "nothing more written to Cvent")
+		})
+	}
 }
 
 // remapped names one Cvent event for every event.

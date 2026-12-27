@@ -35,6 +35,10 @@ type Event struct {
 	Venue Venue
 }
 
+// EventStatusActive is the only event status observed for an event that takes
+// registrations.
+const EventStatusActive = "Active"
+
 // EventListing is an event as the account's event list gives it, for
 // finding an event no one configured.
 type EventListing struct {

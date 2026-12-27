@@ -108,6 +108,9 @@ type Resolver struct {
 	list eventList
 	// listRead is the event list read in flight.
 	listRead *eventListRead
+	// listLifetime ends the list reads when the background loop stops; nil
+	// without the loop.
+	listLifetime context.Context
 	// eventMap is the platform's LFX to Cvent event mapping; nil when off.
 	eventMap *EventMap
 	// detailsReader reads events' details in the background; the reader,
@@ -529,50 +532,76 @@ func (r *Resolver) ActiveCventEvent(eventUID string) (string, bool) {
 	}
 	r.mu.Lock()
 	e, ok := r.list.byID[cventEventID]
+	// Which of the events sharing a link code a person means cannot be told,
+	// so none of them is served, as by ByLinkCode.
+	shared := len(r.list.byCode[e.LinkCode]) > 1
 	r.mu.Unlock()
-	if !ok || !r.openInCvent(e) {
+	if !ok || shared || !r.openInCvent(e) {
 		return "", false
 	}
 	return e.ID, true
 }
 
 // RunEventList keeps the event list read, without a request asking for it,
-// until ctx ends, so ActiveCventEvent has it. It reads the list no more often
-// than requests would.
+// until ctx ends, so ActiveCventEvent has it. A failed read is tried again
+// after a minute, then twice as long each time up to eventListTTL. When ctx
+// ends it cancels a list read in flight and waits for it, so none outlives
+// the dependencies it uses.
 func (r *Resolver) RunEventList(ctx context.Context) {
 	if r.cvent == nil {
 		return
 	}
-	ticker := time.NewTicker(linkCodeRetry)
-	defer ticker.Stop()
+	r.mu.Lock()
+	r.listLifetime = ctx
+	r.mu.Unlock()
+	defer r.drainEventList()
+	wait := linkCodeRetry
 	for {
-		r.refreshEventList(ctx)
+		if r.refreshEventList(ctx) {
+			wait = linkCodeRetry
+		} else {
+			wait = min(2*wait, eventListTTL)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
 		}
 	}
 }
 
-// refreshEventList reads the event list if it is due, and waits for the read.
-func (r *Resolver) refreshEventList(ctx context.Context) {
+// drainEventList waits for a list read in flight, one a request started
+// included.
+func (r *Resolver) drainEventList() {
+	r.mu.Lock()
+	read := r.listRead
+	r.mu.Unlock()
+	if read != nil {
+		<-read.done
+	}
+}
+
+// refreshEventList reads the event list if it is due, waits for the read and
+// reports whether it did not fail.
+func (r *Resolver) refreshEventList(ctx context.Context) bool {
 	_, read := r.eventList(ctx)
 	if read == nil {
-		return
+		return true
 	}
 	select {
 	case <-read.done:
 	case <-ctx.Done():
-		return
+		return true
 	}
-	if read.err != nil {
-		level := slog.LevelWarn
-		if AccessDenied(read.err) {
-			level = slog.LevelError
-		}
-		slog.Log(ctx, level, "event list not read: keeping the list read before", log.ErrKey, read.err)
+	if read.err == nil {
+		return true
 	}
+	level := slog.LevelWarn
+	if AccessDenied(read.err) {
+		level = slog.LevelError
+	}
+	slog.Log(ctx, level, "event list not read: keeping the list read before", log.ErrKey, read.err)
+	return false
 }
 
 // errEventListUnread means the event list was never read and its last read
@@ -630,8 +659,14 @@ func (r *Resolver) eventList(ctx context.Context) (eventList, *eventListRead) {
 	// No request owns the read, as with link codes.
 	readCtx, done := r.metrics.measure(context.WithoutCancel(ctx), opEventResolve)
 	readCtx, cancel := context.WithTimeout(readCtx, r.listTimeout)
+	// Only the service stopping cancels it, never a request.
+	stop := func() bool { return false }
+	if r.listLifetime != nil {
+		stop = context.AfterFunc(r.listLifetime, cancel)
+	}
 	go func() {
 		defer cancel()
+		defer stop()
 		events, err := r.lister.ListEvents(readCtx)
 		done()
 		r.mu.Lock()

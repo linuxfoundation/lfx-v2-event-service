@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -910,4 +911,35 @@ func TestAnEventNotServedTheMapDoesNotHaveHasNoLFXEventID(t *testing.T) {
 func mappedEvents(t *testing.T, r *Resolver, rows []snowflake.EventMapping) {
 	t.Helper()
 	require.NoError(t, r.MapEvents(&mappingSource{rows: rows}).Refresh(t.Context()))
+}
+
+func TestTheBackgroundEventListKeepsTheListAndStopsItsRead(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	eventMap := h.r.MapEvents(&mappingSource{rows: []snowflake.EventMapping{{EventUID: "lfD", CventEventID: unservedD}}})
+	require.NoError(t, eventMap.Refresh(t.Context()))
+
+	require.True(t, h.r.refreshEventList(t.Context()))
+	require.True(t, h.r.refreshEventList(t.Context()))
+	assert.EqualValues(t, 1, h.reader.listReads.Load(), "not read again within its time")
+
+	h.reader.setList(nil, errors.New("cvent is down"))
+	h.advance(eventListTTL)
+	assert.False(t, h.r.refreshEventList(t.Context()))
+	_, ok := h.r.ActiveCventEvent("lfD")
+	assert.True(t, ok, "the list read before is kept")
+
+	release := h.reader.holdList()
+	defer close(release)
+	h.advance(eventListTTL)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); h.r.RunEventList(ctx) }()
+	require.Eventually(t, func() bool { return h.reader.listReads.Load() == 3 }, 5*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the loop did not stop its read")
+	}
 }

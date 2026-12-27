@@ -56,8 +56,6 @@ const (
 	// createTimeout bounds creating a code, which goes on after the caller
 	// leaves so what Cvent did is recorded.
 	createTimeout = 60 * time.Second
-	// activeStatus is the only Cvent event status that takes registrations.
-	activeStatus = "Active"
 	// giveUpAfter is how long a code Cvent may have created is looked for
 	// before it is given up.
 	giveUpAfter = 5 * time.Minute
@@ -196,6 +194,11 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 	req.EventUID = eventUID
 	req.AdmissionItemIDs = slices.Compact(slices.Sorted(slices.Values(req.AdmissionItemIDs)))
 	if err := c.check(req); err != nil {
+		// No record was made from a request that cannot be a code, so an
+		// event codes are not issued for answers as for any request.
+		if cventID == "" {
+			return nil, ErrNotAvailable
+		}
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createTimeout)
@@ -212,13 +215,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, unavailable(ctx, "company code not read", uid, err)
 	}
 	if existing != nil {
-		// Finishing a pending code writes to Cvent, so while the event is not
-		// one codes are issued for it waits for the count. The caller keeps
-		// the key.
-		if cventID == "" && existing.State == statePending && existing.Fingerprint == fingerprint {
-			return nil, ErrUnavailable
-		}
-		return c.replay(ctx, key, existing, fingerprint)
+		return c.replay(ctx, key, existing, fingerprint, cventID)
 	}
 	if cventID == "" {
 		return nil, ErrNotAvailable
@@ -231,7 +228,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 	}
 	// The event list is read at intervals: an event not configured that has
 	// closed since is refused by what Cvent says now.
-	if _, configured := c.events.ServedAs(eventUID); !configured && event.Status != activeStatus {
+	if _, configured := c.events.ServedAs(eventUID); !configured && event.Status != cvent.EventStatusActive {
 		return nil, ErrNotAvailable
 	}
 	// An expired code is refused only for a new request: a replay of one
@@ -258,7 +255,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		if err != nil || existing == nil {
 			return nil, unavailable(ctx, "company code not read", uid, err)
 		}
-		return c.replay(ctx, key, existing, fingerprint)
+		return c.replay(ctx, key, existing, fingerprint, cventID)
 	} else if err != nil {
 		return nil, unavailable(ctx, "company code not recorded", uid, err)
 	}
@@ -290,10 +287,28 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 	return c.finish(ctx, key, r, nil)
 }
 
-// replay answers a request whose record already exists.
-func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint string) (*Code, error) {
+// replay answers a request whose record already exists. cventID is the Cvent
+// event codes are issued on for the event now.
+func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint, cventID string) (*Code, error) {
 	if r.Fingerprint != fingerprint {
 		return nil, ErrConflict
+	}
+	// Finishing a pending code writes to Cvent. For an event not configured a
+	// request does so only while the code's Cvent event is still the one
+	// codes are issued on and Cvent reports it Active; otherwise the count
+	// finishes it, and the caller keeps the key.
+	if _, configured := c.events.ServedAs(r.EventUID); !configured && r.State == statePending {
+		if !cvent.SameID(cventID, r.CventEventID) {
+			return nil, ErrUnavailable
+		}
+		event, err := c.cvent.GetEvent(ctx, r.CventEventID)
+		if err != nil {
+			logCvent(ctx, "company code event not read", r.UID, err)
+			return nil, ErrUnavailable
+		}
+		if event.Status != cvent.EventStatusActive {
+			return nil, ErrUnavailable
+		}
 	}
 	return c.finish(ctx, key, r, nil)
 }
