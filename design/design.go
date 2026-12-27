@@ -1678,7 +1678,7 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
 		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
-			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered")
+			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {

@@ -51,9 +51,11 @@ func (c *Codes) Run(ctx context.Context) {
 // active, not deleted and carry the code, however they were registered. It
 // also finishes codes left pending. A failed event does not stop the others.
 func (c *Codes) Count(ctx context.Context) error {
+	// Settled first, so this pass's counts cover what it marks.
+	settleErr := c.settleRedemptions(ctx)
 	records, err := c.store.records(ctx, recordPrefix)
 	if err != nil {
-		return err
+		return errors.Join(settleErr, err)
 	}
 	now := c.now()
 	oldest := now.AddDate(0, 0, -countedDays).UTC().Format(time.DateOnly)
@@ -93,7 +95,7 @@ func (c *Codes) Count(ctx context.Context) error {
 			errs = append(errs, c.countClaimed(ctx, claim, eventUID, codes))
 		}
 	}
-	errs = append(errs, c.settleRedemptions(ctx))
+	errs = append(errs, settleErr)
 	return errors.Join(errs...)
 }
 

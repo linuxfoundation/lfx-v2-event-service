@@ -74,20 +74,22 @@ type record struct {
 	IssuedBy      string  `json:"issued_by,omitempty"`
 	IssuedByName  string  `json:"issued_by_name,omitempty"`
 	// SharedTo and RegisteredTo are the keyed hashes of the addresses the code
-	// was shared with, and of those of them who registered.
+	// was shared with, and of those of them who registered. Sending counts the
+	// sends in flight to an address, which hold a use for it meanwhile.
 	SharedTo     []string `json:"shared_to,omitempty"`
 	RegisteredTo []string `json:"registered_to,omitempty"`
 	// Counted is how many of RegisteredTo there were when Used was last
 	// counted: later ones are not in Used yet.
-	Counted          int       `json:"counted,omitempty"`
-	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
-	DiscountID       string    `json:"discount_id,omitempty"`
-	State            string    `json:"state"`
-	Rejected         bool      `json:"rejected,omitempty"`
-	Fingerprint      string    `json:"fingerprint"`
-	SentAt           time.Time `json:"sent_at"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	Counted          int            `json:"counted,omitempty"`
+	Sending          map[string]int `json:"sending,omitempty"`
+	AdmissionItemIDs []string       `json:"admission_item_ids,omitempty"`
+	DiscountID       string         `json:"discount_id,omitempty"`
+	State            string         `json:"state"`
+	Rejected         bool           `json:"rejected,omitempty"`
+	Fingerprint      string         `json:"fingerprint"`
+	SentAt           time.Time      `json:"sent_at"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
 	// Revision counts the changes to what the index holds; Published is the
 	// revision the index last accepted, and PublishLease holds it for the
 	// replica sending it.

@@ -317,3 +317,45 @@ func TestShareWithdrawalKeepsAnotherRequestsShare(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, history, 1)
 }
+
+func TestShareSuppressedEmailIsRefusedAndNotCounted(t *testing.T) {
+	s := newSharing(t, 1)
+	s.Sharing = NewSharing(s.fixture.codes, s.domains, suppressedMailer{}, ShareConfig{RegisterBaseURL: "https://app.example.org"})
+
+	result := s.share(t, "s1", "a@example.com")
+
+	assert.Empty(t, result.Sent)
+	assert.Equal(t, []Refusal{{"a@example.com", ReasonInvalidEmail}}, result.Refused)
+	assert.Zero(t, s.count(t))
+}
+
+// suppressedMailer takes the email and sends nothing.
+type suppressedMailer struct{}
+
+func (suppressedMailer) Send(context.Context, confirmation.Message) (string, error) { return "", nil }
+
+// A send that fails leaves the use held by another send of the same address.
+func TestShareFailedSendKeepsTheUseAnotherSendHolds(t *testing.T) {
+	s := newSharing(t, 1)
+	other := NewSharing(s.fixture.codes, s.domains, &fakeMailer{}, ShareConfig{RegisterBaseURL: "https://app.example.org"})
+	var third *ShareResult
+	s.Sharing = NewSharing(s.fixture.codes, s.domains, hookMailer(func() error {
+		inner := NewSharing(s.fixture.codes, s.domains, hookMailer(func() error {
+			// Both sends of a@ are in flight: the one use is taken.
+			result, err := other.Share(context.Background(), s.request("s3", "b@example.com"))
+			require.NoError(t, err)
+			third = result
+			return nil
+		}), ShareConfig{RegisterBaseURL: "https://app.example.org"})
+		_, err := inner.Share(context.Background(), s.request("s2", "a@example.com"))
+		require.NoError(t, err)
+		return confirmation.ErrNotDelivered
+	}), ShareConfig{RegisterBaseURL: "https://app.example.org"})
+
+	_, err := s.Share(context.Background(), s.request("s1", "a@example.com"))
+
+	assert.ErrorIs(t, err, ErrUnavailable)
+	require.NotNil(t, third)
+	assert.Equal(t, []Refusal{{"b@example.com", ReasonOverCapacity}}, third.Refused)
+	assert.Equal(t, 1, s.count(t))
+}

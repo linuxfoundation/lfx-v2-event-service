@@ -144,6 +144,10 @@ type shareRecord struct {
 	SentByName string    `json:"sent_by_name"`
 	Message    string    `json:"message,omitempty"`
 	SentAt     time.Time `json:"sent_at"`
+	// Delivered says an email has gone, or may have; Trying counts the sends
+	// in flight. A record with neither was never sent and is not shown.
+	Delivered bool `json:"delivered,omitempty"`
+	Trying    int  `json:"trying,omitempty"`
 	// Start and End are the event's, as Cvent gave them when shared.
 	Start string `json:"start,omitempty"`
 	End   string `json:"end,omitempty"`
@@ -432,9 +436,23 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 			}
 			continue
 		}
-		created, err := s.putShare(ctx, r, emailKey, email, sender, message, event)
+		shareKey := store.shareKey(emailKey, r.EventUID, r.UID)
+		share, err := s.newShare(r, email, sender, message, event)
+		if err == nil {
+			err = s.startShare(ctx, shareKey, share)
+		}
 		if err != nil {
-			return unavailable(ctx, "company code share not recorded", r.UID, err)
+			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err),
+				s.release(context.WithoutCancel(ctx), key, emailKey, false))
+		}
+		// finish records how the send ended. delivered says the email has
+		// gone, or may have.
+		finish := func(delivered bool) {
+			ctx := context.WithoutCancel(ctx)
+			if err := errors.Join(s.finishShare(ctx, shareKey, share, delivered),
+				s.release(ctx, key, emailKey, delivered)); err != nil {
+				slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", r.UID, log.ErrKey, err)
+			}
 		}
 		// Claimed last: a request that stops before this has sent nothing,
 		// and the same one again sends it.
@@ -446,29 +464,34 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 			}
 			return claimed
 		}); err != nil {
+			finish(false)
 			return unavailable(ctx, "company code share not recorded", r.UID, err)
 		}
 		if !claimed {
+			finish(false)
 			continue
 		}
 		mailMessage.To = email
-		_, err = s.mailer.Send(ctx, mailMessage)
+		state, reason := itemSent, ""
+		id, err := s.mailer.Send(ctx, mailMessage)
 		switch {
 		case errors.Is(err, confirmation.ErrRefused), errors.Is(err, confirmation.ErrNotDelivered):
 			// Certainly not sent: the same request may send it later.
 			slog.WarnContext(ctx, "company code email not sent", "code_uid", r.UID, log.ErrKey, err)
-			if created != 0 {
-				s.withdraw(context.WithoutCancel(ctx), r, key, emailKey, created)
-			}
+			finish(false)
 			return errors.Join(ErrUnavailable, set(itemNew, ""))
 		case err != nil:
 			slog.ErrorContext(ctx, "company code email outcome unknown; not sent again", "code_uid", r.UID, log.ErrKey, err)
+			finish(true)
+		case id == "":
+			// The email service accepted it and sends nothing to this address.
+			slog.WarnContext(ctx, "company code email suppressed by the email service", "code_uid", r.UID)
+			state, reason = itemRefused, ReasonInvalidEmail
+			finish(false)
+		default:
+			finish(true)
 		}
-		// Another request's failed send may have released the use meanwhile.
-		if err := s.hold(context.WithoutCancel(ctx), key, emailKey); err != nil {
-			slog.WarnContext(ctx, "company code share not counted", "code_uid", r.UID, log.ErrKey, err)
-		}
-		if err := set(itemSent, ""); err != nil {
+		if err := set(state, reason); err != nil {
 			// It stays claimed, which also never sends it again.
 			slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", r.UID, log.ErrKey, err)
 		}
@@ -479,108 +502,121 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 	return nil
 }
 
-// reserve holds one of the code's uses left for the address, and reports false
-// when none is left. An address it was shared with already needs no other,
+// usesLeft is the code's uses not yet taken. Registrations since the last
+// count are taken, though not yet in Used.
+func usesLeft(r *record) int {
+	return r.Capacity - r.Used - max(0, len(r.RegisteredTo)-r.Counted)
+}
+
+// reserve holds one of the code's uses left for a send to the address, and
+// reports false when none is left. An address already held needs no other,
 // while the code has a use at all.
 func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (bool, error) {
 	room := false
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
-		// Registrations since the last count are used up, though not yet in
-		// Used.
-		left := r.Capacity - r.Used - max(0, len(r.RegisteredTo)-r.Counted)
-		if slices.Contains(r.SharedTo, emailKey) {
-			room = left > 0
+		held := len(r.SharedTo)
+		for k := range r.Sending {
+			if !slices.Contains(r.SharedTo, k) {
+				held++
+			}
+		}
+		if slices.Contains(r.SharedTo, emailKey) || r.Sending[emailKey] > 0 {
+			room = usesLeft(r) > 0
+		} else {
+			room = held-len(r.RegisteredTo) < usesLeft(r)
+		}
+		if !room {
 			return false
 		}
-		if room = len(r.SharedTo)-len(r.RegisteredTo) < left; !room {
-			return false
+		if r.Sending == nil {
+			r.Sending = map[string]int{}
 		}
-		s.addShared(r, emailKey)
+		r.Sending[emailKey]++
 		return true
 	})
 	return room, err
 }
 
-func (s *Sharing) addShared(r *record, emailKey string) {
-	r.SharedTo = append(r.SharedTo, emailKey)
-	r.UpdatedAt = s.codes.now().UTC()
-	r.Revision++
-}
-
-// hold counts an address as shared with.
-func (s *Sharing) hold(ctx context.Context, key, emailKey string) error {
+// release ends one send's hold, and counts the address as shared with when the
+// email has gone, or may have.
+func (s *Sharing) release(ctx context.Context, key, emailKey string, delivered bool) error {
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
-		if slices.Contains(r.SharedTo, emailKey) {
-			return false
+		if r.Sending[emailKey] > 1 {
+			r.Sending[emailKey]--
+		} else {
+			delete(r.Sending, emailKey)
 		}
-		s.addShared(r, emailKey)
+		if delivered && !slices.Contains(r.SharedTo, emailKey) {
+			r.SharedTo = append(r.SharedTo, emailKey)
+			r.UpdatedAt = s.codes.now().UTC()
+			r.Revision++
+		}
 		return true
 	})
 	return err
 }
 
-// putShare records the share before it is sent, so history never misses an
-// email that may have gone. It returns the record's revision when it is new,
-// and otherwise 0.
-func (s *Sharing) putShare(ctx context.Context, r *record, emailKey, email, sender, message string,
-	event *cvent.Event) (uint64, error) {
+func (s *Sharing) newShare(r *record, email, sender, message string, event *cvent.Event) (*shareRecord, error) {
 	store := s.codes.store
 	sealedEmail, err := store.sealer.Seal(email, r.UID+"/share/email")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	sealedSender, err := store.sealer.Seal(sender, r.UID+"/share/sender")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	sealedMessage := ""
 	if message != "" {
 		if sealedMessage, err = store.sealer.Seal(message, r.UID+"/share/message"); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	share := &shareRecord{Version: 1, CodeUID: r.UID, EventUID: r.EventUID, Email: sealedEmail,
+	return &shareRecord{Version: 1, CodeUID: r.UID, EventUID: r.EventUID, Email: sealedEmail,
 		SentByName: sealedSender, Message: sealedMessage, SentAt: s.codes.now().UTC(),
-		Start: event.StartDate, End: event.EndDate}
-	shareKey := store.shareKey(emailKey, r.EventUID, r.UID)
-	value, err := json.Marshal(share)
-	if err != nil {
-		return 0, err
+		Start: event.StartDate, End: event.EndDate}, nil
+}
+
+// startShare records the send before it is made, so history never misses an
+// email that may have gone. What an earlier email said is left until this one
+// goes.
+func (s *Sharing) startShare(ctx context.Context, shareKey string, share *shareRecord) error {
+	first := *share
+	first.Trying = 1
+	created, err := s.codes.store.createJSON(ctx, shareKey, &first)
+	if err != nil || created {
+		return err
 	}
-	rev, err := store.kv.Create(ctx, shareKey, value)
-	if !conflict(err) {
-		return rev, err
-	}
-	return 0, updateJSON(ctx, store, shareKey, func(current *shareRecord) bool {
-		share.RegistrationUID, share.RegisteredAt = current.RegistrationUID, current.RegisteredAt
-		*current = *share
+	return updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
+		if !current.Delivered {
+			replaceShare(current, share)
+		}
+		current.Trying++
 		return true
 	})
 }
 
-// withdraw removes a new share whose email was certainly not sent, unless
-// another request has written it since.
-func (s *Sharing) withdraw(ctx context.Context, r *record, key, emailKey string, rev uint64) {
-	store := s.codes.store
-	err := store.kv.Delete(ctx, store.shareKey(emailKey, r.EventUID, r.UID), jetstream.LastRevision(rev))
-	if conflict(err) {
-		return
-	}
-	if err == nil {
-		_, err = store.update(ctx, key, func(r *record) bool {
-			i := slices.Index(r.SharedTo, emailKey)
-			if i < 0 {
-				return false
-			}
-			r.SharedTo = slices.Delete(r.SharedTo, i, i+1)
-			r.Revision++
-			return true
-		})
-	}
-	if err != nil {
-		slog.ErrorContext(ctx, "company code share not withdrawn", "code_uid", r.UID, log.ErrKey, err)
-	}
+func (s *Sharing) finishShare(ctx context.Context, shareKey string, share *shareRecord, delivered bool) error {
+	return updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
+		if delivered {
+			replaceShare(current, share)
+			current.Delivered = true
+		}
+		current.Trying = max(0, current.Trying-1)
+		return true
+	})
 }
+
+// replaceShare sets what the email said, keeping what became of the share.
+func replaceShare(current, share *shareRecord) {
+	next := *share
+	next.Delivered, next.Trying = current.Delivered, current.Trying
+	next.RegistrationUID, next.RegisteredAt = current.RegistrationUID, current.RegisteredAt
+	*current = next
+}
+
+// shown says an email has gone, may have, or is being sent.
+func (share *shareRecord) shown() bool { return share.Delivered || share.Trying > 0 }
 
 func (s *Sharing) result(ctx context.Context, r *record, op *shareOp) (*ShareResult, error) {
 	out := &ShareResult{Sent: []string{}, Refused: []Refusal{}}
@@ -620,7 +656,7 @@ func (s *Sharing) History(ctx context.Context, eventKey, company, uid string) ([
 		if err != nil {
 			return nil, unavailable(ctx, "company code share not read", r.UID, err)
 		}
-		if !found {
+		if !found || !share.shown() {
 			continue
 		}
 		email, emailErr := store.sealer.Open(share.Email, r.UID+"/share/email")
@@ -659,7 +695,7 @@ func (s *Sharing) SharedWith(ctx context.Context, emails []string) ([]*SharedCod
 			if err != nil {
 				return nil, unavailable(ctx, "company code share not read", "", err)
 			}
-			if !found || seen[share.CodeUID] {
+			if !found || !share.shown() || seen[share.CodeUID] {
 				continue
 			}
 			seen[share.CodeUID] = true
@@ -667,7 +703,7 @@ func (s *Sharing) SharedWith(ctx context.Context, emails []string) ([]*SharedCod
 			if err != nil {
 				return nil, unavailable(ctx, "company code not read", share.CodeUID, err)
 			}
-			if r == nil || r.State != stateReady || !s.live(r) || r.Used >= r.Capacity {
+			if r == nil || r.State != stateReady || !s.live(r) || usesLeft(r) <= 0 {
 				continue
 			}
 			code, err := store.sealer.Open(r.Code, r.UID+"/code")

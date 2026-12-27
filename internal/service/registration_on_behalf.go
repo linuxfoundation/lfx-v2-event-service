@@ -118,7 +118,10 @@ func (s *Service) CreateRegistrationOnBehalf(ctx context.Context,
 				DiscountCode:       deref(p.DiscountCode),
 			},
 			Attribution: p.Attribution,
-			Contact:     contactDetails(p.Contact),
+			Redeemed: func(ctx context.Context, a *attempts.Attempt, code string) {
+				s.redeemed(ctx, a, code, email)
+			},
+			Contact: contactDetails(p.Contact),
 			// A restricted event restricts who attends.
 			Admit: func() error {
 				if !s.admitted(ctx, p.EventUID, attendee) {
@@ -132,7 +135,6 @@ func (s *Service) CreateRegistrationOnBehalf(ctx context.Context,
 	}
 	slog.InfoContext(ctx, "registration attempt on behalf", "event_uid", p.EventUID,
 		"registration_uid", attempt.UID, "state", attempt.State, "error_code", attempt.ErrorCode)
-	s.redeemed(ctx, attempt, deref(p.DiscountCode), email)
 	if attempt.State == attempts.StateCancelled {
 		// A replay of a registration cancelled since: no longer the caller's
 		// to see.

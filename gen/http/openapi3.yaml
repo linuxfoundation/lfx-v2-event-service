@@ -3186,6 +3186,7 @@ components:
                         - edit_in_cvent
                         - edit_in_progress
                         - already_registered
+                        - code_not_shareable
                 fallback_url:
                     type: string
                     description: Operator-configured Cvent registration page, for registration_unavailable, cancel_in_cvent and edit_in_cvent when one is configured

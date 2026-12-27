@@ -36,6 +36,11 @@ func (c *Codes) Redeemed(ctx context.Context, eventUID, code, email, registratio
 	if code == "" || normalizeEmail(email) == "" {
 		return nil
 	}
+	// A registration names the event as it was asked for, which may be an
+	// alias of the key its codes are kept under.
+	if canonical, _, err := c.recordsOf(eventUID); err == nil {
+		eventUID = canonical
+	}
 	keys, err := store.keys(ctx, sharePrefix+store.emailKey(email)+"."+store.eventKey(eventUID)+".*")
 	if err != nil {
 		return err
@@ -77,7 +82,7 @@ func (c *Codes) markRegistered(ctx context.Context, shareKey string) error {
 	// The code first: a failure between the two is retried, as the share does
 	// not yet say Registered.
 	if _, err := store.update(ctx, store.recordKey(share.EventUID, share.CodeUID), func(r *record) bool {
-		if slices.Contains(r.RegisteredTo, emailKey) || !slices.Contains(r.SharedTo, emailKey) {
+		if slices.Contains(r.RegisteredTo, emailKey) || (!slices.Contains(r.SharedTo, emailKey) && r.Sending[emailKey] == 0) {
 			return false
 		}
 		r.RegisteredTo = append(r.RegisteredTo, emailKey)

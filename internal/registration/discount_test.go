@@ -980,3 +980,24 @@ type failingByAttendee struct{ Attempts }
 func (failingByAttendee) ByAttendee(context.Context, string) (*attempts.Attempt, error) {
 	return nil, errors.New("kv down")
 }
+
+func TestOnlyTheSubmissionThatTakesACodeIsReportedRedeemed(t *testing.T) {
+	h := newDiscountHarness(t)
+	var redeemed []string
+	req := h.discounted("k1", codeFree)
+	req.Redeemed = func(_ context.Context, a *attempts.Attempt, code string) {
+		redeemed = append(redeemed, a.UID+" "+code)
+	}
+
+	a, err := h.r.Register(context.Background(), who, req)
+	require.NoError(t, err)
+	require.Equal(t, []string{a.UID + " " + codeFree}, redeemed)
+
+	// A replay, and another submission meeting the same reservation, take nothing.
+	_, err = h.r.Register(context.Background(), who, req)
+	require.NoError(t, err)
+	req.IdempotencyKey = "k2"
+	req.Submission.DiscountCode = "THIRD"
+	_, _ = h.r.Register(context.Background(), who, req)
+	assert.Len(t, redeemed, 1)
+}
