@@ -6,12 +6,14 @@ package registration
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
 // ErrEventNotServed means no event this service serves matches.
@@ -106,6 +108,9 @@ type Resolver struct {
 	list eventList
 	// listRead is the event list read in flight.
 	listRead *eventListRead
+	// listLifetime ends the list reads when the background loop stops; nil
+	// without the loop.
+	listLifetime context.Context
 	// eventMap is the platform's LFX to Cvent event mapping; nil when off.
 	eventMap *EventMap
 	// detailsReader reads events' details in the background; the reader,
@@ -501,11 +506,102 @@ func (r *Resolver) fromList(e cvent.EventListing) (Identity, error) {
 	if uid, ok := r.events.EventForCvent(e.ID); ok {
 		return r.identity(uid), nil
 	}
-	if e.Test || e.Status != activeEventStatus || r.configured(e.ID) {
+	if !r.openInCvent(e) {
 		return Identity{}, ErrEventNotServed
 	}
 	uid, _ := r.eventMap.EventUID(e.ID)
 	return Identity{}, &InCventError{CventEventID: e.ID, RegistrationURL: e.RegistrationURL, EventUID: uid}
+}
+
+// openInCvent says whether an event of the list no one configured takes
+// registrations: Active, not a test event, and its Cvent event configured
+// under no key.
+func (r *Resolver) openInCvent(e cvent.EventListing) bool {
+	return !e.Test && e.Status == activeEventStatus && !r.configured(e.ID)
+}
+
+// ActiveCventEvent returns the Cvent event of an LFX event that is not
+// configured: the one the event map gives it, when the event list as last
+// read has it, Active, not a test event and configured under no key. It reads
+// only what is in memory and never calls Cvent: false until the map and the
+// list are read.
+func (r *Resolver) ActiveCventEvent(eventUID string) (string, bool) {
+	cventEventID, ok := r.eventMap.CventEventID(eventUID)
+	if !ok {
+		return "", false
+	}
+	r.mu.Lock()
+	e, ok := r.list.byID[cventEventID]
+	// Which of the events sharing a link code a person means cannot be told,
+	// so none of them is served, as by ByLinkCode.
+	shared := len(r.list.byCode[e.LinkCode]) > 1
+	r.mu.Unlock()
+	if !ok || shared || !r.openInCvent(e) {
+		return "", false
+	}
+	return e.ID, true
+}
+
+// RunEventList keeps the event list read, without a request asking for it,
+// until ctx ends, so ActiveCventEvent has it. A failed read is tried again
+// after two minutes, then twice as long each time up to eventListTTL. When ctx
+// ends it cancels a list read in flight and waits for it, so none outlives
+// the dependencies it uses.
+func (r *Resolver) RunEventList(ctx context.Context) {
+	if r.cvent == nil {
+		return
+	}
+	r.mu.Lock()
+	r.listLifetime = ctx
+	r.mu.Unlock()
+	defer r.drainEventList()
+	wait := linkCodeRetry
+	for {
+		if r.refreshEventList(ctx) {
+			wait = linkCodeRetry
+		} else {
+			wait = min(2*wait, eventListTTL)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// drainEventList waits for a list read in flight, one a request started
+// included.
+func (r *Resolver) drainEventList() {
+	r.mu.Lock()
+	read := r.listRead
+	r.mu.Unlock()
+	if read != nil {
+		<-read.done
+	}
+}
+
+// refreshEventList reads the event list if it is due, waits for the read and
+// reports whether it did not fail.
+func (r *Resolver) refreshEventList(ctx context.Context) bool {
+	_, read := r.eventList(ctx)
+	if read == nil {
+		return true
+	}
+	select {
+	case <-read.done:
+	case <-ctx.Done():
+		return true
+	}
+	if read.err == nil {
+		return true
+	}
+	level := slog.LevelWarn
+	if AccessDenied(read.err) {
+		level = slog.LevelError
+	}
+	slog.Log(ctx, level, "event list not read: keeping the list read before", log.ErrKey, read.err)
+	return false
 }
 
 // errEventListUnread means the event list was never read and its last read
@@ -563,8 +659,14 @@ func (r *Resolver) eventList(ctx context.Context) (eventList, *eventListRead) {
 	// No request owns the read, as with link codes.
 	readCtx, done := r.metrics.measure(context.WithoutCancel(ctx), opEventResolve)
 	readCtx, cancel := context.WithTimeout(readCtx, r.listTimeout)
+	// Only the service stopping cancels it, never a request.
+	stop := func() bool { return false }
+	if r.listLifetime != nil {
+		stop = context.AfterFunc(r.listLifetime, cancel)
+	}
 	go func() {
 		defer cancel()
+		defer stop()
 		events, err := r.lister.ListEvents(readCtx)
 		done()
 		r.mu.Lock()

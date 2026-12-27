@@ -413,7 +413,10 @@ registrationEdit:
 # /events/{event_uid}/companies/{company_uid}/company-codes/{uid} (COMPANY_CODES_ENABLED;
 # see the README). The codes are published to the index without the code, on this switch
 # alone. The Cvent app needs event/event-discounts:write, event/event-discounts:read and
-# event/orders:read. It needs native registration. Off by default.
+# event/orders:read. It needs native registration. Off by default. Codes are issued for
+# configured events, and, while the Snowflake event map is on, for any other LFX event it
+# maps to an Active, non-test Cvent event; the Cvent event list is then also read in the
+# background every 15 minutes.
 companyCodes:
   enabled: false
   # issuer is the OpenFGA check Heimdall makes to issue and list codes: who may issue is

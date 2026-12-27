@@ -71,6 +71,12 @@ type Events interface {
 	CventEventID(eventUID string) (string, bool)
 }
 
+// Platform names the Cvent event of an LFX event that is not configured, when
+// codes may be issued for it. It answers from memory.
+type Platform interface {
+	ActiveCventEvent(eventUID string) (string, bool)
+}
+
 // Cvent is what company codes need of Cvent.
 type Cvent interface {
 	GetEvent(ctx context.Context, eventID string) (*cvent.Event, error)
@@ -115,8 +121,10 @@ type Code struct {
 type Codes struct {
 	store  *Store
 	events Events
-	cvent  Cvent
-	now    func() time.Time
+	// platform serves events that are not configured; nil serves none.
+	platform Platform
+	cvent    Cvent
+	now      func() time.Time
 }
 
 // New returns a Codes on the store, calling Cvent with client.
@@ -134,30 +142,63 @@ func today(now time.Time, timezone string) string {
 	return now.In(loc).Format(time.DateOnly)
 }
 
-// event returns the event a key is served under and its Cvent event.
+// WithPlatformEvents also issues codes for events that are not configured,
+// those platform names a Cvent event for.
+func (c *Codes) WithPlatformEvents(platform Platform) *Codes {
+	c.platform = platform
+	return c
+}
+
+// event returns the event a key is served under and the Cvent event a code is
+// created on. A configured key is answered by the configuration alone.
 func (c *Codes) event(key string) (string, string, error) {
-	uid, ok := c.events.ServedAs(key)
-	if !ok {
-		return "", "", ErrNotAvailable
+	if uid, ok := c.events.ServedAs(key); ok {
+		cventID, ok := c.events.CventEventID(uid)
+		if !ok {
+			return "", "", ErrNotAvailable
+		}
+		return uid, cventID, nil
 	}
-	cventID, ok := c.events.CventEventID(uid)
-	if !ok {
-		return "", "", ErrNotAvailable
+	if c.platform != nil {
+		if cventID, ok := c.platform.ActiveCventEvent(key); ok {
+			return key, cventID, nil
+		}
 	}
-	return uid, cventID, nil
+	return "", "", ErrNotAvailable
+}
+
+// recordsOf returns the event a key's records are kept under, and the Cvent
+// event a new code is created on, empty when codes are not issued for the
+// event now. Records name their own Cvent event,
+// so those of an event no longer issued for, such as one that has closed, are
+// still read. A configured event without a Cvent event has none.
+func (c *Codes) recordsOf(key string) (string, string, error) {
+	eventUID, cventID, err := c.event(key)
+	if err == nil {
+		return eventUID, cventID, nil
+	}
+	if _, configured := c.events.ServedAs(key); configured {
+		return "", "", err
+	}
+	return key, "", nil
 }
 
 // Create issues a code. The same Idempotency-Key and request return the same
 // code; a create whose outcome is unknown is looked up in Cvent and never
 // sent again.
 func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
-	eventUID, cventID, err := c.event(req.EventUID)
+	eventUID, cventID, err := c.recordsOf(req.EventUID)
 	if err != nil {
 		return nil, err
 	}
 	req.EventUID = eventUID
 	req.AdmissionItemIDs = slices.Compact(slices.Sorted(slices.Values(req.AdmissionItemIDs)))
 	if err := c.check(req); err != nil {
+		// No record was made from a request that cannot be a code, so an
+		// event codes are not issued for answers as for any request.
+		if cventID == "" {
+			return nil, ErrNotAvailable
+		}
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createTimeout)
@@ -174,13 +215,21 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, unavailable(ctx, "company code not read", uid, err)
 	}
 	if existing != nil {
-		return c.replay(ctx, key, existing, fingerprint)
+		return c.replay(ctx, key, existing, fingerprint, cventID)
+	}
+	if cventID == "" {
+		return nil, ErrNotAvailable
 	}
 
 	event, err := c.cvent.GetEvent(ctx, cventID)
 	if err != nil {
 		logCvent(ctx, "company code event not read", uid, err)
 		return nil, ErrUnavailable
+	}
+	// The event list is read at intervals: an event not configured that has
+	// closed since is refused by what Cvent says now.
+	if _, configured := c.events.ServedAs(eventUID); !configured && event.Status != cvent.EventStatusActive {
+		return nil, ErrNotAvailable
 	}
 	// An expired code is refused only for a new request: a replay of one
 	// issued before still returns it.
@@ -206,7 +255,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		if err != nil || existing == nil {
 			return nil, unavailable(ctx, "company code not read", uid, err)
 		}
-		return c.replay(ctx, key, existing, fingerprint)
+		return c.replay(ctx, key, existing, fingerprint, cventID)
 	} else if err != nil {
 		return nil, unavailable(ctx, "company code not recorded", uid, err)
 	}
@@ -238,10 +287,28 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 	return c.finish(ctx, key, r, nil)
 }
 
-// replay answers a request whose record already exists.
-func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint string) (*Code, error) {
+// replay answers a request whose record already exists. cventID is the Cvent
+// event codes are issued on for the event now.
+func (c *Codes) replay(ctx context.Context, key string, r *record, fingerprint, cventID string) (*Code, error) {
 	if r.Fingerprint != fingerprint {
 		return nil, ErrConflict
+	}
+	// Finishing a pending code writes to Cvent. For an event not configured a
+	// request does so only while the code's Cvent event is still the one
+	// codes are issued on and Cvent reports it Active; otherwise the count
+	// finishes it, and the caller keeps the key.
+	if _, configured := c.events.ServedAs(r.EventUID); !configured && r.State == statePending {
+		if !cvent.SameID(cventID, r.CventEventID) {
+			return nil, ErrUnavailable
+		}
+		event, err := c.cvent.GetEvent(ctx, r.CventEventID)
+		if err != nil {
+			logCvent(ctx, "company code event not read", r.UID, err)
+			return nil, ErrUnavailable
+		}
+		if event.Status != cvent.EventStatusActive {
+			return nil, ErrUnavailable
+		}
 	}
 	return c.finish(ctx, key, r, nil)
 }
@@ -339,7 +406,7 @@ func (c *Codes) settled(r *record) (*Code, error) {
 
 // List returns the event's codes, newest first.
 func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
-	eventUID, _, err := c.event(eventKey)
+	eventUID, cventID, err := c.recordsOf(eventKey)
 	if err != nil {
 		return nil, err
 	}
@@ -358,13 +425,17 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		}
 		out = append(out, code)
 	}
+	// An event codes are not issued for is answered only while it has some.
+	if cventID == "" && len(out) == 0 {
+		return nil, ErrNotAvailable
+	}
 	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return out, nil
 }
 
 // Get returns one code of one company. Another company's code is not found.
 func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, error) {
-	eventUID, _, err := c.event(eventKey)
+	eventUID, _, err := c.recordsOf(eventKey)
 	if err != nil {
 		return nil, err
 	}

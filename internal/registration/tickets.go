@@ -166,7 +166,7 @@ func UnavailableReason(err error) (Reason, bool) {
 
 // activeEventStatus is the only event status observed for an event open to
 // registration. Any other value is treated as closed.
-const activeEventStatus = "Active"
+const activeEventStatus = cvent.EventStatusActive
 
 // supportedQuestionTypes are the question types observed on the test events
 // and handled by this service, with whether each needs choices. Any other
