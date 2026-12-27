@@ -393,3 +393,14 @@ func TestShareOverlongLocalPartIsInvalid(t *testing.T) {
 	assert.Equal(t, []Refusal{{long, ReasonInvalidEmail}}, result.Refused)
 	assert.Equal(t, []string{"b@example.com"}, result.Sent)
 }
+
+func TestShareReleaseAfterTheHoldLapsed(t *testing.T) {
+	s := newSharing(t, 1)
+	ctx := context.Background()
+	store := s.fixture.codes.store
+	key, address := store.recordKey(event, s.code.UID), store.emailKey("a@example.com")
+
+	require.NoError(t, s.release(ctx, key, address, "lapsed", true))
+
+	assert.Equal(t, 1, s.count(t))
+}

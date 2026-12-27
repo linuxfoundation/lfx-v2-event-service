@@ -624,9 +624,12 @@ func (s *Sharing) going(ctx context.Context, key, emailKey, id string) error {
 // email has gone, or may have.
 func (s *Sharing) release(ctx context.Context, key, emailKey, id string, delivered bool) error {
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
-		r.Sending[emailKey] = slices.DeleteFunc(r.Sending[emailKey], func(h hold) bool { return h.ID == id })
-		if len(r.Sending[emailKey]) == 0 {
-			delete(r.Sending, emailKey)
+		// A lapsed hold is gone, and the map with it.
+		if holds, ok := r.Sending[emailKey]; ok {
+			r.Sending[emailKey] = slices.DeleteFunc(holds, func(h hold) bool { return h.ID == id })
+			if len(r.Sending[emailKey]) == 0 {
+				delete(r.Sending, emailKey)
+			}
 		}
 		if delivered {
 			shareWith(r, emailKey, s.codes.now().UTC())
