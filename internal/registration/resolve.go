@@ -544,7 +544,7 @@ func (r *Resolver) ActiveCventEvent(eventUID string) (string, bool) {
 
 // RunEventList keeps the event list read, without a request asking for it,
 // until ctx ends, so ActiveCventEvent has it. A failed read is tried again
-// after a minute, then twice as long each time up to eventListTTL. When ctx
+// after two minutes, then twice as long each time up to eventListTTL. When ctx
 // ends it cancels a list read in flight and waits for it, so none outlives
 // the dependencies it uses.
 func (r *Resolver) RunEventList(ctx context.Context) {
