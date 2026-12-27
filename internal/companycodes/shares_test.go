@@ -359,3 +359,37 @@ func TestShareFailedSendKeepsTheUseAnotherSendHolds(t *testing.T) {
 	assert.Equal(t, []Refusal{{"b@example.com", ReasonOverCapacity}}, third.Refused)
 	assert.Equal(t, 1, s.count(t))
 }
+
+func TestShareAbandonedHoldsLapse(t *testing.T) {
+	for name, going := range map[string]bool{"before the send": false, "as it was sent": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newSharing(t, 1)
+			ctx := context.Background()
+			store := s.fixture.codes.store
+			gone := store.emailKey("gone@example.com")
+			_, err := store.update(ctx, store.recordKey(event, s.code.UID), func(r *record) bool {
+				r.Sending = map[string][]hold{gone: {{ID: "h", Until: s.now.Add(holdTTL), Going: going}}}
+				return true
+			})
+			require.NoError(t, err)
+			assert.Equal(t, []Refusal{{"a@example.com", ReasonOverCapacity}}, s.share(t, "s1", "a@example.com").Refused)
+
+			s.now = s.now.Add(holdTTL)
+			result := s.share(t, "s2", "a@example.com")
+
+			// An email that may have gone keeps its use.
+			assert.Equal(t, !going, len(result.Sent) == 1)
+			assert.Equal(t, 1, s.count(t))
+		})
+	}
+}
+
+func TestShareOverlongLocalPartIsInvalid(t *testing.T) {
+	s := newSharing(t, 3)
+	long := strings.Repeat("a", 65) + "@example.com"
+
+	result := s.share(t, "s1", long, "b@example.com")
+
+	assert.Equal(t, []Refusal{{long, ReasonInvalidEmail}}, result.Refused)
+	assert.Equal(t, []string{"b@example.com"}, result.Sent)
+}

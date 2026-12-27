@@ -89,7 +89,7 @@ func (c *Codes) markRegistered(ctx context.Context, shareKey string) error {
 	// The code first: a failure between the two is retried, as the share does
 	// not yet say Registered.
 	if _, err := store.update(ctx, store.recordKey(share.EventUID, share.CodeUID), func(r *record) bool {
-		if slices.Contains(r.RegisteredTo, emailKey) || (!slices.Contains(r.SharedTo, emailKey) && r.Sending[emailKey] == 0) {
+		if slices.Contains(r.RegisteredTo, emailKey) || (!slices.Contains(r.SharedTo, emailKey) && len(r.Sending[emailKey]) == 0) {
 			return false
 		}
 		r.RegisteredTo = append(r.RegisteredTo, emailKey)

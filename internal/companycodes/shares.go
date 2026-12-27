@@ -5,6 +5,7 @@ package companycodes
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,11 +40,16 @@ const (
 	MaxRecipients   = 20
 	MaxMessageRunes = 500
 	maxEmailBytes   = 254
+	maxLocalBytes   = 64
 	maxSenderRunes  = 100
 
 	// shareBudget bounds one request's sends, inside the server's write
 	// timeout: recipients left over are sent by the same request again.
 	shareBudget = 50 * time.Second
+
+	// holdTTL is how long a send holds a use before it is taken to have been
+	// abandoned by a replica that stopped. It is well past shareBudget.
+	holdTTL = 5 * time.Minute
 )
 
 // publicMailDomains are never a company's own, whatever its record says: the
@@ -167,6 +173,14 @@ type shareOp struct {
 	Items       []shareItem `json:"items"`
 }
 
+// hold is one send's claim on a use of a code.
+type hold struct {
+	ID    string    `json:"id"`
+	Until time.Time `json:"until"`
+	// Going says the email was about to be sent, so it may have gone.
+	Going bool `json:"going,omitempty"`
+}
+
 type shareItem struct {
 	// Email is sealed.
 	Email  string `json:"email"`
@@ -185,7 +199,12 @@ func emailDomain(email string) string {
 	if err != nil || addr.Address != email {
 		return ""
 	}
-	return email[strings.LastIndexByte(email, '@')+1:]
+	at := strings.LastIndexByte(email, '@')
+	// The email service refuses a longer local part, on every retry.
+	if at > maxLocalBytes {
+		return ""
+	}
+	return email[at+1:]
 }
 
 func cleanMessage(message string) (string, bool) {
@@ -429,12 +448,19 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 			})
 		}
 		emailKey := store.emailKey(email)
-		room, err := s.reserve(ctx, key, emailKey)
+		held, room, err := s.reserve(ctx, key, emailKey)
 		if err != nil {
 			return unavailable(ctx, "company code share not recorded", r.UID, err)
 		}
 		if !room {
-			if err := set(itemRefused, ReasonOverCapacity); err != nil {
+			// Another request with this key may have sent it meanwhile.
+			if err := updateJSON(context.WithoutCancel(ctx), store, opKey, func(op *shareOp) bool {
+				if op.Items[i].State != itemNew {
+					return false
+				}
+				op.Items[i].State, op.Items[i].Reason = itemRefused, ReasonOverCapacity
+				return true
+			}); err != nil {
 				return unavailable(ctx, "company code share not recorded", r.UID, err)
 			}
 			continue
@@ -446,14 +472,14 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		}
 		if err != nil {
 			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err),
-				s.release(context.WithoutCancel(ctx), key, emailKey, false))
+				s.release(context.WithoutCancel(ctx), key, emailKey, held, false))
 		}
 		// finish records how the send ended. delivered says the email has
 		// gone, or may have.
 		finish := func(delivered bool) {
 			ctx := context.WithoutCancel(ctx)
 			if err := errors.Join(s.finishShare(ctx, shareKey, share, delivered),
-				s.release(ctx, key, emailKey, delivered)); err != nil {
+				s.release(ctx, key, emailKey, held, delivered)); err != nil {
 				slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", r.UID, log.ErrKey, err)
 			}
 		}
@@ -473,6 +499,10 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		if !claimed {
 			finish(false)
 			continue
+		}
+		if err := s.going(ctx, key, emailKey, held); err != nil {
+			finish(false)
+			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err), set(itemNew, ""))
 		}
 		mailMessage.To = email
 		state, reason := itemSent, ""
@@ -514,45 +544,92 @@ func usesLeft(r *record) int {
 // reserve holds one of the code's uses left for a send to the address, and
 // reports false when none is left. An address already held needs no other,
 // while the code has a use at all.
-func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (bool, error) {
-	room := false
+func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (string, bool, error) {
+	id, room := rand.Text(), false
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
+		now := s.codes.now().UTC()
+		lapsed := lapse(r, now)
 		held := len(r.SharedTo)
 		for k := range r.Sending {
 			if !slices.Contains(r.SharedTo, k) {
 				held++
 			}
 		}
-		if slices.Contains(r.SharedTo, emailKey) || r.Sending[emailKey] > 0 {
+		if slices.Contains(r.SharedTo, emailKey) || len(r.Sending[emailKey]) > 0 {
 			room = usesLeft(r) > 0
 		} else {
 			room = held-len(r.RegisteredTo) < usesLeft(r)
 		}
 		if !room {
-			return false
+			return lapsed
 		}
 		if r.Sending == nil {
-			r.Sending = map[string]int{}
+			r.Sending = map[string][]hold{}
 		}
-		r.Sending[emailKey]++
+		r.Sending[emailKey] = append(r.Sending[emailKey], hold{ID: id, Until: now.Add(holdTTL)})
 		return true
 	})
-	return room, err
+	return id, room, err
+}
+
+// lapse ends the holds of sends that were abandoned: one that was about to send
+// counts the address as shared with, any other frees its use.
+func lapse(r *record, now time.Time) bool {
+	changed := false
+	for emailKey, holds := range r.Sending {
+		kept := slices.DeleteFunc(slices.Clone(holds), func(h hold) bool {
+			if now.Before(h.Until) {
+				return false
+			}
+			if h.Going {
+				shareWith(r, emailKey, now)
+			}
+			return true
+		})
+		if len(kept) == len(holds) {
+			continue
+		}
+		changed = true
+		if len(kept) == 0 {
+			delete(r.Sending, emailKey)
+		} else {
+			r.Sending[emailKey] = kept
+		}
+	}
+	return changed
+}
+
+func shareWith(r *record, emailKey string, now time.Time) {
+	if !slices.Contains(r.SharedTo, emailKey) {
+		r.SharedTo = append(r.SharedTo, emailKey)
+		r.UpdatedAt = now
+		r.Revision++
+	}
+}
+
+// going marks a hold as one whose email may go from here on.
+func (s *Sharing) going(ctx context.Context, key, emailKey, id string) error {
+	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
+		i := slices.IndexFunc(r.Sending[emailKey], func(h hold) bool { return h.ID == id })
+		if i < 0 {
+			return false
+		}
+		r.Sending[emailKey][i].Going = true
+		return true
+	})
+	return err
 }
 
 // release ends one send's hold, and counts the address as shared with when the
 // email has gone, or may have.
-func (s *Sharing) release(ctx context.Context, key, emailKey string, delivered bool) error {
+func (s *Sharing) release(ctx context.Context, key, emailKey, id string, delivered bool) error {
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
-		if r.Sending[emailKey] > 1 {
-			r.Sending[emailKey]--
-		} else {
+		r.Sending[emailKey] = slices.DeleteFunc(r.Sending[emailKey], func(h hold) bool { return h.ID == id })
+		if len(r.Sending[emailKey]) == 0 {
 			delete(r.Sending, emailKey)
 		}
-		if delivered && !slices.Contains(r.SharedTo, emailKey) {
-			r.SharedTo = append(r.SharedTo, emailKey)
-			r.UpdatedAt = s.codes.now().UTC()
-			r.Revision++
+		if delivered {
+			shareWith(r, emailKey, s.codes.now().UTC())
 		}
 		return true
 	})

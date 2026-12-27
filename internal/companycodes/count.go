@@ -191,6 +191,11 @@ func (c *Codes) countCventEvent(ctx context.Context, claim *countClaim, eventUID
 		// r was read before the order lines, so they cover its registrations.
 		counted := len(r.RegisteredTo)
 		if _, err := c.store.update(ctx, c.store.recordKey(eventUID, r.UID), func(current *record) bool {
+			// A registration made since r was read may or may not be in the
+			// lines: the next pass counts it.
+			if len(current.RegisteredTo) != counted {
+				return false
+			}
 			if current.Used == used && current.Active == active {
 				changed := current.Counted != counted
 				current.Counted = counted
