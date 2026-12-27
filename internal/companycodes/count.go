@@ -121,7 +121,24 @@ func (c *Codes) countClaimed(ctx context.Context, claim *countClaim, eventUID st
 	return c.countEvent(ctx, claim, eventUID, codes)
 }
 
+// countEvent counts an event's codes, those of each Cvent event apart: an
+// event the platform maps to another Cvent event keeps the codes created on
+// the one before.
 func (c *Codes) countEvent(ctx context.Context, claim *countClaim, eventUID string, codes []*record) error {
+	byCvent := map[string][]*record{}
+	for _, r := range codes {
+		id := strings.ToLower(r.CventEventID)
+		byCvent[id] = append(byCvent[id], r)
+	}
+	var errs []error
+	for _, group := range byCvent {
+		errs = append(errs, c.countCventEvent(ctx, claim, eventUID, group))
+	}
+	return errors.Join(errs...)
+}
+
+// countCventEvent counts the codes of one Cvent event.
+func (c *Codes) countCventEvent(ctx context.Context, claim *countClaim, eventUID string, codes []*record) error {
 	cventID := codes[0].CventEventID
 	states, err := c.cvent.ListDiscountStates(ctx, cventID)
 	if err != nil {

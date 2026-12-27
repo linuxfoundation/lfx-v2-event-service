@@ -49,7 +49,7 @@ func StartServer(ctx context.Context, cfg *config.Config) error {
 }
 
 // startBackground runs reconciliation, contact checks, the Cvent webhook work,
-// index publishing, company code counts and publishing, confirmation emails and the event map's reads until the returned stop is called. Stop cancels them
+// index publishing, company code counts and publishing, confirmation emails and the event map's and event list's reads until the returned stop is called. Stop cancels them
 // and waits, bounded by the shutdown timeout, so no pass outlives the
 // dependencies it uses; it may be called more than once.
 func startBackground(ctx context.Context, cont *container.Container) func() {
@@ -83,6 +83,10 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 	if cont.Resolver != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.Resolver.RunDetails(ctx) }()
+	}
+	if cont.Resolver != nil && cont.ReadEventList {
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.Resolver.RunEventList(ctx) }()
 	}
 	if cont.EventMap != nil {
 		wg.Add(1)

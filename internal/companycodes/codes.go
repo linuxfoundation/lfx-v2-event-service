@@ -71,6 +71,12 @@ type Events interface {
 	CventEventID(eventUID string) (string, bool)
 }
 
+// Platform names the Cvent event of an LFX event that is not configured, when
+// codes may be issued for it. It answers from memory.
+type Platform interface {
+	ActiveCventEvent(eventUID string) (string, bool)
+}
+
 // Cvent is what company codes need of Cvent.
 type Cvent interface {
 	GetEvent(ctx context.Context, eventID string) (*cvent.Event, error)
@@ -115,8 +121,10 @@ type Code struct {
 type Codes struct {
 	store  *Store
 	events Events
-	cvent  Cvent
-	now    func() time.Time
+	// platform serves events that are not configured; nil serves none.
+	platform Platform
+	cvent    Cvent
+	now      func() time.Time
 }
 
 // New returns a Codes on the store, calling Cvent with client.
@@ -134,17 +142,44 @@ func today(now time.Time, timezone string) string {
 	return now.In(loc).Format(time.DateOnly)
 }
 
-// event returns the event a key is served under and its Cvent event.
+// WithPlatformEvents also issues codes for events that are not configured,
+// those platform names a Cvent event for.
+func (c *Codes) WithPlatformEvents(platform Platform) *Codes {
+	c.platform = platform
+	return c
+}
+
+// event returns the event a key is served under and the Cvent event a code is
+// created on. A configured key is answered by the configuration alone.
 func (c *Codes) event(key string) (string, string, error) {
-	uid, ok := c.events.ServedAs(key)
-	if !ok {
-		return "", "", ErrNotAvailable
+	if uid, ok := c.events.ServedAs(key); ok {
+		cventID, ok := c.events.CventEventID(uid)
+		if !ok {
+			return "", "", ErrNotAvailable
+		}
+		return uid, cventID, nil
 	}
-	cventID, ok := c.events.CventEventID(uid)
-	if !ok {
-		return "", "", ErrNotAvailable
+	if c.platform != nil {
+		if cventID, ok := c.platform.ActiveCventEvent(key); ok {
+			return key, cventID, nil
+		}
 	}
-	return uid, cventID, nil
+	return "", "", ErrNotAvailable
+}
+
+// recordsOf returns the event a key's records are kept under, and whether the
+// event is one codes are issued for now. Records name their own Cvent event,
+// so those of an event no longer issued for, such as one that has closed, are
+// still read. A configured event without a Cvent event has none.
+func (c *Codes) recordsOf(key string) (string, bool, error) {
+	eventUID, _, err := c.event(key)
+	if err == nil {
+		return eventUID, true, nil
+	}
+	if _, configured := c.events.ServedAs(key); configured {
+		return "", false, err
+	}
+	return key, false, nil
 }
 
 // Create issues a code. The same Idempotency-Key and request return the same
@@ -339,7 +374,7 @@ func (c *Codes) settled(r *record) (*Code, error) {
 
 // List returns the event's codes, newest first.
 func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
-	eventUID, _, err := c.event(eventKey)
+	eventUID, issued, err := c.recordsOf(eventKey)
 	if err != nil {
 		return nil, err
 	}
@@ -358,13 +393,17 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		}
 		out = append(out, code)
 	}
+	// An event codes are not issued for is answered only while it has some.
+	if !issued && len(out) == 0 {
+		return nil, ErrNotAvailable
+	}
 	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	return out, nil
 }
 
 // Get returns one code of one company. Another company's code is not found.
 func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, error) {
-	eventUID, _, err := c.event(eventKey)
+	eventUID, _, err := c.recordsOf(eventKey)
 	if err != nil {
 		return nil, err
 	}

@@ -65,6 +65,9 @@ type Container struct {
 	// Resolver finds served events, and reads configured events' details in
 	// the background.
 	Resolver *registration.Resolver
+	// ReadEventList says the resolver also reads the Cvent event list in the
+	// background, for company codes on events not configured.
+	ReadEventList bool
 
 	Service svc.Service
 
@@ -259,6 +262,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	var codes *companycodes.Codes
 	var codePublisher *companycodes.Publisher
+	var readEventList bool
 	switch {
 	case cfg.CompanyCodes && apiRegistrar != nil:
 		// A missing bucket stops startup, like a missing state bucket.
@@ -266,7 +270,14 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		if err != nil {
 			return fail(err)
 		}
-		svcImpl.WithCompanyCodes(companycodes.New(store, cfg.Registrations, cventClient))
+		api := companycodes.New(store, cfg.Registrations, cventClient)
+		// An event not configured is found in the platform's event table and
+		// the Cvent event list, which is then read in the background too.
+		if eventMap != nil {
+			api.WithPlatformEvents(resolver)
+			readEventList = true
+		}
+		svcImpl.WithCompanyCodes(api)
 		// Uses are counted on the background client's slower pace.
 		codes = companycodes.New(store, cfg.Registrations, backgroundClient)
 		codePublisher = companycodes.NewPublisher(store, indexing.NATSSender(natsClient.Conn()))
@@ -348,6 +359,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		EmailSender:    emails,
 		EventMap:       eventMap,
 		Resolver:       resolver,
+		ReadEventList:  readEventList,
 		Service:        svcImpl,
 		quotaGate:      sharedGate,
 	}, nil

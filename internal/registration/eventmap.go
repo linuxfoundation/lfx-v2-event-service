@@ -53,6 +53,9 @@ type EventMap struct {
 	// byCvent holds each mapped Cvent event's LFX event ID, by lower-case
 	// Cvent event ID.
 	byCvent map[string]string
+	// byEvent is byCvent the other way, for the LFX events the table gives
+	// exactly one Cvent event.
+	byEvent map[string]string
 	// readAt is when the map was last read; zero until it is.
 	readAt time.Time
 }
@@ -73,6 +76,19 @@ func (m *EventMap) EventUID(cventEventID string) (string, bool) {
 	defer m.mu.RUnlock()
 	uid, ok := m.byCvent[strings.ToLower(cventEventID)]
 	return uid, ok
+}
+
+// CventEventID returns the lower-case Cvent event ID the platform maps the LFX
+// event ID, matched exactly, to: false until the map is first read, for an
+// event it does not map, and for one it gives more than one Cvent event.
+func (m *EventMap) CventEventID(eventUID string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	cventID, ok := m.byEvent[eventUID]
+	return cventID, ok
 }
 
 // Run reads the map at once, then every interval, until ctx ends. A failed
@@ -110,10 +126,11 @@ func (m *EventMap) Refresh(ctx context.Context) error {
 		return err
 	}
 	byCvent, report := buildEventMap(rows)
+	byEvent := reverseEventMap(rows, byCvent)
 	m.mu.Lock()
 	first := m.readAt.IsZero()
 	changed := !maps.Equal(byCvent, m.byCvent)
-	m.byCvent, m.readAt = byCvent, m.now()
+	m.byCvent, m.byEvent, m.readAt = byCvent, byEvent, m.now()
 	m.mu.Unlock()
 	level := slog.LevelDebug
 	if first || changed {
@@ -122,6 +139,38 @@ func (m *EventMap) Refresh(ctx context.Context) error {
 	slog.Log(ctx, level, "event map read", "mapped", len(byCvent), "rows", len(rows),
 		"test", report.test, "invalid", report.invalid, "ambiguous", report.ambiguous)
 	return nil
+}
+
+// eventIDs returns a row's IDs as the map holds them, and whether both are
+// well formed.
+func eventIDs(r snowflake.EventMapping) (uid, cventID string, ok bool) {
+	uid, cventID = strings.TrimSpace(r.EventUID), strings.ToLower(strings.TrimSpace(r.CventEventID))
+	return uid, cventID, lfxEventUID.MatchString(uid) && cventEventUUID.MatchString(cventID)
+}
+
+// reverseEventMap maps each LFX event to its Cvent event, from the rows and
+// the map built of them. An LFX event the rows give several Cvent events, a
+// test event's row included, is left out, since which one it is cannot be
+// told, and so is one whose Cvent event byCvent does not give it.
+func reverseEventMap(rows []snowflake.EventMapping, byCvent map[string]string) map[string]string {
+	claims := make(map[string]map[string]struct{}, len(rows))
+	for _, r := range rows {
+		uid, cventID, ok := eventIDs(r)
+		if !ok {
+			continue
+		}
+		if claims[uid] == nil {
+			claims[uid] = map[string]struct{}{}
+		}
+		claims[uid][cventID] = struct{}{}
+	}
+	byEvent := make(map[string]string, len(byCvent))
+	for cventID, uid := range byCvent {
+		if len(claims[uid]) == 1 {
+			byEvent[uid] = cventID
+		}
+	}
+	return byEvent
 }
 
 // eventMapReport counts the rows left out of the map.
@@ -139,8 +188,8 @@ func buildEventMap(rows []snowflake.EventMapping) (map[string]string, eventMapRe
 	byCvent := make(map[string]string, len(rows))
 	claims := make(map[string]map[string]struct{}, len(rows))
 	for _, r := range rows {
-		uid, cventID := strings.TrimSpace(r.EventUID), strings.ToLower(strings.TrimSpace(r.CventEventID))
-		if !lfxEventUID.MatchString(uid) || !cventEventUUID.MatchString(cventID) {
+		uid, cventID, ok := eventIDs(r)
+		if !ok {
 			report.invalid++
 			continue
 		}
