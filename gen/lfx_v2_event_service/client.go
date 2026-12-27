@@ -33,6 +33,10 @@ type Client struct {
 	CreateCompanyCodeEndpoint          goa.Endpoint
 	ListCompanyCodesEndpoint           goa.Endpoint
 	GetCompanyCodeEndpoint             goa.Endpoint
+	ShareCompanyCodeEndpoint           goa.Endpoint
+	ListCompanyCodeSharesEndpoint      goa.Endpoint
+	ListEventCompanyCodeSharesEndpoint goa.Endpoint
+	ListMyCompanyCodesEndpoint         goa.Endpoint
 	ValidateCventWebhookEndpoint       goa.Endpoint
 	ReceiveCventWebhookEndpoint        goa.Endpoint
 	ReceiveCventWebhookRoutedEndpoint  goa.Endpoint
@@ -40,7 +44,7 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, shareCompanyCode, listCompanyCodeShares, listEventCompanyCodeShares, listMyCompanyCodes, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                      livez,
 		ReadyzEndpoint:                     readyz,
@@ -59,6 +63,10 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, createReg
 		CreateCompanyCodeEndpoint:          createCompanyCode,
 		ListCompanyCodesEndpoint:           listCompanyCodes,
 		GetCompanyCodeEndpoint:             getCompanyCode,
+		ShareCompanyCodeEndpoint:           shareCompanyCode,
+		ListCompanyCodeSharesEndpoint:      listCompanyCodeShares,
+		ListEventCompanyCodeSharesEndpoint: listEventCompanyCodeShares,
+		ListMyCompanyCodesEndpoint:         listMyCompanyCodes,
 		ValidateCventWebhookEndpoint:       validateCventWebhook,
 		ReceiveCventWebhookEndpoint:        receiveCventWebhook,
 		ReceiveCventWebhookRoutedEndpoint:  receiveCventWebhookRouted,
@@ -378,6 +386,81 @@ func (c *Client) GetCompanyCode(ctx context.Context, p *GetCompanyCodePayload) (
 		return
 	}
 	return ires.(*CompanyCode), nil
+}
+
+// ShareCompanyCode calls the "share-company-code" endpoint of the
+// "lfx_v2_event_service" service.
+// ShareCompanyCode may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): Company codes are off or not available for this event, or there is no such code
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - "BadRequest" (type *BadRequestError): The addresses or message are not valid
+//   - "Conflict" (type *ConflictError): idempotency_conflict, or code_not_shareable for an inactive code
+//   - "RateLimited" (type *RateLimitedError): Too many shares for this company; retry after the given delay
+//   - error: internal error
+func (c *Client) ShareCompanyCode(ctx context.Context, p *ShareCompanyCodePayload) (res *CompanyCodeShareResult, err error) {
+	var ires any
+	ires, err = c.ShareCompanyCodeEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*CompanyCodeShareResult), nil
+}
+
+// ListCompanyCodeShares calls the "list-company-code-shares" endpoint of the
+// "lfx_v2_event_service" service.
+// ListCompanyCodeShares may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): Company codes are off or not available for this event, or there is no such code
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) ListCompanyCodeShares(ctx context.Context, p *ListCompanyCodeSharesPayload) (res *CompanyCodeShareList, err error) {
+	var ires any
+	ires, err = c.ListCompanyCodeSharesEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*CompanyCodeShareList), nil
+}
+
+// ListEventCompanyCodeShares calls the "list-event-company-code-shares"
+// endpoint of the "lfx_v2_event_service" service.
+// ListEventCompanyCodeShares may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): Company codes are off or not available for this event, or there is no such code
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) ListEventCompanyCodeShares(ctx context.Context, p *ListEventCompanyCodeSharesPayload) (res *CompanyCodeShareList, err error) {
+	var ires any
+	ires, err = c.ListEventCompanyCodeSharesEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*CompanyCodeShareList), nil
+}
+
+// ListMyCompanyCodes calls the "list-my-company-codes" endpoint of the
+// "lfx_v2_event_service" service.
+// ListMyCompanyCodes may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): Company codes are off or not available for this event, or there is no such code
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) ListMyCompanyCodes(ctx context.Context, p *ListMyCompanyCodesPayload) (res *MyCompanyCodeList, err error) {
+	var ires any
+	ires, err = c.ListMyCompanyCodesEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*MyCompanyCodeList), nil
 }
 
 // ValidateCventWebhook calls the "validate-cvent-webhook" endpoint of the

@@ -36,6 +36,10 @@ type Server struct {
 	CreateCompanyCode          http.Handler
 	ListCompanyCodes           http.Handler
 	GetCompanyCode             http.Handler
+	ShareCompanyCode           http.Handler
+	ListCompanyCodeShares      http.Handler
+	ListEventCompanyCodeShares http.Handler
+	ListMyCompanyCodes         http.Handler
 	ValidateCventWebhook       http.Handler
 	ReceiveCventWebhook        http.Handler
 	ReceiveCventWebhookRouted  http.Handler
@@ -85,6 +89,10 @@ func New(
 			{"CreateCompanyCode", "POST", "/events/{event_uid}/company-codes"},
 			{"ListCompanyCodes", "GET", "/events/{event_uid}/company-codes"},
 			{"GetCompanyCode", "GET", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}"},
+			{"ShareCompanyCode", "POST", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares"},
+			{"ListCompanyCodeShares", "GET", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares"},
+			{"ListEventCompanyCodeShares", "GET", "/events/{event_uid}/company-codes/{uid}/shares"},
+			{"ListMyCompanyCodes", "GET", "/me/company-codes"},
 			{"ValidateCventWebhook", "GET", "/webhooks/cvent"},
 			{"ReceiveCventWebhook", "POST", "/webhooks/cvent"},
 			{"ReceiveCventWebhookRouted", "POST", "/webhooks/cvent/{*route}"},
@@ -106,6 +114,10 @@ func New(
 		CreateCompanyCode:          NewCreateCompanyCodeHandler(e.CreateCompanyCode, mux, decoder, encoder, errhandler, formatter),
 		ListCompanyCodes:           NewListCompanyCodesHandler(e.ListCompanyCodes, mux, decoder, encoder, errhandler, formatter),
 		GetCompanyCode:             NewGetCompanyCodeHandler(e.GetCompanyCode, mux, decoder, encoder, errhandler, formatter),
+		ShareCompanyCode:           NewShareCompanyCodeHandler(e.ShareCompanyCode, mux, decoder, encoder, errhandler, formatter),
+		ListCompanyCodeShares:      NewListCompanyCodeSharesHandler(e.ListCompanyCodeShares, mux, decoder, encoder, errhandler, formatter),
+		ListEventCompanyCodeShares: NewListEventCompanyCodeSharesHandler(e.ListEventCompanyCodeShares, mux, decoder, encoder, errhandler, formatter),
+		ListMyCompanyCodes:         NewListMyCompanyCodesHandler(e.ListMyCompanyCodes, mux, decoder, encoder, errhandler, formatter),
 		ValidateCventWebhook:       NewValidateCventWebhookHandler(e.ValidateCventWebhook, mux, decoder, encoder, errhandler, formatter),
 		ReceiveCventWebhook:        NewReceiveCventWebhookHandler(e.ReceiveCventWebhook, mux, decoder, encoder, errhandler, formatter),
 		ReceiveCventWebhookRouted:  NewReceiveCventWebhookRoutedHandler(e.ReceiveCventWebhookRouted, mux, decoder, encoder, errhandler, formatter),
@@ -134,6 +146,10 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.CreateCompanyCode = m(s.CreateCompanyCode)
 	s.ListCompanyCodes = m(s.ListCompanyCodes)
 	s.GetCompanyCode = m(s.GetCompanyCode)
+	s.ShareCompanyCode = m(s.ShareCompanyCode)
+	s.ListCompanyCodeShares = m(s.ListCompanyCodeShares)
+	s.ListEventCompanyCodeShares = m(s.ListEventCompanyCodeShares)
+	s.ListMyCompanyCodes = m(s.ListMyCompanyCodes)
 	s.ValidateCventWebhook = m(s.ValidateCventWebhook)
 	s.ReceiveCventWebhook = m(s.ReceiveCventWebhook)
 	s.ReceiveCventWebhookRouted = m(s.ReceiveCventWebhookRouted)
@@ -161,6 +177,10 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountCreateCompanyCodeHandler(mux, h.CreateCompanyCode)
 	MountListCompanyCodesHandler(mux, h.ListCompanyCodes)
 	MountGetCompanyCodeHandler(mux, h.GetCompanyCode)
+	MountShareCompanyCodeHandler(mux, h.ShareCompanyCode)
+	MountListCompanyCodeSharesHandler(mux, h.ListCompanyCodeShares)
+	MountListEventCompanyCodeSharesHandler(mux, h.ListEventCompanyCodeShares)
+	MountListMyCompanyCodesHandler(mux, h.ListMyCompanyCodes)
 	MountValidateCventWebhookHandler(mux, h.ValidateCventWebhook)
 	MountReceiveCventWebhookHandler(mux, h.ReceiveCventWebhook)
 	MountReceiveCventWebhookRoutedHandler(mux, h.ReceiveCventWebhookRouted)
@@ -1047,6 +1067,222 @@ func NewGetCompanyCodeHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "get-company-code")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountShareCompanyCodeHandler configures the mux to serve the
+// "lfx_v2_event_service" service "share-company-code" endpoint.
+func MountShareCompanyCodeHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares", f)
+}
+
+// NewShareCompanyCodeHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service "share-company-code"
+// endpoint.
+func NewShareCompanyCodeHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeShareCompanyCodeRequest(mux, decoder)
+		encodeResponse = EncodeShareCompanyCodeResponse(encoder)
+		encodeError    = EncodeShareCompanyCodeError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "share-company-code")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountListCompanyCodeSharesHandler configures the mux to serve the
+// "lfx_v2_event_service" service "list-company-code-shares" endpoint.
+func MountListCompanyCodeSharesHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares", f)
+}
+
+// NewListCompanyCodeSharesHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service
+// "list-company-code-shares" endpoint.
+func NewListCompanyCodeSharesHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeListCompanyCodeSharesRequest(mux, decoder)
+		encodeResponse = EncodeListCompanyCodeSharesResponse(encoder)
+		encodeError    = EncodeListCompanyCodeSharesError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "list-company-code-shares")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountListEventCompanyCodeSharesHandler configures the mux to serve the
+// "lfx_v2_event_service" service "list-event-company-code-shares" endpoint.
+func MountListEventCompanyCodeSharesHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/events/{event_uid}/company-codes/{uid}/shares", f)
+}
+
+// NewListEventCompanyCodeSharesHandler creates a HTTP handler which loads the
+// HTTP request and calls the "lfx_v2_event_service" service
+// "list-event-company-code-shares" endpoint.
+func NewListEventCompanyCodeSharesHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeListEventCompanyCodeSharesRequest(mux, decoder)
+		encodeResponse = EncodeListEventCompanyCodeSharesResponse(encoder)
+		encodeError    = EncodeListEventCompanyCodeSharesError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "list-event-company-code-shares")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountListMyCompanyCodesHandler configures the mux to serve the
+// "lfx_v2_event_service" service "list-my-company-codes" endpoint.
+func MountListMyCompanyCodesHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/me/company-codes", f)
+}
+
+// NewListMyCompanyCodesHandler creates a HTTP handler which loads the HTTP
+// request and calls the "lfx_v2_event_service" service "list-my-company-codes"
+// endpoint.
+func NewListMyCompanyCodesHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeListMyCompanyCodesRequest(mux, decoder)
+		encodeResponse = EncodeListMyCompanyCodesResponse(encoder)
+		encodeError    = EncodeListMyCompanyCodesError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "list-my-company-codes")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

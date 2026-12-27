@@ -189,7 +189,9 @@ type CreateRequest struct {
 	Contact *ContactDetails
 	// Admit runs once a submission is known to be new, before Cvent is read.
 	// An error ends the request with nothing recorded.
-	Admit func() error
+	// Redeemed, if set, is told of the new attempt that registers with code.
+	Redeemed func(ctx context.Context, a *attempts.Attempt, code string)
+	Admit    func() error
 }
 
 // Registrar creates registrations in Cvent, recording each attempt first.
@@ -378,6 +380,11 @@ func (r *Registrar) Register(ctx context.Context, who Registrant, req CreateRequ
 		a = r.confirmInRequest(ctx, a)
 	}
 	took := time.Since(start)
+	// Only the attempt this submission made, and only when it takes the code:
+	// not a reservation another submission holds, nor a free ticket.
+	if uid != "" && a != nil && a.Progress.Discount.Step != "" && req.Redeemed != nil {
+		req.Redeemed(context.WithoutCancel(ctx), a, code)
+	}
 	if uid != "" {
 		// One line per new submission, so Cvent usage can be read per
 		// registration from the logs as well as from the metric.

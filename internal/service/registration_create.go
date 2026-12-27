@@ -64,7 +64,10 @@ func (s *Service) CreateRegistration(ctx context.Context, p *svc.CreateRegistrat
 				DiscountCode:       deref(p.DiscountCode),
 			},
 			Attribution: p.Attribution,
-			Contact:     contactDetails(p.Contact),
+			Redeemed: func(ctx context.Context, a *attempts.Attempt, code string) {
+				s.redeemed(ctx, a, code, principal.Email)
+			},
+			Contact: contactDetails(p.Contact),
 			// Checked after a replay, which is answered from the store, so a
 			// recorded attempt can still be read back.
 			Admit: func() error {

@@ -48,28 +48,42 @@ const (
 // casRetries bounds retrying a record write that lost a race.
 const casRetries = 8
 
-// record is one company code as stored. Code is sealed. The issuer is kept
-// only as a keyed hash, which says whether a known principal issued the code.
+// record is one company code as stored. Code is sealed, and so are the
+// issuer's username and name, which staff read. The issuer's keyed hash says
+// whether a known principal issued the code.
 type record struct {
-	Version          int       `json:"v"`
-	UID              string    `json:"uid"`
-	EventUID         string    `json:"event_uid"`
-	CventEventID     string    `json:"cvent_event_id"`
-	EventSlug        string    `json:"event_slug"`
-	EventName        string    `json:"event_name"`
-	CompanyUID       string    `json:"company_uid"`
-	CompanyName      string    `json:"company_name"`
-	Method           string    `json:"method"`
-	Value            float64   `json:"value"`
-	Currency         string    `json:"currency,omitempty"`
-	Capacity         int       `json:"capacity"`
-	Used             int       `json:"used"`
-	ExpiresOn        string    `json:"expires_on"`
-	Timezone         string    `json:"timezone,omitempty"`
-	Active           bool      `json:"active"`
-	CodeHint         string    `json:"code_hint"`
-	Code             string    `json:"code"`
-	CreatedByHash    string    `json:"created_by_hash"`
+	Version       int     `json:"v"`
+	UID           string  `json:"uid"`
+	EventUID      string  `json:"event_uid"`
+	CventEventID  string  `json:"cvent_event_id"`
+	EventSlug     string  `json:"event_slug"`
+	EventName     string  `json:"event_name"`
+	CompanyUID    string  `json:"company_uid"`
+	CompanyName   string  `json:"company_name"`
+	Method        string  `json:"method"`
+	Value         float64 `json:"value"`
+	Currency      string  `json:"currency,omitempty"`
+	Capacity      int     `json:"capacity"`
+	Used          int     `json:"used"`
+	ExpiresOn     string  `json:"expires_on"`
+	Timezone      string  `json:"timezone,omitempty"`
+	Active        bool    `json:"active"`
+	CodeHint      string  `json:"code_hint"`
+	Code          string  `json:"code"`
+	CreatedByHash string  `json:"created_by_hash"`
+	IssuedBy      string  `json:"issued_by,omitempty"`
+	IssuedByName  string  `json:"issued_by_name,omitempty"`
+	// SharedTo and RegisteredTo are the keyed hashes of the addresses the code
+	// was shared with, and of those of them who registered. Sending holds the
+	// sends in flight to an address, each a use for it meanwhile.
+	SharedTo     []string `json:"shared_to,omitempty"`
+	RegisteredTo []string `json:"registered_to,omitempty"`
+	// Counted is how many of RegisteredTo there were when Used was last
+	// counted: later ones are not in Used yet.
+	Counted int               `json:"counted,omitempty"`
+	Sending map[string][]hold `json:"sending,omitempty"`
+	// PurgedShared is how many of SharedTo retention has deleted.
+	PurgedShared     int       `json:"purged_shared,omitempty"`
 	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
 	DiscountID       string    `json:"discount_id,omitempty"`
 	State            string    `json:"state"`

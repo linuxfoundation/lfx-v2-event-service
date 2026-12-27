@@ -930,6 +930,112 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("share-company-code", func() {
+		dsl.Description("Email one of a company's codes to addresses on the company's domains (#168). Only " +
+			"when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key " +
+			"and request send nothing twice.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			dsl.Attribute("idempotency_key", dsl.String, "Makes a repeated request send nothing twice", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("5a0c1c3e-6b2f-4b55-9a1a-2c6f0f7d9e10")
+			})
+			companyCodeEventUID()
+			companyCodeCompanyUID()
+			companyCodeRecordUID()
+			dsl.Attribute("emails", dsl.ArrayOf(dsl.String, func() { dsl.MaxLength(254) }), "The recipients", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(20)
+				dsl.Example([]string{"jane@example.com"})
+			})
+			dsl.Attribute("message", dsl.String, "A plain-text note from the sender", func() {
+				dsl.MaxLength(500)
+			})
+			dsl.Required("idempotency_key", "event_uid", "company_uid", "uid", "emails")
+		})
+		dsl.Result(CompanyCodeShareResult)
+		companyCodeErrors()
+		dsl.Error("BadRequest", BadRequestError, "The addresses or message are not valid")
+		dsl.Error("Conflict", ConflictError, "idempotency_conflict, or code_not_shareable for an inactive code")
+		dsl.Error("RateLimited", RateLimitedError, "Too many shares for this company; retry after the given delay")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("emails")
+				dsl.Attribute("message")
+				dsl.Required("emails")
+			})
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+		})
+	})
+
+	dsl.Method("list-company-code-shares", func() {
+		dsl.Description("Who a company's code was shared with, newest first (#168). Heimdall admits the " +
+			"company's writers and auditors; a code of another company is 404.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			companyCodeEventUID()
+			companyCodeCompanyUID()
+			companyCodeRecordUID()
+			dsl.Required("event_uid", "company_uid", "uid")
+		})
+		dsl.Result(CompanyCodeShareList)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
+	dsl.Method("list-event-company-code-shares", func() {
+		dsl.Description("Who a code was shared with, for staff (#168). Heimdall admits only who may issue codes.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			companyCodeEventUID()
+			companyCodeRecordUID()
+			dsl.Required("event_uid", "uid")
+		})
+		dsl.Result(CompanyCodeShareList)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/company-codes/{uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
+	dsl.Method("list-my-company-codes", func() {
+		dsl.Description("The active codes with uses left that were shared with the caller's verified email " +
+			"addresses (#168). Any signed-in user; only their own codes are answered.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+		})
+		dsl.Result(MyCompanyCodeList)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/me/company-codes")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
 	dsl.Method("validate-cvent-webhook", func() {
 		dsl.Description("Cvent's check of the webhook endpoint, sent when a webhook configuration is " +
 			"activated or validated. It answers 200 when the Authorization header holds the configured " +
@@ -1016,8 +1122,77 @@ var CompanyCode = dsl.Type("CompanyCode", func() {
 	dsl.Attribute("code", dsl.String, "The discount code. Do not log it or send it to analytics.", func() {
 		dsl.Example("LFX-EXAMPLE")
 	})
+	dsl.Attribute("shared_count", dsl.Int, "How many addresses the code was shared with")
+	dsl.Attribute("issued_by", CompanyCodeIssuer, "Who issued it; only the issuer routes (create and list) say")
 	dsl.Required("uid", "event_uid", "event_slug", "event_name", "company_uid", "company_name", "method", "value",
-		"currency", "capacity", "used", "expires_on", "active", "code_hint", "created_at", "updated_at", "code")
+		"currency", "capacity", "used", "expires_on", "active", "code_hint", "created_at", "updated_at", "code",
+		"shared_count")
+})
+
+// CompanyCodeIssuer is who issued a company code.
+var CompanyCodeIssuer = dsl.Type("CompanyCodeIssuer", func() {
+	dsl.Attribute("username", dsl.String, "LFID username")
+	dsl.Attribute("name", dsl.String, "Name, empty when the profile gave none")
+	dsl.Required("username", "name")
+})
+
+// CompanyCodeShareResult is what became of each recipient of a share.
+var CompanyCodeShareResult = dsl.Type("CompanyCodeShareResult", func() {
+	dsl.Attribute("sent", dsl.ArrayOf(dsl.String), "Addresses the code was emailed to")
+	dsl.Attribute("refused", dsl.ArrayOf(CompanyCodeRefusal), "Addresses it was not sent to")
+	dsl.Required("sent", "refused")
+})
+
+// CompanyCodeRefusal is a recipient a code was not sent to.
+var CompanyCodeRefusal = dsl.Type("CompanyCodeRefusal", func() {
+	dsl.Attribute("email", dsl.String, "The address")
+	dsl.Attribute("reason", dsl.String, "Why", func() { dsl.Enum("not_company_domain", "over_capacity", "invalid") })
+	dsl.Required("email", "reason")
+})
+
+// CompanyCodeShareList is who a code was shared with.
+var CompanyCodeShareList = dsl.Type("CompanyCodeShareList", func() {
+	dsl.Attribute("shares", dsl.ArrayOf(CompanyCodeShare), "Newest first")
+	dsl.Required("shares")
+})
+
+// CompanyCodeShare is one recipient of a code.
+var CompanyCodeShare = dsl.Type("CompanyCodeShare", func() {
+	dsl.Attribute("email", dsl.String, "The recipient")
+	dsl.Attribute("sent_at", dsl.String, "When it was last sent", func() { dsl.Format(dsl.FormatDateTime) })
+	dsl.Attribute("sent_by_name", dsl.String, "Who sent it")
+	dsl.Attribute("status", dsl.String, "registered once a registration made in LFX used the code with this address",
+		func() { dsl.Enum("sent", "registered") })
+	dsl.Required("email", "sent_at", "sent_by_name", "status")
+})
+
+// MyCompanyCodeList is the codes shared with the caller.
+var MyCompanyCodeList = dsl.Type("MyCompanyCodeList", func() {
+	dsl.Attribute("codes", dsl.ArrayOf(MyCompanyCode), "Soonest to expire first")
+	dsl.Required("codes")
+})
+
+// MyCompanyCode is a code shared with the caller.
+var MyCompanyCode = dsl.Type("MyCompanyCode", func() {
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
+	dsl.Attribute("event_name", dsl.String, "Event name")
+	dsl.Attribute("start", dsl.String, "Event start, empty when unknown")
+	dsl.Attribute("end", dsl.String, "Event end, empty when unknown")
+	dsl.Attribute("discount", CompanyCodeDiscount)
+	dsl.Attribute("expires_at", dsl.String, "The last day the code works", func() { dsl.Format(dsl.FormatDate) })
+	dsl.Attribute("company_name", dsl.String, "The company that shared it")
+	dsl.Attribute("register_url", dsl.String, "The registration page with the code. Do not log it.", func() {
+		dsl.Example("https://app.example.com/events/summit/register?code=LFX-EXAMPLE")
+	})
+	dsl.Required("event_uid", "event_name", "start", "end", "discount", "expires_at", "company_name", "register_url")
+})
+
+// CompanyCodeDiscount is what a code takes off.
+var CompanyCodeDiscount = dsl.Type("CompanyCodeDiscount", func() {
+	dsl.Attribute("method", dsl.String, "percent or amount", func() { dsl.Enum("percent", "amount") })
+	dsl.Attribute("value", dsl.Float64, "The percentage, or the amount in major units")
+	dsl.Attribute("currency", dsl.String, "ISO 4217 currency of an amount; empty for a percentage")
+	dsl.Required("method", "value", "currency")
 })
 
 // CompanyCodeList is an event's company codes.
@@ -1503,7 +1678,7 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
 		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
-			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered")
+			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {
@@ -1562,3 +1737,30 @@ var UnprocessableError = dsl.Type("UnprocessableError", func() {
 	})
 	dsl.Required("code", "message")
 })
+
+func bearerToken() {
+	dsl.Token("bearer_token", dsl.String, "JWT token issued by Heimdall", func() {
+		dsl.Example("eyJhbGci...")
+	})
+}
+
+func companyCodeEventUID() {
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID", func() {
+		dsl.MinLength(1)
+		dsl.Example("7cad5a8d-19d0-41a4-81a6-043453daf9ee")
+	})
+}
+
+func companyCodeCompanyUID() {
+	dsl.Attribute("company_uid", dsl.String, "The company's 18-character Salesforce account id", func() {
+		dsl.Pattern(companyUIDPattern)
+		dsl.Example("0014100000Te2QKAAZ")
+	})
+}
+
+func companyCodeRecordUID() {
+	dsl.Attribute("uid", dsl.String, "Company code record UID", func() {
+		dsl.Format(dsl.FormatUUID)
+		dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
+	})
+}

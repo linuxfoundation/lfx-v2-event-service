@@ -94,6 +94,26 @@ func GetCompanyCodeLfxV2EventServicePath(eventUID string, companyUID string, uid
 	return fmt.Sprintf("/events/%v/companies/%v/company-codes/%v", eventUID, companyUID, uid)
 }
 
+// ShareCompanyCodeLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service share-company-code HTTP endpoint.
+func ShareCompanyCodeLfxV2EventServicePath(eventUID string, companyUID string, uid string) string {
+	return fmt.Sprintf("/events/%v/companies/%v/company-codes/%v/shares", eventUID, companyUID, uid)
+}
+
+// ListCompanyCodeSharesLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service list-company-code-shares HTTP endpoint.
+func ListCompanyCodeSharesLfxV2EventServicePath(eventUID string, companyUID string, uid string) string {
+	return fmt.Sprintf("/events/%v/companies/%v/company-codes/%v/shares", eventUID, companyUID, uid)
+}
+
+// ListEventCompanyCodeSharesLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service list-event-company-code-shares HTTP endpoint.
+func ListEventCompanyCodeSharesLfxV2EventServicePath(eventUID string, uid string) string {
+	return fmt.Sprintf("/events/%v/company-codes/%v/shares", eventUID, uid)
+}
+
+// ListMyCompanyCodesLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service list-my-company-codes HTTP endpoint.
+func ListMyCompanyCodesLfxV2EventServicePath() string {
+	return "/me/company-codes"
+}
+
 // ValidateCventWebhookLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service validate-cvent-webhook HTTP endpoint.
 func ValidateCventWebhookLfxV2EventServicePath() string {
 	return "/webhooks/cvent"

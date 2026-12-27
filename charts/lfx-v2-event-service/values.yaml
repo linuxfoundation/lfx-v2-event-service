@@ -149,7 +149,7 @@ nats:
     name: event-company-codes
     history: 1
     storage: file
-    maxValueSize: 16384
+    maxValueSize: 524288  # 512KiB: a record names each address its code was shared with
     maxBytes: 268435456  # 256MiB
     compression: true
     replicas: 1
@@ -424,6 +424,12 @@ companyCodes:
   issuer:
     object: team:events
     relation: member
+  # A company's admins also email a code to people on the company's domains, and
+  # those people read it at GET /me/company-codes. registerBaseURL is the https
+  # site the email links to (COMPANY_CODES_REGISTER_BASE_URL); empty uses the
+  # site of confirmationEmail.myEventsURL, and with neither, sharing answers 503.
+  # Company domains are read from the member service.
+  registerBaseURL: ""
 
 # confirmationEmail sends the LFX confirmation email of each registration made here once
 # Cvent confirms it, through lfx-v2-email-service (CONFIRMATION_EMAIL_ENABLED; see the

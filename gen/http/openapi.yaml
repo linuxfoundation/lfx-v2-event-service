@@ -108,6 +108,7 @@ paths:
                             - created_at
                             - updated_at
                             - code
+                            - shared_count
                 "401":
                     description: 'Unauthorized: Missing or invalid token'
                     schema:
@@ -129,6 +130,190 @@ paths:
                         required:
                             - code
                             - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-company-code-shares lfx_v2_event_service
+            description: Who a company's code was shared with, newest first (#168). Heimdall admits the company's writers and auditors; a code of another company is 404.
+            operationId: lfx_v2_event_service#list-company-code-shares
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeShareList'
+                        required:
+                            - shares
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: share-company-code lfx_v2_event_service
+            description: Email one of a company's codes to addresses on the company's domains (#168). Only when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key and request send nothing twice.
+            operationId: lfx_v2_event_service#share-company-code
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+                - name: Idempotency-Key
+                  in: header
+                  description: Makes a repeated request send nothing twice
+                  required: true
+                  type: string
+                  maxLength: 255
+                  minLength: 1
+                - name: Share-Company-CodeRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceShareCompanyCodeRequestBody'
+                    required:
+                        - emails
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeShareResult'
+                        required:
+                            - sent
+                            - refused
+                "400":
+                    description: 'BadRequest: The addresses or message are not valid'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: idempotency_conflict, or code_not_shareable for an inactive code'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many shares for this company; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
                 "500":
                     description: 'InternalServerError: Unexpected error'
                     schema:
@@ -264,6 +449,7 @@ paths:
                             - created_at
                             - updated_at
                             - code
+                            - shared_count
                 "400":
                     description: 'BadRequest: The discount, number of uses, date or another value is not valid'
                     schema:
@@ -311,6 +497,72 @@ paths:
                             description: Seconds to wait before retrying
                             type: integer
                             format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/company-codes/{uid}/shares:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-event-company-code-shares lfx_v2_event_service
+            description: Who a code was shared with, for staff (#168). Heimdall admits only who may issue codes.
+            operationId: lfx_v2_event_service#list-event-company-code-shares
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeShareList'
+                        required:
+                            - shares
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
                 "500":
                     description: 'InternalServerError: Unexpected error'
                     schema:
@@ -940,6 +1192,59 @@ paths:
                             - message
                 "503":
                     description: 'UpstreamUnavailable: A Cvent event ID or link code could not be matched because Cvent could not be read; retry later'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /me/company-codes:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-my-company-codes lfx_v2_event_service
+            description: The active codes with uses left that were shared with the caller's verified email addresses (#168). Any signed-in user; only their own codes are answered.
+            operationId: lfx_v2_event_service#list-my-company-codes
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/MyCompanyCodeList'
+                        required:
+                            - codes
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
                     schema:
                         $ref: '#/definitions/UpstreamUnavailableError'
                         required:
@@ -1618,6 +1923,8 @@ definitions:
                 description: The last day the code works
                 example: "1983-08-13"
                 format: date
+            issued_by:
+                $ref: '#/definitions/CompanyCodeIssuer'
             method:
                 type: string
                 description: percent or amount
@@ -1625,6 +1932,11 @@ definitions:
                 enum:
                     - percent
                     - amount
+            shared_count:
+                type: integer
+                description: How many addresses the code was shared with
+                example: 5538345020209675140
+                format: int64
             uid:
                 type: string
                 description: Record UID
@@ -1657,7 +1969,11 @@ definitions:
             event_slug: Atque aut ut consequatur asperiores vitae mollitia.
             event_uid: Voluptatibus ea unde voluptatem aspernatur.
             expires_on: "1983-08-13"
+            issued_by:
+                name: Enim nemo veritatis quis corporis.
+                username: Molestiae ut.
             method: amount
+            shared_count: 5538345020209675140
             uid: Ut iusto.
             updated_at: "1988-11-30T11:28:53Z"
             used: 3253620791950113049
@@ -1680,6 +1996,53 @@ definitions:
             - created_at
             - updated_at
             - code
+            - shared_count
+    CompanyCodeDiscount:
+        title: CompanyCodeDiscount
+        type: object
+        properties:
+            currency:
+                type: string
+                description: ISO 4217 currency of an amount; empty for a percentage
+                example: Fugit vero sit inventore.
+            method:
+                type: string
+                description: percent or amount
+                example: percent
+                enum:
+                    - percent
+                    - amount
+            value:
+                type: number
+                description: The percentage, or the amount in major units
+                example: 0.8381511571664888
+                format: double
+        example:
+            currency: Fugit vero sit inventore.
+            method: percent
+            value: 0.8381511571664888
+        required:
+            - method
+            - value
+            - currency
+    CompanyCodeIssuer:
+        title: CompanyCodeIssuer
+        type: object
+        properties:
+            name:
+                type: string
+                description: Name, empty when the profile gave none
+                example: Enim nemo veritatis quis corporis.
+            username:
+                type: string
+                description: LFID username
+                example: Molestiae ut.
+        example:
+            name: Enim nemo veritatis quis corporis.
+            username: Molestiae ut.
+        required:
+            - username
+            - name
     CompanyCodeList:
         title: CompanyCodeList
         type: object
@@ -1702,7 +2065,11 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      issued_by:
+                        name: Enim nemo veritatis quis corporis.
+                        username: Molestiae ut.
                       method: amount
+                      shared_count: 559186810968231601
                       uid: Optio corrupti officiis odit accusamus qui.
                       updated_at: "2014-07-15T02:20:09Z"
                       used: 2207402694471650013
@@ -1719,7 +2086,11 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      issued_by:
+                        name: Enim nemo veritatis quis corporis.
+                        username: Molestiae ut.
                       method: amount
+                      shared_count: 559186810968231601
                       uid: Optio corrupti officiis odit accusamus qui.
                       updated_at: "2014-07-15T02:20:09Z"
                       used: 2207402694471650013
@@ -1736,7 +2107,11 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      issued_by:
+                        name: Enim nemo veritatis quis corporis.
+                        username: Molestiae ut.
                       method: amount
+                      shared_count: 559186810968231601
                       uid: Optio corrupti officiis odit accusamus qui.
                       updated_at: "2014-07-15T02:20:09Z"
                       used: 2207402694471650013
@@ -1755,7 +2130,11 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  issued_by:
+                    name: Enim nemo veritatis quis corporis.
+                    username: Molestiae ut.
                   method: amount
+                  shared_count: 559186810968231601
                   uid: Optio corrupti officiis odit accusamus qui.
                   updated_at: "2014-07-15T02:20:09Z"
                   used: 2207402694471650013
@@ -1772,7 +2151,11 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  issued_by:
+                    name: Enim nemo veritatis quis corporis.
+                    username: Molestiae ut.
                   method: amount
+                  shared_count: 559186810968231601
                   uid: Optio corrupti officiis odit accusamus qui.
                   updated_at: "2014-07-15T02:20:09Z"
                   used: 2207402694471650013
@@ -1789,13 +2172,138 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  issued_by:
+                    name: Enim nemo veritatis quis corporis.
+                    username: Molestiae ut.
                   method: amount
+                  shared_count: 559186810968231601
                   uid: Optio corrupti officiis odit accusamus qui.
                   updated_at: "2014-07-15T02:20:09Z"
                   used: 2207402694471650013
                   value: 0.3041964483569568
         required:
             - codes
+    CompanyCodeRefusal:
+        title: CompanyCodeRefusal
+        type: object
+        properties:
+            email:
+                type: string
+                description: The address
+                example: Quibusdam officiis debitis laborum.
+            reason:
+                type: string
+                description: Why
+                example: over_capacity
+                enum:
+                    - not_company_domain
+                    - over_capacity
+                    - invalid
+        example:
+            email: Quibusdam officiis debitis laborum.
+            reason: over_capacity
+        required:
+            - email
+            - reason
+    CompanyCodeShare:
+        title: CompanyCodeShare
+        type: object
+        properties:
+            email:
+                type: string
+                description: The recipient
+                example: Magnam quia voluptas sapiente ut enim consequatur.
+            sent_at:
+                type: string
+                description: When it was last sent
+                example: "2012-12-25T22:29:13Z"
+                format: date-time
+            sent_by_name:
+                type: string
+                description: Who sent it
+                example: Nam quia sed id.
+            status:
+                type: string
+                description: registered once a registration made in LFX used the code with this address
+                example: registered
+                enum:
+                    - sent
+                    - registered
+        example:
+            email: Magnam quia voluptas sapiente ut enim consequatur.
+            sent_at: "2012-12-25T22:29:13Z"
+            sent_by_name: Nam quia sed id.
+            status: registered
+        required:
+            - email
+            - sent_at
+            - sent_by_name
+            - status
+    CompanyCodeShareList:
+        title: CompanyCodeShareList
+        type: object
+        properties:
+            shares:
+                type: array
+                items:
+                    $ref: '#/definitions/CompanyCodeShare'
+                description: Newest first
+                example:
+                    - email: Magnam quia voluptas sapiente ut enim consequatur.
+                      sent_at: "2012-12-25T22:29:13Z"
+                      sent_by_name: Nam quia sed id.
+                      status: registered
+                    - email: Magnam quia voluptas sapiente ut enim consequatur.
+                      sent_at: "2012-12-25T22:29:13Z"
+                      sent_by_name: Nam quia sed id.
+                      status: registered
+        example:
+            shares:
+                - email: Magnam quia voluptas sapiente ut enim consequatur.
+                  sent_at: "2012-12-25T22:29:13Z"
+                  sent_by_name: Nam quia sed id.
+                  status: registered
+                - email: Magnam quia voluptas sapiente ut enim consequatur.
+                  sent_at: "2012-12-25T22:29:13Z"
+                  sent_by_name: Nam quia sed id.
+                  status: registered
+        required:
+            - shares
+    CompanyCodeShareResult:
+        title: CompanyCodeShareResult
+        type: object
+        properties:
+            refused:
+                type: array
+                items:
+                    $ref: '#/definitions/CompanyCodeRefusal'
+                description: Addresses it was not sent to
+                example:
+                    - email: Quibusdam officiis debitis laborum.
+                      reason: over_capacity
+                    - email: Quibusdam officiis debitis laborum.
+                      reason: over_capacity
+            sent:
+                type: array
+                items:
+                    type: string
+                    example: Distinctio eos dolorum.
+                description: Addresses the code was emailed to
+                example:
+                    - Distinctio eos dolorum.
+                    - Sint id odit consequatur.
+        example:
+            refused:
+                - email: Quibusdam officiis debitis laborum.
+                  reason: over_capacity
+                - email: Quibusdam officiis debitis laborum.
+                  reason: over_capacity
+            sent:
+                - Distinctio eos dolorum.
+                - Sint id odit consequatur.
+        required:
+            - sent
+            - refused
     ConflictError:
         title: ConflictError
         type: object
@@ -1814,6 +2322,7 @@ definitions:
                     - edit_in_cvent
                     - edit_in_progress
                     - already_registered
+                    - code_not_shareable
             fallback_url:
                 type: string
                 description: Operator-configured Cvent registration page, for registration_unavailable, cancel_in_cvent and edit_in_cvent when one is configured
@@ -2979,6 +3488,32 @@ definitions:
             - event_uid
             - status
             - next_action
+    LfxV2EventServiceShareCompanyCodeRequestBody:
+        title: LfxV2EventServiceShareCompanyCodeRequestBody
+        type: object
+        properties:
+            emails:
+                type: array
+                items:
+                    type: string
+                    example: vw4
+                    maxLength: 254
+                description: The recipients
+                example:
+                    - jane@example.com
+                minItems: 1
+                maxItems: 20
+            message:
+                type: string
+                description: A plain-text note from the sender
+                example: bmk
+                maxLength: 500
+        example:
+            emails:
+                - jane@example.com
+            message: bmk
+        required:
+            - emails
     ListedEvent:
         title: ListedEvent
         type: object
@@ -3030,6 +3565,120 @@ definitions:
             - cvent_event_id
             - native_registration
             - company_codes
+    MyCompanyCode:
+        title: MyCompanyCode
+        type: object
+        properties:
+            company_name:
+                type: string
+                description: The company that shared it
+                example: Sint doloribus voluptatum in ut non delectus.
+            discount:
+                $ref: '#/definitions/CompanyCodeDiscount'
+            end:
+                type: string
+                description: Event end, empty when unknown
+                example: Vel in et provident et.
+            event_name:
+                type: string
+                description: Event name
+                example: Sapiente enim possimus.
+            event_uid:
+                type: string
+                description: LFX event UID
+                example: Et natus.
+            expires_at:
+                type: string
+                description: The last day the code works
+                example: "2006-05-18"
+                format: date
+            register_url:
+                type: string
+                description: The registration page with the code. Do not log it.
+                example: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+            start:
+                type: string
+                description: Event start, empty when unknown
+                example: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+        example:
+            company_name: Sint doloribus voluptatum in ut non delectus.
+            discount:
+                currency: Fugit vero sit inventore.
+                method: percent
+                value: 0.8381511571664888
+            end: Vel in et provident et.
+            event_name: Sapiente enim possimus.
+            event_uid: Et natus.
+            expires_at: "2006-05-18"
+            register_url: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+            start: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+        required:
+            - event_uid
+            - event_name
+            - start
+            - end
+            - discount
+            - expires_at
+            - company_name
+            - register_url
+    MyCompanyCodeList:
+        title: MyCompanyCodeList
+        type: object
+        properties:
+            codes:
+                type: array
+                items:
+                    $ref: '#/definitions/MyCompanyCode'
+                description: Soonest to expire first
+                example:
+                    - company_name: Sint doloribus voluptatum in ut non delectus.
+                      discount:
+                        currency: Fugit vero sit inventore.
+                        method: percent
+                        value: 0.8381511571664888
+                      end: Vel in et provident et.
+                      event_name: Sapiente enim possimus.
+                      event_uid: Et natus.
+                      expires_at: "2006-05-18"
+                      register_url: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+                      start: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+                    - company_name: Sint doloribus voluptatum in ut non delectus.
+                      discount:
+                        currency: Fugit vero sit inventore.
+                        method: percent
+                        value: 0.8381511571664888
+                      end: Vel in et provident et.
+                      event_name: Sapiente enim possimus.
+                      event_uid: Et natus.
+                      expires_at: "2006-05-18"
+                      register_url: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+                      start: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+        example:
+            codes:
+                - company_name: Sint doloribus voluptatum in ut non delectus.
+                  discount:
+                    currency: Fugit vero sit inventore.
+                    method: percent
+                    value: 0.8381511571664888
+                  end: Vel in et provident et.
+                  event_name: Sapiente enim possimus.
+                  event_uid: Et natus.
+                  expires_at: "2006-05-18"
+                  register_url: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+                  start: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+                - company_name: Sint doloribus voluptatum in ut non delectus.
+                  discount:
+                    currency: Fugit vero sit inventore.
+                    method: percent
+                    value: 0.8381511571664888
+                  end: Vel in et provident et.
+                  event_name: Sapiente enim possimus.
+                  event_uid: Et natus.
+                  expires_at: "2006-05-18"
+                  register_url: https://app.example.com/events/summit/register?code=LFX-EXAMPLE
+                  start: Necessitatibus aliquid porro distinctio maxime necessitatibus omnis.
+        required:
+            - codes
     NotFoundError:
         title: NotFoundError
         type: object

@@ -55,6 +55,9 @@ type Config struct {
 	CompanyCodes bool
 	// CompanyCodesBucket is the KV bucket of company code records.
 	CompanyCodesBucket string
+	// CompanyCodesRegisterBaseURL is the site the shared-code email links to.
+	// Empty turns sharing off.
+	CompanyCodesRegisterBaseURL string
 	// FormReuse is how long an event's form read from Cvent is reused by
 	// form opens and submissions on every replica; 0 reads Cvent every time.
 	FormReuse time.Duration
@@ -391,6 +394,16 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 		MyEventsURL: strings.TrimSpace(getenv(constants.EnvConfirmationEmailMyEventsURL)),
 	}
 	errs = append(errs, cfg.ConfirmationEmail.validate()...)
+	if base := strings.TrimSpace(getenv(constants.EnvCompanyCodesRegisterBaseURL)); base != "" {
+		if u, err := url.Parse(base); err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+			errs = append(errs, fmt.Errorf("%s must be an https URL", constants.EnvCompanyCodesRegisterBaseURL))
+		} else {
+			cfg.CompanyCodesRegisterBaseURL = strings.TrimSuffix(base, "/")
+		}
+	} else if u, err := url.Parse(cfg.ConfirmationEmail.MyEventsURL); err == nil && u.Scheme == "https" && u.Host != "" {
+		// My Events is on the site that serves registration.
+		cfg.CompanyCodesRegisterBaseURL = "https://" + u.Host
+	}
 
 	if sf, sfErrs := loadSnowflake(getenv); len(sfErrs) > 0 {
 		cfg.SnowflakeProblem = errors.Join(sfErrs...)

@@ -241,6 +241,107 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # Sharing a company's code is for that company's writers, and reading who
+    # it was shared with for its auditors too. The service checks the path's
+    # company against the record (#168).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:share"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/companies/:company_uid/company-codes/:uid/shares
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: writer
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:shares"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:event_uid/companies/:company_uid/company-codes/:uid/shares
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: auditor
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    # Staff read the same history with the permission that issues codes.
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:staff-shares"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:event_uid/company-codes/:uid/shares
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: {{ required "companyCodes.issuer.relation is required" .Values.companyCodes.issuer.relation | quote }}
+              object: {{ required "companyCodes.issuer.object is required" .Values.companyCodes.issuer.object | quote }}
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    # A signed-in user reads the codes shared with their own verified
+    # addresses: the service answers only those, so no relation applies.
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:mine"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /me/company-codes
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
     {{- end }}
     # Which registration features the service offers for an event. It reads
     # the service's configuration only and says nothing about the caller, so

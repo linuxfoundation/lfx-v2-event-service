@@ -92,13 +92,15 @@ type Cvent interface {
 // their token.
 type Request struct {
 	EventUID, IdempotencyKey, CreatedBy string
-	CompanyUID, CompanyName             string
-	EventSlug, EventName                string
-	Method                              string
-	Value                               float64
-	Capacity                            int
-	ExpiresOn                           string
-	AdmissionItemIDs                    []string
+	// CreatedByName is the issuer's name, for staff; it may be empty.
+	CreatedByName           string
+	CompanyUID, CompanyName string
+	EventSlug, EventName    string
+	Method                  string
+	Value                   float64
+	Capacity                int
+	ExpiresOn               string
+	AdmissionItemIDs        []string
 }
 
 // Code is a company code as its issuer and its company's admins read it.
@@ -115,6 +117,11 @@ type Code struct {
 	CreatedAt, UpdatedAt                time.Time
 	// Code is the discount code itself: never log it.
 	Code string
+	// SharedCount is how many addresses the code was shared with.
+	SharedCount int
+	// IssuedBy and IssuedByName are who issued it, for staff only; empty for
+	// codes issued before they were kept.
+	IssuedBy, IssuedByName string
 }
 
 // Codes issues and reads company codes.
@@ -124,7 +131,9 @@ type Codes struct {
 	// platform serves events that are not configured; nil serves none.
 	platform Platform
 	cvent    Cvent
-	now      func() time.Time
+	// registrations settles shares awaiting a confirmation; nil settles none.
+	registrations RegistrationStates
+	now           func() time.Time
 }
 
 // New returns a Codes on the store, calling Cvent with client.
@@ -459,7 +468,11 @@ func (c *Codes) open(r *record) (*Code, error) {
 		slog.Error("company code cannot be opened", "code_uid", r.UID)
 		return nil, ErrUnavailable
 	}
+	// Who issued it is extra: a value that cannot be opened is left out.
+	issuedBy, _ := c.store.sealer.Open(r.IssuedBy, r.UID+"/issuer")
+	issuedByName, _ := c.store.sealer.Open(r.IssuedByName, r.UID+"/issuer_name")
 	return &Code{
+		SharedCount: len(r.SharedTo) + r.PurgedShared, IssuedBy: issuedBy, IssuedByName: issuedByName,
 		UID: r.UID, EventUID: r.EventUID, EventSlug: r.EventSlug, EventName: r.EventName,
 		CompanyUID: r.CompanyUID, CompanyName: r.CompanyName, Method: r.Method, Value: r.Value,
 		Currency: r.Currency, Capacity: r.Capacity, Used: r.Used, ExpiresOn: r.ExpiresOn,
@@ -555,8 +568,19 @@ func (c *Codes) newRecord(req Request, uid, cventID, currency, code, fingerprint
 	if err != nil {
 		return nil, err
 	}
+	issuedBy, err := c.store.sealer.Seal(req.CreatedBy, uid+"/issuer")
+	if err != nil {
+		return nil, err
+	}
+	issuedByName := ""
+	if req.CreatedByName != "" {
+		if issuedByName, err = c.store.sealer.Seal(req.CreatedByName, uid+"/issuer_name"); err != nil {
+			return nil, err
+		}
+	}
 	now := c.now().UTC()
 	return &record{
+		IssuedBy: issuedBy, IssuedByName: issuedByName,
 		Version: 1, UID: uid, EventUID: req.EventUID, CventEventID: cventID,
 		EventSlug: req.EventSlug, EventName: req.EventName,
 		CompanyUID: req.CompanyUID, CompanyName: req.CompanyName,

@@ -157,3 +157,15 @@ const AuthUserMetadataSubject = "lfx.auth-service.user_metadata.read"
 // request/reply subject that returns the username of the account holding an
 // email, verified, as its primary or a linked address.
 const AuthEmailToUsernameSubject = "lfx.auth-service.email_to_username"
+
+// MemberB2BOrgLookupSubject is the member service's request/reply subject that
+// reads an organization by id.
+const MemberB2BOrgLookupSubject = "lfx.member.b2b_org_lookup"
+
+// AuthUserEmailsSubject is the auth service's request/reply subject that reads
+// a person's email addresses.
+const AuthUserEmailsSubject = "lfx.auth-service.user_emails.read"
+
+// EnvCompanyCodesRegisterBaseURL is the site whose registration pages the
+// shared-code email links to; empty uses the confirmation email's site.
+const EnvCompanyCodesRegisterBaseURL = "COMPANY_CODES_REGISTER_BASE_URL"

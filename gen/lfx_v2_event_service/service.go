@@ -145,6 +145,20 @@ type Service interface {
 	// Reveal one of a company's codes (#145). Only when company codes are on.
 	// Heimdall admits only the company's writers; a code of another company is 404.
 	GetCompanyCode(context.Context, *GetCompanyCodePayload) (res *CompanyCode, err error)
+	// Email one of a company's codes to addresses on the company's domains (#168).
+	// Only when company codes are on. Heimdall admits only the company's writers.
+	// The same Idempotency-Key and request send nothing twice.
+	ShareCompanyCode(context.Context, *ShareCompanyCodePayload) (res *CompanyCodeShareResult, err error)
+	// Who a company's code was shared with, newest first (#168). Heimdall admits
+	// the company's writers and auditors; a code of another company is 404.
+	ListCompanyCodeShares(context.Context, *ListCompanyCodeSharesPayload) (res *CompanyCodeShareList, err error)
+	// Who a code was shared with, for staff (#168). Heimdall admits only who may
+	// issue codes.
+	ListEventCompanyCodeShares(context.Context, *ListEventCompanyCodeSharesPayload) (res *CompanyCodeShareList, err error)
+	// The active codes with uses left that were shared with the caller's verified
+	// email addresses (#168). Any signed-in user; only their own codes are
+	// answered.
+	ListMyCompanyCodes(context.Context, *ListMyCompanyCodesPayload) (res *MyCompanyCodeList, err error)
 	// Cvent's check of the webhook endpoint, sent when a webhook configuration is
 	// activated or validated. It answers 200 when the Authorization header holds
 	// the configured webhook token. This route is not behind Heimdall: Heimdall
@@ -189,7 +203,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [20]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [24]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -302,6 +316,26 @@ type CompanyCode struct {
 	UpdatedAt string
 	// The discount code. Do not log it or send it to analytics.
 	Code string
+	// How many addresses the code was shared with
+	SharedCount int
+	// Who issued it; only the issuer routes (create and list) say
+	IssuedBy *CompanyCodeIssuer
+}
+
+type CompanyCodeDiscount struct {
+	// percent or amount
+	Method string
+	// The percentage, or the amount in major units
+	Value float64
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string
+}
+
+type CompanyCodeIssuer struct {
+	// LFID username
+	Username string
+	// Name, empty when the profile gave none
+	Name string
 }
 
 // CompanyCodeList is the result type of the lfx_v2_event_service service
@@ -309,6 +343,40 @@ type CompanyCode struct {
 type CompanyCodeList struct {
 	// Newest first
 	Codes []*CompanyCode
+}
+
+type CompanyCodeRefusal struct {
+	// The address
+	Email string
+	// Why
+	Reason string
+}
+
+type CompanyCodeShare struct {
+	// The recipient
+	Email string
+	// When it was last sent
+	SentAt string
+	// Who sent it
+	SentByName string
+	// registered once a registration made in LFX used the code with this address
+	Status string
+}
+
+// CompanyCodeShareList is the result type of the lfx_v2_event_service service
+// list-company-code-shares method.
+type CompanyCodeShareList struct {
+	// Newest first
+	Shares []*CompanyCodeShare
+}
+
+// CompanyCodeShareResult is the result type of the lfx_v2_event_service
+// service share-company-code method.
+type CompanyCodeShareResult struct {
+	// Addresses the code was emailed to
+	Sent []string
+	// Addresses it was not sent to
+	Refused []*CompanyCodeRefusal
 }
 
 type ConflictError struct {
@@ -693,6 +761,19 @@ type InternalServerError struct {
 	Message string
 }
 
+// ListCompanyCodeSharesPayload is the payload type of the lfx_v2_event_service
+// service list-company-code-shares method.
+type ListCompanyCodeSharesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
+	// Company code record UID
+	UID string
+}
+
 // ListCompanyCodesPayload is the payload type of the lfx_v2_event_service
 // service list-company-codes method.
 type ListCompanyCodesPayload struct {
@@ -702,6 +783,17 @@ type ListCompanyCodesPayload struct {
 	EventUID string
 }
 
+// ListEventCompanyCodeSharesPayload is the payload type of the
+// lfx_v2_event_service service list-event-company-code-shares method.
+type ListEventCompanyCodeSharesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// Company code record UID
+	UID string
+}
+
 // ListEventsPayload is the payload type of the lfx_v2_event_service service
 // list-events method.
 type ListEventsPayload struct {
@@ -709,6 +801,13 @@ type ListEventsPayload struct {
 	BearerToken *string
 	// LFX v2 project UID
 	ProjectUID string
+}
+
+// ListMyCompanyCodesPayload is the payload type of the lfx_v2_event_service
+// service list-my-company-codes method.
+type ListMyCompanyCodesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
 }
 
 type ListedEvent struct {
@@ -725,6 +824,31 @@ type ListedEvent struct {
 	NativeRegistration bool
 	// Company codes are on in this service; the same for every event
 	CompanyCodes bool
+}
+
+type MyCompanyCode struct {
+	// LFX event UID
+	EventUID string
+	// Event name
+	EventName string
+	// Event start, empty when unknown
+	Start string
+	// Event end, empty when unknown
+	End      string
+	Discount *CompanyCodeDiscount
+	// The last day the code works
+	ExpiresAt string
+	// The company that shared it
+	CompanyName string
+	// The registration page with the code. Do not log it.
+	RegisterURL string
+}
+
+// MyCompanyCodeList is the result type of the lfx_v2_event_service service
+// list-my-company-codes method.
+type MyCompanyCodeList struct {
+	// Soonest to expire first
+	Codes []*MyCompanyCode
 }
 
 type NotFoundError struct {
@@ -924,6 +1048,25 @@ type ServiceUnavailableError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// ShareCompanyCodePayload is the payload type of the lfx_v2_event_service
+// service share-company-code method.
+type ShareCompanyCodePayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Makes a repeated request send nothing twice
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
+	// Company code record UID
+	UID string
+	// The recipients
+	Emails []string
+	// A plain-text note from the sender
+	Message *string
 }
 
 type TicketFee struct {

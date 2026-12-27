@@ -51,9 +51,11 @@ func (c *Codes) Run(ctx context.Context) {
 // active, not deleted and carry the code, however they were registered. It
 // also finishes codes left pending. A failed event does not stop the others.
 func (c *Codes) Count(ctx context.Context) error {
+	// Settled first, so this pass's counts cover what it marks.
+	settleErr := c.settleRedemptions(ctx)
 	records, err := c.store.records(ctx, recordPrefix)
 	if err != nil {
-		return err
+		return errors.Join(settleErr, err)
 	}
 	now := c.now()
 	oldest := now.AddDate(0, 0, -countedDays).UTC().Format(time.DateOnly)
@@ -93,6 +95,7 @@ func (c *Codes) Count(ctx context.Context) error {
 			errs = append(errs, c.countClaimed(ctx, claim, eventUID, codes))
 		}
 	}
+	errs = append(errs, settleErr, c.purgeShares(ctx, records))
 	return errors.Join(errs...)
 }
 
@@ -185,11 +188,20 @@ func (c *Codes) countCventEvent(ctx context.Context, claim *countClaim, eventUID
 			slog.WarnContext(ctx, "company code use counts differ", "event_uid", eventUID, "code_uid", r.UID,
 				"counted", used, "cvent_used", *states[i].Used)
 		}
+		// r was read before the order lines, so they cover its registrations.
+		counted := len(r.RegisteredTo)
 		if _, err := c.store.update(ctx, c.store.recordKey(eventUID, r.UID), func(current *record) bool {
-			if current.Used == used && current.Active == active {
+			// A registration made since r was read may or may not be in the
+			// lines: the next pass counts it.
+			if len(current.RegisteredTo) != counted {
 				return false
 			}
-			current.Used, current.Active, current.UpdatedAt = used, active, c.now().UTC()
+			if current.Used == used && current.Active == active {
+				changed := current.Counted != counted
+				current.Counted = counted
+				return changed
+			}
+			current.Used, current.Active, current.UpdatedAt, current.Counted = used, active, c.now().UTC(), counted
 			current.Revision++
 			return true
 		}); err != nil {
