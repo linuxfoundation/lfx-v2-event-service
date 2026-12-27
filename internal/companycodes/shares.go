@@ -41,7 +41,10 @@ const (
 	MaxMessageRunes = 500
 	maxEmailBytes   = 254
 	maxLocalBytes   = 64
-	maxSenderRunes  = 100
+	// maxSharedAddresses keeps a code's record, which names each address it
+	// was shared with, inside the bucket's value limit (512 KiB in the chart).
+	maxSharedAddresses = 5000
+	maxSenderRunes     = 100
 
 	// shareBudget bounds one request's sends, inside the server's write
 	// timeout: recipients left over are sent by the same request again.
@@ -477,6 +480,16 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err),
 				s.release(context.WithoutCancel(ctx), key, emailKey, held, false))
 		}
+		// Marked before the claim: a claimed recipient is never sent again, so
+		// nothing but the send may follow it.
+		if err := s.going(ctx, key, emailKey, held); err != nil {
+			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err),
+				s.release(context.WithoutCancel(ctx), key, emailKey, held, false))
+		}
+		if err := s.markSending(ctx, shareKey); err != nil {
+			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err),
+				s.release(context.WithoutCancel(ctx), key, emailKey, held, false))
+		}
 		// finish records how the send ended. delivered says the email has
 		// gone, or may have.
 		finish := func(delivered bool) {
@@ -502,10 +515,6 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		if !claimed {
 			finish(false)
 			continue
-		}
-		if err := s.going(ctx, key, emailKey, held); err != nil {
-			finish(false)
-			return errors.Join(unavailable(ctx, "company code share not recorded", r.UID, err), set(itemNew, ""))
 		}
 		mailMessage.To = email
 		state, reason := itemSent, ""
@@ -552,16 +561,22 @@ func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (string, bo
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
 		now := s.codes.now().UTC()
 		lapsed := lapse(r, now)
-		held := len(r.SharedTo)
+		held, outstanding := map[string]bool{}, 0
+		for _, k := range r.SharedTo {
+			held[k] = true
+		}
 		for k := range r.Sending {
-			if !slices.Contains(r.SharedTo, k) {
-				held++
+			held[k] = true
+		}
+		for k := range held {
+			if !slices.Contains(r.RegisteredTo, k) {
+				outstanding++
 			}
 		}
-		if slices.Contains(r.SharedTo, emailKey) || len(r.Sending[emailKey]) > 0 {
+		if held[emailKey] {
 			room = usesLeft(r) > 0
 		} else {
-			room = held-len(r.RegisteredTo) < usesLeft(r)
+			room = outstanding < usesLeft(r) && len(held) < maxSharedAddresses
 		}
 		if !room {
 			return lapsed
@@ -663,13 +678,10 @@ func (s *Sharing) newShare(r *record, email, sender, message string, event *cven
 		Start: event.StartDate, End: event.EndDate}, nil
 }
 
-// startShare records the send before it is made, so history never misses an
-// email that may have gone. What an earlier email said is left until this one
-// goes.
+// startShare records the share before its email is made, hidden until
+// markSending. What an earlier email said is left until this one goes.
 func (s *Sharing) startShare(ctx context.Context, shareKey string, share *shareRecord) error {
-	first := *share
-	first.Trying = 1
-	created, err := s.codes.store.createJSON(ctx, shareKey, &first)
+	created, err := s.codes.store.createJSON(ctx, shareKey, share)
 	if err != nil || created {
 		return err
 	}
@@ -677,6 +689,14 @@ func (s *Sharing) startShare(ctx context.Context, shareKey string, share *shareR
 		if !current.Delivered {
 			replaceShare(current, share)
 		}
+		return true
+	})
+}
+
+// markSending shows the share before its email is sent, so history never
+// misses one that may have gone.
+func (s *Sharing) markSending(ctx context.Context, shareKey string) error {
+	return updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
 		current.Trying++
 		return true
 	})

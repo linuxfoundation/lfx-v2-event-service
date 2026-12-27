@@ -404,3 +404,32 @@ func TestShareReleaseAfterTheHoldLapsed(t *testing.T) {
 
 	assert.Equal(t, 1, s.count(t))
 }
+
+// A registration whose send then failed holds nothing for another address.
+func TestShareRegisteredButUnsentAddressFreesNoUse(t *testing.T) {
+	s := newSharing(t, 2)
+	ctx := context.Background()
+	store := s.fixture.codes.store
+	_, err := store.update(ctx, store.recordKey(event, s.code.UID), func(r *record) bool {
+		r.Used, r.Counted, r.RegisteredTo = 1, 1, []string{store.emailKey("a@example.com")}
+		return true
+	})
+	require.NoError(t, err)
+
+	result := s.share(t, "s1", "b@example.com", "c@example.com")
+
+	assert.Equal(t, []string{"b@example.com"}, result.Sent)
+	assert.Equal(t, []Refusal{{"c@example.com", ReasonOverCapacity}}, result.Refused)
+}
+
+func TestShareIsHiddenUntilItsEmailIsAboutToGo(t *testing.T) {
+	s := newSharing(t, 1)
+	ctx := context.Background()
+	key := s.fixture.codes.store.shareKey(s.fixture.codes.store.emailKey("a@example.com"), event, s.code.UID)
+	require.NoError(t, s.startShare(ctx, key, &shareRecord{Version: 1, CodeUID: s.code.UID, EventUID: event}))
+
+	history, err := s.History(ctx, event, company, s.code.UID)
+
+	require.NoError(t, err)
+	assert.Empty(t, history)
+}

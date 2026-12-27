@@ -149,7 +149,7 @@ nats:
     name: event-company-codes
     history: 1
     storage: file
-    maxValueSize: 16384
+    maxValueSize: 524288  # 512KiB: a record names each address its code was shared with
     maxBytes: 268435456  # 256MiB
     compression: true
     replicas: 1
