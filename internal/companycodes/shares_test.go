@@ -433,3 +433,23 @@ func TestShareIsHiddenUntilItsEmailIsAboutToGo(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, history)
 }
+
+func TestShareStopsWhenTheCodeIsDeactivatedMidRequest(t *testing.T) {
+	s := newSharing(t, 3)
+	ctx := context.Background()
+	store := s.fixture.codes.store
+	sends := 0
+	s.Sharing = NewSharing(s.fixture.codes, s.domains, hookMailer(func() error {
+		sends++
+		_, err := store.update(ctx, store.recordKey(event, s.code.UID), func(r *record) bool {
+			r.Active = false
+			return true
+		})
+		return err
+	}), ShareConfig{RegisterBaseURL: "https://app.example.org"})
+
+	_, err := s.Share(ctx, s.request("s1", "a@example.com", "b@example.com"))
+
+	assert.ErrorIs(t, err, ErrNotShareable)
+	assert.Equal(t, 1, sends)
+}

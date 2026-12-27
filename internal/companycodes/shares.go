@@ -455,6 +455,9 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		}
 		emailKey := store.emailKey(email)
 		held, room, err := s.reserve(ctx, key, emailKey)
+		if errors.Is(err, ErrNotShareable) {
+			return err
+		}
 		if err != nil {
 			return unavailable(ctx, "company code share not recorded", r.UID, err)
 		}
@@ -557,10 +560,14 @@ func usesLeft(r *record) int {
 // reports false when none is left. An address already held needs no other,
 // while the code has a use at all.
 func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (string, bool, error) {
-	id, room := rand.Text(), false
+	id, room, dead := rand.Text(), false, false
 	_, err := s.codes.store.update(ctx, key, func(r *record) bool {
 		now := s.codes.now().UTC()
 		lapsed := lapse(r, now)
+		// The code may have been deactivated, or expired, during the request.
+		if dead = !s.live(r); dead {
+			return lapsed
+		}
 		held, outstanding := map[string]bool{}, 0
 		for _, k := range r.SharedTo {
 			held[k] = true
@@ -587,6 +594,9 @@ func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (string, bo
 		r.Sending[emailKey] = append(r.Sending[emailKey], hold{ID: id, Until: now.Add(holdTTL)})
 		return true
 	})
+	if err == nil && dead {
+		err = ErrNotShareable
+	}
 	return id, room, err
 }
 

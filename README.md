@@ -825,7 +825,7 @@ The create body is `{company_uid, company_name, event_slug, event_name, method: 
 
 `status` is `registered` once someone registers through LFX with the code and that address (settled by the use count when the confirmation comes later); registrations made on Cvent's own pages stay `sent`, since order lines carry no address. `GET /me/company-codes` answers the active codes with uses left that were shared with the token's email or a verified address linked to the account (`lfx.auth-service.user_emails.read`). The link's site is `COMPANY_CODES_REGISTER_BASE_URL` (chart: `companyCodes.registerBaseURL`), by default that of `CONFIRMATION_EMAIL_MY_EVENTS_URL`; with neither, sharing and `/me` answer `503`.
 
-**Records.** The bucket `event-company-codes` is the only record of which company a code belongs to and who it was shared with. It has no TTL and nothing is purged. The code, the issuer's LFID and name, and each share's recipient, sender and message are encrypted with keys derived from `REGISTRATION_STATE_KEY`; only the code's last 4 characters are kept in clear. Shares are keyed by a keyed hash of the recipient's address.
+**Records.** The bucket `event-company-codes` is the only record of which company a code belongs to and who it was shared with. It has no TTL. Code records are kept; share records and share requests are deleted as described under Sharing. The code, the issuer's LFID and name, and each share's recipient, sender and message are encrypted with keys derived from `REGISTRATION_STATE_KEY`; only the code's last 4 characters are kept in clear. Shares are keyed by a keyed hash of the recipient's address.
 
 ## Reconciliation
 
