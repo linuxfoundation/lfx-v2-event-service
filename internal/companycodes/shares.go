@@ -31,6 +31,9 @@ import (
 const (
 	sharePrefix   = "share."
 	shareOpPrefix = "shareop."
+	// pendingPrefix marks the shares a registration may still confirm, so
+	// settling them does not read every share.
+	pendingPrefix = "pending."
 
 	// MaxRecipients and MaxMessageRunes bound one share request.
 	MaxRecipients   = 20

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // A share is marked Registered when someone registers here with the code and
@@ -61,13 +63,18 @@ func (c *Codes) Redeemed(ctx context.Context, eventUID, code, email, registratio
 		if confirmed {
 			return c.markRegistered(ctx, key)
 		}
-		return updateJSON(ctx, store, key, func(s *shareRecord) bool {
+		if err := updateJSON(ctx, store, key, func(s *shareRecord) bool {
 			if !s.RegisteredAt.IsZero() {
 				return false
 			}
 			s.RegistrationUID = registrationUID
 			return true
-		})
+		}); err != nil {
+			return err
+		}
+		// After the share, so a settle that sees the marker sees the UID.
+		_, err = store.kv.Put(ctx, pendingKey(key), []byte("1"))
+		return err
 	}
 	return nil
 }
@@ -99,43 +106,59 @@ func (c *Codes) markRegistered(ctx context.Context, shareKey string) error {
 	})
 }
 
+func pendingKey(shareKey string) string {
+	return pendingPrefix + strings.TrimPrefix(shareKey, sharePrefix)
+}
+
 // settleRedemptions marks the shares whose registration has been confirmed
 // since, from the service's own records: it calls nothing on Cvent.
 func (c *Codes) settleRedemptions(ctx context.Context) error {
 	if c.registrations == nil {
 		return nil
 	}
-	keys, err := c.store.keys(ctx, sharePrefix+">")
+	keys, err := c.store.keys(ctx, pendingPrefix+">")
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, key := range keys {
-		var share shareRecord
-		_, found, err := c.store.getJSON(ctx, key, &share)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !found || share.RegistrationUID == "" || !share.RegisteredAt.IsZero() {
-			continue
-		}
+		errs = append(errs, c.settle(ctx, key))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Codes) settle(ctx context.Context, marker string) error {
+	// The marker's revision first: a registration made while this runs puts it
+	// again, and the delete below then leaves it.
+	entry, err := c.store.kv.Get(ctx, marker)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	key := sharePrefix + strings.TrimPrefix(marker, pendingPrefix)
+	var share shareRecord
+	_, found, err := c.store.getJSON(ctx, key, &share)
+	if err != nil {
+		return err
+	}
+	if found && share.RegistrationUID != "" && share.RegisteredAt.IsZero() {
 		confirmed, over, err := c.registrations.RegistrationState(ctx, share.RegistrationUID)
 		switch {
 		case err != nil:
-			errs = append(errs, err)
+			return err
 		case confirmed:
-			errs = append(errs, c.markRegistered(ctx, key))
-		case over:
-			errs = append(errs, updateJSON(ctx, c.store, key, func(s *shareRecord) bool {
-				// A registration made since is left pending.
-				if s.RegistrationUID != share.RegistrationUID {
-					return false
-				}
-				s.RegistrationUID = ""
-				return true
-			}))
+			if err := c.markRegistered(ctx, key); err != nil {
+				return err
+			}
+		case !over:
+			return nil
 		}
 	}
-	return errors.Join(errs...)
+	err = c.store.kv.Delete(ctx, marker, jetstream.LastRevision(entry.Revision()))
+	if conflict(err) {
+		return nil
+	}
+	return err
 }

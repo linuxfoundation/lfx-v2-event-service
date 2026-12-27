@@ -34,12 +34,17 @@ type fakeRegistrar struct {
 	uid      string
 	// asRegistrar makes StatusFor answer as for whoever registered them.
 	asRegistrar bool
+	// code, if set, is taken by the submission.
+	code string
 }
 
 func (f *fakeRegistrar) Register(_ context.Context, who registration.Registrant, req registration.CreateRequest) (*attempts.Attempt, error) {
 	f.who, f.req = who, req
 	if err := req.Admit(); err != nil {
 		return nil, err
+	}
+	if f.code != "" && req.Redeemed != nil {
+		req.Redeemed(context.Background(), f.attempt, f.code)
 	}
 	return f.attempt, f.err
 }
