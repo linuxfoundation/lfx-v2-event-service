@@ -106,10 +106,13 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 	// Done, or passed since by a larger request.
 	case found && (op.Done || r.Capacity >= req.Capacity):
 		return c.open(r)
-	case !found:
-		if err := c.checkCapacity(r, req.Capacity); err != nil {
-			return nil, err
-		}
+	}
+	// Checked again for a request that did not finish: the code may have
+	// expired since.
+	if err := c.checkCapacity(r, req.Capacity); err != nil {
+		return nil, err
+	}
+	if !found {
 		if _, err := c.store.createJSON(ctx, opKey, &capacityOp{CodeUID: uid, Fingerprint: fingerprint}); err != nil {
 			return nil, unavailable(ctx, "company code request not recorded", uid, err)
 		}
@@ -180,6 +183,9 @@ func (c *Codes) checkStillIssued(ctx context.Context, r *record, cventID string)
 	event, err := c.cvent.GetEvent(ctx, r.CventEventID)
 	if err != nil {
 		logCvent(ctx, "company code event not read", r.UID, err)
+		if cvent.IsReason(err, cvent.ReasonNotFound) {
+			return ErrNotAvailable
+		}
 		return ErrUnavailable
 	}
 	if event.Status != cvent.EventStatusActive {

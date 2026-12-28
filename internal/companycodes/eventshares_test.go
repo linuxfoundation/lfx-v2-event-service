@@ -251,3 +251,30 @@ func TestAnUnfinishedShareIsNotSentForARemappedEvent(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotAvailable)
 	assert.Len(t, mailer.sent, sent)
 }
+
+func TestAResumedShareKeepsTheLaterEndOfAPostponedEvent(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	s.cvent.endDate = "2030-03-04T18:00:00Z"
+	s.mailer.err = confirmation.ErrNotDelivered
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.ErrorIs(t, err, ErrUnavailable)
+	keys, err := s.Sharing.codes.store.keys(ctx, eventShareOpPrefix+">")
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	// The end recorded for the request is now earlier than the event's.
+	require.NoError(t, updateJSON(ctx, s.Sharing.codes.store, keys[0], func(op *shareOp) bool {
+		op.End = "2000-01-01T00:00:00Z"
+		return true
+	}))
+
+	s.mailer.err = nil
+	_, err = s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+
+	var op shareOp
+	_, found, err := s.Sharing.codes.store.getJSON(ctx, keys[0], &op)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, endsAfter(op.End, "2000-01-01T00:00:00Z"))
+}

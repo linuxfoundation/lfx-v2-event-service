@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -135,6 +136,17 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 				return nil, err
 			}
 		}
+		// An event since postponed keeps the request as long as the shares it
+		// is about to make.
+		if err := updateJSON(ctx, store, opKey, func(o *shareOp) bool {
+			if !endsAfter(event.EndDate, o.End) {
+				return false
+			}
+			o.End = event.EndDate
+			return true
+		}); err != nil {
+			return nil, unavailable(ctx, "event share not recorded", "", err)
+		}
 		req.EventUID, req.Message = eventUID, message
 		if err := s.sendEvent(ctx, req, event, cventID, opKey, op); err != nil {
 			return nil, err
@@ -145,6 +157,17 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 		}
 	}
 	return s.result(ctx, "", sealAs, op)
+}
+
+// endsAfter reports that the end date to is readable and later than from, or
+// that from is not readable.
+func endsAfter(to, from string) bool {
+	end, err := time.Parse(time.RFC3339, to)
+	if err != nil {
+		return false
+	}
+	kept, err := time.Parse(time.RFC3339, from)
+	return err != nil || end.After(kept)
 }
 
 // sharedEvent reads the event to be shared. As for a new code, an event that is

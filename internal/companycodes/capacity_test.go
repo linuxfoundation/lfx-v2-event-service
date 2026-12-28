@@ -142,8 +142,25 @@ func TestRaiseCapacityDefinitiveCventRefusals(t *testing.T) {
 	assert.Equal(t, 9, raised.Capacity)
 }
 
+func TestAnUnfinishedRaiseIsRefusedOnceTheCodeExpired(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	code := f.create(t, request("k1"))
+	f.cvent.raiseErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	_, err := f.codes.RaiseCapacity(ctx, raise(code.UID, "r1", 9))
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	f.cvent.raiseErr, f.cvent.raised = nil, nil
+	f.now = f.now.AddDate(1, 0, 0)
+	_, err = f.codes.RaiseCapacity(ctx, raise(code.UID, "r1", 9))
+
+	assert.ErrorIs(t, err, ErrExpired)
+	assert.Empty(t, f.cvent.raised)
+}
+
 func TestNoUsesAddedAfterARemapOrAClose(t *testing.T) {
 	for name, change := range map[string]func(*platformFixture){
+		"removed":  func(f *platformFixture) { f.cvent.eventErr = &cvent.Error{Reason: cvent.ReasonNotFound} },
 		"remapped": func(f *platformFixture) { f.codes.platform = remapped(open2ID) },
 		"closed":   func(f *platformFixture) { f.cvent.status = "Completed" },
 	} {
