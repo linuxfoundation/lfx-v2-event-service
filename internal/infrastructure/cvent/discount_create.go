@@ -73,41 +73,9 @@ type ItemDiscount struct {
 // Cvent takes no idempotency key, so on ReasonOutcomeUnknown the caller looks
 // the code up with ListDiscountStates and never sends it again blindly.
 func (c *Client) CreateDiscount(ctx context.Context, d NewDiscount) (string, error) {
-	method := map[DiscountKind]string{DiscountPercent: "BY_PERCENTAGE", DiscountAmount: "BY_AMOUNT"}[d.Kind]
-	if _, err := time.Parse(time.DateOnly, d.EffectiveTo); err != nil ||
-		!IsID(d.EventID) || method == "" || !finite(&d.Value) || d.Value <= 0 ||
-		d.Capacity < 1 || d.Capacity > MaxDiscountCapacity ||
-		!within(d.Code, MaxDiscountCode) || !within(d.Name, MaxDiscountName) ||
-		utf8.RuneCountInString(d.Note) > MaxDiscountNote {
+	body, ok := discountBody(d)
+	if !ok {
 		return "", fail(ReasonInvalidInput, 0)
-	}
-	type valueMethod struct {
-		Type  string  `json:"type"`
-		Value float64 `json:"value"`
-	}
-	type capacity struct {
-		Total int `json:"total"`
-	}
-	body := struct {
-		Type   string      `json:"type"`
-		Name   string      `json:"name"`
-		Code   string      `json:"code"`
-		Note   string      `json:"note,omitempty"`
-		Method valueMethod `json:"method"`
-		// Guests' uses count toward the capacity, as their lines are counted.
-		Capacity                     capacity `json:"capacity"`
-		IncludeGuestsTowardsCapacity bool     `json:"includeGuestsTowardsCapacity"`
-		EffectiveTo                  string   `json:"effectiveTo"`
-		Active                       bool     `json:"active"`
-		Stackable                    bool     `json:"stackable"`
-		AutoApply                    bool     `json:"autoApply"`
-		ApplyToAllAgendaItems        bool     `json:"applyToAllAgendaItems"`
-	}{
-		Type: "DISCOUNT_CODE", Name: d.Name, Code: d.Code, Note: d.Note,
-		Method:   valueMethod{method, d.Value},
-		Capacity: capacity{d.Capacity}, IncludeGuestsTowardsCapacity: true,
-		EffectiveTo: d.EffectiveTo, Active: true, Stackable: false, AutoApply: false,
-		ApplyToAllAgendaItems: d.ForAgendaItems,
 	}
 	var created struct {
 		ID string `json:"id"`
@@ -214,6 +182,86 @@ func (c *Client) ListDiscountedItems(ctx context.Context, eventID string) ([]Dis
 		out = append(out, line)
 	}
 	return out, nil
+}
+
+// discountBody is what the service writes for a discount, and false when d
+// cannot be one.
+func discountBody(d NewDiscount) (map[string]any, bool) {
+	method := map[DiscountKind]string{DiscountPercent: "BY_PERCENTAGE", DiscountAmount: "BY_AMOUNT"}[d.Kind]
+	if _, err := time.Parse(time.DateOnly, d.EffectiveTo); err != nil ||
+		!IsID(d.EventID) || method == "" || !finite(&d.Value) || d.Value <= 0 ||
+		d.Capacity < 1 || d.Capacity > MaxDiscountCapacity ||
+		!within(d.Code, MaxDiscountCode) || !within(d.Name, MaxDiscountName) ||
+		utf8.RuneCountInString(d.Note) > MaxDiscountNote {
+		return nil, false
+	}
+	body := map[string]any{
+		"type": "DISCOUNT_CODE", "name": d.Name, "code": d.Code,
+		"method":   map[string]any{"type": method, "value": d.Value},
+		"capacity": map[string]any{"total": d.Capacity},
+		// Guests' uses count toward the capacity, as their lines are counted.
+		"includeGuestsTowardsCapacity": true,
+		"effectiveTo":                  d.EffectiveTo, "active": true, "stackable": false, "autoApply": false,
+		"applyToAllAgendaItems": d.ForAgendaItems,
+	}
+	if d.Note != "" {
+		body["note"] = d.Note
+	}
+	return body, true
+}
+
+// writableDiscountFields are the fields of a discount code an update takes,
+// from Cvent's published OpenAPI document (operation updateEventDiscount).
+// capacity is set apart.
+var writableDiscountFields = []string{"type", "code", "name", "note", "method", "active", "stackable",
+	"autoApply", "applyToAllAgendaItems", "includeGuestsTowardsCapacity", "audienceType", "effectiveFrom",
+	"effectiveTo"}
+
+// RaiseDiscountCapacity raises a discount code's capacity to d.Capacity. It
+// never lowers it: a capacity already at or above that, or unlimited, is left.
+//
+// Cvent's update replaces the discount, and a field it is not sent reverts to
+// its default. So it is sent what the service creates the code with, d, under
+// everything Cvent says of the discount now, which keeps what was changed
+// there. The update is sent once; on ReasonOutcomeUnknown the caller calls
+// again, which reads what Cvent has before writing.
+func (c *Client) RaiseDiscountCapacity(ctx context.Context, discountID string, d NewDiscount) error {
+	body, ok := discountBody(d)
+	if !ok || !IsID(discountID) {
+		return fail(ReasonInvalidInput, 0)
+	}
+	path := "/events/" + url.PathEscape(d.EventID) + "/discounts"
+	items, err := c.list(ctx, path, nil)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		var current map[string]json.RawMessage
+		var id string
+		if json.Unmarshal(item, &current) != nil || json.Unmarshal(current["id"], &id) != nil || !SameID(id, discountID) {
+			continue
+		}
+		var kind string
+		var capacity struct {
+			Total *int `json:"total"`
+		}
+		if json.Unmarshal(current["type"], &kind) != nil || kind != "DISCOUNT_CODE" ||
+			json.Unmarshal(current["capacity"], &capacity) != nil || capacity.Total == nil {
+			slog.WarnContext(ctx, "cvent discount not readable", "shape", jsonShape(item))
+			return fail(ReasonBadResponse, 0)
+		}
+		// -1 is Cvent's unlimited.
+		if *capacity.Total < 0 || *capacity.Total >= d.Capacity {
+			return nil
+		}
+		for _, field := range writableDiscountFields {
+			if value, ok := current[field]; ok && string(value) != "null" {
+				body[field] = value
+			}
+		}
+		return c.write(ctx, http.MethodPut, path+"/"+url.PathEscape(discountID), body, nil)
+	}
+	return fail(ReasonNotFound, 0)
 }
 
 // within reports whether s is set, has no control character and is at most

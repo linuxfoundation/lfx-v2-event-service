@@ -409,7 +409,8 @@ registrationEdit:
   enabled: false
 
 # companyCodes lets the events team issue a Cvent discount code to a company, which the
-# company's admins read, through POST and GET /events/{event_uid}/company-codes and GET
+# company's admins read, through POST and GET /events/{event_uid}/company-codes (and POST
+# .../{uid}/capacity, which adds uses) and GET
 # /events/{event_uid}/companies/{company_uid}/company-codes/{uid} (COMPANY_CODES_ENABLED;
 # see the README). The codes are published to the index without the code, on this switch
 # alone. The Cvent app needs event/event-discounts:write, event/event-discounts:read and

@@ -155,6 +155,22 @@ type Service interface {
 	// Who a code was shared with, for staff (#168). Heimdall admits only who may
 	// issue codes.
 	ListEventCompanyCodeShares(context.Context, *ListEventCompanyCodeSharesPayload) (res *CompanyCodeShareList, err error)
+	// Add uses to a company's code (#170): raise its capacity in Cvent and in its
+	// record. Only when company codes are on. Heimdall admits only who may issue
+	// codes. The capacity only goes up, and never below what is used or held.
+	// Replaying the same Idempotency-Key raises nothing twice.
+	RaiseCompanyCodeCapacity(context.Context, *RaiseCompanyCodeCapacityPayload) (res *CompanyCode, err error)
+	// Email an event's registration link, without a code, to addresses on the
+	// company's domains (#170). Only when company codes are on. Heimdall admits
+	// only the company's writers. The same Idempotency-Key and request send
+	// nothing twice.
+	ShareEvent(context.Context, *ShareEventPayload) (res *CompanyCodeShareResult, err error)
+	// Who a company shared an event's registration link with, newest first (#170).
+	// Heimdall admits the company's writers and auditors.
+	ListEventShares(context.Context, *ListEventSharesPayload) (res *CompanyCodeShareList, err error)
+	// How many addresses a company shared each event's registration link with
+	// (#170). Heimdall admits the company's writers and auditors.
+	ListCompanyEventShares(context.Context, *ListCompanyEventSharesPayload) (res *CompanyEventShareSummary, err error)
 	// The active codes with uses left that were shared with the caller's verified
 	// email addresses (#168). Any signed-in user; only their own codes are
 	// answered.
@@ -203,7 +219,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [24]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [28]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "raise-company-code-capacity", "share-event", "list-event-shares", "list-company-event-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -320,6 +336,8 @@ type CompanyCode struct {
 	SharedCount int
 	// Who issued it; only the issuer routes (create and list) say
 	IssuedBy *CompanyCodeIssuer
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool
 }
 
 type CompanyCodeDiscount struct {
@@ -377,6 +395,20 @@ type CompanyCodeShareResult struct {
 	Sent []string
 	// Addresses it was not sent to
 	Refused []*CompanyCodeRefusal
+}
+
+type CompanyEventShareCount struct {
+	// LFX event UID
+	EventUID string
+	// How many addresses
+	SharedCount int
+}
+
+// CompanyEventShareSummary is the result type of the lfx_v2_event_service
+// service list-company-event-shares method.
+type CompanyEventShareSummary struct {
+	// Events with at least one recipient
+	Events []*CompanyEventShareCount
 }
 
 type ConflictError struct {
@@ -783,6 +815,15 @@ type ListCompanyCodesPayload struct {
 	EventUID string
 }
 
+// ListCompanyEventSharesPayload is the payload type of the
+// lfx_v2_event_service service list-company-event-shares method.
+type ListCompanyEventSharesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
+}
+
 // ListEventCompanyCodeSharesPayload is the payload type of the
 // lfx_v2_event_service service list-event-company-code-shares method.
 type ListEventCompanyCodeSharesPayload struct {
@@ -792,6 +833,17 @@ type ListEventCompanyCodeSharesPayload struct {
 	EventUID string
 	// Company code record UID
 	UID string
+}
+
+// ListEventSharesPayload is the payload type of the lfx_v2_event_service
+// service list-event-shares method.
+type ListEventSharesPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
 }
 
 // ListEventsPayload is the payload type of the lfx_v2_event_service service
@@ -863,6 +915,21 @@ type PayloadTooLargeError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// RaiseCompanyCodeCapacityPayload is the payload type of the
+// lfx_v2_event_service service raise-company-code-capacity method.
+type RaiseCompanyCodeCapacityPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Makes a repeated request raise nothing twice
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// Company code record UID
+	UID string
+	// The new total number of uses
+	Capacity int
 }
 
 type RateLimitedError struct {
@@ -1067,6 +1134,25 @@ type ShareCompanyCodePayload struct {
 	Emails []string
 	// A plain-text note from the sender
 	Message *string
+}
+
+// ShareEventPayload is the payload type of the lfx_v2_event_service service
+// share-event method.
+type ShareEventPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Makes a repeated request send nothing twice
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// The company's 18-character Salesforce account id
+	CompanyUID string
+	// The recipients
+	Emails []string
+	// A plain-text note from the sender
+	Message *string
+	// The event's page slug, for the link; the event UID is linked without one
+	EventSlug *string
 }
 
 type TicketFee struct {

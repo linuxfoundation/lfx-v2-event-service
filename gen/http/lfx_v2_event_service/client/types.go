@@ -133,6 +133,25 @@ type ShareCompanyCodeRequestBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// RaiseCompanyCodeCapacityRequestBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// request body.
+type RaiseCompanyCodeCapacityRequestBody struct {
+	// The new total number of uses
+	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
+}
+
+// ShareEventRequestBody is the type of the "lfx_v2_event_service" service
+// "share-event" endpoint HTTP request body.
+type ShareEventRequestBody struct {
+	// The recipients
+	Emails []string `form:"emails" json:"emails" xml:"emails"`
+	// A plain-text note from the sender
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// The event's page slug, for the link; the event UID is linked without one
+	EventSlug *string `form:"event_slug,omitempty" json:"event_slug,omitempty" xml:"event_slug,omitempty"`
+}
+
 // GetRegistrationFormResponseBody is the type of the "lfx_v2_event_service"
 // service "get-registration-form" endpoint HTTP response body.
 type GetRegistrationFormResponseBody struct {
@@ -501,6 +520,8 @@ type CreateCompanyCodeResponseBody struct {
 	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
 	// Who issued it; only the issuer routes (create and list) say
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
 }
 
 // ListCompanyCodesResponseBody is the type of the "lfx_v2_event_service"
@@ -551,6 +572,8 @@ type GetCompanyCodeResponseBody struct {
 	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
 	// Who issued it; only the issuer routes (create and list) say
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
 }
 
 // ShareCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -575,6 +598,75 @@ type ListCompanyCodeSharesResponseBody struct {
 type ListEventCompanyCodeSharesResponseBody struct {
 	// Newest first
 	Shares []*CompanyCodeShareResponseBody `form:"shares,omitempty" json:"shares,omitempty" xml:"shares,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body.
+type RaiseCompanyCodeCapacityResponseBody struct {
+	// Record UID
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
+	// LFX event UID
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// Event slug
+	EventSlug *string `form:"event_slug,omitempty" json:"event_slug,omitempty" xml:"event_slug,omitempty"`
+	// Event name
+	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`
+	// The company's b2b_org uid
+	CompanyUID *string `form:"company_uid,omitempty" json:"company_uid,omitempty" xml:"company_uid,omitempty"`
+	// Company name
+	CompanyName *string `form:"company_name,omitempty" json:"company_name,omitempty" xml:"company_name,omitempty"`
+	// percent or amount
+	Method *string `form:"method,omitempty" json:"method,omitempty" xml:"method,omitempty"`
+	// The percentage, or the amount in major units
+	Value *float64 `form:"value,omitempty" json:"value,omitempty" xml:"value,omitempty"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency *string `form:"currency,omitempty" json:"currency,omitempty" xml:"currency,omitempty"`
+	// How many uses the code has
+	Capacity *int `form:"capacity,omitempty" json:"capacity,omitempty" xml:"capacity,omitempty"`
+	// Order lines that carry the code, counted every few minutes
+	Used *int `form:"used,omitempty" json:"used,omitempty" xml:"used,omitempty"`
+	// The last day the code works
+	ExpiresOn *string `form:"expires_on,omitempty" json:"expires_on,omitempty" xml:"expires_on,omitempty"`
+	// Whether Cvent shows the code active and it has not expired
+	Active *bool `form:"active,omitempty" json:"active,omitempty" xml:"active,omitempty"`
+	// The end of the code, to tell codes apart
+	CodeHint *string `form:"code_hint,omitempty" json:"code_hint,omitempty" xml:"code_hint,omitempty"`
+	// When it was issued
+	CreatedAt *string `form:"created_at,omitempty" json:"created_at,omitempty" xml:"created_at,omitempty"`
+	// When it last changed
+	UpdatedAt *string `form:"updated_at,omitempty" json:"updated_at,omitempty" xml:"updated_at,omitempty"`
+	// The discount code. Do not log it or send it to analytics.
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// How many addresses the code was shared with
+	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
+	// Who issued it; only the issuer routes (create and list) say
+	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+}
+
+// ShareEventResponseBody is the type of the "lfx_v2_event_service" service
+// "share-event" endpoint HTTP response body.
+type ShareEventResponseBody struct {
+	// Addresses the code was emailed to
+	Sent []string `form:"sent,omitempty" json:"sent,omitempty" xml:"sent,omitempty"`
+	// Addresses it was not sent to
+	Refused []*CompanyCodeRefusalResponseBody `form:"refused,omitempty" json:"refused,omitempty" xml:"refused,omitempty"`
+}
+
+// ListEventSharesResponseBody is the type of the "lfx_v2_event_service"
+// service "list-event-shares" endpoint HTTP response body.
+type ListEventSharesResponseBody struct {
+	// Newest first
+	Shares []*CompanyCodeShareResponseBody `form:"shares,omitempty" json:"shares,omitempty" xml:"shares,omitempty"`
+}
+
+// ListCompanyEventSharesResponseBody is the type of the "lfx_v2_event_service"
+// service "list-company-event-shares" endpoint HTTP response body.
+type ListCompanyEventSharesResponseBody struct {
+	// Events with at least one recipient
+	Events []*CompanyEventShareCountResponseBody `form:"events,omitempty" json:"events,omitempty" xml:"events,omitempty"`
 }
 
 // ListMyCompanyCodesResponseBody is the type of the "lfx_v2_event_service"
@@ -1827,6 +1919,272 @@ type ListEventCompanyCodeSharesUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// RaiseCompanyCodeCapacityBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "BadRequest" error.
+type RaiseCompanyCodeCapacityBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "Conflict" error.
+type RaiseCompanyCodeCapacityConflictResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "Forbidden" error.
+type RaiseCompanyCodeCapacityForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "InternalServerError" error.
+type RaiseCompanyCodeCapacityInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "NotFound" error.
+type RaiseCompanyCodeCapacityNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "RateLimited" error.
+type RaiseCompanyCodeCapacityRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "Unauthorized" error.
+type RaiseCompanyCodeCapacityUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "raise-company-code-capacity" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventBadRequestResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "BadRequest" error.
+type ShareEventBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventConflictResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "Conflict" error.
+type ShareEventConflictResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+}
+
+// ShareEventForbiddenResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "Forbidden" error.
+type ShareEventForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "share-event" endpoint HTTP response body for
+// the "InternalServerError" error.
+type ShareEventInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "NotFound" error.
+type ShareEventNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventRateLimitedResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "RateLimited"
+// error.
+type ShareEventRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventUnauthorizedResponseBody is the type of the "lfx_v2_event_service"
+// service "share-event" endpoint HTTP response body for the "Unauthorized"
+// error.
+type ShareEventUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ShareEventUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "share-event" endpoint HTTP response body for
+// the "UpstreamUnavailable" error.
+type ShareEventUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventSharesForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "list-event-shares" endpoint HTTP response
+// body for the "Forbidden" error.
+type ListEventSharesForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventSharesInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "list-event-shares" endpoint HTTP response
+// body for the "InternalServerError" error.
+type ListEventSharesInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventSharesNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "list-event-shares" endpoint HTTP response
+// body for the "NotFound" error.
+type ListEventSharesNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventSharesUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "list-event-shares" endpoint HTTP response
+// body for the "Unauthorized" error.
+type ListEventSharesUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListEventSharesUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "list-event-shares" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type ListEventSharesUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListCompanyEventSharesForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint HTTP
+// response body for the "Forbidden" error.
+type ListCompanyEventSharesForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListCompanyEventSharesInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint HTTP
+// response body for the "InternalServerError" error.
+type ListCompanyEventSharesInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListCompanyEventSharesNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint HTTP
+// response body for the "NotFound" error.
+type ListCompanyEventSharesNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListCompanyEventSharesUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ListCompanyEventSharesUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ListCompanyEventSharesUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type ListCompanyEventSharesUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // ListMyCompanyCodesForbiddenResponseBody is the type of the
 // "lfx_v2_event_service" service "list-my-company-codes" endpoint HTTP
 // response body for the "Forbidden" error.
@@ -2196,6 +2554,8 @@ type CompanyCodeResponseBody struct {
 	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
 	// Who issued it; only the issuer routes (create and list) say
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
 }
 
 // CompanyCodeRefusalResponseBody is used to define fields on response body
@@ -2217,6 +2577,15 @@ type CompanyCodeShareResponseBody struct {
 	SentByName *string `form:"sent_by_name,omitempty" json:"sent_by_name,omitempty" xml:"sent_by_name,omitempty"`
 	// registered once a registration made in LFX used the code with this address
 	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+}
+
+// CompanyEventShareCountResponseBody is used to define fields on response body
+// types.
+type CompanyEventShareCountResponseBody struct {
+	// LFX event UID
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// How many addresses
+	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
 }
 
 // MyCompanyCodeResponseBody is used to define fields on response body types.
@@ -2425,6 +2794,34 @@ func NewCreateCompanyCodeRequestBody(p *lfxv2eventservice.CreateCompanyCodePaylo
 func NewShareCompanyCodeRequestBody(p *lfxv2eventservice.ShareCompanyCodePayload) *ShareCompanyCodeRequestBody {
 	body := &ShareCompanyCodeRequestBody{
 		Message: p.Message,
+	}
+	if p.Emails != nil {
+		body.Emails = make([]string, len(p.Emails))
+		for i, val := range p.Emails {
+			body.Emails[i] = val
+		}
+	} else {
+		body.Emails = []string{}
+	}
+	return body
+}
+
+// NewRaiseCompanyCodeCapacityRequestBody builds the HTTP request body from the
+// payload of the "raise-company-code-capacity" endpoint of the
+// "lfx_v2_event_service" service.
+func NewRaiseCompanyCodeCapacityRequestBody(p *lfxv2eventservice.RaiseCompanyCodeCapacityPayload) *RaiseCompanyCodeCapacityRequestBody {
+	body := &RaiseCompanyCodeCapacityRequestBody{
+		Capacity: p.Capacity,
+	}
+	return body
+}
+
+// NewShareEventRequestBody builds the HTTP request body from the payload of
+// the "share-event" endpoint of the "lfx_v2_event_service" service.
+func NewShareEventRequestBody(p *lfxv2eventservice.ShareEventPayload) *ShareEventRequestBody {
+	body := &ShareEventRequestBody{
+		Message:   p.Message,
+		EventSlug: p.EventSlug,
 	}
 	if p.Emails != nil {
 		body.Emails = make([]string, len(p.Emails))
@@ -3644,6 +4041,7 @@ func NewCreateCompanyCodeCompanyCodeCreated(body *CreateCompanyCodeResponseBody)
 		UpdatedAt:   *body.UpdatedAt,
 		Code:        *body.Code,
 		SharedCount: *body.SharedCount,
+		AddsUses:    body.AddsUses,
 	}
 	if body.IssuedBy != nil {
 		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
@@ -3836,6 +4234,7 @@ func NewGetCompanyCodeCompanyCodeOK(body *GetCompanyCodeResponseBody) *lfxv2even
 		UpdatedAt:   *body.UpdatedAt,
 		Code:        *body.Code,
 		SharedCount: *body.SharedCount,
+		AddsUses:    body.AddsUses,
 	}
 	if body.IssuedBy != nil {
 		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
@@ -4148,6 +4547,383 @@ func NewListEventCompanyCodeSharesUnauthorized(body *ListEventCompanyCodeSharesU
 // lfx_v2_event_service service list-event-company-code-shares endpoint
 // UpstreamUnavailable error.
 func NewListEventCompanyCodeSharesUpstreamUnavailable(body *ListEventCompanyCodeSharesUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityCompanyCodeOK builds a "lfx_v2_event_service"
+// service "raise-company-code-capacity" endpoint result from a HTTP "OK"
+// response.
+func NewRaiseCompanyCodeCapacityCompanyCodeOK(body *RaiseCompanyCodeCapacityResponseBody) *lfxv2eventservice.CompanyCode {
+	v := &lfxv2eventservice.CompanyCode{
+		UID:         *body.UID,
+		EventUID:    *body.EventUID,
+		EventSlug:   *body.EventSlug,
+		EventName:   *body.EventName,
+		CompanyUID:  *body.CompanyUID,
+		CompanyName: *body.CompanyName,
+		Method:      *body.Method,
+		Value:       *body.Value,
+		Currency:    *body.Currency,
+		Capacity:    *body.Capacity,
+		Used:        *body.Used,
+		ExpiresOn:   *body.ExpiresOn,
+		Active:      *body.Active,
+		CodeHint:    *body.CodeHint,
+		CreatedAt:   *body.CreatedAt,
+		UpdatedAt:   *body.UpdatedAt,
+		Code:        *body.Code,
+		SharedCount: *body.SharedCount,
+		AddsUses:    body.AddsUses,
+	}
+	if body.IssuedBy != nil {
+		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityBadRequest builds a lfx_v2_event_service service
+// raise-company-code-capacity endpoint BadRequest error.
+func NewRaiseCompanyCodeCapacityBadRequest(body *RaiseCompanyCodeCapacityBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityConflict builds a lfx_v2_event_service service
+// raise-company-code-capacity endpoint Conflict error.
+func NewRaiseCompanyCodeCapacityConflict(body *RaiseCompanyCodeCapacityConflictResponseBody) *lfxv2eventservice.ConflictError {
+	v := &lfxv2eventservice.ConflictError{
+		Code:        *body.Code,
+		Message:     *body.Message,
+		Reason:      body.Reason,
+		FallbackURL: body.FallbackURL,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityForbidden builds a lfx_v2_event_service service
+// raise-company-code-capacity endpoint Forbidden error.
+func NewRaiseCompanyCodeCapacityForbidden(body *RaiseCompanyCodeCapacityForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityInternalServerError builds a lfx_v2_event_service
+// service raise-company-code-capacity endpoint InternalServerError error.
+func NewRaiseCompanyCodeCapacityInternalServerError(body *RaiseCompanyCodeCapacityInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityNotFound builds a lfx_v2_event_service service
+// raise-company-code-capacity endpoint NotFound error.
+func NewRaiseCompanyCodeCapacityNotFound(body *RaiseCompanyCodeCapacityNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityRateLimited builds a lfx_v2_event_service service
+// raise-company-code-capacity endpoint RateLimited error.
+func NewRaiseCompanyCodeCapacityRateLimited(body *RaiseCompanyCodeCapacityRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityUnauthorized builds a lfx_v2_event_service
+// service raise-company-code-capacity endpoint Unauthorized error.
+func NewRaiseCompanyCodeCapacityUnauthorized(body *RaiseCompanyCodeCapacityUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewRaiseCompanyCodeCapacityUpstreamUnavailable builds a lfx_v2_event_service
+// service raise-company-code-capacity endpoint UpstreamUnavailable error.
+func NewRaiseCompanyCodeCapacityUpstreamUnavailable(body *RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventCompanyCodeShareResultOK builds a "lfx_v2_event_service"
+// service "share-event" endpoint result from a HTTP "OK" response.
+func NewShareEventCompanyCodeShareResultOK(body *ShareEventResponseBody) *lfxv2eventservice.CompanyCodeShareResult {
+	v := &lfxv2eventservice.CompanyCodeShareResult{}
+	v.Sent = make([]string, len(body.Sent))
+	for i, val := range body.Sent {
+		v.Sent[i] = val
+	}
+	v.Refused = make([]*lfxv2eventservice.CompanyCodeRefusal, len(body.Refused))
+	for i, val := range body.Refused {
+		if val == nil {
+			v.Refused[i] = nil
+			continue
+		}
+		v.Refused[i] = unmarshalCompanyCodeRefusalResponseBodyToLfxv2eventserviceCompanyCodeRefusal(val)
+	}
+
+	return v
+}
+
+// NewShareEventBadRequest builds a lfx_v2_event_service service share-event
+// endpoint BadRequest error.
+func NewShareEventBadRequest(body *ShareEventBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventConflict builds a lfx_v2_event_service service share-event
+// endpoint Conflict error.
+func NewShareEventConflict(body *ShareEventConflictResponseBody) *lfxv2eventservice.ConflictError {
+	v := &lfxv2eventservice.ConflictError{
+		Code:        *body.Code,
+		Message:     *body.Message,
+		Reason:      body.Reason,
+		FallbackURL: body.FallbackURL,
+	}
+
+	return v
+}
+
+// NewShareEventForbidden builds a lfx_v2_event_service service share-event
+// endpoint Forbidden error.
+func NewShareEventForbidden(body *ShareEventForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventInternalServerError builds a lfx_v2_event_service service
+// share-event endpoint InternalServerError error.
+func NewShareEventInternalServerError(body *ShareEventInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventNotFound builds a lfx_v2_event_service service share-event
+// endpoint NotFound error.
+func NewShareEventNotFound(body *ShareEventNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventRateLimited builds a lfx_v2_event_service service share-event
+// endpoint RateLimited error.
+func NewShareEventRateLimited(body *ShareEventRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewShareEventUnauthorized builds a lfx_v2_event_service service share-event
+// endpoint Unauthorized error.
+func NewShareEventUnauthorized(body *ShareEventUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewShareEventUpstreamUnavailable builds a lfx_v2_event_service service
+// share-event endpoint UpstreamUnavailable error.
+func NewShareEventUpstreamUnavailable(body *ShareEventUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventSharesCompanyCodeShareListOK builds a "lfx_v2_event_service"
+// service "list-event-shares" endpoint result from a HTTP "OK" response.
+func NewListEventSharesCompanyCodeShareListOK(body *ListEventSharesResponseBody) *lfxv2eventservice.CompanyCodeShareList {
+	v := &lfxv2eventservice.CompanyCodeShareList{}
+	v.Shares = make([]*lfxv2eventservice.CompanyCodeShare, len(body.Shares))
+	for i, val := range body.Shares {
+		if val == nil {
+			v.Shares[i] = nil
+			continue
+		}
+		v.Shares[i] = unmarshalCompanyCodeShareResponseBodyToLfxv2eventserviceCompanyCodeShare(val)
+	}
+
+	return v
+}
+
+// NewListEventSharesForbidden builds a lfx_v2_event_service service
+// list-event-shares endpoint Forbidden error.
+func NewListEventSharesForbidden(body *ListEventSharesForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventSharesInternalServerError builds a lfx_v2_event_service service
+// list-event-shares endpoint InternalServerError error.
+func NewListEventSharesInternalServerError(body *ListEventSharesInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventSharesNotFound builds a lfx_v2_event_service service
+// list-event-shares endpoint NotFound error.
+func NewListEventSharesNotFound(body *ListEventSharesNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventSharesUnauthorized builds a lfx_v2_event_service service
+// list-event-shares endpoint Unauthorized error.
+func NewListEventSharesUnauthorized(body *ListEventSharesUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListEventSharesUpstreamUnavailable builds a lfx_v2_event_service service
+// list-event-shares endpoint UpstreamUnavailable error.
+func NewListEventSharesUpstreamUnavailable(body *ListEventSharesUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesCompanyEventShareSummaryOK builds a
+// "lfx_v2_event_service" service "list-company-event-shares" endpoint result
+// from a HTTP "OK" response.
+func NewListCompanyEventSharesCompanyEventShareSummaryOK(body *ListCompanyEventSharesResponseBody) *lfxv2eventservice.CompanyEventShareSummary {
+	v := &lfxv2eventservice.CompanyEventShareSummary{}
+	v.Events = make([]*lfxv2eventservice.CompanyEventShareCount, len(body.Events))
+	for i, val := range body.Events {
+		if val == nil {
+			v.Events[i] = nil
+			continue
+		}
+		v.Events[i] = unmarshalCompanyEventShareCountResponseBodyToLfxv2eventserviceCompanyEventShareCount(val)
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesForbidden builds a lfx_v2_event_service service
+// list-company-event-shares endpoint Forbidden error.
+func NewListCompanyEventSharesForbidden(body *ListCompanyEventSharesForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesInternalServerError builds a lfx_v2_event_service
+// service list-company-event-shares endpoint InternalServerError error.
+func NewListCompanyEventSharesInternalServerError(body *ListCompanyEventSharesInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesNotFound builds a lfx_v2_event_service service
+// list-company-event-shares endpoint NotFound error.
+func NewListCompanyEventSharesNotFound(body *ListCompanyEventSharesNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesUnauthorized builds a lfx_v2_event_service service
+// list-company-event-shares endpoint Unauthorized error.
+func NewListCompanyEventSharesUnauthorized(body *ListCompanyEventSharesUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewListCompanyEventSharesUpstreamUnavailable builds a lfx_v2_event_service
+// service list-company-event-shares endpoint UpstreamUnavailable error.
+func NewListCompanyEventSharesUpstreamUnavailable(body *ListCompanyEventSharesUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
 	v := &lfxv2eventservice.UpstreamUnavailableError{
 		Code:    *body.Code,
 		Message: *body.Message,
@@ -5004,6 +5780,136 @@ func ValidateListEventCompanyCodeSharesResponseBody(body *ListEventCompanyCodeSh
 	for _, e := range body.Shares {
 		if e != nil {
 			if err2 := validateCompanyCodeShareResponseBody(e, "body.shares[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityResponseBody runs the validations defined on
+// RaiseCompanyCodeCapacityResponseBody
+func ValidateRaiseCompanyCodeCapacityResponseBody(body *RaiseCompanyCodeCapacityResponseBody) (err error) {
+	if body.UID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("uid", "body"))
+	}
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.EventSlug == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_slug", "body"))
+	}
+	if body.EventName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_name", "body"))
+	}
+	if body.CompanyUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_uid", "body"))
+	}
+	if body.CompanyName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_name", "body"))
+	}
+	if body.Method == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("method", "body"))
+	}
+	if body.Value == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("value", "body"))
+	}
+	if body.Currency == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("currency", "body"))
+	}
+	if body.Capacity == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("capacity", "body"))
+	}
+	if body.Used == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("used", "body"))
+	}
+	if body.ExpiresOn == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("expires_on", "body"))
+	}
+	if body.Active == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("active", "body"))
+	}
+	if body.CodeHint == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code_hint", "body"))
+	}
+	if body.CreatedAt == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("created_at", "body"))
+	}
+	if body.UpdatedAt == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("updated_at", "body"))
+	}
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.SharedCount == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("shared_count", "body"))
+	}
+	if body.Method != nil {
+		if !(*body.Method == "percent" || *body.Method == "amount") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.method", *body.Method, []any{"percent", "amount"}))
+		}
+	}
+	if body.ExpiresOn != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", *body.ExpiresOn, goa.FormatDate))
+	}
+	if body.CreatedAt != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.created_at", *body.CreatedAt, goa.FormatDateTime))
+	}
+	if body.UpdatedAt != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.updated_at", *body.UpdatedAt, goa.FormatDateTime))
+	}
+	if body.IssuedBy != nil {
+		if err2 := validateCompanyCodeIssuerResponseBody(body.IssuedBy, "body.issued_by"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return
+}
+
+// ValidateShareEventResponseBody runs the validations defined on
+// ShareEventResponseBody
+func ValidateShareEventResponseBody(body *ShareEventResponseBody) (err error) {
+	if body.Sent == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("sent", "body"))
+	}
+	if body.Refused == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("refused", "body"))
+	}
+	for _, e := range body.Refused {
+		if e != nil {
+			if err2 := validateCompanyCodeRefusalResponseBody(e, "body.refused[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return
+}
+
+// ValidateListEventSharesResponseBody runs the validations defined on
+// ListEventSharesResponseBody
+func ValidateListEventSharesResponseBody(body *ListEventSharesResponseBody) (err error) {
+	if body.Shares == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("shares", "body"))
+	}
+	for _, e := range body.Shares {
+		if e != nil {
+			if err2 := validateCompanyCodeShareResponseBody(e, "body.shares[*]"); err2 != nil {
+				err = goa.MergeErrors(err, err2)
+			}
+		}
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesResponseBody runs the validations defined on
+// ListCompanyEventSharesResponseBody
+func ValidateListCompanyEventSharesResponseBody(body *ListCompanyEventSharesResponseBody) (err error) {
+	if body.Events == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("events", "body"))
+	}
+	for _, e := range body.Events {
+		if e != nil {
+			if err2 := validateCompanyEventShareCountResponseBody(e, "body.events[*]"); err2 != nil {
 				err = goa.MergeErrors(err, err2)
 			}
 		}
@@ -6599,6 +7505,346 @@ func ValidateListEventCompanyCodeSharesUpstreamUnavailableResponseBody(body *Lis
 	return
 }
 
+// ValidateRaiseCompanyCodeCapacityBadRequestResponseBody runs the validations
+// defined on RaiseCompanyCodeCapacityBadRequestResponseBody
+func ValidateRaiseCompanyCodeCapacityBadRequestResponseBody(body *RaiseCompanyCodeCapacityBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityConflictResponseBody runs the validations
+// defined on RaiseCompanyCodeCapacityConflictResponseBody
+func ValidateRaiseCompanyCodeCapacityConflictResponseBody(body *RaiseCompanyCodeCapacityConflictResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Code != nil {
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		}
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityForbiddenResponseBody runs the validations
+// defined on RaiseCompanyCodeCapacityForbiddenResponseBody
+func ValidateRaiseCompanyCodeCapacityForbiddenResponseBody(body *RaiseCompanyCodeCapacityForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityInternalServerErrorResponseBody runs the
+// validations defined on
+// RaiseCompanyCodeCapacityInternalServerErrorResponseBody
+func ValidateRaiseCompanyCodeCapacityInternalServerErrorResponseBody(body *RaiseCompanyCodeCapacityInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityNotFoundResponseBody runs the validations
+// defined on RaiseCompanyCodeCapacityNotFoundResponseBody
+func ValidateRaiseCompanyCodeCapacityNotFoundResponseBody(body *RaiseCompanyCodeCapacityNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityRateLimitedResponseBody runs the validations
+// defined on RaiseCompanyCodeCapacityRateLimitedResponseBody
+func ValidateRaiseCompanyCodeCapacityRateLimitedResponseBody(body *RaiseCompanyCodeCapacityRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityUnauthorizedResponseBody runs the
+// validations defined on RaiseCompanyCodeCapacityUnauthorizedResponseBody
+func ValidateRaiseCompanyCodeCapacityUnauthorizedResponseBody(body *RaiseCompanyCodeCapacityUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateRaiseCompanyCodeCapacityUpstreamUnavailableResponseBody runs the
+// validations defined on
+// RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody
+func ValidateRaiseCompanyCodeCapacityUpstreamUnavailableResponseBody(body *RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventBadRequestResponseBody runs the validations defined on
+// ShareEventBadRequestResponseBody
+func ValidateShareEventBadRequestResponseBody(body *ShareEventBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventConflictResponseBody runs the validations defined on
+// ShareEventConflictResponseBody
+func ValidateShareEventConflictResponseBody(body *ShareEventConflictResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Code != nil {
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		}
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateShareEventForbiddenResponseBody runs the validations defined on
+// ShareEventForbiddenResponseBody
+func ValidateShareEventForbiddenResponseBody(body *ShareEventForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventInternalServerErrorResponseBody runs the validations
+// defined on ShareEventInternalServerErrorResponseBody
+func ValidateShareEventInternalServerErrorResponseBody(body *ShareEventInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventNotFoundResponseBody runs the validations defined on
+// ShareEventNotFoundResponseBody
+func ValidateShareEventNotFoundResponseBody(body *ShareEventNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventRateLimitedResponseBody runs the validations defined on
+// ShareEventRateLimitedResponseBody
+func ValidateShareEventRateLimitedResponseBody(body *ShareEventRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventUnauthorizedResponseBody runs the validations defined on
+// ShareEventUnauthorizedResponseBody
+func ValidateShareEventUnauthorizedResponseBody(body *ShareEventUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateShareEventUpstreamUnavailableResponseBody runs the validations
+// defined on ShareEventUpstreamUnavailableResponseBody
+func ValidateShareEventUpstreamUnavailableResponseBody(body *ShareEventUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventSharesForbiddenResponseBody runs the validations defined on
+// ListEventSharesForbiddenResponseBody
+func ValidateListEventSharesForbiddenResponseBody(body *ListEventSharesForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventSharesInternalServerErrorResponseBody runs the validations
+// defined on ListEventSharesInternalServerErrorResponseBody
+func ValidateListEventSharesInternalServerErrorResponseBody(body *ListEventSharesInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventSharesNotFoundResponseBody runs the validations defined on
+// ListEventSharesNotFoundResponseBody
+func ValidateListEventSharesNotFoundResponseBody(body *ListEventSharesNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventSharesUnauthorizedResponseBody runs the validations defined
+// on ListEventSharesUnauthorizedResponseBody
+func ValidateListEventSharesUnauthorizedResponseBody(body *ListEventSharesUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListEventSharesUpstreamUnavailableResponseBody runs the validations
+// defined on ListEventSharesUpstreamUnavailableResponseBody
+func ValidateListEventSharesUpstreamUnavailableResponseBody(body *ListEventSharesUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesForbiddenResponseBody runs the validations
+// defined on ListCompanyEventSharesForbiddenResponseBody
+func ValidateListCompanyEventSharesForbiddenResponseBody(body *ListCompanyEventSharesForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesInternalServerErrorResponseBody runs the
+// validations defined on ListCompanyEventSharesInternalServerErrorResponseBody
+func ValidateListCompanyEventSharesInternalServerErrorResponseBody(body *ListCompanyEventSharesInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesNotFoundResponseBody runs the validations
+// defined on ListCompanyEventSharesNotFoundResponseBody
+func ValidateListCompanyEventSharesNotFoundResponseBody(body *ListCompanyEventSharesNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesUnauthorizedResponseBody runs the validations
+// defined on ListCompanyEventSharesUnauthorizedResponseBody
+func ValidateListCompanyEventSharesUnauthorizedResponseBody(body *ListCompanyEventSharesUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateListCompanyEventSharesUpstreamUnavailableResponseBody runs the
+// validations defined on ListCompanyEventSharesUpstreamUnavailableResponseBody
+func ValidateListCompanyEventSharesUpstreamUnavailableResponseBody(body *ListCompanyEventSharesUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
 // ValidateListMyCompanyCodesForbiddenResponseBody runs the validations defined
 // on ListMyCompanyCodesForbiddenResponseBody
 func ValidateListMyCompanyCodesForbiddenResponseBody(body *ListMyCompanyCodesForbiddenResponseBody) (err error) {
@@ -7356,6 +8602,30 @@ func validateCompanyCodeShareResponseBody(body *CompanyCodeShareResponseBody, pa
 		if !(*body.Status == "sent" || *body.Status == "registered") {
 			err = goa.MergeErrors(err, goa.InvalidEnumValueError(path+".status", *body.Status, []any{"sent", "registered"}))
 		}
+	}
+	return
+}
+
+// ValidateCompanyEventShareCountResponseBody runs the validations defined on
+// CompanyEventShareCount
+func ValidateCompanyEventShareCountResponseBody(body *CompanyEventShareCountResponseBody) (err error) {
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.SharedCount == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("shared_count", "body"))
+	}
+	return
+}
+
+// validateCompanyEventShareCountResponseBody checks CompanyEventShareCount and
+// reports errors using the path supplied by its caller
+func validateCompanyEventShareCountResponseBody(body *CompanyEventShareCountResponseBody, path string) (err error) {
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", path))
+	}
+	if body.SharedCount == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("shared_count", path))
 	}
 	return
 }

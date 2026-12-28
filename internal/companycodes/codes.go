@@ -83,6 +83,7 @@ type Cvent interface {
 	ListAdmissionItems(ctx context.Context, eventID string) ([]cvent.AdmissionItem, error)
 	ListFeeItems(ctx context.Context, eventID string) ([]cvent.FeeItem, error)
 	CreateDiscount(ctx context.Context, discount cvent.NewDiscount) (string, error)
+	RaiseDiscountCapacity(ctx context.Context, discountID string, discount cvent.NewDiscount) error
 	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
 	ListDiscountStates(ctx context.Context, eventID string) ([]cvent.DiscountState, error)
 	ListDiscountedItems(ctx context.Context, eventID string) ([]cvent.DiscountedItem, error)
@@ -269,12 +270,7 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, unavailable(ctx, "company code not recorded", uid, err)
 	}
 
-	discountID, err := c.cvent.CreateDiscount(ctx, cvent.NewDiscount{
-		EventID: cventID, Name: discountName(req.CompanyName, r.CodeHint), Code: code,
-		Note: truncate("Issued in LFX to "+req.CompanyName+" ("+req.CompanyUID+")", cvent.MaxDiscountNote),
-		Kind: cvent.DiscountKind(req.Method), Value: req.Value, Capacity: req.Capacity,
-		EffectiveTo: req.ExpiresOn, ForAgendaItems: len(req.AdmissionItemIDs) > 0,
-	})
+	discountID, err := c.cvent.CreateDiscount(ctx, discountOf(r, code))
 	switch {
 	case err == nil:
 		if r, err = c.store.update(ctx, key, func(r *record) bool { r.DiscountID = discountID; return true }); err != nil {
@@ -294,6 +290,16 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, ErrUnavailable
 	}
 	return c.finish(ctx, key, r, nil)
+}
+
+// discountOf is the Cvent discount of a record, whose code is code.
+func discountOf(r *record, code string) cvent.NewDiscount {
+	return cvent.NewDiscount{
+		EventID: r.CventEventID, Name: discountName(r.CompanyName, r.CodeHint), Code: code,
+		Note: truncate("Issued in LFX to "+r.CompanyName+" ("+r.CompanyUID+")", cvent.MaxDiscountNote),
+		Kind: cvent.DiscountKind(r.Method), Value: r.Value, Capacity: r.Capacity,
+		EffectiveTo: r.ExpiresOn, ForAgendaItems: len(r.AdmissionItemIDs) > 0,
+	}
 }
 
 // replay answers a request whose record already exists. cventID is the Cvent

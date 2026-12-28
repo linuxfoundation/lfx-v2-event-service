@@ -43,13 +43,14 @@ func companyCodeRoutes(t *testing.T) map[string]string {
 		goahttp.ResponseEncoder, nil, nil)
 	routes := map[string]string{}
 	for _, m := range server.Mounts {
-		if !strings.Contains(m.Pattern, "company-codes") {
+		if !strings.Contains(m.Pattern, "company-codes") && !strings.Contains(m.Pattern, "company-shares") &&
+			!strings.HasSuffix(m.Pattern, "/shares") {
 			continue
 		}
 		path := strings.NewReplacer("{", ":", "}", "").Replace(m.Pattern)
 		routes[m.Verb+" "+path] = path
 	}
-	require.Len(t, routes, 7)
+	require.Len(t, routes, 11)
 	return routes
 }
 
@@ -86,7 +87,7 @@ func TestChartCompanyCodeRules(t *testing.T) {
 		assert.NotContains(t, rule, "allow_all", route)
 		if strings.Contains(path, ":company_uid") {
 			relation := "writer"
-			if route == "GET "+path && strings.HasSuffix(path, "/shares") {
+			if route == "GET "+path && (strings.HasSuffix(path, "/shares") || strings.Contains(path, "company-shares")) {
 				relation = "auditor"
 			}
 			assert.Contains(t, rule, "relation: "+relation, route)
@@ -108,6 +109,8 @@ func TestChartCompanyCodeRules(t *testing.T) {
 	assert.NotContains(t, off, "/me/company-codes")
 	assert.NotContains(t, off, "company-codes/")
 	assert.NotContains(t, off, "/company-codes")
+	assert.NotContains(t, off, "/company-shares")
+	assert.NotContains(t, off, "/shares")
 	assert.NotContains(t, off, "bucket: event-company-codes")
 }
 

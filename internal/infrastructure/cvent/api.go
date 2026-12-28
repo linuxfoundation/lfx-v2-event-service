@@ -40,6 +40,7 @@ type API interface {
 	ListOrderItems(ctx context.Context, eventID, orderID string) ([]OrderItem, error)
 	ApplyDiscount(ctx context.Context, application DiscountApplication) error
 	CreateDiscount(ctx context.Context, discount NewDiscount) (string, error)
+	RaiseDiscountCapacity(ctx context.Context, discountID string, discount NewDiscount) error
 	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
 	ListDiscountStates(ctx context.Context, eventID string) ([]DiscountState, error)
 	ListDiscountedItems(ctx context.Context, eventID string) ([]DiscountedItem, error)

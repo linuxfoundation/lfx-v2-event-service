@@ -160,6 +160,9 @@ type shareRecord struct {
 	// in flight. A record with neither was never sent and is not shown.
 	Delivered bool `json:"delivered,omitempty"`
 	Trying    int  `json:"trying,omitempty"`
+	// CventEventID is set on an event share, which has no code record to say
+	// it (#170).
+	CventEventID string `json:"cvent_event_id,omitempty"`
 	// Start and End are the event's, as Cvent gave them when shared.
 	Start string `json:"start,omitempty"`
 	End   string `json:"end,omitempty"`
@@ -177,6 +180,11 @@ type shareOp struct {
 	EventUID    string      `json:"event_uid"`
 	Fingerprint string      `json:"fingerprint"`
 	Items       []shareItem `json:"items"`
+	// CventEventID, End and CreatedAt say when retention ends for an event
+	// share (#170).
+	CventEventID string    `json:"cvent_event_id,omitempty"`
+	End          string    `json:"end,omitempty"`
+	CreatedAt    time.Time `json:"created_at,omitzero"`
 }
 
 // hold is one send's claim on a use of a code.
@@ -332,12 +340,7 @@ func (s *Sharing) Share(ctx context.Context, req ShareRequest) (*ShareResult, er
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareBudget)
 	defer cancel()
 
-	var emails []string
-	for _, email := range req.Emails {
-		if email = normalizeEmail(email); !slices.Contains(emails, email) {
-			emails = append(emails, email)
-		}
-	}
+	emails := distinctEmails(req.Emails)
 	store := s.codes.store
 	body, err := json.Marshal([]any{emails, message})
 	if err != nil {
@@ -385,23 +388,43 @@ func (s *Sharing) Share(ctx context.Context, req ShareRequest) (*ShareResult, er
 			return nil, unavailable(ctx, "company code share not read", r.UID, err)
 		}
 	}
-	return s.result(ctx, r, op)
+	return s.result(ctx, r.UID, r.UID+"/recipient", op)
 }
 
 // newOp sorts the recipients into those to send to and those refused.
 func (s *Sharing) newOp(ctx context.Context, r *record, fingerprint string, emails []string) (*shareOp, error) {
-	domains, err := s.domains.EmailDomains(ctx, r.CompanyUID)
+	items, err := s.recipients(ctx, r.CompanyUID, r.UID, r.UID+"/recipient", emails)
 	if err != nil {
-		return nil, unavailable(ctx, "company domains not read", r.UID, err)
+		return nil, err
+	}
+	return &shareOp{CodeUID: r.UID, EventUID: r.EventUID, Fingerprint: fingerprint, Items: items}, nil
+}
+
+func distinctEmails(all []string) []string {
+	var emails []string
+	for _, email := range all {
+		if email = normalizeEmail(email); !slices.Contains(emails, email) {
+			emails = append(emails, email)
+		}
+	}
+	return emails
+}
+
+// recipients refuses the addresses not on the company's domains. Each address
+// is sealed as sealAs; uid is what a failure is logged under.
+func (s *Sharing) recipients(ctx context.Context, companyUID, uid, sealAs string, emails []string) ([]shareItem, error) {
+	domains, err := s.domains.EmailDomains(ctx, companyUID)
+	if err != nil {
+		return nil, unavailable(ctx, "company domains not read", uid, err)
 	}
 	if len(domains) == 0 {
-		return nil, unavailable(ctx, "company has no email domains", r.UID, errors.New("none returned"))
+		return nil, unavailable(ctx, "company has no email domains", uid, errors.New("none returned"))
 	}
-	op := &shareOp{CodeUID: r.UID, EventUID: r.EventUID, Fingerprint: fingerprint}
+	var items []shareItem
 	for _, email := range emails {
-		sealed, err := s.codes.store.sealer.Seal(email, r.UID+"/recipient")
+		sealed, err := s.codes.store.sealer.Seal(email, sealAs)
 		if err != nil {
-			return nil, unavailable(ctx, "company code share not sealed", r.UID, err)
+			return nil, unavailable(ctx, "company code share not sealed", uid, err)
 		}
 		item := shareItem{Email: sealed, State: itemNew}
 		switch domain := emailDomain(email); {
@@ -410,9 +433,9 @@ func (s *Sharing) newOp(ctx context.Context, r *record, fingerprint string, emai
 		case publicMailDomains[domain] || !slices.Contains(domains, domain):
 			item.State, item.Reason = itemRefused, ReasonNotCompanyDomain
 		}
-		op.Items = append(op.Items, item)
+		items = append(items, item)
 	}
-	return op, nil
+	return items, nil
 }
 
 // send sends the request's unsent recipients one at a time, claiming each.
@@ -446,12 +469,6 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 		email, err := store.sealer.Open(item.Email, r.UID+"/recipient")
 		if err != nil {
 			return unavailable(ctx, "company code share cannot be opened", r.UID, err)
-		}
-		set := func(state, reason string) error {
-			return updateJSON(context.WithoutCancel(ctx), store, opKey, func(op *shareOp) bool {
-				op.Items[i].State, op.Items[i].Reason = state, reason
-				return true
-			})
 		}
 		emailKey := store.emailKey(email)
 		held, room, err := s.reserve(ctx, key, emailKey)
@@ -502,50 +519,68 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 				slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", r.UID, log.ErrKey, err)
 			}
 		}
-		// Claimed last: a request that stops before this has sent nothing,
-		// and the same one again sends it.
-		claimed := false
-		if err := updateJSON(ctx, store, opKey, func(op *shareOp) bool {
-			claimed = op.Items[i].State == itemNew
-			if claimed {
-				op.Items[i].State = itemSending
-			}
-			return claimed
-		}); err != nil {
-			finish(false)
-			return unavailable(ctx, "company code share not recorded", r.UID, err)
-		}
-		if !claimed {
-			finish(false)
-			continue
-		}
 		mailMessage.To = email
-		state, reason := itemSent, ""
-		id, err := s.mailer.Send(ctx, mailMessage)
-		switch {
-		case errors.Is(err, confirmation.ErrRefused), errors.Is(err, confirmation.ErrNotDelivered):
-			// Certainly not sent: the same request may send it later.
-			slog.WarnContext(ctx, "company code email not sent", "code_uid", r.UID, log.ErrKey, err)
-			finish(false)
-			return errors.Join(ErrUnavailable, set(itemNew, ""))
-		case err != nil:
-			slog.ErrorContext(ctx, "company code email outcome unknown; not sent again", "code_uid", r.UID, log.ErrKey, err)
-			finish(true)
-		case id == "":
-			// The email service accepted it and sends nothing to this address.
-			slog.WarnContext(ctx, "company code email suppressed by the email service", "code_uid", r.UID)
-			state, reason = itemRefused, ReasonInvalidEmail
-			finish(false)
-		default:
-			finish(true)
+		if err := s.sendClaimed(ctx, r.UID, opKey, i, mailMessage, finish); err != nil {
+			return err
 		}
-		if err := set(state, reason); err != nil {
-			// It stays claimed, which also never sends it again.
-			slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", r.UID, log.ErrKey, err)
+	}
+	return nil
+}
+
+// sendClaimed claims recipient i of a share request, emails it and records the
+// outcome. finish is called with whether the email has gone, or may have. uid
+// is what a failure is logged under.
+func (s *Sharing) sendClaimed(ctx context.Context, uid, opKey string, i int, mail confirmation.Message,
+	finish func(delivered bool)) error {
+	store := s.codes.store
+	set := func(state, reason string) error {
+		return updateJSON(context.WithoutCancel(ctx), store, opKey, func(op *shareOp) bool {
+			op.Items[i].State, op.Items[i].Reason = state, reason
+			return true
+		})
+	}
+	// Claimed last: a request that stops before this has sent nothing, and the
+	// same one again sends it.
+	claimed := false
+	if err := updateJSON(ctx, store, opKey, func(op *shareOp) bool {
+		claimed = op.Items[i].State == itemNew
+		if claimed {
+			op.Items[i].State = itemSending
 		}
-		if ctx.Err() != nil {
-			return ErrUnavailable
-		}
+		return claimed
+	}); err != nil {
+		finish(false)
+		return unavailable(ctx, "company code share not recorded", uid, err)
+	}
+	if !claimed {
+		finish(false)
+		return nil
+	}
+	state, reason := itemSent, ""
+	id, err := s.mailer.Send(ctx, mail)
+	switch {
+	case errors.Is(err, confirmation.ErrRefused), errors.Is(err, confirmation.ErrNotDelivered):
+		// Certainly not sent: the same request may send it later.
+		slog.WarnContext(ctx, "company code email not sent", "code_uid", uid, log.ErrKey, err)
+		finish(false)
+		return errors.Join(ErrUnavailable, set(itemNew, ""))
+	case err != nil:
+		slog.ErrorContext(ctx, "company code email outcome unknown; not sent again", "code_uid", uid, log.ErrKey, err)
+		finish(true)
+	case id == "":
+		// The email service accepted it and sends nothing to this address.
+		slog.WarnContext(ctx, "company code email suppressed by the email service", "code_uid", uid)
+		state, reason = itemRefused, ReasonInvalidEmail
+		finish(false)
+	default:
+		finish(true)
+	}
+	if err := set(state, reason); err != nil {
+		// It stays claimed, which also never sends it again.
+		slog.WarnContext(ctx, "company code share outcome not recorded", "code_uid", uid, log.ErrKey, err)
+	}
+	if ctx.Err() != nil {
+		return ErrUnavailable
 	}
 	return nil
 }
@@ -554,6 +589,30 @@ func (s *Sharing) send(ctx context.Context, r *record, key, opKey string, op *sh
 // count are taken, though not yet in Used.
 func usesLeft(r *record) int {
 	return r.Capacity - r.Used - max(0, len(r.RegisteredTo)-r.Counted)
+}
+
+// heldAddresses are the addresses the code was shared with or is being sent to.
+func heldAddresses(r *record) map[string]bool {
+	held := map[string]bool{}
+	for _, k := range r.SharedTo {
+		held[k] = true
+	}
+	for k := range r.Sending {
+		held[k] = true
+	}
+	return held
+}
+
+// outstanding is how many uses are held for addresses that have not
+// registered.
+func outstanding(r *record) int {
+	n := 0
+	for k := range heldAddresses(r) {
+		if !slices.Contains(r.RegisteredTo, k) {
+			n++
+		}
+	}
+	return n
 }
 
 // reserve holds one of the code's uses left for a send to the address, and
@@ -568,22 +627,11 @@ func (s *Sharing) reserve(ctx context.Context, key, emailKey string) (string, bo
 		if dead = !s.live(r); dead {
 			return lapsed
 		}
-		held, outstanding := map[string]bool{}, 0
-		for _, k := range r.SharedTo {
-			held[k] = true
-		}
-		for k := range r.Sending {
-			held[k] = true
-		}
-		for k := range held {
-			if !slices.Contains(r.RegisteredTo, k) {
-				outstanding++
-			}
-		}
+		held := heldAddresses(r)
 		if held[emailKey] {
 			room = usesLeft(r) > 0
 		} else {
-			room = outstanding < usesLeft(r) && len(held) < maxSharedAddresses
+			room = outstanding(r) < usesLeft(r) && len(held) < maxSharedAddresses
 		}
 		if !room {
 			return lapsed
@@ -734,12 +782,12 @@ func replaceShare(current, share *shareRecord) {
 // shown says an email has gone, may have, or is being sent.
 func (share *shareRecord) shown() bool { return share.Delivered || share.Trying > 0 }
 
-func (s *Sharing) result(ctx context.Context, r *record, op *shareOp) (*ShareResult, error) {
+func (s *Sharing) result(ctx context.Context, uid, sealAs string, op *shareOp) (*ShareResult, error) {
 	out := &ShareResult{Sent: []string{}, Refused: []Refusal{}}
 	for _, item := range op.Items {
-		email, err := s.codes.store.sealer.Open(item.Email, r.UID+"/recipient")
+		email, err := s.codes.store.sealer.Open(item.Email, sealAs)
 		if err != nil {
-			return nil, unavailable(ctx, "company code share cannot be opened", r.UID, err)
+			return nil, unavailable(ctx, "company code share cannot be opened", uid, err)
 		}
 		switch item.State {
 		case itemRefused:

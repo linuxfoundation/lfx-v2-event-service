@@ -95,6 +95,22 @@ type Client struct {
 	// the list-event-company-code-shares endpoint.
 	ListEventCompanyCodeSharesDoer goahttp.Doer
 
+	// RaiseCompanyCodeCapacity Doer is the HTTP client used to make requests to
+	// the raise-company-code-capacity endpoint.
+	RaiseCompanyCodeCapacityDoer goahttp.Doer
+
+	// ShareEvent Doer is the HTTP client used to make requests to the share-event
+	// endpoint.
+	ShareEventDoer goahttp.Doer
+
+	// ListEventShares Doer is the HTTP client used to make requests to the
+	// list-event-shares endpoint.
+	ListEventSharesDoer goahttp.Doer
+
+	// ListCompanyEventShares Doer is the HTTP client used to make requests to the
+	// list-company-event-shares endpoint.
+	ListCompanyEventSharesDoer goahttp.Doer
+
 	// ListMyCompanyCodes Doer is the HTTP client used to make requests to the
 	// list-my-company-codes endpoint.
 	ListMyCompanyCodesDoer goahttp.Doer
@@ -159,6 +175,10 @@ func NewClient(
 		ShareCompanyCodeDoer:           doer,
 		ListCompanyCodeSharesDoer:      doer,
 		ListEventCompanyCodeSharesDoer: doer,
+		RaiseCompanyCodeCapacityDoer:   doer,
+		ShareEventDoer:                 doer,
+		ListEventSharesDoer:            doer,
+		ListCompanyEventSharesDoer:     doer,
 		ListMyCompanyCodesDoer:         doer,
 		ValidateCventWebhookDoer:       doer,
 		ReceiveCventWebhookDoer:        doer,
@@ -636,6 +656,102 @@ func (c *Client) ListEventCompanyCodeShares() goa.Endpoint {
 		resp, err := c.ListEventCompanyCodeSharesDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "list-event-company-code-shares", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// RaiseCompanyCodeCapacity returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service raise-company-code-capacity server.
+func (c *Client) RaiseCompanyCodeCapacity() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeRaiseCompanyCodeCapacityRequest(c.encoder)
+		decodeResponse = DecodeRaiseCompanyCodeCapacityResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildRaiseCompanyCodeCapacityRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.RaiseCompanyCodeCapacityDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "raise-company-code-capacity", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ShareEvent returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service share-event server.
+func (c *Client) ShareEvent() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeShareEventRequest(c.encoder)
+		decodeResponse = DecodeShareEventResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildShareEventRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ShareEventDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "share-event", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ListEventShares returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service list-event-shares server.
+func (c *Client) ListEventShares() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeListEventSharesRequest(c.encoder)
+		decodeResponse = DecodeListEventSharesResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildListEventSharesRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ListEventSharesDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "list-event-shares", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ListCompanyEventShares returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service list-company-event-shares server.
+func (c *Client) ListCompanyEventShares() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeListCompanyEventSharesRequest(c.encoder)
+		decodeResponse = DecodeListCompanyEventSharesResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildListCompanyEventSharesRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ListCompanyEventSharesDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "list-company-event-shares", err)
 		}
 		return decodeResponse(resp)
 	}

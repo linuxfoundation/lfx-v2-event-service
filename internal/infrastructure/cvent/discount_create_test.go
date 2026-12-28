@@ -172,3 +172,83 @@ func TestOrderLinesAreReadPastTheUsualPageBound(t *testing.T) {
 	_, err := c.ListDiscountedItems(context.Background(), eventID)
 	require.NoError(t, err)
 }
+
+func existingDiscount(total int) map[string]any {
+	return map[string]any{
+		"id": itemID, "type": "DISCOUNT_CODE", "code": newCodeValue, "name": "Renamed in Cvent", "active": false,
+		"method":   map[string]any{"type": "BY_PERCENTAGE", "value": 100},
+		"capacity": map[string]any{"total": total, "used": 3}, "audienceType": "PRIMARY",
+		"effectiveFrom": "2027-01-01", "level": "EVENT", "created": "2026-12-01T00:00:00Z",
+	}
+}
+
+func TestRaiseDiscountCapacityKeepsWhatCventHas(t *testing.T) {
+	logs := captureLogs(t)
+	var got map[string]any
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Method == http.MethodGet {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
+				map[string]any{"id": orderID, "type": "VOLUME_DISCOUNT"}, existingDiscount(5),
+			}})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusOK, existingDiscount(9))
+	})
+	d := newDiscount()
+	d.Capacity = 9
+
+	require.NoError(t, c.RaiseDiscountCapacity(context.Background(), itemID, d))
+
+	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/discounts",
+		"PUT /ea/events/" + eventID + "/discounts/" + itemID}, fake.calls)
+	assert.Equal(t, map[string]any{
+		"type": "DISCOUNT_CODE", "code": newCodeValue, "name": "Renamed in Cvent", "note": "note", "active": false,
+		"method":   map[string]any{"type": "BY_PERCENTAGE", "value": float64(100)},
+		"capacity": map[string]any{"total": float64(9)}, "audienceType": "PRIMARY", "effectiveFrom": "2027-01-01",
+		"effectiveTo": "2027-03-31", "stackable": false, "autoApply": false, "applyToAllAgendaItems": false,
+		"includeGuestsTowardsCapacity": true,
+	}, got)
+	assert.NotContains(t, logs.String(), "CANARY")
+}
+
+func TestRaiseDiscountCapacityNeverLowers(t *testing.T) {
+	for name, total := range map[string]int{"already there": 9, "above": 20, "unlimited": -1} {
+		c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{existingDiscount(total)}})
+		})
+		d := newDiscount()
+		d.Capacity = 9
+		require.NoError(t, c.RaiseDiscountCapacity(context.Background(), itemID, d), name)
+		assert.Equal(t, 1, fake.callCount(), "%s: nothing is written", name)
+	}
+}
+
+func TestRaiseDiscountCapacityFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		listed []any
+		status int
+		want   Reason
+		calls  int
+	}{
+		"not listed":    {[]any{}, 0, ReasonNotFound, 1},
+		"no capacity":   {[]any{map[string]any{"id": itemID, "type": "DISCOUNT_CODE"}}, 0, ReasonBadResponse, 1},
+		"refused":       {[]any{existingDiscount(1)}, http.StatusBadRequest, ReasonRejected, 2},
+		"missing scope": {[]any{existingDiscount(1)}, http.StatusForbidden, ReasonForbidden, 2},
+		"server error":  {[]any{existingDiscount(1)}, http.StatusInternalServerError, ReasonOutcomeUnknown, 2},
+	} {
+		logs := captureLogs(t)
+		c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+			if r.Method == http.MethodGet {
+				writeJSON(w, http.StatusOK, map[string]any{"data": tc.listed})
+				return
+			}
+			writeJSON(w, tc.status, map[string]any{"message": newCodeValue})
+		})
+		err := c.RaiseDiscountCapacity(context.Background(), itemID, newDiscount())
+		assert.Equal(t, tc.want, reason(t, err), name)
+		assert.Equal(t, tc.calls, fake.callCount(), name)
+		assert.NotContains(t, logs.String(), "CANARY", name)
+	}
+}

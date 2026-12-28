@@ -945,14 +945,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			companyCodeEventUID()
 			companyCodeCompanyUID()
 			companyCodeRecordUID()
-			dsl.Attribute("emails", dsl.ArrayOf(dsl.String, func() { dsl.MaxLength(254) }), "The recipients", func() {
-				dsl.MinLength(1)
-				dsl.MaxLength(20)
-				dsl.Example([]string{"jane@example.com"})
-			})
-			dsl.Attribute("message", dsl.String, "A plain-text note from the sender", func() {
-				dsl.MaxLength(500)
-			})
+			shareRecipients()
 			dsl.Required("idempotency_key", "event_uid", "company_uid", "uid", "emails")
 		})
 		dsl.Result(CompanyCodeShareResult)
@@ -1013,6 +1006,138 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		companyCodeErrors()
 		dsl.HTTP(func() {
 			dsl.GET("/events/{event_uid}/company-codes/{uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
+	dsl.Method("raise-company-code-capacity", func() {
+		dsl.Description("Add uses to a company's code (#170): raise its capacity in Cvent and in its record. " +
+			"Only when company codes are on. Heimdall admits only who may issue codes. The capacity only goes " +
+			"up, and never below what is used or held. Replaying the same Idempotency-Key raises nothing twice.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			dsl.Attribute("idempotency_key", dsl.String, "Makes a repeated request raise nothing twice", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("9b2f4a10-7c3e-4d8a-9f11-2a6b5c4d3e2f")
+			})
+			companyCodeEventUID()
+			companyCodeRecordUID()
+			dsl.Attribute("capacity", dsl.Int, "The new total number of uses", func() {
+				dsl.Minimum(1)
+				dsl.Maximum(32767)
+				dsl.Example(10)
+			})
+			dsl.Required("idempotency_key", "event_uid", "uid", "capacity")
+		})
+		dsl.Result(CompanyCode)
+		companyCodeErrors()
+		dsl.Error("BadRequest", BadRequestError, "The number of uses is not valid")
+		dsl.Error("Conflict", ConflictError, "capacity_below_in_use, capacity_not_increased, code_expired or "+
+			"idempotency_conflict")
+		dsl.Error("RateLimited", RateLimitedError, "Too many changes by this caller; retry after the given delay")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/company-codes/{uid}/capacity")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("capacity")
+				dsl.Required("capacity")
+			})
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+		})
+	})
+
+	dsl.Method("share-event", func() {
+		dsl.Description("Email an event's registration link, without a code, to addresses on the company's " +
+			"domains (#170). Only when company codes are on. Heimdall admits only the company's writers. The " +
+			"same Idempotency-Key and request send nothing twice.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			dsl.Attribute("idempotency_key", dsl.String, "Makes a repeated request send nothing twice", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("5a0c1c3e-6b2f-4b55-9a1a-2c6f0f7d9e10")
+			})
+			companyCodeEventUID()
+			companyCodeCompanyUID()
+			shareRecipients()
+			dsl.Attribute("event_slug", dsl.String, "The event's page slug, for the link; the event UID is "+
+				"linked without one", func() {
+				dsl.MaxLength(200)
+				dsl.Pattern("^[a-z0-9]+(-[a-z0-9]+)*$")
+				dsl.Example("example-summit-2027")
+			})
+			dsl.Required("idempotency_key", "event_uid", "company_uid", "emails")
+		})
+		dsl.Result(CompanyCodeShareResult)
+		companyCodeErrors()
+		dsl.Error("BadRequest", BadRequestError, "The addresses or message are not valid")
+		dsl.Error("Conflict", ConflictError, "idempotency_conflict")
+		dsl.Error("RateLimited", RateLimitedError, "Too many shares for this company; retry after the given delay")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/companies/{company_uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("emails")
+				dsl.Attribute("message")
+				dsl.Attribute("event_slug")
+				dsl.Required("emails")
+			})
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+		})
+	})
+
+	dsl.Method("list-event-shares", func() {
+		dsl.Description("Who a company shared an event's registration link with, newest first (#170). " +
+			"Heimdall admits the company's writers and auditors.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			companyCodeEventUID()
+			companyCodeCompanyUID()
+			dsl.Required("event_uid", "company_uid")
+		})
+		dsl.Result(CompanyCodeShareList)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/{event_uid}/companies/{company_uid}/shares")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+		})
+	})
+
+	dsl.Method("list-company-event-shares", func() {
+		dsl.Description("How many addresses a company shared each event's registration link with (#170). " +
+			"Heimdall admits the company's writers and auditors.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			companyCodeCompanyUID()
+			dsl.Required("company_uid")
+		})
+		dsl.Result(CompanyEventShareSummary)
+		companyCodeErrors()
+		dsl.HTTP(func() {
+			dsl.GET("/events/company-shares/{company_uid}")
 			dsl.Header("bearer_token:Authorization")
 			dsl.Response(dsl.StatusOK)
 			companyCodeResponses()
@@ -1084,6 +1209,18 @@ func companyCodeName(name, description, example string) {
 	})
 }
 
+// shareRecipients is who a share goes to, and the sender's note.
+func shareRecipients() {
+	dsl.Attribute("emails", dsl.ArrayOf(dsl.String, func() { dsl.MaxLength(254) }), "The recipients", func() {
+		dsl.MinLength(1)
+		dsl.MaxLength(20)
+		dsl.Example([]string{"jane@example.com"})
+	})
+	dsl.Attribute("message", dsl.String, "A plain-text note from the sender", func() {
+		dsl.MaxLength(500)
+	})
+}
+
 // companyCodeErrors are the errors every company code route answers.
 func companyCodeErrors() {
 	dsl.Error("Unauthorized", UnauthorizedError, "Missing or invalid token")
@@ -1124,6 +1261,7 @@ var CompanyCode = dsl.Type("CompanyCode", func() {
 	})
 	dsl.Attribute("shared_count", dsl.Int, "How many addresses the code was shared with")
 	dsl.Attribute("issued_by", CompanyCodeIssuer, "Who issued it; only the issuer routes (create and list) say")
+	dsl.Attribute("adds_uses", dsl.Boolean, "Uses can be added to it; only the issuer routes say")
 	dsl.Required("uid", "event_uid", "event_slug", "event_name", "company_uid", "company_name", "method", "value",
 		"currency", "capacity", "used", "expires_on", "active", "code_hint", "created_at", "updated_at", "code",
 		"shared_count")
@@ -1764,3 +1902,16 @@ func companyCodeRecordUID() {
 		dsl.Example("0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b")
 	})
 }
+
+// CompanyEventShareSummary is the events a company shared without a code.
+var CompanyEventShareSummary = dsl.Type("CompanyEventShareSummary", func() {
+	dsl.Attribute("events", dsl.ArrayOf(CompanyEventShareCount), "Events with at least one recipient")
+	dsl.Required("events")
+})
+
+// CompanyEventShareCount is how many addresses one event was shared with.
+var CompanyEventShareCount = dsl.Type("CompanyEventShareCount", func() {
+	dsl.Attribute("event_uid", dsl.String, "LFX event UID")
+	dsl.Attribute("shared_count", dsl.Int, "How many addresses")
+	dsl.Required("event_uid", "shared_count")
+})

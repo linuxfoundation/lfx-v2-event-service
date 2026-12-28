@@ -23,7 +23,7 @@ import (
 //	command (subcommand1|subcommand2|...)
 func UsageCommands() []string {
 	return []string{
-		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|create-registration-on-behalf|check-registration-discount|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|list-events|get-event-settings|resolve-event|create-company-code|list-company-codes|get-company-code|share-company-code|list-company-code-shares|list-event-company-code-shares|list-my-company-codes|validate-cvent-webhook|receive-cvent-webhook|receive-cvent-webhook-routed)",
+		"lfx-v2-event-service (livez|readyz|get-registration-form|create-registration|create-registration-on-behalf|check-registration-discount|get-registration-status|cancel-registration|get-registration-edit-form|edit-registration|get-my-registration|list-events|get-event-settings|resolve-event|create-company-code|list-company-codes|get-company-code|share-company-code|list-company-code-shares|list-event-company-code-shares|raise-company-code-capacity|share-event|list-event-shares|list-company-event-shares|list-my-company-codes|validate-cvent-webhook|receive-cvent-webhook|receive-cvent-webhook-routed)",
 	}
 }
 
@@ -159,6 +159,29 @@ func ParseEndpoint(
 		lfxV2EventServiceListEventCompanyCodeSharesUIDFlag         = new(cliStringFlag)
 		lfxV2EventServiceListEventCompanyCodeSharesBearerTokenFlag = new(cliStringFlag)
 
+		lfxV2EventServiceRaiseCompanyCodeCapacityFlags              = flag.NewFlagSet("raise-company-code-capacity", flag.ExitOnError)
+		lfxV2EventServiceRaiseCompanyCodeCapacityBodyFlag           = new(cliStringFlag)
+		lfxV2EventServiceRaiseCompanyCodeCapacityEventUIDFlag       = new(cliStringFlag)
+		lfxV2EventServiceRaiseCompanyCodeCapacityUIDFlag            = new(cliStringFlag)
+		lfxV2EventServiceRaiseCompanyCodeCapacityBearerTokenFlag    = new(cliStringFlag)
+		lfxV2EventServiceRaiseCompanyCodeCapacityIdempotencyKeyFlag = new(cliStringFlag)
+
+		lfxV2EventServiceShareEventFlags              = flag.NewFlagSet("share-event", flag.ExitOnError)
+		lfxV2EventServiceShareEventBodyFlag           = new(cliStringFlag)
+		lfxV2EventServiceShareEventEventUIDFlag       = new(cliStringFlag)
+		lfxV2EventServiceShareEventCompanyUIDFlag     = new(cliStringFlag)
+		lfxV2EventServiceShareEventBearerTokenFlag    = new(cliStringFlag)
+		lfxV2EventServiceShareEventIdempotencyKeyFlag = new(cliStringFlag)
+
+		lfxV2EventServiceListEventSharesFlags           = flag.NewFlagSet("list-event-shares", flag.ExitOnError)
+		lfxV2EventServiceListEventSharesEventUIDFlag    = new(cliStringFlag)
+		lfxV2EventServiceListEventSharesCompanyUIDFlag  = new(cliStringFlag)
+		lfxV2EventServiceListEventSharesBearerTokenFlag = new(cliStringFlag)
+
+		lfxV2EventServiceListCompanyEventSharesFlags           = flag.NewFlagSet("list-company-event-shares", flag.ExitOnError)
+		lfxV2EventServiceListCompanyEventSharesCompanyUIDFlag  = new(cliStringFlag)
+		lfxV2EventServiceListCompanyEventSharesBearerTokenFlag = new(cliStringFlag)
+
 		lfxV2EventServiceListMyCompanyCodesFlags           = flag.NewFlagSet("list-my-company-codes", flag.ExitOnError)
 		lfxV2EventServiceListMyCompanyCodesBearerTokenFlag = new(cliStringFlag)
 
@@ -229,6 +252,21 @@ func ParseEndpoint(
 	lfxV2EventServiceListEventCompanyCodeSharesFlags.Var(lfxV2EventServiceListEventCompanyCodeSharesEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceListEventCompanyCodeSharesFlags.Var(lfxV2EventServiceListEventCompanyCodeSharesUIDFlag, "uid", "Company code record UID")
 	lfxV2EventServiceListEventCompanyCodeSharesFlags.Var(lfxV2EventServiceListEventCompanyCodeSharesBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Var(lfxV2EventServiceRaiseCompanyCodeCapacityBodyFlag, "body", "")
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Var(lfxV2EventServiceRaiseCompanyCodeCapacityEventUIDFlag, "event-uid", "LFX event UID")
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Var(lfxV2EventServiceRaiseCompanyCodeCapacityUIDFlag, "uid", "Company code record UID")
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Var(lfxV2EventServiceRaiseCompanyCodeCapacityBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Var(lfxV2EventServiceRaiseCompanyCodeCapacityIdempotencyKeyFlag, "idempotency-key", "")
+	lfxV2EventServiceShareEventFlags.Var(lfxV2EventServiceShareEventBodyFlag, "body", "")
+	lfxV2EventServiceShareEventFlags.Var(lfxV2EventServiceShareEventEventUIDFlag, "event-uid", "LFX event UID")
+	lfxV2EventServiceShareEventFlags.Var(lfxV2EventServiceShareEventCompanyUIDFlag, "company-uid", "The company's 18-character Salesforce account id")
+	lfxV2EventServiceShareEventFlags.Var(lfxV2EventServiceShareEventBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceShareEventFlags.Var(lfxV2EventServiceShareEventIdempotencyKeyFlag, "idempotency-key", "")
+	lfxV2EventServiceListEventSharesFlags.Var(lfxV2EventServiceListEventSharesEventUIDFlag, "event-uid", "LFX event UID")
+	lfxV2EventServiceListEventSharesFlags.Var(lfxV2EventServiceListEventSharesCompanyUIDFlag, "company-uid", "The company's 18-character Salesforce account id")
+	lfxV2EventServiceListEventSharesFlags.Var(lfxV2EventServiceListEventSharesBearerTokenFlag, "bearer-token", "")
+	lfxV2EventServiceListCompanyEventSharesFlags.Var(lfxV2EventServiceListCompanyEventSharesCompanyUIDFlag, "company-uid", "The company's 18-character Salesforce account id")
+	lfxV2EventServiceListCompanyEventSharesFlags.Var(lfxV2EventServiceListCompanyEventSharesBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceListMyCompanyCodesFlags.Var(lfxV2EventServiceListMyCompanyCodesBearerTokenFlag, "bearer-token", "")
 	lfxV2EventServiceValidateCventWebhookFlags.Var(lfxV2EventServiceValidateCventWebhookTokenFlag, "token", "")
 	lfxV2EventServiceReceiveCventWebhookFlags.Var(lfxV2EventServiceReceiveCventWebhookTokenFlag, "token", "")
@@ -258,6 +296,10 @@ func ParseEndpoint(
 	lfxV2EventServiceShareCompanyCodeFlags.Usage = lfxV2EventServiceShareCompanyCodeUsage
 	lfxV2EventServiceListCompanyCodeSharesFlags.Usage = lfxV2EventServiceListCompanyCodeSharesUsage
 	lfxV2EventServiceListEventCompanyCodeSharesFlags.Usage = lfxV2EventServiceListEventCompanyCodeSharesUsage
+	lfxV2EventServiceRaiseCompanyCodeCapacityFlags.Usage = lfxV2EventServiceRaiseCompanyCodeCapacityUsage
+	lfxV2EventServiceShareEventFlags.Usage = lfxV2EventServiceShareEventUsage
+	lfxV2EventServiceListEventSharesFlags.Usage = lfxV2EventServiceListEventSharesUsage
+	lfxV2EventServiceListCompanyEventSharesFlags.Usage = lfxV2EventServiceListCompanyEventSharesUsage
 	lfxV2EventServiceListMyCompanyCodesFlags.Usage = lfxV2EventServiceListMyCompanyCodesUsage
 	lfxV2EventServiceValidateCventWebhookFlags.Usage = lfxV2EventServiceValidateCventWebhookUsage
 	lfxV2EventServiceReceiveCventWebhookFlags.Usage = lfxV2EventServiceReceiveCventWebhookUsage
@@ -357,6 +399,18 @@ func ParseEndpoint(
 			case "list-event-company-code-shares":
 				epf = lfxV2EventServiceListEventCompanyCodeSharesFlags
 
+			case "raise-company-code-capacity":
+				epf = lfxV2EventServiceRaiseCompanyCodeCapacityFlags
+
+			case "share-event":
+				epf = lfxV2EventServiceShareEventFlags
+
+			case "list-event-shares":
+				epf = lfxV2EventServiceListEventSharesFlags
+
+			case "list-company-event-shares":
+				epf = lfxV2EventServiceListCompanyEventSharesFlags
+
 			case "list-my-company-codes":
 				epf = lfxV2EventServiceListMyCompanyCodesFlags
 
@@ -452,6 +506,18 @@ func ParseEndpoint(
 			case "list-event-company-code-shares":
 				endpoint = c.ListEventCompanyCodeShares()
 				data, err = lfxv2eventservicec.BuildListEventCompanyCodeSharesPayload(lfxV2EventServiceListEventCompanyCodeSharesEventUIDFlag.value, lfxV2EventServiceListEventCompanyCodeSharesUIDFlag.value, lfxV2EventServiceListEventCompanyCodeSharesBearerTokenFlag.value)
+			case "raise-company-code-capacity":
+				endpoint = c.RaiseCompanyCodeCapacity()
+				data, err = lfxv2eventservicec.BuildRaiseCompanyCodeCapacityPayload(lfxV2EventServiceRaiseCompanyCodeCapacityBodyFlag.value, lfxV2EventServiceRaiseCompanyCodeCapacityEventUIDFlag.value, lfxV2EventServiceRaiseCompanyCodeCapacityUIDFlag.value, lfxV2EventServiceRaiseCompanyCodeCapacityBearerTokenFlag.value, lfxV2EventServiceRaiseCompanyCodeCapacityIdempotencyKeyFlag.value)
+			case "share-event":
+				endpoint = c.ShareEvent()
+				data, err = lfxv2eventservicec.BuildShareEventPayload(lfxV2EventServiceShareEventBodyFlag.value, lfxV2EventServiceShareEventEventUIDFlag.value, lfxV2EventServiceShareEventCompanyUIDFlag.value, lfxV2EventServiceShareEventBearerTokenFlag.value, lfxV2EventServiceShareEventIdempotencyKeyFlag.value)
+			case "list-event-shares":
+				endpoint = c.ListEventShares()
+				data, err = lfxv2eventservicec.BuildListEventSharesPayload(lfxV2EventServiceListEventSharesEventUIDFlag.value, lfxV2EventServiceListEventSharesCompanyUIDFlag.value, lfxV2EventServiceListEventSharesBearerTokenFlag.value)
+			case "list-company-event-shares":
+				endpoint = c.ListCompanyEventShares()
+				data, err = lfxv2eventservicec.BuildListCompanyEventSharesPayload(lfxV2EventServiceListCompanyEventSharesCompanyUIDFlag.value, lfxV2EventServiceListCompanyEventSharesBearerTokenFlag.value)
 			case "list-my-company-codes":
 				endpoint = c.ListMyCompanyCodes()
 				data, err = lfxv2eventservicec.BuildListMyCompanyCodesPayload(lfxV2EventServiceListMyCompanyCodesBearerTokenFlag.value)
@@ -514,6 +580,10 @@ func lfxV2EventServiceUsage() {
 	fmt.Fprintln(os.Stderr, `    share-company-code: Email one of a company's codes to addresses on the company's domains (#168). Only when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key and request send nothing twice.`)
 	fmt.Fprintln(os.Stderr, `    list-company-code-shares: Who a company's code was shared with, newest first (#168). Heimdall admits the company's writers and auditors; a code of another company is 404.`)
 	fmt.Fprintln(os.Stderr, `    list-event-company-code-shares: Who a code was shared with, for staff (#168). Heimdall admits only who may issue codes.`)
+	fmt.Fprintln(os.Stderr, `    raise-company-code-capacity: Add uses to a company's code (#170): raise its capacity in Cvent and in its record. Only when company codes are on. Heimdall admits only who may issue codes. The capacity only goes up, and never below what is used or held. Replaying the same Idempotency-Key raises nothing twice.`)
+	fmt.Fprintln(os.Stderr, `    share-event: Email an event's registration link, without a code, to addresses on the company's domains (#170). Only when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key and request send nothing twice.`)
+	fmt.Fprintln(os.Stderr, `    list-event-shares: Who a company shared an event's registration link with, newest first (#170). Heimdall admits the company's writers and auditors.`)
+	fmt.Fprintln(os.Stderr, `    list-company-event-shares: How many addresses a company shared each event's registration link with (#170). Heimdall admits the company's writers and auditors.`)
 	fmt.Fprintln(os.Stderr, `    list-my-company-codes: The active codes with uses left that were shared with the caller's verified email addresses (#168). Any signed-in user; only their own codes are answered.`)
 	fmt.Fprintln(os.Stderr, `    validate-cvent-webhook: Cvent's check of the webhook endpoint, sent when a webhook configuration is activated or validated. It answers 200 when the Authorization header holds the configured webhook token. This route is not behind Heimdall: Heimdall would replace the header.`)
 	fmt.Fprintln(os.Stderr, `    receive-cvent-webhook: A Cvent webhook message, posted to the configured URL. The body is read as a stream, at most 1 MiB, and never logged. For a registration message, each entry's message ID, attendee and event IDs are durably queued before 200 is returned; nothing else in the message, such as answers or contact details, is kept. Other message types are acknowledged without being queued. Cvent does not retry a failed delivery, so every failure is logged as an error to alert on.`)
@@ -950,6 +1020,100 @@ func lfxV2EventServiceListEventCompanyCodeSharesUsage() {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")
 	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service list-event-company-code-shares --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceRaiseCompanyCodeCapacityUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service raise-company-code-capacity", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprint(os.Stderr, " -idempotency-key STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Add uses to a company's code (#170): raise its capacity in Cvent and in its record. Only when company codes are on. Heimdall admits only who may issue codes. The capacity only goes up, and never below what is used or held. Replaying the same Idempotency-Key raises nothing twice.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -uid STRING: Company code record UID`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+	fmt.Fprintln(os.Stderr, `    -idempotency-key STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service raise-company-code-capacity --body '{\n      \"capacity\": 10\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --uid \"0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b\" --bearer-token \"eyJhbGci...\" --idempotency-key \"9b2f4a10-7c3e-4d8a-9f11-2a6b5c4d3e2f\"")
+}
+
+func lfxV2EventServiceShareEventUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service share-event", os.Args[0])
+	fmt.Fprint(os.Stderr, " -body JSON")
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -company-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprint(os.Stderr, " -idempotency-key STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Email an event's registration link, without a code, to addresses on the company's domains (#170). Only when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key and request send nothing twice.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -body JSON: `)
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -company-uid STRING: The company's 18-character Salesforce account id`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+	fmt.Fprintln(os.Stderr, `    -idempotency-key STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service share-event --body '{\n      \"emails\": [\n         \"jane@example.com\"\n      ],\n      \"event_slug\": \"example-summit-2027\",\n      \"message\": \"7fw\"\n   }' --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --company-uid \"0014100000Te2QKAAZ\" --bearer-token \"eyJhbGci...\" --idempotency-key \"5a0c1c3e-6b2f-4b55-9a1a-2c6f0f7d9e10\"")
+}
+
+func lfxV2EventServiceListEventSharesUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service list-event-shares", os.Args[0])
+	fmt.Fprint(os.Stderr, " -event-uid STRING")
+	fmt.Fprint(os.Stderr, " -company-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `Who a company shared an event's registration link with, newest first (#170). Heimdall admits the company's writers and auditors.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -event-uid STRING: LFX event UID`)
+	fmt.Fprintln(os.Stderr, `    -company-uid STRING: The company's 18-character Salesforce account id`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service list-event-shares --event-uid \"7cad5a8d-19d0-41a4-81a6-043453daf9ee\" --company-uid \"0014100000Te2QKAAZ\" --bearer-token \"eyJhbGci...\"")
+}
+
+func lfxV2EventServiceListCompanyEventSharesUsage() {
+	// Header with flags
+	fmt.Fprintf(os.Stderr, "%s [flags] lfx-v2-event-service list-company-event-shares", os.Args[0])
+	fmt.Fprint(os.Stderr, " -company-uid STRING")
+	fmt.Fprint(os.Stderr, " -bearer-token STRING")
+	fmt.Fprintln(os.Stderr)
+
+	// Description
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, `How many addresses a company shared each event's registration link with (#170). Heimdall admits the company's writers and auditors.`)
+
+	// Flags list
+	fmt.Fprintln(os.Stderr, `    -company-uid STRING: The company's 18-character Salesforce account id`)
+	fmt.Fprintln(os.Stderr, `    -bearer-token STRING: `)
+
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "Example:")
+	fmt.Fprintf(os.Stderr, "    %s %s\n", os.Args[0], "lfx-v2-event-service list-company-event-shares --company-uid \"0014100000Te2QKAAZ\" --bearer-token \"eyJhbGci...\"")
 }
 
 func lfxV2EventServiceListMyCompanyCodesUsage() {

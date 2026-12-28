@@ -88,3 +88,69 @@ func ShareMessage(event *cvent.Event, s Share) (Message, error) {
 	}
 	return Message{Subject: subject, Text: text.String(), HTML: html.String()}, nil
 }
+
+// EventShare is what the email sharing an event without a code says (#170).
+// It holds the sender's words: it is rendered and sent, never logged. It names
+// no company: the service has no name for one that it can trust.
+type EventShare struct {
+	SenderName, Message string
+	// RegisterURL is the event's registration page.
+	RegisterURL string
+}
+
+type eventShareDetails struct {
+	EventShare
+	EventName, Dates string
+}
+
+const eventShareTextBody = `Hello,
+
+{{.SenderName}} has shared the registration link{{if .EventName}} for {{.EventName}}{{end}} with you.
+{{if .Dates}}
+Dates: {{.Dates}}
+{{end}}{{if .Message}}
+Message from {{.SenderName}}:
+{{.Message}}
+{{end}}
+Register: {{.RegisterURL}}
+
+Sign in with your LFID, or create one with this address.
+
+You are receiving this email because a colleague shared this event with you on LFX.
+`
+
+const eventShareHTMLBody = htmlStart + `<p style="margin: 0 0 12px;">Hello,</p>
+<p style="margin: 0;">{{.SenderName}} has shared the registration link{{if .EventName}} for <strong>{{.EventName}}</strong>{{end}} with you.</p>
+</td></tr>
+{{if .Dates}}<tr><td style="padding: 16px 20px;"><strong>Dates:</strong> {{.Dates}}</td></tr>
+{{end}}{{if .Message}}<tr><td style="padding: 0 20px 16px;"><strong>Message from {{.SenderName}}:</strong><br><span style="white-space: pre-wrap;">{{.Message}}</span></td></tr>
+{{end}}<tr><td align="center" style="padding: 4px 20px 16px;">
+<a href="{{.RegisterURL}}" style="display: inline-block; padding: 10px 20px; background-color: #06789a; border: 1px solid #000000; border-radius: 10px; color: #ffffff; font-size: 14px; font-weight: bold; text-decoration: none;">REGISTER</a>
+<p style="margin: 12px 0 0;">Sign in with your LFID, or create one with this address.</p>
+</td></tr>
+<tr><td style="padding: 16px 20px 24px; border-top: 1px solid #eff0f2; font-size: 12px; color: #666666;">You are receiving this email because a colleague shared this event with you on LFX.</td></tr>
+` + htmlClose
+
+var (
+	eventShareTextTemplate = texttemplate.Must(texttemplate.New("event-share-text").Parse(eventShareTextBody))
+	eventShareHTMLTemplate = htmltemplate.Must(htmltemplate.New("event-share-html").Parse(eventShareHTMLBody))
+)
+
+// EventShareMessage renders the email sharing event, without its recipient and
+// sender addresses.
+func EventShareMessage(event *cvent.Event, s EventShare) (Message, error) {
+	d := eventShareDetails{EventShare: s, EventName: oneLine(event.Name), Dates: eventDates(event)}
+	d.SenderName = oneLine(s.SenderName)
+	var text, html strings.Builder
+	if err := eventShareTextTemplate.Execute(&text, d); err != nil {
+		return Message{}, err
+	}
+	if err := eventShareHTMLTemplate.Execute(&html, d); err != nil {
+		return Message{}, err
+	}
+	subject := d.SenderName + " shared an event with you"
+	if d.EventName != "" {
+		subject = d.SenderName + " shared " + d.EventName + " with you"
+	}
+	return Message{Subject: subject, Text: text.String(), HTML: html.String()}, nil
+}

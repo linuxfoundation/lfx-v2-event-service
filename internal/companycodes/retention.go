@@ -38,7 +38,7 @@ func (c *Codes) purgeShares(ctx context.Context, records []*record) error {
 		return err
 	}
 	shared, err := c.sharesByCode(ctx)
-	errs := []error{err}
+	errs := []error{err, c.purgeEventShares(ctx, now)}
 	for _, r := range records {
 		s := shared[r.UID]
 		if s == nil || r.ExpiresOn >= today(now, r.Timezone) || !c.retentionOver(ctx, r, s.end, now) {
@@ -124,6 +124,63 @@ func (c *Codes) purgeCode(ctx context.Context, r *record, keys []string) error {
 			errs = append(errs, c.store.kv.Purge(ctx, pendingKey(key)))
 		}
 		errs = append(errs, c.store.kv.Purge(ctx, key))
+	}
+	return errors.Join(errs...)
+}
+
+// purgeEventShares deletes the event shares (#170) whose retention is over:
+// 90 days after their event ends, or with no end to be had, 400 days after
+// they were made.
+func (c *Codes) purgeEventShares(ctx context.Context, now time.Time) error {
+	// The end of each Cvent event, read once; zero when it cannot be read.
+	ends := map[string]time.Time{}
+	var errs []error
+	for _, prefix := range []string{eventSharePrefix, eventShareOpPrefix} {
+		keys, err := c.store.keys(ctx, prefix+">")
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		for _, key := range keys {
+			var v struct {
+				CventEventID string    `json:"cvent_event_id"`
+				End          string    `json:"end"`
+				SentAt       time.Time `json:"sent_at"`
+				CreatedAt    time.Time `json:"created_at"`
+			}
+			_, found, err := c.store.getJSON(ctx, key, &v)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !found {
+				continue
+			}
+			current, read := ends[v.CventEventID]
+			if !read {
+				event, err := c.cvent.GetEvent(ctx, v.CventEventID)
+				if err != nil {
+					logCvent(ctx, "company share event not read", "", err)
+				} else {
+					current, _ = time.Parse(time.RFC3339, event.EndDate)
+				}
+				ends[v.CventEventID] = current
+			}
+			end := current
+			if end.IsZero() {
+				end, _ = time.Parse(time.RFC3339, v.End)
+			}
+			due := end.Add(shareRetention)
+			if end.IsZero() {
+				made := v.SentAt
+				if made.IsZero() {
+					made = v.CreatedAt
+				}
+				due = made.Add(unknownEndRetention)
+			}
+			if now.After(due) {
+				errs = append(errs, c.store.kv.Purge(ctx, key))
+			}
+		}
 	}
 	return errors.Join(errs...)
 }

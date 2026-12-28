@@ -57,6 +57,9 @@ type fakeCvent struct {
 	lines     []cvent.DiscountedItem
 	linked    []string
 	createErr error
+	raised    []cvent.NewDiscount
+	raiseErr  error
+	onRaise   func()
 	// lost makes a create with an unknown outcome still land.
 	landed  bool
 	linkErr error
@@ -77,6 +80,14 @@ func (f *fakeCvent) CreateDiscount(_ context.Context, d cvent.NewDiscount) (stri
 		return "", f.createErr
 	}
 	return id, nil
+}
+
+func (f *fakeCvent) RaiseDiscountCapacity(_ context.Context, _ string, d cvent.NewDiscount) error {
+	f.raised = append(f.raised, d)
+	if f.onRaise != nil {
+		f.onRaise()
+	}
+	return f.raiseErr
 }
 
 func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error {
