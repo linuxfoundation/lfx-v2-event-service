@@ -27,7 +27,9 @@ type fakeCompanyCodes struct {
 	calls int
 	req   companycodes.Request
 
+	raised         companycodes.CapacityRequest
 	shared         companycodes.ShareRequest
+	eventShared    companycodes.EventShareRequest
 	historyCompany string
 	sharedWith     []string
 }
@@ -60,6 +62,32 @@ func (f *fakeCompanyCodes) Get(context.Context, string, string, string) (*compan
 		return nil, f.err
 	}
 	return f.code(), nil
+}
+
+func (f *fakeCompanyCodes) RaiseCapacity(_ context.Context, req companycodes.CapacityRequest) (*companycodes.Code, error) {
+	f.calls++
+	f.raised = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.code(), nil
+}
+
+func (f *fakeCompanyCodes) ShareEvent(_ context.Context, req companycodes.EventShareRequest) (*companycodes.ShareResult, error) {
+	f.calls++
+	f.eventShared = req
+	return &companycodes.ShareResult{Sent: req.Emails, Refused: []companycodes.Refusal{}}, f.err
+}
+
+func (f *fakeCompanyCodes) EventHistory(_ context.Context, _, company string) ([]*companycodes.Share, error) {
+	f.calls++
+	f.historyCompany = company
+	return []*companycodes.Share{{Email: "a@example.com", SentByName: "Admin"}}, f.err
+}
+
+func (f *fakeCompanyCodes) CompanyEventShares(context.Context, string) ([]companycodes.EventShareCount, error) {
+	f.calls++
+	return []companycodes.EventShareCount{{EventUID: "lfx-event", SharedCount: 2}}, f.err
 }
 
 func codesHandler(c CompanyCodes) http.Handler {
@@ -107,14 +135,23 @@ func (f *fakeCompanyCodes) VerifiedEmails(context.Context, string) ([]string, er
 
 const sharesPath = "/events/lfx-event/companies/0014100000Te2QKAAZ/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b/shares"
 
+const (
+	capacityPath    = "/events/lfx-event/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b/capacity"
+	eventSharesPath = "/events/lfx-event/companies/0014100000Te2QKAAZ/shares"
+)
+
 var companyCodeRequests = map[string][3]string{
-	"share":        {http.MethodPost, sharesPath, `{"emails": ["a@example.com"], "message": "hi"}`},
-	"shares":       {http.MethodGet, sharesPath, ""},
-	"staff shares": {http.MethodGet, "/events/lfx-event/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b/shares", ""},
-	"mine":         {http.MethodGet, "/me/company-codes", ""},
-	"create":       {http.MethodPost, "/events/lfx-event/company-codes", companyCodeBody},
-	"list":         {http.MethodGet, "/events/lfx-event/company-codes", ""},
-	"reveal":       {http.MethodGet, "/events/lfx-event/companies/0014100000Te2QKAAZ/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b", ""},
+	"add uses":      {http.MethodPost, capacityPath, `{"capacity": 9}`},
+	"share event":   {http.MethodPost, eventSharesPath, `{"emails": ["a@example.com"], "event_slug": "summit"}`},
+	"event shares":  {http.MethodGet, eventSharesPath, ""},
+	"share summary": {http.MethodGet, "/events/company-shares/0014100000Te2QKAAZ", ""},
+	"share":         {http.MethodPost, sharesPath, `{"emails": ["a@example.com"], "message": "hi"}`},
+	"shares":        {http.MethodGet, sharesPath, ""},
+	"staff shares":  {http.MethodGet, "/events/lfx-event/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b/shares", ""},
+	"mine":          {http.MethodGet, "/me/company-codes", ""},
+	"create":        {http.MethodPost, "/events/lfx-event/company-codes", companyCodeBody},
+	"list":          {http.MethodGet, "/events/lfx-event/company-codes", ""},
+	"reveal":        {http.MethodGet, "/events/lfx-event/companies/0014100000Te2QKAAZ/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b", ""},
 }
 
 func callCodes(t *testing.T, h http.Handler, name, token string) (int, map[string]any) {
@@ -214,4 +251,70 @@ func TestCompanyCodeCreatesAreRateLimited(t *testing.T) {
 	}
 	status, _ := callCodes(t, h, "create", "good")
 	assert.Equal(t, http.StatusTooManyRequests, status)
+}
+
+func TestAddUsesAndEventShareRoutes(t *testing.T) {
+	f := &fakeCompanyCodes{}
+	h := codesHandler(f)
+
+	status, body := callCodes(t, h, "add uses", "good")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, true, body["adds_uses"])
+	assert.Equal(t, companycodes.CapacityRequest{EventUID: "lfx-event", UID: "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+		IdempotencyKey: "key-1", Principal: "jdoe", Capacity: 9}, f.raised)
+	_, body = callCodes(t, h, "reveal", "good")
+	assert.NotContains(t, body, "adds_uses", "only the issuer routes say")
+
+	status, body = callCodes(t, h, "share event", "good")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []any{"a@example.com"}, body["sent"])
+	assert.Equal(t, "Jane Doe", f.eventShared.SenderName)
+	assert.Equal(t, "summit", f.eventShared.EventSlug)
+
+	status, body = callCodes(t, h, "event shares", "good")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "sent", body["shares"].([]any)[0].(map[string]any)["status"])
+	assert.Equal(t, "0014100000Te2QKAAZ", f.historyCompany)
+
+	status, body = callCodes(t, h, "share summary", "good")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []any{map[string]any{"event_uid": "lfx-event", "shared_count": float64(2)}}, body["events"])
+}
+
+func TestAddUsesAndEventShareErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		route  string
+		err    error
+		status int
+		code   string
+	}{
+		"below in use":     {"add uses", companycodes.ErrBelowInUse, http.StatusConflict, "capacity_below_in_use"},
+		"not increased":    {"add uses", companycodes.ErrNotIncreased, http.StatusConflict, "capacity_not_increased"},
+		"expired":          {"add uses", companycodes.ErrExpired, http.StatusConflict, "code_expired"},
+		"key reused":       {"add uses", companycodes.ErrConflict, http.StatusConflict, "idempotency_conflict"},
+		"no such code":     {"add uses", companycodes.ErrNotFound, http.StatusNotFound, "not_found"},
+		"cvent failed":     {"add uses", companycodes.ErrUnavailable, http.StatusServiceUnavailable, "upstream_unavailable"},
+		"cvent refused":    {"add uses", companycodes.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		"share invalid":    {"share event", companycodes.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		"no such event":    {"share event", companycodes.ErrNotAvailable, http.StatusNotFound, "not_found"},
+		"share conflict":   {"share event", companycodes.ErrConflict, http.StatusConflict, "idempotency_conflict"},
+		"nothing to share": {"share summary", companycodes.ErrNotAvailable, http.StatusNotFound, "not_found"},
+	} {
+		status, body := callCodes(t, codesHandler(&fakeCompanyCodes{err: tc.err}), tc.route, "good")
+		assert.Equal(t, tc.status, status, name)
+		assert.Equal(t, tc.code, body["code"], name)
+	}
+}
+
+func TestEventShareRefusesTooManyRecipients(t *testing.T) {
+	f := &fakeCompanyCodes{}
+	emails := strings.Repeat(`"a@example.com",`, 20) + `"b@example.com"`
+	req := httptest.NewRequest(http.MethodPost, eventSharesPath, strings.NewReader(`{"emails": [`+emails+`]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer good")
+	req.Header.Set("Idempotency-Key", "key-1")
+	rec := httptest.NewRecorder()
+	codesHandler(f).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Zero(t, f.calls)
 }

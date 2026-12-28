@@ -323,6 +323,113 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # Adding uses to a code is for who may issue one (#170).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:add-uses"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/company-codes/:uid/capacity
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: {{ required "companyCodes.issuer.relation is required" .Values.companyCodes.issuer.relation | quote }}
+              object: {{ required "companyCodes.issuer.object is required" .Values.companyCodes.issuer.object | quote }}
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    # Sharing an event without a code is for the company's writers, and reading
+    # who it was shared with for its auditors too (#170).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:share-event"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/companies/:company_uid/shares
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: writer
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:event-shares"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:event_uid/companies/:company_uid/shares
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: auditor
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:company-event-shares"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/company-shares/:company_uid
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: auditor
+              object: "b2b_org:{{ "{{- .Request.URL.Captures.company_uid -}}" }}"
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
     # A signed-in user reads the codes shared with their own verified
     # addresses: the service answers only those, so no relation applies.
     - id: "rule:lfx:lfx-v2-event-service:company-codes:mine"

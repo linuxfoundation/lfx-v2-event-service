@@ -3004,6 +3004,681 @@ func EncodeListEventCompanyCodeSharesError(encoder func(context.Context, http.Re
 	}
 }
 
+// EncodeRaiseCompanyCodeCapacityResponse returns an encoder for responses
+// returned by the lfx_v2_event_service raise-company-code-capacity endpoint.
+func EncodeRaiseCompanyCodeCapacityResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.CompanyCode)
+		enc := encoder(ctx, w)
+		body := NewRaiseCompanyCodeCapacityResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeRaiseCompanyCodeCapacityRequest returns a decoder for requests sent to
+// the lfx_v2_event_service raise-company-code-capacity endpoint.
+func DecodeRaiseCompanyCodeCapacityRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.RaiseCompanyCodeCapacityPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.RaiseCompanyCodeCapacityPayload, error) {
+		var payload *lfxv2eventservice.RaiseCompanyCodeCapacityPayload
+		var (
+			body RaiseCompanyCodeCapacityRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateRaiseCompanyCodeCapacityRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			eventUID       string
+			uid            string
+			bearerToken    *string
+			idempotencyKey string
+
+			params = mux.Vars(r)
+		)
+		eventUID = params["event_uid"]
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		uid = params["uid"]
+		err = goa.MergeErrors(err, goa.ValidateFormat("uid", uid, goa.FormatUUID))
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		idempotencyKey = r.Header.Get("Idempotency-Key")
+		if idempotencyKey == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("idempotency_key", "header"))
+		}
+		if utf8.RuneCountInString(idempotencyKey) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 1, true))
+		}
+		if utf8.RuneCountInString(idempotencyKey) > 255 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 255, false))
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewRaiseCompanyCodeCapacityPayload(&body, eventUID, uid, bearerToken, idempotencyKey)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeRaiseCompanyCodeCapacityError returns an encoder for errors returned
+// by the raise-company-code-capacity lfx_v2_event_service endpoint.
+func EncodeRaiseCompanyCodeCapacityError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "Conflict":
+			var res *lfxv2eventservice.ConflictError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityConflictResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "Forbidden":
+			var res *lfxv2eventservice.ForbiddenError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityForbiddenResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusForbidden)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "RateLimited":
+			var res *lfxv2eventservice.RateLimitedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityRateLimitedResponseBody(res)
+			}
+			{
+				val := res.RetryAfter
+				retryAfters := strconv.Itoa(val)
+				w.Header().Set("Retry-After", retryAfters)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusTooManyRequests)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewRaiseCompanyCodeCapacityUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeShareEventResponse returns an encoder for responses returned by the
+// lfx_v2_event_service share-event endpoint.
+func EncodeShareEventResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.CompanyCodeShareResult)
+		enc := encoder(ctx, w)
+		body := NewShareEventResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeShareEventRequest returns a decoder for requests sent to the
+// lfx_v2_event_service share-event endpoint.
+func DecodeShareEventRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ShareEventPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ShareEventPayload, error) {
+		var payload *lfxv2eventservice.ShareEventPayload
+		var (
+			body ShareEventRequestBody
+			err  error
+		)
+		err = decoder(r).Decode(&body)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return payload, goa.MissingPayloadError()
+			}
+			var gerr *goa.ServiceError
+			if errors.As(err, &gerr) {
+				return payload, gerr
+			}
+			return payload, goa.DecodePayloadError(err.Error())
+		}
+		err = ValidateShareEventRequestBody(&body)
+		if err != nil {
+			return payload, err
+		}
+
+		var (
+			eventUID       string
+			companyUID     string
+			bearerToken    *string
+			idempotencyKey string
+
+			params = mux.Vars(r)
+		)
+		eventUID = params["event_uid"]
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		companyUID = params["company_uid"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("company_uid", companyUID, "^[A-Za-z0-9]{18}$"))
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		idempotencyKey = r.Header.Get("Idempotency-Key")
+		if idempotencyKey == "" {
+			err = goa.MergeErrors(err, goa.MissingFieldError("idempotency_key", "header"))
+		}
+		if utf8.RuneCountInString(idempotencyKey) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 1, true))
+		}
+		if utf8.RuneCountInString(idempotencyKey) > 255 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 255, false))
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewShareEventPayload(&body, eventUID, companyUID, bearerToken, idempotencyKey)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeShareEventError returns an encoder for errors returned by the
+// share-event lfx_v2_event_service endpoint.
+func EncodeShareEventError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "Conflict":
+			var res *lfxv2eventservice.ConflictError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventConflictResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusConflict)
+			return enc.Encode(body)
+		case "Forbidden":
+			var res *lfxv2eventservice.ForbiddenError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventForbiddenResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusForbidden)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "RateLimited":
+			var res *lfxv2eventservice.RateLimitedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventRateLimitedResponseBody(res)
+			}
+			{
+				val := res.RetryAfter
+				retryAfters := strconv.Itoa(val)
+				w.Header().Set("Retry-After", retryAfters)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusTooManyRequests)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewShareEventUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeListEventSharesResponse returns an encoder for responses returned by
+// the lfx_v2_event_service list-event-shares endpoint.
+func EncodeListEventSharesResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.CompanyCodeShareList)
+		enc := encoder(ctx, w)
+		body := NewListEventSharesResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeListEventSharesRequest returns a decoder for requests sent to the
+// lfx_v2_event_service list-event-shares endpoint.
+func DecodeListEventSharesRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ListEventSharesPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ListEventSharesPayload, error) {
+		var payload *lfxv2eventservice.ListEventSharesPayload
+		var (
+			eventUID    string
+			companyUID  string
+			bearerToken *string
+			err         error
+
+			params = mux.Vars(r)
+		)
+		eventUID = params["event_uid"]
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		companyUID = params["company_uid"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("company_uid", companyUID, "^[A-Za-z0-9]{18}$"))
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewListEventSharesPayload(eventUID, companyUID, bearerToken)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeListEventSharesError returns an encoder for errors returned by the
+// list-event-shares lfx_v2_event_service endpoint.
+func EncodeListEventSharesError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "Forbidden":
+			var res *lfxv2eventservice.ForbiddenError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventSharesForbiddenResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusForbidden)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventSharesInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventSharesNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventSharesUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListEventSharesUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
+// EncodeListCompanyEventSharesResponse returns an encoder for responses
+// returned by the lfx_v2_event_service list-company-event-shares endpoint.
+func EncodeListCompanyEventSharesResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.CompanyEventShareSummary)
+		enc := encoder(ctx, w)
+		body := NewListCompanyEventSharesResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeListCompanyEventSharesRequest returns a decoder for requests sent to
+// the lfx_v2_event_service list-company-event-shares endpoint.
+func DecodeListCompanyEventSharesRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.ListCompanyEventSharesPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.ListCompanyEventSharesPayload, error) {
+		var payload *lfxv2eventservice.ListCompanyEventSharesPayload
+		var (
+			companyUID  string
+			bearerToken *string
+			err         error
+
+			params = mux.Vars(r)
+		)
+		companyUID = params["company_uid"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("company_uid", companyUID, "^[A-Za-z0-9]{18}$"))
+		bearerTokenRaw := r.Header.Get("Authorization")
+		if bearerTokenRaw != "" {
+			bearerToken = &bearerTokenRaw
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewListCompanyEventSharesPayload(companyUID, bearerToken)
+		if payload.BearerToken != nil {
+			cred := *payload.BearerToken
+			if index := strings.IndexByte(string(cred), ' '); index >= 0 {
+				// Remove authorization scheme prefix (e.g. "Bearer")
+				cred = cred[index+1:]
+				payload.BearerToken = &cred
+			}
+		}
+
+		return payload, nil
+	}
+}
+
+// EncodeListCompanyEventSharesError returns an encoder for errors returned by
+// the list-company-event-shares lfx_v2_event_service endpoint.
+func EncodeListCompanyEventSharesError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "Forbidden":
+			var res *lfxv2eventservice.ForbiddenError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListCompanyEventSharesForbiddenResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusForbidden)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListCompanyEventSharesInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListCompanyEventSharesNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "Unauthorized":
+			var res *lfxv2eventservice.UnauthorizedError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListCompanyEventSharesUnauthorizedResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusUnauthorized)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewListCompanyEventSharesUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // EncodeListMyCompanyCodesResponse returns an encoder for responses returned
 // by the lfx_v2_event_service list-my-company-codes endpoint.
 func EncodeListMyCompanyCodesResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
@@ -3675,6 +4350,7 @@ func marshalLfxv2eventserviceCompanyCodeToCompanyCodeResponseBody(v *lfxv2events
 		UpdatedAt:   v.UpdatedAt,
 		Code:        v.Code,
 		SharedCount: v.SharedCount,
+		AddsUses:    v.AddsUses,
 	}
 	if v.IssuedBy != nil {
 		res.IssuedBy = marshalLfxv2eventserviceCompanyCodeIssuerToCompanyCodeIssuerResponseBody(v.IssuedBy)
@@ -3704,6 +4380,18 @@ func marshalLfxv2eventserviceCompanyCodeShareToCompanyCodeShareResponseBody(v *l
 		SentAt:     v.SentAt,
 		SentByName: v.SentByName,
 		Status:     v.Status,
+	}
+
+	return res
+}
+
+// marshalLfxv2eventserviceCompanyEventShareCountToCompanyEventShareCountResponseBody
+// builds a value of type *CompanyEventShareCountResponseBody from a value of
+// type *lfxv2eventservice.CompanyEventShareCount.
+func marshalLfxv2eventserviceCompanyEventShareCountToCompanyEventShareCountResponseBody(v *lfxv2eventservice.CompanyEventShareCount) *CompanyEventShareCountResponseBody {
+	res := &CompanyEventShareCountResponseBody{
+		EventUID:    v.EventUID,
+		SharedCount: v.SharedCount,
 	}
 
 	return res

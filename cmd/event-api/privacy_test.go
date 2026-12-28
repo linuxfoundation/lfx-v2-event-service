@@ -1274,7 +1274,8 @@ func (h *harness) emailEntries(t *testing.T) []entry {
 		delete(e, "to")
 		// A shared code's email is meant to carry the code and the sender's
 		// note: the share scenario checks it.
-		if strings.HasPrefix(e["subject"], "A registration code from ") {
+		// So is an event shared without one, checked there too.
+		if strings.HasPrefix(e["subject"], "A registration code from ") || strings.HasSuffix(e["subject"], " with you") {
 			continue
 		}
 		data, err := json.Marshal(e)
@@ -1584,6 +1585,31 @@ func (h *harness) companyCodes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.Len(t, mine["codes"], 1)
 
+	// Adding uses, and sharing the event without a code (#170).
+	status, raised := h.call(t, http.MethodPost, path+"/"+uid+"/capacity", issuer.token,
+		map[string]any{"capacity": 9}, map[string]string{"Idempotency-Key": "uses-1"}, "code", "issued_by")
+	require.Equal(t, http.StatusOK, status, "%v", raised)
+	require.Equal(t, float64(9), raised["capacity"])
+
+	eventShares := "/events/" + h.eventUID + "/companies/" + company + "/shares"
+	eventNote := canaryMark + "-note without a code"
+	h.addCanary("event share message", eventNote)
+	status, result := h.call(t, http.MethodPost, eventShares, issuer.token,
+		map[string]any{"emails": []string{colleague.email, outsider}, "message": eventNote, "event_slug": "summit"},
+		map[string]string{"Idempotency-Key": "event-share-1"}, "sent", "refused")
+	require.Equal(t, http.StatusOK, status, "%v", result)
+	require.Equal(t, []any{colleague.email}, result["sent"])
+	emails = h.emailsTo(colleague.email)
+	require.Len(t, emails, 2)
+	assert.Contains(t, emails[1]["text"], eventNote)
+	assert.NotContains(t, emails[1]["text"], code)
+	status, listed := h.call(t, http.MethodGet, eventShares, issuer.token, nil, nil, "shares")
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, listed["shares"], 1)
+	status, summary := h.call(t, http.MethodGet, "/events/company-shares/"+company, issuer.token, nil, nil, "events")
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, summary["events"], 1)
+
 	require.NoError(t, h.cont.CompanyCodes.Count(h.ctx))
 	require.NoError(t, h.cont.CodePublisher.PublishPending(h.ctx))
 }
@@ -1891,7 +1917,7 @@ func (f *fakeCvent) serveDiscounts(w http.ResponseWriter, r *http.Request, body 
 		_ = json.Unmarshal(body, &d)
 		id := uuid.NewString()
 		f.mu.Lock()
-		f.discounts = append(f.discounts, map[string]any{"id": id, "code": d.Code, "active": true,
+		f.discounts = append(f.discounts, map[string]any{"id": id, "type": "DISCOUNT_CODE", "code": d.Code, "active": true,
 			"capacity": map[string]any{"total": 5, "used": 0}})
 		f.mu.Unlock()
 		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
@@ -1899,6 +1925,8 @@ func (f *fakeCvent) serveDiscounts(w http.ResponseWriter, r *http.Request, body 
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		page(w, f.discounts)
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/discounts/"):
+		writeJSON(w, http.StatusOK, map[string]string{})
 	case r.Method == http.MethodGet && path == "/orders/items":
 		f.mu.Lock()
 		defer f.mu.Unlock()

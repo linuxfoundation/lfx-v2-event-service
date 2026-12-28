@@ -33,6 +33,9 @@ type CompanyCodeSharing interface {
 	Share(ctx context.Context, req companycodes.ShareRequest) (*companycodes.ShareResult, error)
 	History(ctx context.Context, eventUID, companyUID, uid string) ([]*companycodes.Share, error)
 	SharedWith(ctx context.Context, emails []string) ([]*companycodes.SharedCode, error)
+	ShareEvent(ctx context.Context, req companycodes.EventShareRequest) (*companycodes.ShareResult, error)
+	EventHistory(ctx context.Context, eventUID, companyUID string) ([]*companycodes.Share, error)
+	CompanyEventShares(ctx context.Context, companyUID string) ([]companycodes.EventShareCount, error)
 }
 
 // People reads names and verified addresses from the auth service.
@@ -107,9 +110,73 @@ func (s *Service) ShareCompanyCode(ctx context.Context, p *svc.ShareCompanyCodeP
 	if err != nil {
 		return nil, shareError(ctx, err)
 	}
+	return shareResult(result), nil
+}
+
+func shareResult(result *companycodes.ShareResult) *svc.CompanyCodeShareResult {
 	out := &svc.CompanyCodeShareResult{Sent: result.Sent, Refused: make([]*svc.CompanyCodeRefusal, 0, len(result.Refused))}
 	for _, r := range result.Refused {
 		out.Refused = append(out.Refused, &svc.CompanyCodeRefusal{Email: r.Email, Reason: r.Reason})
+	}
+	return out
+}
+
+// ShareEvent emails an event's registration link to people on a company's
+// domains (#170). It shares the company's limit with code shares.
+func (s *Service) ShareEvent(ctx context.Context, p *svc.ShareEventPayload) (*svc.CompanyCodeShareResult, error) {
+	principal, err := s.companyCodeCaller(ctx, "share-event")
+	if err != nil {
+		return nil, err
+	}
+	if s.shares == nil {
+		return nil, errNoCompanyCodes()
+	}
+	if allowed, retryAfter := s.codeShares.allow(p.CompanyUID); !allowed {
+		slog.InfoContext(ctx, "event share rate limited", "event_uid", p.EventUID)
+		return nil, &svc.RateLimitedError{Code: "rate_limited", Message: "Too many requests. Try again later.",
+			RetryAfter: retryAfter}
+	}
+	result, err := s.shares.ShareEvent(ctx, companycodes.EventShareRequest{
+		EventUID: p.EventUID, CompanyUID: p.CompanyUID, EventSlug: deref(p.EventSlug),
+		IdempotencyKey: p.IdempotencyKey, Principal: principal.Principal,
+		SenderName: s.personName(ctx, principal.Principal), Emails: p.Emails, Message: deref(p.Message),
+	})
+	if err != nil {
+		return nil, shareError(ctx, err)
+	}
+	return shareResult(result), nil
+}
+
+// ListEventShares lists who a company shared an event with.
+func (s *Service) ListEventShares(ctx context.Context, p *svc.ListEventSharesPayload) (*svc.CompanyCodeShareList, error) {
+	if _, err := s.companyCodeCaller(ctx, "list-event-shares"); err != nil {
+		return nil, err
+	}
+	if s.shares == nil {
+		return nil, errNoCompanyCodes()
+	}
+	shares, err := s.shares.EventHistory(ctx, p.EventUID, p.CompanyUID)
+	if err != nil {
+		return nil, shareError(ctx, err)
+	}
+	return shareList(shares), nil
+}
+
+// ListCompanyEventShares counts who a company shared each event with.
+func (s *Service) ListCompanyEventShares(ctx context.Context, p *svc.ListCompanyEventSharesPayload) (*svc.CompanyEventShareSummary, error) {
+	if _, err := s.companyCodeCaller(ctx, "list-company-event-shares"); err != nil {
+		return nil, err
+	}
+	if s.shares == nil {
+		return nil, errNoCompanyCodes()
+	}
+	counts, err := s.shares.CompanyEventShares(ctx, p.CompanyUID)
+	if err != nil {
+		return nil, shareError(ctx, err)
+	}
+	out := &svc.CompanyEventShareSummary{Events: make([]*svc.CompanyEventShareCount, 0, len(counts))}
+	for _, c := range counts {
+		out.Events = append(out.Events, &svc.CompanyEventShareCount{EventUID: c.EventUID, SharedCount: c.SharedCount})
 	}
 	return out, nil
 }
@@ -136,6 +203,10 @@ func (s *Service) shareHistory(ctx context.Context, method, eventUID, companyUID
 	if err != nil {
 		return nil, shareError(ctx, err)
 	}
+	return shareList(shares), nil
+}
+
+func shareList(shares []*companycodes.Share) *svc.CompanyCodeShareList {
 	out := &svc.CompanyCodeShareList{Shares: make([]*svc.CompanyCodeShare, 0, len(shares))}
 	for _, share := range shares {
 		status := "sent"
@@ -145,7 +216,7 @@ func (s *Service) shareHistory(ctx context.Context, method, eventUID, companyUID
 		out.Shares = append(out.Shares, &svc.CompanyCodeShare{Email: share.Email, SentByName: share.SentByName,
 			SentAt: share.SentAt.UTC().Format(time.RFC3339), Status: status})
 	}
-	return out, nil
+	return out
 }
 
 // ListMyCompanyCodes lists the codes shared with the caller's verified

@@ -332,6 +332,178 @@ paths:
                 - http
             security:
                 - jwt_header_Authorization: []
+    /events/{event_uid}/companies/{company_uid}/shares:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-event-shares lfx_v2_event_service
+            description: Who a company shared an event's registration link with, newest first (#170). Heimdall admits the company's writers and auditors.
+            operationId: lfx_v2_event_service#list-event-shares
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeShareList'
+                        required:
+                            - shares
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: share-event lfx_v2_event_service
+            description: Email an event's registration link, without a code, to addresses on the company's domains (#170). Only when company codes are on. Heimdall admits only the company's writers. The same Idempotency-Key and request send nothing twice.
+            operationId: lfx_v2_event_service#share-event
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+                - name: Idempotency-Key
+                  in: header
+                  description: Makes a repeated request send nothing twice
+                  required: true
+                  type: string
+                  maxLength: 255
+                  minLength: 1
+                - name: Share-EventRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceShareEventRequestBody'
+                    required:
+                        - emails
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCodeShareResult'
+                        required:
+                            - sent
+                            - refused
+                "400":
+                    description: 'BadRequest: The addresses or message are not valid'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: idempotency_conflict'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many shares for this company; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
     /events/{event_uid}/company-codes:
         get:
             tags:
@@ -487,6 +659,129 @@ paths:
                             - message
                 "429":
                     description: 'RateLimited: Too many codes issued by this caller; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/company-codes/{uid}/capacity:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: raise-company-code-capacity lfx_v2_event_service
+            description: 'Add uses to a company''s code (#170): raise its capacity in Cvent and in its record. Only when company codes are on. Heimdall admits only who may issue codes. The capacity only goes up, and never below what is used or held. Replaying the same Idempotency-Key raises nothing twice.'
+            operationId: lfx_v2_event_service#raise-company-code-capacity
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+                - name: Idempotency-Key
+                  in: header
+                  description: Makes a repeated request raise nothing twice
+                  required: true
+                  type: string
+                  maxLength: 255
+                  minLength: 1
+                - name: Raise-Company-Code-CapacityRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceRaiseCompanyCodeCapacityRequestBody'
+                    required:
+                        - capacity
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCode'
+                        required:
+                            - uid
+                            - event_uid
+                            - event_slug
+                            - event_name
+                            - company_uid
+                            - company_name
+                            - method
+                            - value
+                            - currency
+                            - capacity
+                            - used
+                            - expires_on
+                            - active
+                            - code_hint
+                            - created_at
+                            - updated_at
+                            - code
+                            - shared_count
+                "400":
+                    description: 'BadRequest: The number of uses is not valid'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: capacity_below_in_use, capacity_not_increased, code_expired or idempotency_conflict'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many changes by this caller; retry after the given delay'
                     schema:
                         $ref: '#/definitions/RateLimitedError'
                         required:
@@ -1122,6 +1417,66 @@ paths:
                     description: 'InternalServerError: Unexpected error'
                     schema:
                         $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/company-shares/{company_uid}:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: list-company-event-shares lfx_v2_event_service
+            description: How many addresses a company shared each event's registration link with (#170). Heimdall admits the company's writers and auditors.
+            operationId: lfx_v2_event_service#list-company-event-shares
+            parameters:
+                - name: company_uid
+                  in: path
+                  description: The company's 18-character Salesforce account id
+                  required: true
+                  type: string
+                  pattern: ^[A-Za-z0-9]{18}$
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyEventShareSummary'
+                        required:
+                            - events
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
                         required:
                             - code
                             - message
@@ -1876,6 +2231,10 @@ definitions:
                 type: boolean
                 description: Whether Cvent shows the code active and it has not expired
                 example: true
+            adds_uses:
+                type: boolean
+                description: Uses can be added to it; only the issuer routes say
+                example: false
             capacity:
                 type: integer
                 description: How many uses the code has
@@ -1958,6 +2317,7 @@ definitions:
                 format: double
         example:
             active: true
+            adds_uses: false
             capacity: 8426118519358516960
             code: LFX-EXAMPLE
             code_hint: Odit veniam et architecto culpa vero distinctio.
@@ -2054,6 +2414,7 @@ definitions:
                 description: Newest first
                 example:
                     - active: true
+                      adds_uses: true
                       capacity: 7855121967166199454
                       code: LFX-EXAMPLE
                       code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2075,6 +2436,7 @@ definitions:
                       used: 2207402694471650013
                       value: 0.3041964483569568
                     - active: true
+                      adds_uses: true
                       capacity: 7855121967166199454
                       code: LFX-EXAMPLE
                       code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2096,6 +2458,7 @@ definitions:
                       used: 2207402694471650013
                       value: 0.3041964483569568
                     - active: true
+                      adds_uses: true
                       capacity: 7855121967166199454
                       code: LFX-EXAMPLE
                       code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2119,6 +2482,7 @@ definitions:
         example:
             codes:
                 - active: true
+                  adds_uses: true
                   capacity: 7855121967166199454
                   code: LFX-EXAMPLE
                   code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2140,6 +2504,7 @@ definitions:
                   used: 2207402694471650013
                   value: 0.3041964483569568
                 - active: true
+                  adds_uses: true
                   capacity: 7855121967166199454
                   code: LFX-EXAMPLE
                   code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2161,6 +2526,7 @@ definitions:
                   used: 2207402694471650013
                   value: 0.3041964483569568
                 - active: true
+                  adds_uses: true
                   capacity: 7855121967166199454
                   code: LFX-EXAMPLE
                   code_hint: Est in enim omnis distinctio fugit voluptas.
@@ -2304,6 +2670,51 @@ definitions:
         required:
             - sent
             - refused
+    CompanyEventShareCount:
+        title: CompanyEventShareCount
+        type: object
+        properties:
+            event_uid:
+                type: string
+                description: LFX event UID
+                example: Fugiat ut quisquam libero.
+            shared_count:
+                type: integer
+                description: How many addresses
+                example: 3543692309357099000
+                format: int64
+        example:
+            event_uid: Fugiat ut quisquam libero.
+            shared_count: 3543692309357099000
+        required:
+            - event_uid
+            - shared_count
+    CompanyEventShareSummary:
+        title: CompanyEventShareSummary
+        type: object
+        properties:
+            events:
+                type: array
+                items:
+                    $ref: '#/definitions/CompanyEventShareCount'
+                description: Events with at least one recipient
+                example:
+                    - event_uid: Fugiat ut quisquam libero.
+                      shared_count: 3543692309357099000
+                    - event_uid: Fugiat ut quisquam libero.
+                      shared_count: 3543692309357099000
+                    - event_uid: Fugiat ut quisquam libero.
+                      shared_count: 3543692309357099000
+        example:
+            events:
+                - event_uid: Fugiat ut quisquam libero.
+                  shared_count: 3543692309357099000
+                - event_uid: Fugiat ut quisquam libero.
+                  shared_count: 3543692309357099000
+                - event_uid: Fugiat ut quisquam libero.
+                  shared_count: 3543692309357099000
+        required:
+            - events
     ConflictError:
         title: ConflictError
         type: object
@@ -3488,6 +3899,21 @@ definitions:
             - event_uid
             - status
             - next_action
+    LfxV2EventServiceRaiseCompanyCodeCapacityRequestBody:
+        title: LfxV2EventServiceRaiseCompanyCodeCapacityRequestBody
+        type: object
+        properties:
+            capacity:
+                type: integer
+                description: The new total number of uses
+                example: 10
+                format: int64
+                minimum: 1
+                maximum: 32767
+        example:
+            capacity: 10
+        required:
+            - capacity
     LfxV2EventServiceShareCompanyCodeRequestBody:
         title: LfxV2EventServiceShareCompanyCodeRequestBody
         type: object
@@ -3512,6 +3938,39 @@ definitions:
             emails:
                 - jane@example.com
             message: bmk
+        required:
+            - emails
+    LfxV2EventServiceShareEventRequestBody:
+        title: LfxV2EventServiceShareEventRequestBody
+        type: object
+        properties:
+            emails:
+                type: array
+                items:
+                    type: string
+                    example: 2gl
+                    maxLength: 254
+                description: The recipients
+                example:
+                    - jane@example.com
+                minItems: 1
+                maxItems: 20
+            event_slug:
+                type: string
+                description: The event's page slug, for the link; the event UID is linked without one
+                example: example-summit-2027
+                pattern: ^[a-z0-9]+(-[a-z0-9]+)*$
+                maxLength: 200
+            message:
+                type: string
+                description: A plain-text note from the sender
+                example: 7fw
+                maxLength: 500
+        example:
+            emails:
+                - jane@example.com
+            event_slug: example-summit-2027
+            message: 7fw
         required:
             - emails
     ListedEvent:

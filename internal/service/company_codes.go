@@ -27,6 +27,7 @@ type CompanyCodes interface {
 	Create(ctx context.Context, req companycodes.Request) (*companycodes.Code, error)
 	List(ctx context.Context, eventUID string) ([]*companycodes.Code, error)
 	Get(ctx context.Context, eventUID, companyUID, uid string) (*companycodes.Code, error)
+	RaiseCapacity(ctx context.Context, req companycodes.CapacityRequest) (*companycodes.Code, error)
 }
 
 // WithCompanyCodes turns on the company code routes (#145). Who may call each
@@ -102,6 +103,45 @@ func (s *Service) GetCompanyCode(ctx context.Context, p *svc.GetCompanyCodePaylo
 	return companyCodeResult(code), nil
 }
 
+// RaiseCompanyCodeCapacity adds uses to a company's code (#170).
+func (s *Service) RaiseCompanyCodeCapacity(ctx context.Context, p *svc.RaiseCompanyCodeCapacityPayload) (*svc.CompanyCode, error) {
+	principal, err := s.companyCodeCaller(ctx, "raise-company-code-capacity")
+	if err != nil {
+		return nil, err
+	}
+	// A write on Cvent's quota, as issuing is, so it shares the issuer's limit.
+	if allowed, retryAfter := s.codeIssues.allow(principal.Principal); !allowed {
+		slog.InfoContext(ctx, "company code capacity rate limited", "event_uid", p.EventUID)
+		return nil, &svc.RateLimitedError{Code: "rate_limited", Message: "Too many requests. Try again later.",
+			RetryAfter: retryAfter}
+	}
+	code, err := s.companyCodes.RaiseCapacity(ctx, companycodes.CapacityRequest{
+		EventUID: p.EventUID, UID: p.UID, IdempotencyKey: p.IdempotencyKey, Principal: principal.Principal,
+		Capacity: p.Capacity,
+	})
+	if err != nil {
+		return nil, capacityError(ctx, err)
+	}
+	return staffCodeResult(code), nil
+}
+
+func capacityError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, companycodes.ErrBelowInUse):
+		return &svc.ConflictError{Code: "capacity_below_in_use",
+			Message: "That is fewer uses than are already used or held."}
+	case errors.Is(err, companycodes.ErrNotIncreased):
+		return &svc.ConflictError{Code: "capacity_not_increased", Message: "The number of uses can only go up."}
+	case errors.Is(err, companycodes.ErrExpired):
+		return &svc.ConflictError{Code: "code_expired", Message: "This code has expired."}
+	case errors.Is(err, companycodes.ErrInvalid):
+		return &svc.BadRequestError{Code: "invalid_request", Message: "Check the number of uses."}
+	case errors.Is(err, companycodes.ErrConflict):
+		return &svc.ConflictError{Code: "idempotency_conflict", Message: "This request was already made with different details."}
+	}
+	return companyCodeError(ctx, err)
+}
+
 func errNoCompanyCodes() error {
 	return &svc.NotFoundError{Code: "not_found", Message: "Company codes are not available for this event."}
 }
@@ -135,6 +175,8 @@ func companyCodeResult(c *companycodes.Code) *svc.CompanyCode {
 // staffCodeResult adds who issued the code, which only the issuer routes say.
 func staffCodeResult(c *companycodes.Code) *svc.CompanyCode {
 	out := companyCodeResult(c)
+	addsUses := true
+	out.AddsUses = &addsUses
 	if c.IssuedBy != "" {
 		out.IssuedBy = &svc.CompanyCodeIssuer{Username: c.IssuedBy, Name: c.IssuedByName}
 	}
