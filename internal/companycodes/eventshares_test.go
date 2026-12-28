@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 )
 
@@ -168,4 +170,34 @@ func TestEventSharesAreDeletedAfterRetention(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, history)
 	assert.NotContains(t, s.stored(t), "eventshare")
+}
+
+func TestEventSharesKeepTheirRetentionWhenCventCannotBeRead(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	s.cvent.endDate = "2027-02-01T00:00:00Z"
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+	// Every recipient refused: nothing is sent, and the request is still dated.
+	_, err = s.ShareEvent(ctx, eventRequest("s2", "x@gmail.com"))
+	require.NoError(t, err)
+
+	s.cvent.eventErr = &cvent.Error{Reason: cvent.ReasonNotFound}
+	s.now = s.now.AddDate(0, 6, 0)
+	require.NoError(t, s.fixture.codes.Count(ctx))
+
+	assert.NotContains(t, s.stored(t), "eventshare")
+}
+
+func TestShareEventWithAnotherSlugIsAConflict(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+
+	req := eventRequest("s1", "a@example.com")
+	req.EventSlug = "another-event"
+	_, err = s.ShareEvent(ctx, req)
+
+	assert.ErrorIs(t, err, ErrConflict)
 }

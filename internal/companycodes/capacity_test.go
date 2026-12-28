@@ -124,3 +124,41 @@ func TestRaiseCapacityOneAtATime(t *testing.T) {
 	assert.ErrorIs(t, overlapping, ErrUnavailable)
 	assert.Len(t, f.cvent.raised, 1)
 }
+
+func TestRaiseCapacityDefinitiveCventRefusals(t *testing.T) {
+	f := newFixture(t)
+	req := request("k1")
+	req.AdmissionItemIDs = []string{itemA}
+	code := f.create(t, req)
+
+	f.cvent.raiseErr = &cvent.Error{Reason: cvent.ReasonNotFound}
+	_, err := f.codes.RaiseCapacity(context.Background(), raise(code.UID, "r1", 9))
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// Raised in Cvent with a link it will never accept: the record follows.
+	f.cvent.raiseErr, f.cvent.linkErr = nil, &cvent.Error{Reason: cvent.ReasonRejected}
+	raised, err := f.codes.RaiseCapacity(context.Background(), raise(code.UID, "r2", 9))
+	require.NoError(t, err)
+	assert.Equal(t, 9, raised.Capacity)
+}
+
+func TestNoUsesAddedAfterARemapOrAClose(t *testing.T) {
+	for name, change := range map[string]func(*platformFixture){
+		"remapped": func(f *platformFixture) { f.codes.platform = remapped(open2ID) },
+		"closed":   func(f *platformFixture) { f.cvent.status = "Completed" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPlatformFixture(t)
+			f.load(t)
+			code, err := f.codes.Create(context.Background(), requestFor("lfOpen", "k1"))
+			require.NoError(t, err)
+			change(f)
+
+			_, err = f.codes.RaiseCapacity(context.Background(), CapacityRequest{EventUID: "lfOpen", UID: code.UID,
+				IdempotencyKey: "r1", Principal: "issuer-lfid", Capacity: 9})
+
+			assert.ErrorIs(t, err, ErrNotAvailable)
+			assert.Empty(t, f.cvent.raised)
+		})
+	}
+}

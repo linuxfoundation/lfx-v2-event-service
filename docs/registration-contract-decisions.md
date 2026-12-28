@@ -104,6 +104,8 @@ issues differ, do not treat them as approval to change that baseline.
 
 ## Decisions and evidence still needed
 
+Known limit of sharing without a code ([#170](https://github.com/linuxfoundation/lfx-v2-event-service/issues/170)): it has the code-share limits (20 recipients a request, a per-company burst of 5, then one per 30 s per replica) and no uses to run out of, so there is no daily or per-event total. The recipient check is the company's domains, which are not verified and which its admins can change. A durable cap would be a follow-up.
+
 All entries below are **open**. The named groups are parties to consult, not
 confirmed individual owners. Record the decision, approver, date and evidence
 in the tracking issue before enabling the affected capability.

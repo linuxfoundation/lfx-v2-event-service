@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
@@ -76,7 +77,7 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 
 	emails := distinctEmails(req.Emails)
 	store := s.codes.store
-	body, err := json.Marshal([]any{emails, message})
+	body, err := json.Marshal([]any{emails, message, req.EventSlug})
 	if err != nil {
 		return nil, err
 	}
@@ -90,13 +91,19 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 	if err != nil {
 		return nil, unavailable(ctx, "event share not read", "", err)
 	}
+	var event *cvent.Event
 	if !found {
 		items, err := s.recipients(ctx, req.CompanyUID, "", sealAs, emails)
 		if err != nil {
 			return nil, err
 		}
+		// The request keeps the event's end, for retention when Cvent can no
+		// longer be read.
+		if event, err = s.sharedEvent(ctx, cventID); err != nil {
+			return nil, err
+		}
 		op = &shareOp{EventUID: eventUID, Fingerprint: fingerprint, Items: items, CventEventID: cventID,
-			CreatedAt: s.codes.now().UTC()}
+			End: event.EndDate, CreatedAt: s.codes.now().UTC()}
 		created, err := store.createJSON(ctx, opKey, op)
 		if err != nil {
 			return nil, unavailable(ctx, "event share not recorded", "", err)
@@ -113,8 +120,13 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 		return nil, ErrConflict
 	}
 	if slices.ContainsFunc(op.Items, func(i shareItem) bool { return i.State == itemNew }) {
+		if event == nil {
+			if event, err = s.sharedEvent(ctx, cventID); err != nil {
+				return nil, err
+			}
+		}
 		req.EventUID, req.Message = eventUID, message
-		if err := s.sendEvent(ctx, req, cventID, opKey, op); err != nil {
+		if err := s.sendEvent(ctx, req, event, cventID, opKey, op); err != nil {
 			return nil, err
 		}
 		op = &shareOp{}
@@ -125,15 +137,21 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 	return s.result(ctx, "", sealAs, op)
 }
 
-// sendEvent sends the request's unsent recipients one at a time. req holds the
-// event's own UID and the cleaned message.
-func (s *Sharing) sendEvent(ctx context.Context, req EventShareRequest, cventID, opKey string, op *shareOp) error {
-	store := s.codes.store
+func (s *Sharing) sharedEvent(ctx context.Context, cventID string) (*cvent.Event, error) {
 	event, err := s.codes.cvent.GetEvent(ctx, cventID)
 	if err != nil {
 		logCvent(ctx, "event share: event not read", "", err)
-		return ErrUnavailable
+		return nil, ErrUnavailable
 	}
+	return event, nil
+}
+
+// sendEvent sends the request's unsent recipients one at a time. req holds the
+// event's own UID and the cleaned message.
+func (s *Sharing) sendEvent(ctx context.Context, req EventShareRequest, event *cvent.Event, cventID, opKey string,
+	op *shareOp,
+) error {
+	store := s.codes.store
 	sender := truncate(strings.Join(strings.Fields(req.SenderName), " "), maxSenderRunes)
 	if sender == "" {
 		sender = "A colleague"

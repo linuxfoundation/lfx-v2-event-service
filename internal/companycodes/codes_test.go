@@ -61,8 +61,9 @@ type fakeCvent struct {
 	raiseErr  error
 	onRaise   func()
 	// lost makes a create with an unknown outcome still land.
-	landed  bool
-	linkErr error
+	landed   bool
+	linkErr  error
+	eventErr error
 	// onLink and onLines run while those calls are in flight.
 	onLink, onLines, onStates func()
 }
@@ -99,6 +100,9 @@ func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error
 }
 
 func (f *fakeCvent) GetEvent(context.Context, string) (*cvent.Event, error) {
+	if f.eventErr != nil {
+		return nil, f.eventErr
+	}
 	return &cvent.Event{Timezone: f.timezone, Status: f.status, EndDate: f.endDate}, nil
 }
 

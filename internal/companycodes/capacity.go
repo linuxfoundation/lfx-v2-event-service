@@ -55,7 +55,7 @@ type capacityOp struct {
 // record. The same Idempotency-Key and request raise nothing twice; one that
 // did not finish may be sent again.
 func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, error) {
-	eventUID, _, err := c.recordsOf(req.EventUID)
+	eventUID, cventID, err := c.recordsOf(req.EventUID)
 	if err != nil {
 		return nil, err
 	}
@@ -115,6 +115,9 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 		}
 	}
 
+	if err := c.checkStillIssued(ctx, r, cventID); err != nil {
+		return nil, err
+	}
 	code, err := c.store.sealer.Open(r.Code, r.UID+"/code")
 	if err != nil {
 		return nil, unavailable(ctx, "company code cannot be opened", uid, err)
@@ -126,6 +129,9 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 		if cvent.IsReason(err, cvent.ReasonRejected) || cvent.IsReason(err, cvent.ReasonInvalidInput) {
 			return nil, ErrInvalid
 		}
+		if cvent.IsReason(err, cvent.ReasonNotFound) {
+			return nil, ErrNotFound
+		}
 		return nil, ErrUnavailable
 	}
 	// Cvent does not say that its update keeps the admission item links, and
@@ -133,7 +139,12 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 	for _, item := range r.AdmissionItemIDs {
 		if err := c.cvent.LinkDiscountItem(ctx, r.CventEventID, r.DiscountID, item); err != nil {
 			logCvent(ctx, "company code admission item not linked", uid, err)
-			return nil, ErrUnavailable
+			// Cvent has the new capacity. A link it refuses for good, such as
+			// one to a removed item, must not leave the record behind.
+			if !cvent.IsReason(err, cvent.ReasonRejected) && !cvent.IsReason(err, cvent.ReasonInvalidInput) &&
+				!cvent.IsReason(err, cvent.ReasonNotFound) {
+				return nil, ErrUnavailable
+			}
 		}
 	}
 	r, err = c.store.update(ctx, key, func(current *record) bool {
@@ -155,6 +166,26 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 	}
 	slog.InfoContext(ctx, "company code capacity raised", "code_uid", uid, "event_uid", r.EventUID)
 	return c.open(r)
+}
+
+// checkStillIssued refuses to write to an event, not configured, that codes
+// are no longer issued on, as replay does for a pending code.
+func (c *Codes) checkStillIssued(ctx context.Context, r *record, cventID string) error {
+	if _, configured := c.events.ServedAs(r.EventUID); configured {
+		return nil
+	}
+	if !cvent.SameID(cventID, r.CventEventID) {
+		return ErrNotAvailable
+	}
+	event, err := c.cvent.GetEvent(ctx, r.CventEventID)
+	if err != nil {
+		logCvent(ctx, "company code event not read", r.UID, err)
+		return ErrUnavailable
+	}
+	if event.Status != cvent.EventStatusActive {
+		return ErrNotAvailable
+	}
+	return nil
 }
 
 // checkCapacity refuses a new request that cannot be made of the record.
