@@ -252,3 +252,25 @@ func TestRaiseDiscountCapacityFailures(t *testing.T) {
 		assert.NotContains(t, logs.String(), "CANARY", name)
 	}
 }
+
+func TestRaiseDiscountCapacityDoesNotRestoreWhatCventCleared(t *testing.T) {
+	var got map[string]any
+	c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Method == http.MethodGet {
+			current := existingDiscount(5)
+			current["note"], current["effectiveTo"] = nil, nil
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{current}})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusOK, existingDiscount(9))
+	})
+	d := newDiscount()
+	d.Capacity, d.Note = 9, "note at create"
+
+	require.NoError(t, c.RaiseDiscountCapacity(context.Background(), itemID, d))
+
+	assert.NotContains(t, got, "note")
+	assert.NotContains(t, got, "effectiveTo")
+}

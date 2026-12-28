@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/confirmation"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
@@ -38,6 +40,9 @@ type EventShareRequest struct {
 	Emails                                []string
 	Message                               string
 }
+
+// shareReads is how many share records are read at once.
+const shareReads = 16
 
 // EventShareCount is how many addresses a company shared an event with.
 type EventShareCount struct {
@@ -99,7 +104,7 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 		}
 		// The request keeps the event's end, for retention when Cvent can no
 		// longer be read.
-		if event, err = s.sharedEvent(ctx, cventID); err != nil {
+		if event, err = s.sharedEvent(ctx, eventUID, cventID); err != nil {
 			return nil, err
 		}
 		op = &shareOp{EventUID: eventUID, Fingerprint: fingerprint, Items: items, CventEventID: cventID,
@@ -120,8 +125,13 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 		return nil, ErrConflict
 	}
 	if slices.ContainsFunc(op.Items, func(i shareItem) bool { return i.State == itemNew }) {
+		// The request's retention and history are of the Cvent event it was
+		// made for: one since remapped is not sent for another.
+		if !cvent.SameID(op.CventEventID, cventID) {
+			return nil, ErrNotAvailable
+		}
 		if event == nil {
-			if event, err = s.sharedEvent(ctx, cventID); err != nil {
+			if event, err = s.sharedEvent(ctx, eventUID, cventID); err != nil {
 				return nil, err
 			}
 		}
@@ -137,11 +147,19 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 	return s.result(ctx, "", sealAs, op)
 }
 
-func (s *Sharing) sharedEvent(ctx context.Context, cventID string) (*cvent.Event, error) {
+// sharedEvent reads the event to be shared. As for a new code, an event that is
+// not configured is shared only while Cvent says it is Active.
+func (s *Sharing) sharedEvent(ctx context.Context, eventUID, cventID string) (*cvent.Event, error) {
 	event, err := s.codes.cvent.GetEvent(ctx, cventID)
 	if err != nil {
 		logCvent(ctx, "event share: event not read", "", err)
+		if cvent.IsReason(err, cvent.ReasonNotFound) {
+			return nil, ErrNotAvailable
+		}
 		return nil, ErrUnavailable
+	}
+	if _, configured := s.codes.events.ServedAs(eventUID); !configured && event.Status != cvent.EventStatusActive {
+		return nil, ErrNotAvailable
 	}
 	return event, nil
 }
@@ -218,15 +236,27 @@ func (s *Sharing) shownShares(ctx context.Context, filter string) ([]shareRecord
 	if err != nil {
 		return nil, unavailable(ctx, "event shares not listed", "", err)
 	}
+	// One read per recipient, several at a time.
+	records := make([]*shareRecord, len(keys))
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(shareReads)
+	for i, key := range keys {
+		group.Go(func() error {
+			var share shareRecord
+			_, found, err := store.getJSON(gctx, key, &share)
+			if err == nil && found && share.shown() {
+				records[i] = &share
+			}
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, unavailable(ctx, "event share not read", "", err)
+	}
 	var out []shareRecord
-	for _, key := range keys {
-		var share shareRecord
-		_, found, err := store.getJSON(ctx, key, &share)
-		if err != nil {
-			return nil, unavailable(ctx, "event share not read", "", err)
-		}
-		if found && share.shown() {
-			out = append(out, share)
+	for _, share := range records {
+		if share != nil {
+			out = append(out, *share)
 		}
 	}
 	return out, nil

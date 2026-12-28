@@ -255,7 +255,12 @@ func (c *Client) RaiseDiscountCapacity(ctx context.Context, discountID string, d
 			return nil
 		}
 		for _, field := range writableDiscountFields {
-			if value, ok := current[field]; ok && string(value) != "null" {
+			switch value, ok := current[field]; {
+			case !ok:
+			// Cleared in Cvent: not restored from what the code was created with.
+			case string(value) == "null":
+				delete(body, field)
+			default:
 				body[field] = value
 			}
 		}

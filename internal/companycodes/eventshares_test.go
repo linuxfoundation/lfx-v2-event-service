@@ -201,3 +201,53 @@ func TestShareEventWithAnotherSlugIsAConflict(t *testing.T) {
 
 	assert.ErrorIs(t, err, ErrConflict)
 }
+
+func TestShareEventRefusedOnceCventCannotTakeRegistrations(t *testing.T) {
+	for name, change := range map[string]func(*platformFixture){
+		"closed":  func(f *platformFixture) { f.cvent.status = "Completed" },
+		"removed": func(f *platformFixture) { f.cvent.eventErr = &cvent.Error{Reason: cvent.ReasonNotFound} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPlatformFixture(t)
+			f.load(t)
+			mailer := &fakeMailer{}
+			sharing := NewSharing(f.codes, &fakeDomains{domains: []string{"example.com"}}, mailer,
+				ShareConfig{RegisterBaseURL: "https://app.example.org"})
+			change(f)
+			req := eventRequest("s1", "a@example.com")
+			req.EventUID = "lfOpen"
+
+			_, err := sharing.ShareEvent(context.Background(), req)
+
+			assert.ErrorIs(t, err, ErrNotAvailable)
+			assert.Empty(t, mailer.sent)
+		})
+	}
+}
+
+func TestAnUnfinishedShareIsNotSentForARemappedEvent(t *testing.T) {
+	f := newPlatformFixture(t)
+	f.load(t)
+	mailer := &fakeMailer{}
+	sharing := NewSharing(f.codes, &fakeDomains{domains: []string{"example.com"}}, mailer,
+		ShareConfig{RegisterBaseURL: "https://app.example.org"})
+	req := eventRequest("s1", "a@example.com")
+	req.EventUID = "lfOpen"
+	_, err := sharing.ShareEvent(context.Background(), req)
+	require.NoError(t, err)
+	sent := len(mailer.sent)
+	// The request's recipient is put back to unsent, as after a failed send.
+	keys, err := f.codes.store.keys(context.Background(), eventShareOpPrefix+">")
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.NoError(t, updateJSON(context.Background(), f.codes.store, keys[0], func(op *shareOp) bool {
+		op.Items[0].State = itemNew
+		return true
+	}))
+
+	f.codes.platform = remapped(open2ID)
+	_, err = sharing.ShareEvent(context.Background(), req)
+
+	assert.ErrorIs(t, err, ErrNotAvailable)
+	assert.Len(t, mailer.sent, sent)
+}
