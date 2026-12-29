@@ -40,6 +40,7 @@ type Server struct {
 	ListCompanyCodeShares      http.Handler
 	ListEventCompanyCodeShares http.Handler
 	RaiseCompanyCodeCapacity   http.Handler
+	ExtendCompanyCodeExpiry    http.Handler
 	ShareEvent                 http.Handler
 	ListEventShares            http.Handler
 	ListCompanyEventShares     http.Handler
@@ -97,6 +98,7 @@ func New(
 			{"ListCompanyCodeShares", "GET", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}/shares"},
 			{"ListEventCompanyCodeShares", "GET", "/events/{event_uid}/company-codes/{uid}/shares"},
 			{"RaiseCompanyCodeCapacity", "POST", "/events/{event_uid}/company-codes/{uid}/capacity"},
+			{"ExtendCompanyCodeExpiry", "POST", "/events/{event_uid}/company-codes/{uid}/expiry"},
 			{"ShareEvent", "POST", "/events/{event_uid}/companies/{company_uid}/shares"},
 			{"ListEventShares", "GET", "/events/{event_uid}/companies/{company_uid}/shares"},
 			{"ListCompanyEventShares", "GET", "/events/company-shares/{company_uid}"},
@@ -126,6 +128,7 @@ func New(
 		ListCompanyCodeShares:      NewListCompanyCodeSharesHandler(e.ListCompanyCodeShares, mux, decoder, encoder, errhandler, formatter),
 		ListEventCompanyCodeShares: NewListEventCompanyCodeSharesHandler(e.ListEventCompanyCodeShares, mux, decoder, encoder, errhandler, formatter),
 		RaiseCompanyCodeCapacity:   NewRaiseCompanyCodeCapacityHandler(e.RaiseCompanyCodeCapacity, mux, decoder, encoder, errhandler, formatter),
+		ExtendCompanyCodeExpiry:    NewExtendCompanyCodeExpiryHandler(e.ExtendCompanyCodeExpiry, mux, decoder, encoder, errhandler, formatter),
 		ShareEvent:                 NewShareEventHandler(e.ShareEvent, mux, decoder, encoder, errhandler, formatter),
 		ListEventShares:            NewListEventSharesHandler(e.ListEventShares, mux, decoder, encoder, errhandler, formatter),
 		ListCompanyEventShares:     NewListCompanyEventSharesHandler(e.ListCompanyEventShares, mux, decoder, encoder, errhandler, formatter),
@@ -162,6 +165,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.ListCompanyCodeShares = m(s.ListCompanyCodeShares)
 	s.ListEventCompanyCodeShares = m(s.ListEventCompanyCodeShares)
 	s.RaiseCompanyCodeCapacity = m(s.RaiseCompanyCodeCapacity)
+	s.ExtendCompanyCodeExpiry = m(s.ExtendCompanyCodeExpiry)
 	s.ShareEvent = m(s.ShareEvent)
 	s.ListEventShares = m(s.ListEventShares)
 	s.ListCompanyEventShares = m(s.ListCompanyEventShares)
@@ -197,6 +201,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountListCompanyCodeSharesHandler(mux, h.ListCompanyCodeShares)
 	MountListEventCompanyCodeSharesHandler(mux, h.ListEventCompanyCodeShares)
 	MountRaiseCompanyCodeCapacityHandler(mux, h.RaiseCompanyCodeCapacity)
+	MountExtendCompanyCodeExpiryHandler(mux, h.ExtendCompanyCodeExpiry)
 	MountShareEventHandler(mux, h.ShareEvent)
 	MountListEventSharesHandler(mux, h.ListEventShares)
 	MountListCompanyEventSharesHandler(mux, h.ListCompanyEventShares)
@@ -1303,6 +1308,60 @@ func NewRaiseCompanyCodeCapacityHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "raise-company-code-capacity")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountExtendCompanyCodeExpiryHandler configures the mux to serve the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint.
+func MountExtendCompanyCodeExpiryHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("POST", "/events/{event_uid}/company-codes/{uid}/expiry", f)
+}
+
+// NewExtendCompanyCodeExpiryHandler creates a HTTP handler which loads the
+// HTTP request and calls the "lfx_v2_event_service" service
+// "extend-company-code-expiry" endpoint.
+func NewExtendCompanyCodeExpiryHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeExtendCompanyCodeExpiryRequest(mux, decoder)
+		encodeResponse = EncodeExtendCompanyCodeExpiryResponse(encoder)
+		encodeError    = EncodeExtendCompanyCodeExpiryError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "extend-company-code-expiry")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

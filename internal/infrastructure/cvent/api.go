@@ -41,6 +41,7 @@ type API interface {
 	ApplyDiscount(ctx context.Context, application DiscountApplication) error
 	CreateDiscount(ctx context.Context, discount NewDiscount) (string, error)
 	RaiseDiscountCapacity(ctx context.Context, discountID string, discount NewDiscount) error
+	ExtendDiscountExpiry(ctx context.Context, discountID string, discount NewDiscount) (*bool, error)
 	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
 	ListDiscountStates(ctx context.Context, eventID string) ([]DiscountState, error)
 	ListDiscountedItems(ctx context.Context, eventID string) ([]DiscountedItem, error)

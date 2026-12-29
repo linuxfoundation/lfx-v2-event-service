@@ -651,7 +651,7 @@ paths:
                             - code
                             - message
                 "409":
-                    description: 'Conflict: The Idempotency-Key was used for a different request (idempotency_conflict)'
+                    description: 'Conflict: company_code_exists, with the existing code''s uid, or idempotency_conflict'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:
@@ -775,6 +775,129 @@ paths:
                             - message
                 "409":
                     description: 'Conflict: capacity_below_in_use, capacity_not_increased, code_expired or idempotency_conflict'
+                    schema:
+                        $ref: '#/definitions/ConflictError'
+                        required:
+                            - code
+                            - message
+                "429":
+                    description: 'RateLimited: Too many changes by this caller; retry after the given delay'
+                    schema:
+                        $ref: '#/definitions/RateLimitedError'
+                        required:
+                            - code
+                            - message
+                    headers:
+                        Retry-After:
+                            description: Seconds to wait before retrying
+                            type: integer
+                            format: int64
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    schema:
+                        $ref: '#/definitions/InternalServerError'
+                        required:
+                            - code
+                            - message
+                "503":
+                    description: 'UpstreamUnavailable: Cvent or the code store could not complete the call; retry'
+                    schema:
+                        $ref: '#/definitions/UpstreamUnavailableError'
+                        required:
+                            - code
+                            - message
+            schemes:
+                - http
+            security:
+                - jwt_header_Authorization: []
+    /events/{event_uid}/company-codes/{uid}/expiry:
+        post:
+            tags:
+                - lfx_v2_event_service
+            summary: extend-company-code-expiry lfx_v2_event_service
+            description: 'Move the last day of a company''s code later (#173), an expired code''s included: in Cvent and then in its record. Only when company codes are on. Heimdall admits only who may issue codes. The date only moves later, never past the event''s last day. Replaying the same Idempotency-Key changes nothing twice.'
+            operationId: lfx_v2_event_service#extend-company-code-expiry
+            parameters:
+                - name: event_uid
+                  in: path
+                  description: LFX event UID
+                  required: true
+                  type: string
+                  minLength: 1
+                - name: uid
+                  in: path
+                  description: Company code record UID
+                  required: true
+                  type: string
+                  format: uuid
+                - name: Idempotency-Key
+                  in: header
+                  description: Makes a repeated request change nothing twice
+                  required: true
+                  type: string
+                  maxLength: 255
+                  minLength: 1
+                - name: Extend-Company-Code-ExpiryRequestBody
+                  in: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/LfxV2EventServiceExtendCompanyCodeExpiryRequestBody'
+                    required:
+                        - expires_on
+            responses:
+                "200":
+                    description: OK response.
+                    schema:
+                        $ref: '#/definitions/CompanyCode'
+                        required:
+                            - uid
+                            - event_uid
+                            - event_slug
+                            - event_name
+                            - company_uid
+                            - company_name
+                            - method
+                            - value
+                            - currency
+                            - capacity
+                            - used
+                            - expires_on
+                            - active
+                            - code_hint
+                            - created_at
+                            - updated_at
+                            - code
+                            - shared_count
+                "400":
+                    description: 'BadRequest: The date is not valid'
+                    schema:
+                        $ref: '#/definitions/BadRequestError'
+                        required:
+                            - code
+                            - message
+                "401":
+                    description: 'Unauthorized: Missing or invalid token'
+                    schema:
+                        $ref: '#/definitions/UnauthorizedError'
+                        required:
+                            - code
+                            - message
+                "403":
+                    description: 'Forbidden: The session impersonates the user (impersonation_not_allowed)'
+                    schema:
+                        $ref: '#/definitions/ForbiddenError'
+                        required:
+                            - code
+                            - message
+                "404":
+                    description: 'NotFound: Company codes are off or not available for this event, or there is no such code'
+                    schema:
+                        $ref: '#/definitions/NotFoundError'
+                        required:
+                            - code
+                            - message
+                "409":
+                    description: 'Conflict: expiry_not_later, expiry_after_event_end, company_code_exists or idempotency_conflict'
                     schema:
                         $ref: '#/definitions/ConflictError'
                         required:
@@ -2282,6 +2405,10 @@ definitions:
                 description: The last day the code works
                 example: "1983-08-13"
                 format: date
+            extends_expiry:
+                type: boolean
+                description: Its last day can be moved later; only the issuer routes say
+                example: false
             issued_by:
                 $ref: '#/definitions/CompanyCodeIssuer'
             method:
@@ -2329,6 +2456,7 @@ definitions:
             event_slug: Atque aut ut consequatur asperiores vitae mollitia.
             event_uid: Voluptatibus ea unde voluptatem aspernatur.
             expires_on: "1983-08-13"
+            extends_expiry: false
             issued_by:
                 name: Enim nemo veritatis quis corporis.
                 username: Molestiae ut.
@@ -2426,6 +2554,7 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      extends_expiry: false
                       issued_by:
                         name: Enim nemo veritatis quis corporis.
                         username: Molestiae ut.
@@ -2448,6 +2577,7 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      extends_expiry: false
                       issued_by:
                         name: Enim nemo veritatis quis corporis.
                         username: Molestiae ut.
@@ -2470,6 +2600,7 @@ definitions:
                       event_slug: Quis dolorem nobis iure velit ut dolor.
                       event_uid: Optio neque dolores.
                       expires_on: "2014-12-16"
+                      extends_expiry: false
                       issued_by:
                         name: Enim nemo veritatis quis corporis.
                         username: Molestiae ut.
@@ -2494,6 +2625,7 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  extends_expiry: false
                   issued_by:
                     name: Enim nemo veritatis quis corporis.
                     username: Molestiae ut.
@@ -2516,6 +2648,7 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  extends_expiry: false
                   issued_by:
                     name: Enim nemo veritatis quis corporis.
                     username: Molestiae ut.
@@ -2538,6 +2671,7 @@ definitions:
                   event_slug: Quis dolorem nobis iure velit ut dolor.
                   event_uid: Optio neque dolores.
                   expires_on: "2014-12-16"
+                  extends_expiry: false
                   issued_by:
                     name: Enim nemo veritatis quis corporis.
                     username: Molestiae ut.
@@ -2734,6 +2868,12 @@ definitions:
                     - edit_in_progress
                     - already_registered
                     - code_not_shareable
+                    - capacity_below_in_use
+                    - capacity_not_increased
+                    - code_expired
+                    - company_code_exists
+                    - expiry_not_later
+                    - expiry_after_event_end
             fallback_url:
                 type: string
                 description: Operator-configured Cvent registration page, for registration_unavailable, cancel_in_cvent and edit_in_cvent when one is configured
@@ -2753,11 +2893,16 @@ definitions:
                     - form_config_mismatch
                     - no_eligible_ticket
                     - ticket_unavailable
+            uid:
+                type: string
+                description: The company's existing code, for company_code_exists
+                example: Fuga dolores maiores qui consequatur.
         example:
             code: form_changed
             fallback_url: https://cvent.me/example
             message: The registration form changed. Reload it and try again.
             reason: ticket_unavailable
+            uid: Fuga dolores maiores qui consequatur.
         required:
             - code
             - message
@@ -3899,6 +4044,19 @@ definitions:
             - event_uid
             - status
             - next_action
+    LfxV2EventServiceExtendCompanyCodeExpiryRequestBody:
+        title: LfxV2EventServiceExtendCompanyCodeExpiryRequestBody
+        type: object
+        properties:
+            expires_on:
+                type: string
+                description: The new last day the code works
+                example: "2027-03-31"
+                format: date
+        example:
+            expires_on: "2027-03-31"
+        required:
+            - expires_on
     LfxV2EventServiceRaiseCompanyCodeCapacityRequestBody:
         title: LfxV2EventServiceRaiseCompanyCodeCapacityRequestBody
         type: object

@@ -99,6 +99,10 @@ type Client struct {
 	// the raise-company-code-capacity endpoint.
 	RaiseCompanyCodeCapacityDoer goahttp.Doer
 
+	// ExtendCompanyCodeExpiry Doer is the HTTP client used to make requests to the
+	// extend-company-code-expiry endpoint.
+	ExtendCompanyCodeExpiryDoer goahttp.Doer
+
 	// ShareEvent Doer is the HTTP client used to make requests to the share-event
 	// endpoint.
 	ShareEventDoer goahttp.Doer
@@ -176,6 +180,7 @@ func NewClient(
 		ListCompanyCodeSharesDoer:      doer,
 		ListEventCompanyCodeSharesDoer: doer,
 		RaiseCompanyCodeCapacityDoer:   doer,
+		ExtendCompanyCodeExpiryDoer:    doer,
 		ShareEventDoer:                 doer,
 		ListEventSharesDoer:            doer,
 		ListCompanyEventSharesDoer:     doer,
@@ -680,6 +685,30 @@ func (c *Client) RaiseCompanyCodeCapacity() goa.Endpoint {
 		resp, err := c.RaiseCompanyCodeCapacityDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "raise-company-code-capacity", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// ExtendCompanyCodeExpiry returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service extend-company-code-expiry server.
+func (c *Client) ExtendCompanyCodeExpiry() goa.Endpoint {
+	var (
+		encodeRequest  = EncodeExtendCompanyCodeExpiryRequest(c.encoder)
+		decodeResponse = DecodeExtendCompanyCodeExpiryResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildExtendCompanyCodeExpiryRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		err = encodeRequest(req, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.ExtendCompanyCodeExpiryDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "extend-company-code-expiry", err)
 		}
 		return decodeResponse(resp)
 	}

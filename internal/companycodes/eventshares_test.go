@@ -6,7 +6,9 @@ package companycodes
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
+	stdsync "sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -169,7 +171,130 @@ func TestEventSharesAreDeletedAfterRetention(t *testing.T) {
 	history, err = s.EventHistory(ctx, event, company)
 	require.NoError(t, err)
 	assert.Empty(t, history)
-	assert.NotContains(t, s.stored(t), "eventshare")
+	// The shares, their requests and the emptied counter are all gone.
+	assert.NotContains(t, s.stored(t), "eventshare.")
+	assert.NotContains(t, s.stored(t), "eventshareop.")
+	assert.NotContains(t, s.stored(t), "eventsharecount.")
+	counts, err := s.CompanyEventShares(ctx, company)
+	require.NoError(t, err)
+	assert.Empty(t, counts)
+}
+
+func (s *sharing) counted(t *testing.T) int {
+	t.Helper()
+	counts, err := s.CompanyEventShares(context.Background(), company)
+	require.NoError(t, err)
+	n := 0
+	for _, c := range counts {
+		n += c.SharedCount
+	}
+	return n
+}
+
+func (s *sharing) keysUnder(t *testing.T, prefix string) []string {
+	t.Helper()
+	keys, err := s.fixture.codes.store.keys(context.Background(), prefix+">")
+	require.NoError(t, err)
+	return keys
+}
+
+func TestTheShareSummaryReadsTheCounter(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	assert.Zero(t, s.counted(t))
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com", "b@example.com"))
+	require.NoError(t, err)
+
+	// The summary does not read the shares once the company is counted.
+	for _, key := range s.keysUnder(t, eventSharePrefix) {
+		require.NoError(t, s.kv.Delete(ctx, key))
+	}
+	assert.Equal(t, 2, s.counted(t))
+	for _, key := range s.keysUnder(t, counterPrefix) {
+		entry, err := s.kv.Get(ctx, key)
+		require.NoError(t, err)
+		assert.NotContains(t, key+string(entry.Value()), "@")
+	}
+}
+
+func TestASendThatDidNotGoIsNotCounted(t *testing.T) {
+	s := newEventSharing(t)
+	s.mailer.err = confirmation.ErrNotDelivered
+	_, err := s.ShareEvent(context.Background(), eventRequest("s1", "a@example.com"))
+	assert.ErrorIs(t, err, ErrUnavailable)
+	assert.Zero(t, s.counted(t))
+
+	s.mailer.err = nil
+	_, err = s.ShareEvent(context.Background(), eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, s.counted(t))
+}
+
+func TestSharesMadeBeforeTheCounterAreCounted(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com", "b@example.com"))
+	require.NoError(t, err)
+	for _, key := range s.keysUnder(t, counterPrefix) {
+		require.NoError(t, s.kv.Purge(ctx, key))
+	}
+	assert.Equal(t, 2, s.counted(t))
+}
+
+func TestTheDailyPassRepairsTheCounter(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	s.cvent.endDate = "2027-02-01T00:00:00Z"
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, s.counted(t))
+	// As a replica that stopped before counting, or an older one, leaves it.
+	for _, key := range s.keysUnder(t, counterPrefix) {
+		require.NoError(t, s.kv.Purge(ctx, key))
+	}
+	assert.Zero(t, s.counted(t))
+
+	require.NoError(t, s.fixture.codes.Count(ctx))
+	assert.Equal(t, 1, s.counted(t))
+}
+
+func TestConcurrentSharesAreAllCounted(t *testing.T) {
+	s := newEventSharing(t)
+	store := s.fixture.codes.store
+	sync := counterSync{}
+	keys := make([]string, 6)
+	for i := range keys {
+		keys[i] = eventSharePrefix + store.companyKey(company) + "." + store.eventKey(event) + "." + strconv.Itoa(i)
+		_, err := store.createJSON(context.Background(), keys[i], &shareRecord{EventUID: event, Delivered: true})
+		require.NoError(t, err)
+		sync.add(keys[i])
+	}
+	var wg stdsync.WaitGroup
+	for _, key := range keys {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			store.countShare(context.Background(), key)
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, len(keys), s.counted(t))
+}
+
+func TestTheEventEmailNamesTheCompanyTheMemberServiceNames(t *testing.T) {
+	s := newEventSharing(t)
+	ctx := context.Background()
+	_, err := s.ShareEvent(ctx, eventRequest("s1", "a@example.com"))
+	require.NoError(t, err)
+	assert.Contains(t, s.mailer.sent[0].Text, "Admin Person has shared the registration link")
+	assert.Contains(t, s.mailer.sent[0].Text, "because a colleague shared this event")
+
+	s.domains.name = "Example <Corp>"
+	_, err = s.ShareEvent(ctx, eventRequest("s2", "b@example.com"))
+	require.NoError(t, err)
+	assert.Contains(t, s.mailer.sent[1].Text, "Admin Person at Example <Corp> has shared the registration link")
+	assert.Contains(t, s.mailer.sent[1].Text, "because someone at Example <Corp> shared this event")
+	assert.Contains(t, s.mailer.sent[1].HTML, "Admin Person at Example &lt;Corp&gt; has shared")
 }
 
 func TestEventSharesKeepTheirRetentionWhenCventCannotBeRead(t *testing.T) {

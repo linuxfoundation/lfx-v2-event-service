@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -31,10 +32,21 @@ var (
 	ErrInvalid      = errors.New("the company code request is not valid")
 	// ErrConflict means the Idempotency-Key was used for another request.
 	ErrConflict = errors.New("the idempotency key was used for a different request")
+	// ErrExists means the company already has a code for the event. It comes
+	// as an ExistsError, which names that code.
+	ErrExists = errors.New("the company already has a code for this event")
 	// ErrUnavailable means Cvent or the store could not complete the call.
 	// The same request may be sent again with the same Idempotency-Key.
 	ErrUnavailable = errors.New("the company code could not be completed")
 )
+
+// ExistsError names the code a company already has for an event.
+type ExistsError struct{ UID string }
+
+func (e *ExistsError) Error() string { return ErrExists.Error() }
+
+// Is reports whether target is ErrExists.
+func (e *ExistsError) Is(target error) bool { return target == ErrExists }
 
 // Methods a code takes its value off with.
 const (
@@ -59,6 +71,9 @@ const (
 	// giveUpAfter is how long a code Cvent may have created is looked for
 	// before it is given up.
 	giveUpAfter = 5 * time.Minute
+	// companyLease lets one request at a time give a company a live code for
+	// an event. It is past createTimeout.
+	companyLease = createTimeout + 10*time.Second
 )
 
 // companyUID is a Salesforce account id in its 18-character form, the b2b_org
@@ -84,6 +99,7 @@ type Cvent interface {
 	ListFeeItems(ctx context.Context, eventID string) ([]cvent.FeeItem, error)
 	CreateDiscount(ctx context.Context, discount cvent.NewDiscount) (string, error)
 	RaiseDiscountCapacity(ctx context.Context, discountID string, discount cvent.NewDiscount) error
+	ExtendDiscountExpiry(ctx context.Context, discountID string, discount cvent.NewDiscount) (*bool, error)
 	LinkDiscountItem(ctx context.Context, eventID, discountID, admissionItemID string) error
 	ListDiscountStates(ctx context.Context, eventID string) ([]cvent.DiscountState, error)
 	ListDiscountedItems(ctx context.Context, eventID string) ([]cvent.DiscountedItem, error)
@@ -259,7 +275,28 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, unavailable(ctx, "company code not sealed", uid, err)
 	}
 	r.Timezone = event.Timezone
-	if err := c.store.create(ctx, r); errors.Is(err, errExists) {
+	release, err := c.claimCompany(ctx, eventUID, req.CompanyUID, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	// Read again under the claim: a request with this key may have got there
+	// first, and is replayed rather than refused.
+	existing, _, err = c.store.get(ctx, key)
+	if err != nil {
+		return nil, unavailable(ctx, "company code not read", uid, err)
+	}
+	if existing != nil {
+		release()
+		return c.replay(ctx, key, existing, fingerprint, cventID)
+	}
+	if err := c.checkNoLiveCode(ctx, eventUID, req.CompanyUID, uid); err != nil {
+		return nil, err
+	}
+	err = c.store.create(ctx, r)
+	// Once recorded the code is seen, so the claim is done with.
+	release()
+	if errors.Is(err, errExists) {
 		// Another request with this key got there first.
 		existing, _, err = c.store.get(ctx, key)
 		if err != nil || existing == nil {
@@ -290,6 +327,44 @@ func (c *Codes) Create(ctx context.Context, req Request) (*Code, error) {
 		return nil, ErrUnavailable
 	}
 	return c.finish(ctx, key, r, nil)
+}
+
+// claimCompany holds a company's codes of an event, so two requests cannot
+// each give it a live one. release may be called more than once.
+func (c *Codes) claimCompany(ctx context.Context, eventUID, companyUID, uid string) (func(), error) {
+	now := c.now()
+	claim, err := c.store.claimCount(ctx, "company/"+eventUID+"/"+companyUID, now, now.Add(companyLease))
+	if err != nil {
+		return nil, unavailable(ctx, "company code not claimed", uid, err)
+	}
+	if claim == nil {
+		return nil, ErrUnavailable
+	}
+	return sync.OnceFunc(func() {
+		if err := claim.renew(context.WithoutCancel(ctx), c.now()); err != nil {
+			slog.WarnContext(ctx, "company code claim not released", "code_uid", uid, log.ErrKey, err)
+		}
+	}), nil
+}
+
+// checkNoLiveCode refuses with an ExistsError while the company has a code
+// for the event, other than except, that works or may yet: one active and not
+// expired, or one still pending.
+func (c *Codes) checkNoLiveCode(ctx context.Context, eventUID, companyUID, except string) error {
+	records, err := c.store.records(ctx, recordPrefix+c.store.eventKey(eventUID)+".")
+	if err != nil {
+		return unavailable(ctx, "company codes not listed", except, err)
+	}
+	now := c.now()
+	for _, r := range records {
+		if r.CompanyUID != companyUID || r.UID == except {
+			continue
+		}
+		if r.State == statePending || (r.State == stateReady && r.Active && r.ExpiresOn >= today(now, r.Timezone)) {
+			return &ExistsError{UID: r.UID}
+		}
+	}
+	return nil
 }
 
 // discountOf is the Cvent discount of a record, whose code is code.

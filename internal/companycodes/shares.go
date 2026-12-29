@@ -83,9 +83,9 @@ const (
 // ErrNotShareable means the code is inactive or has expired.
 var ErrNotShareable = errors.New("the company code can no longer be shared")
 
-// Domains reads a company's email domains.
+// Domains reads a company's name, which may be empty, and email domains.
 type Domains interface {
-	EmailDomains(ctx context.Context, companyUID string) ([]string, error)
+	Company(ctx context.Context, companyUID string) (name string, domains []string, err error)
 }
 
 // ShareConfig is the share email's sender and link.
@@ -185,6 +185,9 @@ type shareOp struct {
 	CventEventID string    `json:"cvent_event_id,omitempty"`
 	End          string    `json:"end,omitempty"`
 	CreatedAt    time.Time `json:"created_at,omitzero"`
+	// CompanyName is the company's name as the member service gave it, for an
+	// event share's email; empty when it gave none.
+	CompanyName string `json:"company_name,omitempty"`
 }
 
 // hold is one send's claim on a use of a code.
@@ -393,7 +396,7 @@ func (s *Sharing) Share(ctx context.Context, req ShareRequest) (*ShareResult, er
 
 // newOp sorts the recipients into those to send to and those refused.
 func (s *Sharing) newOp(ctx context.Context, r *record, fingerprint string, emails []string) (*shareOp, error) {
-	items, err := s.recipients(ctx, r.CompanyUID, r.UID, r.UID+"/recipient", emails)
+	_, items, err := s.recipients(ctx, r.CompanyUID, r.UID, r.UID+"/recipient", emails)
 	if err != nil {
 		return nil, err
 	}
@@ -412,19 +415,19 @@ func distinctEmails(all []string) []string {
 
 // recipients refuses the addresses not on the company's domains. Each address
 // is sealed as sealAs; uid is what a failure is logged under.
-func (s *Sharing) recipients(ctx context.Context, companyUID, uid, sealAs string, emails []string) ([]shareItem, error) {
-	domains, err := s.domains.EmailDomains(ctx, companyUID)
+func (s *Sharing) recipients(ctx context.Context, companyUID, uid, sealAs string, emails []string) (string, []shareItem, error) {
+	name, domains, err := s.domains.Company(ctx, companyUID)
 	if err != nil {
-		return nil, unavailable(ctx, "company domains not read", uid, err)
+		return "", nil, unavailable(ctx, "company domains not read", uid, err)
 	}
 	if len(domains) == 0 {
-		return nil, unavailable(ctx, "company has no email domains", uid, errors.New("none returned"))
+		return "", nil, unavailable(ctx, "company has no email domains", uid, errors.New("none returned"))
 	}
 	var items []shareItem
 	for _, email := range emails {
 		sealed, err := s.codes.store.sealer.Seal(email, sealAs)
 		if err != nil {
-			return nil, unavailable(ctx, "company code share not sealed", uid, err)
+			return "", nil, unavailable(ctx, "company code share not sealed", uid, err)
 		}
 		item := shareItem{Email: sealed, State: itemNew}
 		switch domain := emailDomain(email); {
@@ -435,7 +438,7 @@ func (s *Sharing) recipients(ctx context.Context, companyUID, uid, sealAs string
 		}
 		items = append(items, item)
 	}
-	return items, nil
+	return name, items, nil
 }
 
 // send sends the request's unsent recipients one at a time, claiming each.
@@ -754,14 +757,18 @@ func (s *Sharing) startShare(ctx context.Context, shareKey string, share *shareR
 // markSending shows the share before its email is sent, so history never
 // misses one that may have gone.
 func (s *Sharing) markSending(ctx context.Context, shareKey string) error {
-	return updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
+	err := updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
 		current.Trying++
 		return true
 	})
+	if err == nil {
+		s.codes.store.countShare(ctx, shareKey)
+	}
+	return err
 }
 
 func (s *Sharing) finishShare(ctx context.Context, shareKey string, share *shareRecord, delivered bool) error {
-	return updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
+	err := updateJSON(ctx, s.codes.store, shareKey, func(current *shareRecord) bool {
 		if delivered {
 			replaceShare(current, share)
 			current.Delivered = true
@@ -769,6 +776,10 @@ func (s *Sharing) finishShare(ctx context.Context, shareKey string, share *share
 		current.Trying = max(0, current.Trying-1)
 		return true
 	})
+	if err == nil {
+		s.codes.store.countShare(ctx, shareKey)
+	}
+	return err
 }
 
 // replaceShare sets what the email said, keeping what became of the share.

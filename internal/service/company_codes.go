@@ -28,6 +28,7 @@ type CompanyCodes interface {
 	List(ctx context.Context, eventUID string) ([]*companycodes.Code, error)
 	Get(ctx context.Context, eventUID, companyUID, uid string) (*companycodes.Code, error)
 	RaiseCapacity(ctx context.Context, req companycodes.CapacityRequest) (*companycodes.Code, error)
+	ExtendExpiry(ctx context.Context, req companycodes.ExpiryRequest) (*companycodes.Code, error)
 }
 
 // WithCompanyCodes turns on the company code routes (#145). Who may call each
@@ -142,12 +143,53 @@ func capacityError(ctx context.Context, err error) error {
 	return companyCodeError(ctx, err)
 }
 
+// ExtendCompanyCodeExpiry moves a company code's last day later (#173).
+func (s *Service) ExtendCompanyCodeExpiry(ctx context.Context, p *svc.ExtendCompanyCodeExpiryPayload) (*svc.CompanyCode, error) {
+	principal, err := s.companyCodeCaller(ctx, "extend-company-code-expiry")
+	if err != nil {
+		return nil, err
+	}
+	// A write on Cvent's quota, as issuing is, so it shares the issuer's limit.
+	if allowed, retryAfter := s.codeIssues.allow(principal.Principal); !allowed {
+		slog.InfoContext(ctx, "company code expiry rate limited", "event_uid", p.EventUID)
+		return nil, &svc.RateLimitedError{Code: "rate_limited", Message: "Too many requests. Try again later.",
+			RetryAfter: retryAfter}
+	}
+	code, err := s.companyCodes.ExtendExpiry(ctx, companycodes.ExpiryRequest{
+		EventUID: p.EventUID, UID: p.UID, IdempotencyKey: p.IdempotencyKey, Principal: principal.Principal,
+		ExpiresOn: p.ExpiresOn,
+	})
+	if err != nil {
+		return nil, expiryError(ctx, err)
+	}
+	return staffCodeResult(code), nil
+}
+
+func expiryError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, companycodes.ErrNotLater):
+		return &svc.ConflictError{Code: "expiry_not_later", Message: "The expiry date can only move later."}
+	case errors.Is(err, companycodes.ErrAfterEventEnd):
+		return &svc.ConflictError{Code: "expiry_after_event_end", Message: "The code cannot expire after the event ends."}
+	case errors.Is(err, companycodes.ErrInvalid):
+		return &svc.BadRequestError{Code: "invalid_request", Message: "Check the expiry date."}
+	case errors.Is(err, companycodes.ErrConflict):
+		return &svc.ConflictError{Code: "idempotency_conflict", Message: "This request was already made with different details."}
+	}
+	return companyCodeError(ctx, err)
+}
+
 func errNoCompanyCodes() error {
 	return &svc.NotFoundError{Code: "not_found", Message: "Company codes are not available for this event."}
 }
 
 func companyCodeError(ctx context.Context, err error) error {
+	var exists *companycodes.ExistsError
 	switch {
+	case errors.As(err, &exists):
+		uid := exists.UID
+		return &svc.ConflictError{Code: "company_code_exists", UID: &uid,
+			Message: "This company already has a code for this event."}
 	case errors.Is(err, companycodes.ErrNotAvailable), errors.Is(err, companycodes.ErrNotFound):
 		return errNoCompanyCodes()
 	case errors.Is(err, companycodes.ErrInvalid):
@@ -175,8 +217,8 @@ func companyCodeResult(c *companycodes.Code) *svc.CompanyCode {
 // staffCodeResult adds who issued the code, which only the issuer routes say.
 func staffCodeResult(c *companycodes.Code) *svc.CompanyCode {
 	out := companyCodeResult(c)
-	addsUses := true
-	out.AddsUses = &addsUses
+	addsUses, extendsExpiry := true, true
+	out.AddsUses, out.ExtendsExpiry = &addsUses, &extendsExpiry
 	if c.IssuedBy != "" {
 		out.IssuedBy = &svc.CompanyCodeIssuer{Username: c.IssuedBy, Name: c.IssuedByName}
 	}

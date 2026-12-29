@@ -28,6 +28,7 @@ type fakeCompanyCodes struct {
 	req   companycodes.Request
 
 	raised         companycodes.CapacityRequest
+	extended       companycodes.ExpiryRequest
 	shared         companycodes.ShareRequest
 	eventShared    companycodes.EventShareRequest
 	historyCompany string
@@ -90,6 +91,15 @@ func (f *fakeCompanyCodes) CompanyEventShares(context.Context, string) ([]compan
 	return []companycodes.EventShareCount{{EventUID: "lfx-event", SharedCount: 2}}, f.err
 }
 
+func (f *fakeCompanyCodes) ExtendExpiry(_ context.Context, req companycodes.ExpiryRequest) (*companycodes.Code, error) {
+	f.calls++
+	f.extended = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.code(), nil
+}
+
 func codesHandler(c CompanyCodes) http.Handler {
 	mux := goahttp.NewMuxer()
 	s := NewService(fakeAuth{}, nil, nil)
@@ -141,6 +151,8 @@ const (
 )
 
 var companyCodeRequests = map[string][3]string{
+	"extend": {http.MethodPost, "/events/lfx-event/company-codes/0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b/expiry",
+		`{"expires_on": "2027-04-30"}`},
 	"add uses":      {http.MethodPost, capacityPath, `{"capacity": 9}`},
 	"share event":   {http.MethodPost, eventSharesPath, `{"emails": ["a@example.com"], "event_slug": "summit"}`},
 	"event shares":  {http.MethodGet, eventSharesPath, ""},
@@ -244,6 +256,14 @@ func TestCompanyCodeErrors(t *testing.T) {
 	}
 }
 
+func TestCreatingASecondCodeNamesTheFirst(t *testing.T) {
+	err := &companycodes.ExistsError{UID: "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b"}
+	status, body := callCodes(t, codesHandler(&fakeCompanyCodes{err: err}), "create", "good")
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, "company_code_exists", body["code"])
+	assert.Equal(t, err.UID, body["uid"])
+}
+
 func TestCompanyCodeCreatesAreRateLimited(t *testing.T) {
 	h := codesHandler(&fakeCompanyCodes{})
 	for range companyCodeBurst {
@@ -262,8 +282,16 @@ func TestAddUsesAndEventShareRoutes(t *testing.T) {
 	assert.Equal(t, true, body["adds_uses"])
 	assert.Equal(t, companycodes.CapacityRequest{EventUID: "lfx-event", UID: "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
 		IdempotencyKey: "key-1", Principal: "jdoe", Capacity: 9}, f.raised)
+	assert.Equal(t, true, body["extends_expiry"])
 	_, body = callCodes(t, h, "reveal", "good")
 	assert.NotContains(t, body, "adds_uses", "only the issuer routes say")
+	assert.NotContains(t, body, "extends_expiry", "only the issuer routes say")
+
+	status, body = callCodes(t, h, "extend", "good")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, true, body["extends_expiry"])
+	assert.Equal(t, companycodes.ExpiryRequest{EventUID: "lfx-event", UID: "0b5a9f3e-2c4d-4e6f-8a1b-3c5d7e9f1a2b",
+		IdempotencyKey: "key-1", Principal: "jdoe", ExpiresOn: "2027-04-30"}, f.extended)
 
 	status, body = callCodes(t, h, "share event", "good")
 	assert.Equal(t, http.StatusOK, status)
@@ -295,6 +323,13 @@ func TestAddUsesAndEventShareErrors(t *testing.T) {
 		"no such code":     {"add uses", companycodes.ErrNotFound, http.StatusNotFound, "not_found"},
 		"cvent failed":     {"add uses", companycodes.ErrUnavailable, http.StatusServiceUnavailable, "upstream_unavailable"},
 		"cvent refused":    {"add uses", companycodes.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		"expiry not later": {"extend", companycodes.ErrNotLater, http.StatusConflict, "expiry_not_later"},
+		"past event end":   {"extend", companycodes.ErrAfterEventEnd, http.StatusConflict, "expiry_after_event_end"},
+		"another code":     {"extend", &companycodes.ExistsError{UID: "x"}, http.StatusConflict, "company_code_exists"},
+		"date invalid":     {"extend", companycodes.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		"extend key":       {"extend", companycodes.ErrConflict, http.StatusConflict, "idempotency_conflict"},
+		"extend missing":   {"extend", companycodes.ErrNotFound, http.StatusNotFound, "not_found"},
+		"extend failed":    {"extend", companycodes.ErrUnavailable, http.StatusServiceUnavailable, "upstream_unavailable"},
 		"share invalid":    {"share event", companycodes.ErrInvalid, http.StatusBadRequest, "invalid_request"},
 		"no such event":    {"share event", companycodes.ErrNotAvailable, http.StatusNotFound, "not_found"},
 		"share conflict":   {"share event", companycodes.ErrConflict, http.StatusConflict, "idempotency_conflict"},

@@ -4258,6 +4258,257 @@ func DecodeRaiseCompanyCodeCapacityResponse(decoder func(*http.Response) goahttp
 	}
 }
 
+// BuildExtendCompanyCodeExpiryRequest instantiates a HTTP request object with
+// method and path set to call the "lfx_v2_event_service" service
+// "extend-company-code-expiry" endpoint
+func (c *Client) BuildExtendCompanyCodeExpiryRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		eventUID string
+		uid      string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.ExtendCompanyCodeExpiryPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "extend-company-code-expiry", "*lfxv2eventservice.ExtendCompanyCodeExpiryPayload", v)
+		}
+		eventUID = p.EventUID
+		uid = p.UID
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/company-codes/%v/expiry", url.PathEscape(fmt.Sprint(eventUID)), url.PathEscape(fmt.Sprint(uid)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: ExtendCompanyCodeExpiryLfxV2EventServicePath(eventUID, uid), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("POST", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "extend-company-code-expiry", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// EncodeExtendCompanyCodeExpiryRequest returns an encoder for requests sent to
+// the lfx_v2_event_service extend-company-code-expiry server.
+func EncodeExtendCompanyCodeExpiryRequest(encoder func(*http.Request) goahttp.Encoder) func(*http.Request, any) error {
+	return func(req *http.Request, v any) error {
+		p, ok := v.(*lfxv2eventservice.ExtendCompanyCodeExpiryPayload)
+		if !ok {
+			return goahttp.ErrInvalidType("lfx_v2_event_service", "extend-company-code-expiry", "*lfxv2eventservice.ExtendCompanyCodeExpiryPayload", v)
+		}
+		if p.BearerToken != nil {
+			head := *p.BearerToken
+			if !strings.Contains(head, " ") {
+				req.Header.Set("Authorization", "Bearer "+head)
+			} else {
+				req.Header.Set("Authorization", head)
+			}
+		}
+		{
+			head := p.IdempotencyKey
+			req.Header.Set("Idempotency-Key", head)
+		}
+		body := NewExtendCompanyCodeExpiryRequestBody(p)
+		if err := encoder(req).Encode(&body); err != nil {
+			return goahttp.ErrEncodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+		}
+		return nil
+	}
+}
+
+// DecodeExtendCompanyCodeExpiryResponse returns a decoder for responses
+// returned by the lfx_v2_event_service extend-company-code-expiry endpoint.
+// restoreBody controls whether the response body should be restored after
+// having been read.
+// DecodeExtendCompanyCodeExpiryResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "Conflict" (type *lfxv2eventservice.ConflictError): http.StatusConflict
+//   - "Forbidden" (type *lfxv2eventservice.ForbiddenError): http.StatusForbidden
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "RateLimited" (type *lfxv2eventservice.RateLimitedError): http.StatusTooManyRequests
+//   - "Unauthorized" (type *lfxv2eventservice.UnauthorizedError): http.StatusUnauthorized
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeExtendCompanyCodeExpiryResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body ExtendCompanyCodeExpiryResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			res := NewExtendCompanyCodeExpiryCompanyCodeOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body ExtendCompanyCodeExpiryBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryBadRequest(&body)
+		case http.StatusConflict:
+			var (
+				body ExtendCompanyCodeExpiryConflictResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryConflictResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryConflict(&body)
+		case http.StatusForbidden:
+			var (
+				body ExtendCompanyCodeExpiryForbiddenResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryForbiddenResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryForbidden(&body)
+		case http.StatusInternalServerError:
+			var (
+				body ExtendCompanyCodeExpiryInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body ExtendCompanyCodeExpiryNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryNotFound(&body)
+		case http.StatusTooManyRequests:
+			var (
+				body ExtendCompanyCodeExpiryRateLimitedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryRateLimitedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			var (
+				retryAfter int
+			)
+			{
+				retryAfterRaw := resp.Header.Get("Retry-After")
+				if retryAfterRaw == "" {
+					return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", goa.MissingFieldError("retry_after", "header"))
+				}
+				v, err2 := strconv.ParseInt(retryAfterRaw, 10, strconv.IntSize)
+				if err2 != nil {
+					err = goa.MergeErrors(err, goa.InvalidFieldTypeError("retry_after", retryAfterRaw, "integer"))
+				}
+				retryAfter = int(v)
+			}
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryRateLimited(&body, retryAfter)
+		case http.StatusUnauthorized:
+			var (
+				body ExtendCompanyCodeExpiryUnauthorizedResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryUnauthorizedResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryUnauthorized(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			err = ValidateExtendCompanyCodeExpiryUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, NewExtendCompanyCodeExpiryUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "extend-company-code-expiry", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "extend-company-code-expiry", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildShareEventRequest instantiates a HTTP request object with method and
 // path set to call the "lfx_v2_event_service" service "share-event" endpoint
 func (c *Client) BuildShareEventRequest(ctx context.Context, v any) (*http.Request, error) {
@@ -5787,25 +6038,26 @@ func unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(
 // *CompanyCodeResponseBody.
 func unmarshalCompanyCodeResponseBodyToLfxv2eventserviceCompanyCode(v *CompanyCodeResponseBody) *lfxv2eventservice.CompanyCode {
 	res := &lfxv2eventservice.CompanyCode{
-		UID:         *v.UID,
-		EventUID:    *v.EventUID,
-		EventSlug:   *v.EventSlug,
-		EventName:   *v.EventName,
-		CompanyUID:  *v.CompanyUID,
-		CompanyName: *v.CompanyName,
-		Method:      *v.Method,
-		Value:       *v.Value,
-		Currency:    *v.Currency,
-		Capacity:    *v.Capacity,
-		Used:        *v.Used,
-		ExpiresOn:   *v.ExpiresOn,
-		Active:      *v.Active,
-		CodeHint:    *v.CodeHint,
-		CreatedAt:   *v.CreatedAt,
-		UpdatedAt:   *v.UpdatedAt,
-		Code:        *v.Code,
-		SharedCount: *v.SharedCount,
-		AddsUses:    v.AddsUses,
+		UID:           *v.UID,
+		EventUID:      *v.EventUID,
+		EventSlug:     *v.EventSlug,
+		EventName:     *v.EventName,
+		CompanyUID:    *v.CompanyUID,
+		CompanyName:   *v.CompanyName,
+		Method:        *v.Method,
+		Value:         *v.Value,
+		Currency:      *v.Currency,
+		Capacity:      *v.Capacity,
+		Used:          *v.Used,
+		ExpiresOn:     *v.ExpiresOn,
+		Active:        *v.Active,
+		CodeHint:      *v.CodeHint,
+		CreatedAt:     *v.CreatedAt,
+		UpdatedAt:     *v.UpdatedAt,
+		Code:          *v.Code,
+		SharedCount:   *v.SharedCount,
+		AddsUses:      v.AddsUses,
+		ExtendsExpiry: v.ExtendsExpiry,
 	}
 	if v.IssuedBy != nil {
 		res.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(v.IssuedBy)

@@ -50,7 +50,7 @@ func companyCodeRoutes(t *testing.T) map[string]string {
 		path := strings.NewReplacer("{", ":", "}", "").Replace(m.Pattern)
 		routes[m.Verb+" "+path] = path
 	}
-	require.Len(t, routes, 11)
+	require.Len(t, routes, 12)
 	return routes
 }
 

@@ -99,7 +99,7 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 	}
 	var event *cvent.Event
 	if !found {
-		items, err := s.recipients(ctx, req.CompanyUID, "", sealAs, emails)
+		name, items, err := s.recipients(ctx, req.CompanyUID, "", sealAs, emails)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +109,7 @@ func (s *Sharing) ShareEvent(ctx context.Context, req EventShareRequest) (*Share
 			return nil, err
 		}
 		op = &shareOp{EventUID: eventUID, Fingerprint: fingerprint, Items: items, CventEventID: cventID,
-			End: event.EndDate, CreatedAt: s.codes.now().UTC()}
+			End: event.EndDate, CreatedAt: s.codes.now().UTC(), CompanyName: truncate(name, maxNameRunes)}
 		created, err := store.createJSON(ctx, opKey, op)
 		if err != nil {
 			return nil, unavailable(ctx, "event share not recorded", "", err)
@@ -202,7 +202,7 @@ func (s *Sharing) sendEvent(ctx context.Context, req EventShareRequest, event *c
 		page = req.EventUID
 	}
 	mail, err := confirmation.EventShareMessage(event, confirmation.EventShare{
-		SenderName: sender, Message: req.Message,
+		SenderName: sender, CompanyName: op.CompanyName, Message: req.Message,
 		RegisterURL: s.cfg.RegisterBaseURL + "/events/" + url.PathEscape(page) + "/register",
 	})
 	if err != nil {
@@ -312,24 +312,30 @@ func (s *Sharing) EventHistory(ctx context.Context, eventKey, company string) ([
 	return out, nil
 }
 
-// CompanyEventShares counts the addresses a company shared each event with.
-// While nothing can be shared it answers ErrNotAvailable, so a client offers
-// no share.
+// CompanyEventShares counts the addresses a company shared each event with,
+// from the event counters. While nothing can be shared it answers
+// ErrNotAvailable, so a client offers no share.
 func (s *Sharing) CompanyEventShares(ctx context.Context, company string) ([]EventShareCount, error) {
 	if s.cfg.RegisterBaseURL == "" {
 		return nil, ErrNotAvailable
 	}
-	records, err := s.shownShares(ctx, eventSharePrefix+s.codes.store.companyKey(company)+".>")
+	store := s.codes.store
+	if err := store.backfillCounters(ctx, company); err != nil {
+		return nil, unavailable(ctx, "event shares not counted", "", err)
+	}
+	keys, err := store.keys(ctx, counterPrefix+store.companyKey(company)+".*")
 	if err != nil {
-		return nil, err
+		return nil, unavailable(ctx, "event shares not listed", "", err)
 	}
-	counts := map[string]int{}
-	for _, share := range records {
-		counts[share.EventUID]++
-	}
-	out := make([]EventShareCount, 0, len(counts))
-	for uid, n := range counts {
-		out = append(out, EventShareCount{EventUID: uid, SharedCount: n})
+	out := make([]EventShareCount, 0, len(keys))
+	for _, key := range keys {
+		var counter shareCounter
+		if _, _, err := store.getJSON(ctx, key, &counter); err != nil {
+			return nil, unavailable(ctx, "event shares not read", "", err)
+		}
+		if len(counter.Shared) > 0 {
+			out = append(out, EventShareCount{EventUID: counter.EventUID, SharedCount: len(counter.Shared)})
+		}
 	}
 	slices.SortFunc(out, func(a, b EventShareCount) int { return strings.Compare(a.EventUID, b.EventUID) })
 	return out, nil

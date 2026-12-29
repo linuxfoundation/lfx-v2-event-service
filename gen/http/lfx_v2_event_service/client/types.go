@@ -141,6 +141,13 @@ type RaiseCompanyCodeCapacityRequestBody struct {
 	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
 }
 
+// ExtendCompanyCodeExpiryRequestBody is the type of the "lfx_v2_event_service"
+// service "extend-company-code-expiry" endpoint HTTP request body.
+type ExtendCompanyCodeExpiryRequestBody struct {
+	// The new last day the code works
+	ExpiresOn string `form:"expires_on" json:"expires_on" xml:"expires_on"`
+}
+
 // ShareEventRequestBody is the type of the "lfx_v2_event_service" service
 // "share-event" endpoint HTTP request body.
 type ShareEventRequestBody struct {
@@ -522,6 +529,8 @@ type CreateCompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ListCompanyCodesResponseBody is the type of the "lfx_v2_event_service"
@@ -574,6 +583,8 @@ type GetCompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ShareCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -644,6 +655,56 @@ type RaiseCompanyCodeCapacityResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body.
+type ExtendCompanyCodeExpiryResponseBody struct {
+	// Record UID
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
+	// LFX event UID
+	EventUID *string `form:"event_uid,omitempty" json:"event_uid,omitempty" xml:"event_uid,omitempty"`
+	// Event slug
+	EventSlug *string `form:"event_slug,omitempty" json:"event_slug,omitempty" xml:"event_slug,omitempty"`
+	// Event name
+	EventName *string `form:"event_name,omitempty" json:"event_name,omitempty" xml:"event_name,omitempty"`
+	// The company's b2b_org uid
+	CompanyUID *string `form:"company_uid,omitempty" json:"company_uid,omitempty" xml:"company_uid,omitempty"`
+	// Company name
+	CompanyName *string `form:"company_name,omitempty" json:"company_name,omitempty" xml:"company_name,omitempty"`
+	// percent or amount
+	Method *string `form:"method,omitempty" json:"method,omitempty" xml:"method,omitempty"`
+	// The percentage, or the amount in major units
+	Value *float64 `form:"value,omitempty" json:"value,omitempty" xml:"value,omitempty"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency *string `form:"currency,omitempty" json:"currency,omitempty" xml:"currency,omitempty"`
+	// How many uses the code has
+	Capacity *int `form:"capacity,omitempty" json:"capacity,omitempty" xml:"capacity,omitempty"`
+	// Order lines that carry the code, counted every few minutes
+	Used *int `form:"used,omitempty" json:"used,omitempty" xml:"used,omitempty"`
+	// The last day the code works
+	ExpiresOn *string `form:"expires_on,omitempty" json:"expires_on,omitempty" xml:"expires_on,omitempty"`
+	// Whether Cvent shows the code active and it has not expired
+	Active *bool `form:"active,omitempty" json:"active,omitempty" xml:"active,omitempty"`
+	// The end of the code, to tell codes apart
+	CodeHint *string `form:"code_hint,omitempty" json:"code_hint,omitempty" xml:"code_hint,omitempty"`
+	// When it was issued
+	CreatedAt *string `form:"created_at,omitempty" json:"created_at,omitempty" xml:"created_at,omitempty"`
+	// When it last changed
+	UpdatedAt *string `form:"updated_at,omitempty" json:"updated_at,omitempty" xml:"updated_at,omitempty"`
+	// The discount code. Do not log it or send it to analytics.
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// How many addresses the code was shared with
+	SharedCount *int `form:"shared_count,omitempty" json:"shared_count,omitempty" xml:"shared_count,omitempty"`
+	// Who issued it; only the issuer routes (create and list) say
+	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ShareEventResponseBody is the type of the "lfx_v2_event_service" service
@@ -773,6 +834,8 @@ type CreateRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateRegistrationForbiddenResponseBody is the type of the
@@ -884,6 +947,8 @@ type CreateRegistrationOnBehalfConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateRegistrationOnBehalfForbiddenResponseBody is the type of the
@@ -995,6 +1060,8 @@ type CheckRegistrationDiscountConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CheckRegistrationDiscountForbiddenResponseBody is the type of the
@@ -1140,6 +1207,8 @@ type CancelRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CancelRegistrationForbiddenResponseBody is the type of the
@@ -1225,6 +1294,8 @@ type GetRegistrationEditFormConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // GetRegistrationEditFormForbiddenResponseBody is the type of the
@@ -1310,6 +1381,8 @@ type EditRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // EditRegistrationForbiddenResponseBody is the type of the
@@ -1572,6 +1645,8 @@ type CreateCompanyCodeConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateCompanyCodeForbiddenResponseBody is the type of the
@@ -1757,6 +1832,8 @@ type ShareCompanyCodeConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // ShareCompanyCodeForbiddenResponseBody is the type of the
@@ -1942,6 +2019,8 @@ type RaiseCompanyCodeCapacityConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // RaiseCompanyCodeCapacityForbiddenResponseBody is the type of the
@@ -2004,6 +2083,93 @@ type RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// ExtendCompanyCodeExpiryBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "BadRequest" error.
+type ExtendCompanyCodeExpiryBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Conflict" error.
+type ExtendCompanyCodeExpiryConflictResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Forbidden" error.
+type ExtendCompanyCodeExpiryForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "InternalServerError" error.
+type ExtendCompanyCodeExpiryInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "NotFound" error.
+type ExtendCompanyCodeExpiryNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "RateLimited" error.
+type ExtendCompanyCodeExpiryRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ExtendCompanyCodeExpiryUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // ShareEventBadRequestResponseBody is the type of the "lfx_v2_event_service"
 // service "share-event" endpoint HTTP response body for the "BadRequest" error.
 type ShareEventBadRequestResponseBody struct {
@@ -2025,6 +2191,8 @@ type ShareEventConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // ShareEventForbiddenResponseBody is the type of the "lfx_v2_event_service"
@@ -2556,6 +2724,8 @@ type CompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // CompanyCodeRefusalResponseBody is used to define fields on response body
@@ -2816,6 +2986,16 @@ func NewRaiseCompanyCodeCapacityRequestBody(p *lfxv2eventservice.RaiseCompanyCod
 	return body
 }
 
+// NewExtendCompanyCodeExpiryRequestBody builds the HTTP request body from the
+// payload of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryRequestBody(p *lfxv2eventservice.ExtendCompanyCodeExpiryPayload) *ExtendCompanyCodeExpiryRequestBody {
+	body := &ExtendCompanyCodeExpiryRequestBody{
+		ExpiresOn: p.ExpiresOn,
+	}
+	return body
+}
+
 // NewShareEventRequestBody builds the HTTP request body from the payload of
 // the "share-event" endpoint of the "lfx_v2_event_service" service.
 func NewShareEventRequestBody(p *lfxv2eventservice.ShareEventPayload) *ShareEventRequestBody {
@@ -2994,6 +3174,7 @@ func NewCreateRegistrationConflict(body *CreateRegistrationConflictResponseBody)
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -3129,6 +3310,7 @@ func NewCreateRegistrationOnBehalfConflict(body *CreateRegistrationOnBehalfConfl
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -3256,6 +3438,7 @@ func NewCheckRegistrationDiscountConflict(body *CheckRegistrationDiscountConflic
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -3461,6 +3644,7 @@ func NewCancelRegistrationConflict(body *CancelRegistrationConflictResponseBody)
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -3585,6 +3769,7 @@ func NewGetRegistrationEditFormConflict(body *GetRegistrationEditFormConflictRes
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -3689,6 +3874,7 @@ func NewEditRegistrationConflict(body *EditRegistrationConflictResponseBody) *lf
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -4023,25 +4209,26 @@ func NewResolveEventUpstreamUnavailable(body *ResolveEventUpstreamUnavailableRes
 // service "create-company-code" endpoint result from a HTTP "Created" response.
 func NewCreateCompanyCodeCompanyCodeCreated(body *CreateCompanyCodeResponseBody) *lfxv2eventservice.CompanyCode {
 	v := &lfxv2eventservice.CompanyCode{
-		UID:         *body.UID,
-		EventUID:    *body.EventUID,
-		EventSlug:   *body.EventSlug,
-		EventName:   *body.EventName,
-		CompanyUID:  *body.CompanyUID,
-		CompanyName: *body.CompanyName,
-		Method:      *body.Method,
-		Value:       *body.Value,
-		Currency:    *body.Currency,
-		Capacity:    *body.Capacity,
-		Used:        *body.Used,
-		ExpiresOn:   *body.ExpiresOn,
-		Active:      *body.Active,
-		CodeHint:    *body.CodeHint,
-		CreatedAt:   *body.CreatedAt,
-		UpdatedAt:   *body.UpdatedAt,
-		Code:        *body.Code,
-		SharedCount: *body.SharedCount,
-		AddsUses:    body.AddsUses,
+		UID:           *body.UID,
+		EventUID:      *body.EventUID,
+		EventSlug:     *body.EventSlug,
+		EventName:     *body.EventName,
+		CompanyUID:    *body.CompanyUID,
+		CompanyName:   *body.CompanyName,
+		Method:        *body.Method,
+		Value:         *body.Value,
+		Currency:      *body.Currency,
+		Capacity:      *body.Capacity,
+		Used:          *body.Used,
+		ExpiresOn:     *body.ExpiresOn,
+		Active:        *body.Active,
+		CodeHint:      *body.CodeHint,
+		CreatedAt:     *body.CreatedAt,
+		UpdatedAt:     *body.UpdatedAt,
+		Code:          *body.Code,
+		SharedCount:   *body.SharedCount,
+		AddsUses:      body.AddsUses,
+		ExtendsExpiry: body.ExtendsExpiry,
 	}
 	if body.IssuedBy != nil {
 		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
@@ -4069,6 +4256,7 @@ func NewCreateCompanyCodeConflict(body *CreateCompanyCodeConflictResponseBody) *
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -4216,25 +4404,26 @@ func NewListCompanyCodesUpstreamUnavailable(body *ListCompanyCodesUpstreamUnavai
 // "get-company-code" endpoint result from a HTTP "OK" response.
 func NewGetCompanyCodeCompanyCodeOK(body *GetCompanyCodeResponseBody) *lfxv2eventservice.CompanyCode {
 	v := &lfxv2eventservice.CompanyCode{
-		UID:         *body.UID,
-		EventUID:    *body.EventUID,
-		EventSlug:   *body.EventSlug,
-		EventName:   *body.EventName,
-		CompanyUID:  *body.CompanyUID,
-		CompanyName: *body.CompanyName,
-		Method:      *body.Method,
-		Value:       *body.Value,
-		Currency:    *body.Currency,
-		Capacity:    *body.Capacity,
-		Used:        *body.Used,
-		ExpiresOn:   *body.ExpiresOn,
-		Active:      *body.Active,
-		CodeHint:    *body.CodeHint,
-		CreatedAt:   *body.CreatedAt,
-		UpdatedAt:   *body.UpdatedAt,
-		Code:        *body.Code,
-		SharedCount: *body.SharedCount,
-		AddsUses:    body.AddsUses,
+		UID:           *body.UID,
+		EventUID:      *body.EventUID,
+		EventSlug:     *body.EventSlug,
+		EventName:     *body.EventName,
+		CompanyUID:    *body.CompanyUID,
+		CompanyName:   *body.CompanyName,
+		Method:        *body.Method,
+		Value:         *body.Value,
+		Currency:      *body.Currency,
+		Capacity:      *body.Capacity,
+		Used:          *body.Used,
+		ExpiresOn:     *body.ExpiresOn,
+		Active:        *body.Active,
+		CodeHint:      *body.CodeHint,
+		CreatedAt:     *body.CreatedAt,
+		UpdatedAt:     *body.UpdatedAt,
+		Code:          *body.Code,
+		SharedCount:   *body.SharedCount,
+		AddsUses:      body.AddsUses,
+		ExtendsExpiry: body.ExtendsExpiry,
 	}
 	if body.IssuedBy != nil {
 		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
@@ -4337,6 +4526,7 @@ func NewShareCompanyCodeConflict(body *ShareCompanyCodeConflictResponseBody) *lf
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -4560,25 +4750,26 @@ func NewListEventCompanyCodeSharesUpstreamUnavailable(body *ListEventCompanyCode
 // response.
 func NewRaiseCompanyCodeCapacityCompanyCodeOK(body *RaiseCompanyCodeCapacityResponseBody) *lfxv2eventservice.CompanyCode {
 	v := &lfxv2eventservice.CompanyCode{
-		UID:         *body.UID,
-		EventUID:    *body.EventUID,
-		EventSlug:   *body.EventSlug,
-		EventName:   *body.EventName,
-		CompanyUID:  *body.CompanyUID,
-		CompanyName: *body.CompanyName,
-		Method:      *body.Method,
-		Value:       *body.Value,
-		Currency:    *body.Currency,
-		Capacity:    *body.Capacity,
-		Used:        *body.Used,
-		ExpiresOn:   *body.ExpiresOn,
-		Active:      *body.Active,
-		CodeHint:    *body.CodeHint,
-		CreatedAt:   *body.CreatedAt,
-		UpdatedAt:   *body.UpdatedAt,
-		Code:        *body.Code,
-		SharedCount: *body.SharedCount,
-		AddsUses:    body.AddsUses,
+		UID:           *body.UID,
+		EventUID:      *body.EventUID,
+		EventSlug:     *body.EventSlug,
+		EventName:     *body.EventName,
+		CompanyUID:    *body.CompanyUID,
+		CompanyName:   *body.CompanyName,
+		Method:        *body.Method,
+		Value:         *body.Value,
+		Currency:      *body.Currency,
+		Capacity:      *body.Capacity,
+		Used:          *body.Used,
+		ExpiresOn:     *body.ExpiresOn,
+		Active:        *body.Active,
+		CodeHint:      *body.CodeHint,
+		CreatedAt:     *body.CreatedAt,
+		UpdatedAt:     *body.UpdatedAt,
+		Code:          *body.Code,
+		SharedCount:   *body.SharedCount,
+		AddsUses:      body.AddsUses,
+		ExtendsExpiry: body.ExtendsExpiry,
 	}
 	if body.IssuedBy != nil {
 		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
@@ -4606,6 +4797,7 @@ func NewRaiseCompanyCodeCapacityConflict(body *RaiseCompanyCodeCapacityConflictR
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -4678,6 +4870,131 @@ func NewRaiseCompanyCodeCapacityUpstreamUnavailable(body *RaiseCompanyCodeCapaci
 	return v
 }
 
+// NewExtendCompanyCodeExpiryCompanyCodeOK builds a "lfx_v2_event_service"
+// service "extend-company-code-expiry" endpoint result from a HTTP "OK"
+// response.
+func NewExtendCompanyCodeExpiryCompanyCodeOK(body *ExtendCompanyCodeExpiryResponseBody) *lfxv2eventservice.CompanyCode {
+	v := &lfxv2eventservice.CompanyCode{
+		UID:           *body.UID,
+		EventUID:      *body.EventUID,
+		EventSlug:     *body.EventSlug,
+		EventName:     *body.EventName,
+		CompanyUID:    *body.CompanyUID,
+		CompanyName:   *body.CompanyName,
+		Method:        *body.Method,
+		Value:         *body.Value,
+		Currency:      *body.Currency,
+		Capacity:      *body.Capacity,
+		Used:          *body.Used,
+		ExpiresOn:     *body.ExpiresOn,
+		Active:        *body.Active,
+		CodeHint:      *body.CodeHint,
+		CreatedAt:     *body.CreatedAt,
+		UpdatedAt:     *body.UpdatedAt,
+		Code:          *body.Code,
+		SharedCount:   *body.SharedCount,
+		AddsUses:      body.AddsUses,
+		ExtendsExpiry: body.ExtendsExpiry,
+	}
+	if body.IssuedBy != nil {
+		v.IssuedBy = unmarshalCompanyCodeIssuerResponseBodyToLfxv2eventserviceCompanyCodeIssuer(body.IssuedBy)
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryBadRequest builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint BadRequest error.
+func NewExtendCompanyCodeExpiryBadRequest(body *ExtendCompanyCodeExpiryBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryConflict builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint Conflict error.
+func NewExtendCompanyCodeExpiryConflict(body *ExtendCompanyCodeExpiryConflictResponseBody) *lfxv2eventservice.ConflictError {
+	v := &lfxv2eventservice.ConflictError{
+		Code:        *body.Code,
+		Message:     *body.Message,
+		Reason:      body.Reason,
+		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryForbidden builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint Forbidden error.
+func NewExtendCompanyCodeExpiryForbidden(body *ExtendCompanyCodeExpiryForbiddenResponseBody) *lfxv2eventservice.ForbiddenError {
+	v := &lfxv2eventservice.ForbiddenError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryInternalServerError builds a lfx_v2_event_service
+// service extend-company-code-expiry endpoint InternalServerError error.
+func NewExtendCompanyCodeExpiryInternalServerError(body *ExtendCompanyCodeExpiryInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryNotFound builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint NotFound error.
+func NewExtendCompanyCodeExpiryNotFound(body *ExtendCompanyCodeExpiryNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryRateLimited builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint RateLimited error.
+func NewExtendCompanyCodeExpiryRateLimited(body *ExtendCompanyCodeExpiryRateLimitedResponseBody, retryAfter int) *lfxv2eventservice.RateLimitedError {
+	v := &lfxv2eventservice.RateLimitedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+	v.RetryAfter = retryAfter
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryUnauthorized builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint Unauthorized error.
+func NewExtendCompanyCodeExpiryUnauthorized(body *ExtendCompanyCodeExpiryUnauthorizedResponseBody) *lfxv2eventservice.UnauthorizedError {
+	v := &lfxv2eventservice.UnauthorizedError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewExtendCompanyCodeExpiryUpstreamUnavailable builds a lfx_v2_event_service
+// service extend-company-code-expiry endpoint UpstreamUnavailable error.
+func NewExtendCompanyCodeExpiryUpstreamUnavailable(body *ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
 // NewShareEventCompanyCodeShareResultOK builds a "lfx_v2_event_service"
 // service "share-event" endpoint result from a HTTP "OK" response.
 func NewShareEventCompanyCodeShareResultOK(body *ShareEventResponseBody) *lfxv2eventservice.CompanyCodeShareResult {
@@ -4717,6 +5034,7 @@ func NewShareEventConflict(body *ShareEventConflictResponseBody) *lfxv2eventserv
 		Message:     *body.Message,
 		Reason:      body.Reason,
 		FallbackURL: body.FallbackURL,
+		UID:         body.UID,
 	}
 
 	return v
@@ -5866,6 +6184,85 @@ func ValidateRaiseCompanyCodeCapacityResponseBody(body *RaiseCompanyCodeCapacity
 	return
 }
 
+// ValidateExtendCompanyCodeExpiryResponseBody runs the validations defined on
+// ExtendCompanyCodeExpiryResponseBody
+func ValidateExtendCompanyCodeExpiryResponseBody(body *ExtendCompanyCodeExpiryResponseBody) (err error) {
+	if body.UID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("uid", "body"))
+	}
+	if body.EventUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_uid", "body"))
+	}
+	if body.EventSlug == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_slug", "body"))
+	}
+	if body.EventName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("event_name", "body"))
+	}
+	if body.CompanyUID == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_uid", "body"))
+	}
+	if body.CompanyName == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("company_name", "body"))
+	}
+	if body.Method == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("method", "body"))
+	}
+	if body.Value == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("value", "body"))
+	}
+	if body.Currency == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("currency", "body"))
+	}
+	if body.Capacity == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("capacity", "body"))
+	}
+	if body.Used == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("used", "body"))
+	}
+	if body.ExpiresOn == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("expires_on", "body"))
+	}
+	if body.Active == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("active", "body"))
+	}
+	if body.CodeHint == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code_hint", "body"))
+	}
+	if body.CreatedAt == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("created_at", "body"))
+	}
+	if body.UpdatedAt == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("updated_at", "body"))
+	}
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.SharedCount == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("shared_count", "body"))
+	}
+	if body.Method != nil {
+		if !(*body.Method == "percent" || *body.Method == "amount") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.method", *body.Method, []any{"percent", "amount"}))
+		}
+	}
+	if body.ExpiresOn != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", *body.ExpiresOn, goa.FormatDate))
+	}
+	if body.CreatedAt != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.created_at", *body.CreatedAt, goa.FormatDateTime))
+	}
+	if body.UpdatedAt != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.updated_at", *body.UpdatedAt, goa.FormatDateTime))
+	}
+	if body.IssuedBy != nil {
+		if err2 := validateCompanyCodeIssuerResponseBody(body.IssuedBy, "body.issued_by"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return
+}
+
 // ValidateShareEventResponseBody runs the validations defined on
 // ShareEventResponseBody
 func ValidateShareEventResponseBody(body *ShareEventResponseBody) (err error) {
@@ -6050,8 +6447,8 @@ func ValidateCreateRegistrationConflictResponseBody(body *CreateRegistrationConf
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -6196,8 +6593,8 @@ func ValidateCreateRegistrationOnBehalfConflictResponseBody(body *CreateRegistra
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -6345,8 +6742,8 @@ func ValidateCheckRegistrationDiscountConflictResponseBody(body *CheckRegistrati
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -6528,8 +6925,8 @@ func ValidateCancelRegistrationConflictResponseBody(body *CancelRegistrationConf
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -6637,8 +7034,8 @@ func ValidateGetRegistrationEditFormConflictResponseBody(body *GetRegistrationEd
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -6746,8 +7143,8 @@ func ValidateEditRegistrationConflictResponseBody(body *EditRegistrationConflict
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -7067,8 +7464,8 @@ func ValidateCreateCompanyCodeConflictResponseBody(body *CreateCompanyCodeConfli
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -7296,8 +7693,8 @@ func ValidateShareCompanyCodeConflictResponseBody(body *ShareCompanyCodeConflict
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -7527,8 +7924,8 @@ func ValidateRaiseCompanyCodeCapacityConflictResponseBody(body *RaiseCompanyCode
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {
@@ -7616,6 +8013,115 @@ func ValidateRaiseCompanyCodeCapacityUpstreamUnavailableResponseBody(body *Raise
 	return
 }
 
+// ValidateExtendCompanyCodeExpiryBadRequestResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryBadRequestResponseBody
+func ValidateExtendCompanyCodeExpiryBadRequestResponseBody(body *ExtendCompanyCodeExpiryBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryConflictResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryConflictResponseBody
+func ValidateExtendCompanyCodeExpiryConflictResponseBody(body *ExtendCompanyCodeExpiryConflictResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	if body.Code != nil {
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
+		}
+	}
+	if body.Reason != nil {
+		if !(*body.Reason == "event_closed" || *body.Reason == "unsupported_question" || *body.Reason == "form_config_mismatch" || *body.Reason == "no_eligible_ticket" || *body.Reason == "ticket_unavailable") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.reason", *body.Reason, []any{"event_closed", "unsupported_question", "form_config_mismatch", "no_eligible_ticket", "ticket_unavailable"}))
+		}
+	}
+	if body.FallbackURL != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.fallback_url", *body.FallbackURL, goa.FormatURI))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryForbiddenResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryForbiddenResponseBody
+func ValidateExtendCompanyCodeExpiryForbiddenResponseBody(body *ExtendCompanyCodeExpiryForbiddenResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryInternalServerErrorResponseBody runs the
+// validations defined on ExtendCompanyCodeExpiryInternalServerErrorResponseBody
+func ValidateExtendCompanyCodeExpiryInternalServerErrorResponseBody(body *ExtendCompanyCodeExpiryInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryNotFoundResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryNotFoundResponseBody
+func ValidateExtendCompanyCodeExpiryNotFoundResponseBody(body *ExtendCompanyCodeExpiryNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryRateLimitedResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryRateLimitedResponseBody
+func ValidateExtendCompanyCodeExpiryRateLimitedResponseBody(body *ExtendCompanyCodeExpiryRateLimitedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryUnauthorizedResponseBody runs the validations
+// defined on ExtendCompanyCodeExpiryUnauthorizedResponseBody
+func ValidateExtendCompanyCodeExpiryUnauthorizedResponseBody(body *ExtendCompanyCodeExpiryUnauthorizedResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryUpstreamUnavailableResponseBody runs the
+// validations defined on ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody
+func ValidateExtendCompanyCodeExpiryUpstreamUnavailableResponseBody(body *ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
 // ValidateShareEventBadRequestResponseBody runs the validations defined on
 // ShareEventBadRequestResponseBody
 func ValidateShareEventBadRequestResponseBody(body *ShareEventBadRequestResponseBody) (err error) {
@@ -7638,8 +8144,8 @@ func ValidateShareEventConflictResponseBody(body *ShareEventConflictResponseBody
 		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
 	}
 	if body.Code != nil {
-		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable") {
-			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable"}))
+		if !(*body.Code == "form_changed" || *body.Code == "registration_unavailable" || *body.Code == "idempotency_conflict" || *body.Code == "not_cancellable" || *body.Code == "cancel_in_cvent" || *body.Code == "not_editable" || *body.Code == "edit_in_cvent" || *body.Code == "edit_in_progress" || *body.Code == "already_registered" || *body.Code == "code_not_shareable" || *body.Code == "capacity_below_in_use" || *body.Code == "capacity_not_increased" || *body.Code == "code_expired" || *body.Code == "company_code_exists" || *body.Code == "expiry_not_later" || *body.Code == "expiry_after_event_end") {
+			err = goa.MergeErrors(err, goa.InvalidEnumValueError("body.code", *body.Code, []any{"form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent", "not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable", "capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists", "expiry_not_later", "expiry_after_event_end"}))
 		}
 	}
 	if body.Reason != nil {

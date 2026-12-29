@@ -17,12 +17,13 @@ import (
 )
 
 type fakeDomains struct {
+	name    string
 	domains []string
 	err     error
 }
 
-func (f *fakeDomains) EmailDomains(context.Context, string) ([]string, error) {
-	return f.domains, f.err
+func (f *fakeDomains) Company(context.Context, string) (string, []string, error) {
+	return f.name, f.domains, f.err
 }
 
 type fakeMailer struct {

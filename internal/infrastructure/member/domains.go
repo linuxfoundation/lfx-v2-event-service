@@ -37,31 +37,32 @@ type Reader struct {
 // NewReader returns a Reader that sends its requests on nc.
 func NewReader(nc Requester) *Reader { return &Reader{nc: nc} }
 
-// EmailDomains returns the company's email domains, lowercased and without a
-// leading "www.": none when the organization has none, or when the member
-// service does not yet send them.
-func (r *Reader) EmailDomains(ctx context.Context, companyUID string) ([]string, error) {
+// Company returns the company's name and its email domains, lowercased and
+// without a leading "www.". The name is empty, and there are no domains, when
+// the organization has none or the member service does not send them.
+func (r *Reader) Company(ctx context.Context, companyUID string) (string, []string, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	data, err := json.Marshal(map[string]string{"id": companyUID})
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	msg, err := r.nc.RequestWithContext(ctx, constants.MemberB2BOrgLookupSubject, data)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return "", nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	var reply struct {
 		ID            string   `json:"id"`
+		Name          string   `json:"name"`
 		PrimaryDomain string   `json:"primary_domain"`
 		DomainAliases []string `json:"domain_aliases"`
 		Error         string   `json:"error"`
 	}
 	if err := json.Unmarshal(msg.Data, &reply); err != nil {
-		return nil, fmt.Errorf("%w: unreadable reply", ErrUnavailable)
+		return "", nil, fmt.Errorf("%w: unreadable reply", ErrUnavailable)
 	}
 	if reply.Error != "" || reply.ID != companyUID {
-		return nil, fmt.Errorf("%w: organization not read", ErrUnavailable)
+		return "", nil, fmt.Errorf("%w: organization not read", ErrUnavailable)
 	}
 	var out []string
 	for _, domain := range append([]string{reply.PrimaryDomain}, reply.DomainAliases...) {
@@ -70,5 +71,5 @@ func (r *Reader) EmailDomains(ctx context.Context, companyUID string) ([]string,
 			out = append(out, domain)
 		}
 	}
-	return out, nil
+	return strings.TrimSpace(reply.Name), out, nil
 }

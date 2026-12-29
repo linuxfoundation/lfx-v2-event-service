@@ -350,6 +350,33 @@ spec:
           config:
             values:
               aud: {{ .Values.app.audience }}
+    # Moving a code's expiry is for who may issue one (#173).
+    - id: "rule:lfx:lfx-v2-event-service:company-codes:extend-expiry"
+      match:
+        methods:
+          - POST
+        routes:
+          - path: /events/:event_uid/company-codes/:uid/expiry
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        {{- if .Values.app.use_oidc_contextualizer }}
+        - contextualizer: oidc_contextualizer
+        {{- end }}
+        {{- if .Values.openfga.enabled }}
+        - authorizer: openfga_check
+          config:
+            values:
+              relation: {{ required "companyCodes.issuer.relation is required" .Values.companyCodes.issuer.relation | quote }}
+              object: {{ required "companyCodes.issuer.object is required" .Values.companyCodes.issuer.object | quote }}
+        {{- else }}
+        # Only for local development: OpenFGA is on in every deployment.
+        - authorizer: allow_all
+        {{- end }}
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
     # Sharing an event without a code is for the company's writers, and reading
     # who it was shared with for its auditors too (#170).
     - id: "rule:lfx:lfx-v2-event-service:company-codes:share-event"
