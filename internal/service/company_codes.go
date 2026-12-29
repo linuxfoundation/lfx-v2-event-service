@@ -48,6 +48,7 @@ func (s *Service) companyCodeCaller(ctx context.Context, method string) (auth.Pr
 	case principal.Impersonated:
 		return principal, errImpersonated(ctx, method)
 	case s.companyCodes == nil:
+		slog.InfoContext(ctx, "company codes not found", "reason", "company codes are off", "method", method)
 		return principal, errNoCompanyCodes()
 	}
 	return principal, nil

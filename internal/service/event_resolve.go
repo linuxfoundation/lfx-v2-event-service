@@ -51,7 +51,16 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 		return nil, &svc.BadRequestError{Code: "invalid_request",
 			Message: "Give exactly one of cvent_event_id, link_code and slug."}
 	}
+	// Which of the three was asked for; its value is not logged.
+	lookup := "slug"
+	switch {
+	case p.CventEventID != nil:
+		lookup = "cvent_event_id"
+	case p.LinkCode != nil:
+		lookup = "link_code"
+	}
 	if s.resolver == nil {
+		logNotServed(ctx, "events are not resolved here", lookup)
 		return nil, errEventNotServed()
 	}
 	var id registration.Identity
@@ -68,12 +77,14 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 	var inCvent *registration.InCventError
 	switch {
 	case errors.As(err, &inCvent):
+		logNotServed(ctx, "the event is in Cvent but not served here", lookup)
 		return nil, &svc.EventNotServedError{Code: "not_served",
 			Message:         "The event is not served here. Register on Cvent.",
 			CventEventID:    optional(inCvent.CventEventID),
 			RegistrationURL: optional(inCvent.RegistrationURL),
 			EventUID:        optional(inCvent.EventUID)}
 	case errors.Is(err, registration.ErrEventNotServed):
+		logNotServed(ctx, "no served event matches", lookup)
 		return nil, errEventNotServed()
 	case errors.As(err, &upstream):
 		cventFailed(ctx, "event not resolved: cvent read failed", err)
@@ -85,6 +96,10 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 	}
 	return &svc.EventIdentity{EventUID: id.EventUID, CventEventID: optional(id.CventEventID),
 		Details: s.eventDetails(id.CventEventID)}, nil
+}
+
+func logNotServed(ctx context.Context, reason, lookup string) {
+	slog.InfoContext(ctx, "event not resolved", "reason", reason, "lookup", lookup)
 }
 
 func errEventNotServed() error {
