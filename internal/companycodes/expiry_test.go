@@ -248,6 +248,31 @@ func TestAnUnfinishedExtensionStillHoldsTheCompany(t *testing.T) {
 	f.create(t, next)
 }
 
+func TestAnUnfinishedExtensionIsNotRecordedShorter(t *testing.T) {
+	f, code := expiring(t)
+	ctx := context.Background()
+	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	_, err := f.codes.ExtendExpiry(ctx, extend(code.UID, "june", "2027-06-15"))
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	// Cvent may work until 15 June: another request cannot record less.
+	f.cvent.extendErr = nil
+	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "may", "2027-05-31"))
+	assert.ErrorIs(t, err, ErrNotLater)
+
+	// A later one that is refused for good leaves 15 June unfinished.
+	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonRejected}
+	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "late", "2027-06-30"))
+	require.ErrorIs(t, err, ErrInvalid)
+	f.cvent.extendErr = nil
+	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "may", "2027-05-31"))
+	assert.ErrorIs(t, err, ErrNotLater)
+
+	got, err := f.codes.ExtendExpiry(ctx, extend(code.UID, "june", "2027-06-15"))
+	require.NoError(t, err)
+	assert.Equal(t, "2027-06-15", got.ExpiresOn)
+}
+
 func TestALiveCodeIsExtendedThoughTheCompanyHasAnother(t *testing.T) {
 	f, code := expiring(t)
 	ctx := context.Background()

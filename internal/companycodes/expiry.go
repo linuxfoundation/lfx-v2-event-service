@@ -96,7 +96,9 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	// Checked again for a request that did not finish: the date may have
 	// passed since.
 	switch {
-	case req.ExpiresOn <= r.ExpiresOn:
+	// Cvent may hold an unfinished extension's date, which it is never moved
+	// back from: an earlier one would be recorded and not be what works.
+	case req.ExpiresOn <= r.ExpiresOn, req.ExpiresOn < r.ExtendingTo:
 		return nil, ErrNotLater
 	case req.ExpiresOn < today(c.now(), r.Timezone):
 		return nil, ErrInvalid
@@ -131,6 +133,10 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	discount.EffectiveTo = req.ExpiresOn
 	// Kept before Cvent is written: whatever becomes of this request, the
 	// company is not given a second code while this one may work.
+	unfinished := r.ExtendingTo
+	if unfinished == req.ExpiresOn {
+		unfinished = ""
+	}
 	if err := c.setExtending(ctx, key, req.ExpiresOn); err != nil {
 		return nil, unavailable(ctx, "company code not recorded", uid, err)
 	}
@@ -138,9 +144,10 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	if err != nil {
 		logCvent(ctx, "company code expiry not moved", uid, err)
 		mapped := updateError(err)
-		// Refused for good: Cvent did not move it.
+		// Refused for good: Cvent did not move it. An earlier date left
+		// unfinished still stands; this one, sent again, does not.
 		if errors.Is(mapped, ErrInvalid) || errors.Is(mapped, ErrNotFound) {
-			if err := c.setExtending(ctx, key, ""); err != nil {
+			if err := c.setExtending(ctx, key, unfinished); err != nil {
 				slog.WarnContext(ctx, "company code not recorded", "code_uid", uid, log.ErrKey, err)
 			}
 		}
