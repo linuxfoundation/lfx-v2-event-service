@@ -83,7 +83,10 @@ type record struct {
 	Counted int               `json:"counted,omitempty"`
 	Sending map[string][]hold `json:"sending,omitempty"`
 	// PurgedShared is how many of SharedTo retention has deleted.
-	PurgedShared     int       `json:"purged_shared,omitempty"`
+	PurgedShared int `json:"purged_shared,omitempty"`
+	// ExtendingTo is an expiry sent to Cvent and not yet recorded: the code
+	// may work until then.
+	ExtendingTo      string    `json:"extending_to,omitempty"`
 	AdmissionItemIDs []string  `json:"admission_item_ids,omitempty"`
 	DiscountID       string    `json:"discount_id,omitempty"`
 	State            string    `json:"state"`
@@ -212,6 +215,16 @@ func (s *Store) remove(ctx context.Context, key string) error {
 // records returns every record whose key starts with prefix. One that cannot
 // be read is reported and left out, so it does not hide the others.
 func (s *Store) records(ctx context.Context, prefix string) ([]*record, error) {
+	return s.readRecords(ctx, prefix, false)
+}
+
+// allRecords is records for a check that must miss none: one that cannot be
+// read fails the call.
+func (s *Store) allRecords(ctx context.Context, prefix string) ([]*record, error) {
+	return s.readRecords(ctx, prefix, true)
+}
+
+func (s *Store) readRecords(ctx context.Context, prefix string, strict bool) ([]*record, error) {
 	lister, err := s.kv.ListKeysFiltered(ctx, prefix+">")
 	if err != nil {
 		return nil, err
@@ -226,6 +239,9 @@ func (s *Store) records(ctx context.Context, prefix string) ([]*record, error) {
 	out := make([]*record, 0, len(keys))
 	for _, key := range keys {
 		r, _, err := s.get(ctx, key)
+		if err != nil && strict {
+			return nil, err
+		}
 		if err != nil {
 			uid := key[strings.LastIndexByte(key, '.')+1:]
 			slog.ErrorContext(ctx, "company code record left out", "code_uid", uid)

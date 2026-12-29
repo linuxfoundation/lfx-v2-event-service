@@ -349,9 +349,9 @@ func (c *Codes) claimCompany(ctx context.Context, eventUID, companyUID, uid stri
 
 // checkNoLiveCode refuses with an ExistsError while the company has a code
 // for the event, other than except, that works or may yet: one active and not
-// expired, or one still pending.
+// expired, one still pending, or one whose expiry is being moved.
 func (c *Codes) checkNoLiveCode(ctx context.Context, eventUID, companyUID, except string) error {
-	records, err := c.store.records(ctx, recordPrefix+c.store.eventKey(eventUID)+".")
+	records, err := c.store.allRecords(ctx, recordPrefix+c.store.eventKey(eventUID)+".")
 	if err != nil {
 		return unavailable(ctx, "company codes not listed", except, err)
 	}
@@ -360,7 +360,8 @@ func (c *Codes) checkNoLiveCode(ctx context.Context, eventUID, companyUID, excep
 		if r.CompanyUID != companyUID || r.UID == except {
 			continue
 		}
-		if r.State == statePending || (r.State == stateReady && r.Active && r.ExpiresOn >= today(now, r.Timezone)) {
+		day := today(now, r.Timezone)
+		if r.State == statePending || (r.State == stateReady && (r.Active && r.ExpiresOn >= day || r.ExtendingTo >= day)) {
 			return &ExistsError{UID: r.UID}
 		}
 	}

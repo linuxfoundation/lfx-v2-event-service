@@ -208,3 +208,69 @@ func TestConcurrentCreatesMakeOneCode(t *testing.T) {
 	assert.Equal(t, 1, made)
 	assert.Len(t, f.cvent.created, 1)
 }
+
+func TestACountInProgressDoesNotUndoAnExtension(t *testing.T) {
+	f, code := expiring(t)
+	ctx := context.Background()
+	f.now = f.now.AddDate(0, 3, 0)
+	f.cvent.onLines = func() {
+		f.cvent.onLines = nil
+		_, err := f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, f.codes.Count(ctx))
+
+	got, err := f.codes.Get(ctx, event, company, code.UID)
+	require.NoError(t, err)
+	assert.True(t, got.Active)
+	_, err = f.codes.Create(ctx, withExpiry(request("k2"), "2027-05-31"))
+	assert.ErrorIs(t, err, ErrExists)
+}
+
+func TestAnUnfinishedExtensionStillHoldsTheCompany(t *testing.T) {
+	f, code := expiring(t)
+	ctx := context.Background()
+	f.now = f.now.AddDate(0, 3, 0)
+	require.NoError(t, f.codes.Count(ctx))
+	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonOutcomeUnknown}
+	_, err := f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
+	require.ErrorIs(t, err, ErrUnavailable)
+
+	next := withExpiry(request("k2"), "2027-05-31")
+	_, err = f.codes.Create(ctx, next)
+	assert.ErrorIs(t, err, ErrExists)
+
+	// Refused for good, it no longer does.
+	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonRejected}
+	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
+	require.ErrorIs(t, err, ErrInvalid)
+	f.create(t, next)
+}
+
+func TestALiveCodeIsExtendedThoughTheCompanyHasAnother(t *testing.T) {
+	f, code := expiring(t)
+	ctx := context.Background()
+	// A second code from before one per company was enforced.
+	r, _, err := f.codes.store.get(ctx, f.codes.store.recordKey(event, code.UID))
+	require.NoError(t, err)
+	r.UID = "00000000-0000-8000-a000-000000000001"
+	require.NoError(t, f.codes.store.create(ctx, r))
+
+	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
+	assert.NoError(t, err)
+}
+
+func TestARecordThatCannotBeReadStopsAnotherCode(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.kv.Put(context.Background(), f.codes.store.recordKey(event, "broken"), []byte("{"))
+	require.NoError(t, err)
+	_, err = f.codes.Create(context.Background(), request("k1"))
+	assert.ErrorIs(t, err, ErrUnavailable)
+	assert.Empty(t, f.cvent.created)
+}
+
+func withExpiry(req Request, date string) Request {
+	req.ExpiresOn = date
+	return req
+}

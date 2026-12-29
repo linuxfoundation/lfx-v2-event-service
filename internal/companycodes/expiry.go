@@ -102,14 +102,17 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 		return nil, ErrInvalid
 	}
 
-	// An expired code made live again must be the company's only one.
-	release, err := c.claimCompany(ctx, eventUID, r.CompanyUID, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	if err := c.checkNoLiveCode(ctx, eventUID, r.CompanyUID, uid); err != nil {
-		return nil, err
+	// A code made live again must be the company's only one. One already live
+	// is not held back by another issued before that was enforced.
+	if !r.Active || r.ExpiresOn < today(c.now(), r.Timezone) {
+		release, err := c.claimCompany(ctx, eventUID, r.CompanyUID, uid)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		if err := c.checkNoLiveCode(ctx, eventUID, r.CompanyUID, uid); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.checkEventEnd(ctx, r, cventID, req.ExpiresOn); err != nil {
 		return nil, err
@@ -126,10 +129,22 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	}
 	discount := discountOf(r, code)
 	discount.EffectiveTo = req.ExpiresOn
+	// Kept before Cvent is written: whatever becomes of this request, the
+	// company is not given a second code while this one may work.
+	if err := c.setExtending(ctx, key, req.ExpiresOn); err != nil {
+		return nil, unavailable(ctx, "company code not recorded", uid, err)
+	}
 	active, err := c.cvent.ExtendDiscountExpiry(ctx, r.DiscountID, discount)
 	if err != nil {
 		logCvent(ctx, "company code expiry not moved", uid, err)
-		return nil, updateError(err)
+		mapped := updateError(err)
+		// Refused for good: Cvent did not move it.
+		if errors.Is(mapped, ErrInvalid) || errors.Is(mapped, ErrNotFound) {
+			if err := c.setExtending(ctx, key, ""); err != nil {
+				slog.WarnContext(ctx, "company code not recorded", "code_uid", uid, log.ErrKey, err)
+			}
+		}
+		return nil, mapped
 	}
 	if err := c.relink(ctx, r); err != nil {
 		return nil, err
@@ -138,6 +153,7 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 		if current.ExpiresOn >= req.ExpiresOn {
 			return false
 		}
+		current.ExtendingTo = ""
 		current.ExpiresOn, current.UpdatedAt = req.ExpiresOn, c.now().UTC()
 		// The use count cleared this when the code expired.
 		current.Active = active == nil || *active
@@ -155,6 +171,17 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	}
 	slog.InfoContext(ctx, "company code expiry moved", "code_uid", uid, "event_uid", r.EventUID)
 	return c.open(r)
+}
+
+func (c *Codes) setExtending(ctx context.Context, key, date string) error {
+	_, err := c.store.update(ctx, key, func(r *record) bool {
+		if r.ExtendingTo == date {
+			return false
+		}
+		r.ExtendingTo = date
+		return true
+	})
+	return err
 }
 
 // checkEventEnd refuses a date past the last day of the code's event, in the

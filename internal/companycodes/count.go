@@ -66,7 +66,8 @@ func (c *Codes) Count(ctx context.Context) error {
 		// code too old to count or an event Cvent cannot be read for.
 		if r.Active && r.ExpiresOn < today(now, r.Timezone) {
 			if _, err := c.store.update(ctx, c.store.recordKey(r.EventUID, r.UID), func(current *record) bool {
-				if !current.Active {
+				// An expiry moved since r was read leaves the code live.
+				if !current.Active || current.ExpiresOn >= today(now, current.Timezone) {
 					return false
 				}
 				current.Active, current.UpdatedAt = false, now.UTC()
@@ -193,7 +194,8 @@ func (c *Codes) countCventEvent(ctx context.Context, claim *countClaim, eventUID
 		if _, err := c.store.update(ctx, c.store.recordKey(eventUID, r.UID), func(current *record) bool {
 			// A registration made since r was read may or may not be in the
 			// lines: the next pass counts it.
-			if len(current.RegisteredTo) != counted {
+			// Nor, for one whose expiry moved meanwhile, what was read of it.
+			if len(current.RegisteredTo) != counted || current.ExpiresOn != r.ExpiresOn {
 				return false
 			}
 			if current.Used == used && current.Active == active {
