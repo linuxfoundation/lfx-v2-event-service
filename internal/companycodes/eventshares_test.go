@@ -264,7 +264,7 @@ func TestConcurrentSharesAreAllCounted(t *testing.T) {
 	sync := counterSync{}
 	keys := make([]string, 6)
 	for i := range keys {
-		keys[i] = eventSharePrefix + store.companyKey(company) + "." + store.eventKey(event) + "." + strconv.Itoa(i)
+		keys[i] = eventSharePrefix + store.companyKey(company) + "." + store.eventKey(event) + "." + []string{"a", "b"}[i%2] + strconv.Itoa(i)
 		_, err := store.createJSON(context.Background(), keys[i], &shareRecord{EventUID: event, Delivered: true})
 		require.NoError(t, err)
 		sync.add(keys[i])

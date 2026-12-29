@@ -323,19 +323,23 @@ func (s *Sharing) CompanyEventShares(ctx context.Context, company string) ([]Eve
 	if err := store.backfillCounters(ctx, company); err != nil {
 		return nil, unavailable(ctx, "event shares not counted", "", err)
 	}
-	keys, err := store.keys(ctx, counterPrefix+store.companyKey(company)+".*")
+	keys, err := store.keys(ctx, counterPrefix+store.companyKey(company)+".>")
 	if err != nil {
 		return nil, unavailable(ctx, "event shares not listed", "", err)
 	}
-	out := make([]EventShareCount, 0, len(keys))
+	counted := map[string]int{}
 	for _, key := range keys {
 		var counter shareCounter
 		if _, _, err := store.getJSON(ctx, key, &counter); err != nil {
 			return nil, unavailable(ctx, "event shares not read", "", err)
 		}
 		if len(counter.Shared) > 0 {
-			out = append(out, EventShareCount{EventUID: counter.EventUID, SharedCount: len(counter.Shared)})
+			counted[counter.EventUID] += len(counter.Shared)
 		}
+	}
+	out := make([]EventShareCount, 0, len(counted))
+	for event, count := range counted {
+		out = append(out, EventShareCount{EventUID: event, SharedCount: count})
 	}
 	slices.SortFunc(out, func(a, b EventShareCount) int { return strings.Compare(a.EventUID, b.EventUID) })
 	return out, nil

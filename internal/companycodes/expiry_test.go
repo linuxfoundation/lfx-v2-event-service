@@ -241,11 +241,27 @@ func TestAnUnfinishedExtensionStillHoldsTheCompany(t *testing.T) {
 	_, err = f.codes.Create(ctx, next)
 	assert.ErrorIs(t, err, ErrExists)
 
-	// Refused for good, it no longer does.
+	// Sent again and refused, it still does: the first sending may have landed.
 	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonRejected}
 	_, err = f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
 	require.ErrorIs(t, err, ErrInvalid)
-	f.create(t, next)
+	_, err = f.codes.Create(ctx, next)
+	assert.ErrorIs(t, err, ErrExists)
+}
+
+func TestARefusedExtensionHoldsNothing(t *testing.T) {
+	f, code := expiring(t)
+	ctx := context.Background()
+	f.now = f.now.AddDate(0, 3, 0)
+	require.NoError(t, f.codes.Count(ctx))
+	f.cvent.extendErr = &cvent.Error{Reason: cvent.ReasonRejected}
+
+	// Refused twice with one key: each is a first sending.
+	for range 2 {
+		_, err := f.codes.ExtendExpiry(ctx, extend(code.UID, "e1", "2027-06-30"))
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	f.create(t, withExpiry(request("k2"), "2027-05-31"))
 }
 
 func TestAnUnfinishedExtensionIsNotRecordedShorter(t *testing.T) {

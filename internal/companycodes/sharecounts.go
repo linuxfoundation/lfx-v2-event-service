@@ -21,7 +21,8 @@ import (
 // The summary of a company's shares without a code reads one counter per
 // event (#172), not every share. A counter names the addresses by the keyed
 // hashes the share records are kept under, so that syncing it twice counts an
-// address once.
+// address once. A counter is split by the first character of the hash, so that
+// no record outgrows what one KV value holds.
 const (
 	counterPrefix = "eventsharecount."
 	// countedPrefix marks a company whose counters were built from the shares
@@ -34,8 +35,7 @@ type shareCounter struct {
 	Shared   []string `json:"shared,omitempty"`
 }
 
-// counterSync is, for each counter (its key without the prefix,
-// companyHash.eventHash), the address hashes to bring it up to date for.
+// counterSync is, for each counter (companyHash.eventHash), the address hashes to bring it up to date for.
 type counterSync map[string]map[string]bool
 
 // add notes the share under key, an event share's.
@@ -51,11 +51,11 @@ func (c counterSync) add(shareKey string) {
 	c[rest[:i]][rest[i+1:]] = true
 }
 
-// syncCounter sets whether each address is in the counter to whether its share
-// is shown now. The counter is read before the shares and always written, so a
+// syncCounter sets whether each address is in its part of the counter to
+// whether its share is shown now. The addresses all belong to one part. The counter is read before the shares and always written, so a
 // sync that read a share before it changed loses the write to the one after.
 func (s *Store) syncCounter(ctx context.Context, counter string, emails []string) error {
-	key := counterPrefix + counter
+	key := counterKey(counter, emails[0])
 	for range casRetries {
 		var current shareCounter
 		rev, found, err := s.getJSON(ctx, key, &current)
@@ -106,10 +106,21 @@ func (s *Store) syncCounter(ctx context.Context, counter string, emails []string
 	return errors.New("company event share counter kept changing")
 }
 
+// counterKey is the part of the counter that holds the address hash.
+func counterKey(counter, email string) string {
+	return counterPrefix + counter + "." + email[:min(1, len(email))]
+}
+
 func (s *Store) syncCounters(ctx context.Context, sync counterSync) error {
 	var errs []error
 	for counter, emails := range sync {
-		errs = append(errs, s.syncCounter(ctx, counter, slices.Sorted(maps.Keys(emails))))
+		parts := map[string][]string{}
+		for _, email := range slices.Sorted(maps.Keys(emails)) {
+			parts[counterKey(counter, email)] = append(parts[counterKey(counter, email)], email)
+		}
+		for _, part := range parts {
+			errs = append(errs, s.syncCounter(ctx, counter, part))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -150,6 +161,7 @@ func (s *Store) resyncCounters(ctx context.Context) error {
 			continue
 		}
 		counter := strings.TrimPrefix(key, counterPrefix)
+		counter = counter[:strings.LastIndexByte(counter, '.')]
 		for _, email := range current.Shared {
 			sync.add(eventSharePrefix + counter + "." + email)
 		}

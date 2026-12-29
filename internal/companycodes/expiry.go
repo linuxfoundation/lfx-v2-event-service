@@ -104,14 +104,16 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 		return nil, ErrInvalid
 	}
 
+	// Held for every extension: a code live now may expire before the date is
+	// kept, and a create must not slip in between.
+	release, err := c.claimCompany(ctx, eventUID, r.CompanyUID, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	// A code made live again must be the company's only one. One already live
 	// is not held back by another issued before that was enforced.
 	if !r.Active || r.ExpiresOn < today(c.now(), r.Timezone) {
-		release, err := c.claimCompany(ctx, eventUID, r.CompanyUID, uid)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
 		if err := c.checkNoLiveCode(ctx, eventUID, r.CompanyUID, uid); err != nil {
 			return nil, err
 		}
@@ -134,9 +136,6 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	// Kept before Cvent is written: whatever becomes of this request, the
 	// company is not given a second code while this one may work.
 	unfinished := r.ExtendingTo
-	if unfinished == req.ExpiresOn {
-		unfinished = ""
-	}
 	if err := c.setExtending(ctx, key, req.ExpiresOn); err != nil {
 		return nil, unavailable(ctx, "company code not recorded", uid, err)
 	}
@@ -144,12 +143,11 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	if err != nil {
 		logCvent(ctx, "company code expiry not moved", uid, err)
 		mapped := updateError(err)
-		// Refused for good: Cvent did not move it. An earlier date left
-		// unfinished still stands; this one, sent again, does not.
-		if errors.Is(mapped, ErrInvalid) || errors.Is(mapped, ErrNotFound) {
-			if err := c.setExtending(ctx, key, unfinished); err != nil {
-				slog.WarnContext(ctx, "company code not recorded", "code_uid", uid, log.ErrKey, err)
-			}
+		// Refused for good on a request never sent before: Cvent did not move
+		// it, and whatever an earlier one left unfinished stands. A request
+		// sent again keeps its date, which the first sending may have moved.
+		if !found && (errors.Is(mapped, ErrInvalid) || errors.Is(mapped, ErrNotFound)) {
+			c.forgetExtension(ctx, key, opKey, unfinished, uid)
 		}
 		return nil, mapped
 	}
@@ -178,6 +176,18 @@ func (c *Codes) ExtendExpiry(ctx context.Context, req ExpiryRequest) (*Code, err
 	}
 	slog.InfoContext(ctx, "company code expiry moved", "code_uid", uid, "event_uid", r.EventUID)
 	return c.open(r)
+}
+
+// forgetExtension drops a refused request, so that sending it again is a
+// first sending, and puts back the date left unfinished before it.
+func (c *Codes) forgetExtension(ctx context.Context, key, opKey, unfinished, uid string) {
+	err := c.store.kv.Purge(ctx, opKey)
+	if err == nil {
+		err = c.setExtending(ctx, key, unfinished)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "company code not recorded", "code_uid", uid, log.ErrKey, err)
+	}
 }
 
 func (c *Codes) setExtending(ctx context.Context, key, date string) error {
