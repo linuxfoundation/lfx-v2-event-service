@@ -204,6 +204,7 @@ func (c *Codes) recordsOf(key string) (string, string, error) {
 		return eventUID, cventID, nil
 	}
 	if _, configured := c.events.ServedAs(key); configured {
+		slog.Info("company codes not found", "event_uid", key, "reason", "configured event has no Cvent event")
 		return "", "", err
 	}
 	return key, "", nil
@@ -506,10 +507,12 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		return nil, unavailable(ctx, "company codes not listed", "", err)
 	}
 	out := []*Code{}
+	ready := 0
 	for _, r := range records {
 		if r.State != stateReady {
 			continue
 		}
+		ready++
 		code, err := c.open(r)
 		if err != nil {
 			continue
@@ -517,7 +520,9 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		out = append(out, code)
 	}
 	// An event codes are not issued for is answered only while it has some.
-	if cventID == "" && len(out) == 0 {
+	// One that cannot be opened is still one it has.
+	if cventID == "" && ready == 0 {
+		slog.InfoContext(ctx, "company codes not found", "event_uid", eventUID, "reason", "codes are not issued for the event and it has none")
 		return nil, ErrNotAvailable
 	}
 	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -531,13 +536,24 @@ func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, 
 		return nil, err
 	}
 	if !cvent.IsID(uid) {
+		slog.InfoContext(ctx, "company code not found", "event_uid", eventUID, "reason", "code uid is not valid")
 		return nil, ErrNotFound
 	}
 	r, _, err := c.store.get(ctx, c.store.recordKey(eventUID, strings.ToLower(uid)))
 	if err != nil {
 		return nil, unavailable(ctx, "company code not read", uid, err)
 	}
-	if r == nil || r.State != stateReady || r.CompanyUID != company {
+	reason := ""
+	switch {
+	case r == nil:
+		reason = "no record"
+	case r.State != stateReady:
+		reason = "record is not ready"
+	case r.CompanyUID != company:
+		reason = "record is another company's"
+	}
+	if reason != "" {
+		slog.InfoContext(ctx, "company code not found", "event_uid", eventUID, "code_uid", strings.ToLower(uid), "reason", reason)
 		return nil, ErrNotFound
 	}
 	return c.open(r)

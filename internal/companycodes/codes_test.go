@@ -612,3 +612,37 @@ func TestPublishingSendsTheRecordWithoutTheCode(t *testing.T) {
 	assert.Equal(t, 1, sent[2].Data.(map[string]any)["used"])
 	f.noLeak(t, code.Code)
 }
+
+// noEvents names no event as configured.
+type noEvents struct{ fakeEvents }
+
+func (noEvents) ServedAs(string) (string, bool) { return "", false }
+
+// Codes of an event no longer issued for that cannot be opened are left out of
+// its list, which still answers (lfx-self-serve#7893).
+func TestAListLeavesOutACodeItCannotOpen(t *testing.T) {
+	f := newFixture(t)
+	code := f.create(t, request("k1"))
+	_, err := f.codes.store.update(context.Background(), f.codes.store.recordKey(event, code.UID), func(r *record) bool {
+		r.Code = "not sealed"
+		return true
+	})
+	require.NoError(t, err)
+
+	codes, err := New(f.codes.store, noEvents{}, f.cvent).List(context.Background(), event)
+	require.NoError(t, err)
+	assert.Empty(t, codes)
+	assert.Contains(t, f.logs.String(), "company code cannot be opened")
+}
+
+func TestANotFoundSaysWhy(t *testing.T) {
+	f := newFixture(t)
+
+	_, err := f.codes.Get(context.Background(), event, company, "00000000-0000-4000-8000-000000000001")
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.Contains(t, f.logs.String(), `"reason":"no record"`)
+
+	_, err = New(f.codes.store, noEvents{}, f.cvent).List(context.Background(), "another")
+	assert.ErrorIs(t, err, ErrNotAvailable)
+	assert.Contains(t, f.logs.String(), "codes are not issued for the event and it has none")
+}
