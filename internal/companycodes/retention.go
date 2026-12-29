@@ -38,7 +38,7 @@ func (c *Codes) purgeShares(ctx context.Context, records []*record) error {
 		return err
 	}
 	shared, err := c.sharesByCode(ctx)
-	errs := []error{err, c.purgeEventShares(ctx, now)}
+	errs := []error{err, c.purgeEventShares(ctx, now), c.store.resyncCounters(ctx)}
 	for _, r := range records {
 		s := shared[r.UID]
 		if s == nil || r.ExpiresOn >= today(now, r.Timezone) || !c.retentionOver(ctx, r, s.end, now) {

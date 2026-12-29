@@ -850,7 +850,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		dsl.Result(CompanyCode)
 		companyCodeErrors()
 		dsl.Error("BadRequest", BadRequestError, "The discount, number of uses, date or another value is not valid")
-		dsl.Error("Conflict", ConflictError, "The Idempotency-Key was used for a different request (idempotency_conflict)")
+		dsl.Error("Conflict", ConflictError, "company_code_exists, with the existing code's uid, or "+
+			"idempotency_conflict")
 		dsl.Error("RateLimited", RateLimitedError, "Too many codes issued by this caller; retry after the given delay")
 		dsl.HTTP(func() {
 			dsl.POST("/events/{event_uid}/company-codes")
@@ -1046,6 +1047,51 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			dsl.Body(func() {
 				dsl.Attribute("capacity")
 				dsl.Required("capacity")
+			})
+			dsl.Response(dsl.StatusOK)
+			companyCodeResponses()
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("Conflict", dsl.StatusConflict)
+			dsl.Response("RateLimited", dsl.StatusTooManyRequests, func() {
+				dsl.Header("retry_after:Retry-After")
+			})
+		})
+	})
+
+	dsl.Method("extend-company-code-expiry", func() {
+		dsl.Description("Move the last day of a company's code later (#173), an expired code's included: in " +
+			"Cvent and then in its record. Only when company codes are on. Heimdall admits only who may issue " +
+			"codes. The date only moves later, never past the event's last day. Replaying the same " +
+			"Idempotency-Key changes nothing twice.")
+		dsl.Security(JWTAuth)
+		dsl.Payload(func() {
+			bearerToken()
+			dsl.Attribute("idempotency_key", dsl.String, "Makes a repeated request change nothing twice", func() {
+				dsl.MinLength(1)
+				dsl.MaxLength(255)
+				dsl.Example("9b2f4a10-7c3e-4d8a-9f11-2a6b5c4d3e2f")
+			})
+			companyCodeEventUID()
+			companyCodeRecordUID()
+			dsl.Attribute("expires_on", dsl.String, "The new last day the code works", func() {
+				dsl.Format(dsl.FormatDate)
+				dsl.Example("2027-03-31")
+			})
+			dsl.Required("idempotency_key", "event_uid", "uid", "expires_on")
+		})
+		dsl.Result(CompanyCode)
+		companyCodeErrors()
+		dsl.Error("BadRequest", BadRequestError, "The date is not valid")
+		dsl.Error("Conflict", ConflictError, "expiry_not_later, expiry_after_event_end, company_code_exists or "+
+			"idempotency_conflict")
+		dsl.Error("RateLimited", RateLimitedError, "Too many changes by this caller; retry after the given delay")
+		dsl.HTTP(func() {
+			dsl.POST("/events/{event_uid}/company-codes/{uid}/expiry")
+			dsl.Header("bearer_token:Authorization")
+			dsl.Header("idempotency_key:Idempotency-Key")
+			dsl.Body(func() {
+				dsl.Attribute("expires_on")
+				dsl.Required("expires_on")
 			})
 			dsl.Response(dsl.StatusOK)
 			companyCodeResponses()
@@ -1262,6 +1308,7 @@ var CompanyCode = dsl.Type("CompanyCode", func() {
 	dsl.Attribute("shared_count", dsl.Int, "How many addresses the code was shared with")
 	dsl.Attribute("issued_by", CompanyCodeIssuer, "Who issued it; only the issuer routes (create and list) say")
 	dsl.Attribute("adds_uses", dsl.Boolean, "Uses can be added to it; only the issuer routes say")
+	dsl.Attribute("extends_expiry", dsl.Boolean, "Its last day can be moved later; only the issuer routes say")
 	dsl.Required("uid", "event_uid", "event_slug", "event_name", "company_uid", "company_name", "method", "value",
 		"currency", "capacity", "used", "expires_on", "active", "code_hint", "created_at", "updated_at", "code",
 		"shared_count")
@@ -1816,7 +1863,9 @@ var ForbiddenError = dsl.Type("ForbiddenError", func() {
 var ConflictError = dsl.Type("ConflictError", func() {
 	dsl.Attribute("code", dsl.String, "Machine-readable error code", func() {
 		dsl.Enum("form_changed", "registration_unavailable", "idempotency_conflict", "not_cancellable", "cancel_in_cvent",
-			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable")
+			"not_editable", "edit_in_cvent", "edit_in_progress", "already_registered", "code_not_shareable",
+			"capacity_below_in_use", "capacity_not_increased", "code_expired", "company_code_exists",
+			"expiry_not_later", "expiry_after_event_end")
 		dsl.Example("form_changed")
 	})
 	dsl.Attribute("message", dsl.String, "Error message", func() {
@@ -1830,6 +1879,7 @@ var ConflictError = dsl.Type("ConflictError", func() {
 		dsl.Format(dsl.FormatURI)
 		dsl.Example("https://cvent.me/example")
 	})
+	dsl.Attribute("uid", dsl.String, "The company's existing code, for company_code_exists")
 	dsl.Required("code", "message")
 })
 

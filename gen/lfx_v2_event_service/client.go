@@ -37,6 +37,7 @@ type Client struct {
 	ListCompanyCodeSharesEndpoint      goa.Endpoint
 	ListEventCompanyCodeSharesEndpoint goa.Endpoint
 	RaiseCompanyCodeCapacityEndpoint   goa.Endpoint
+	ExtendCompanyCodeExpiryEndpoint    goa.Endpoint
 	ShareEventEndpoint                 goa.Endpoint
 	ListEventSharesEndpoint            goa.Endpoint
 	ListCompanyEventSharesEndpoint     goa.Endpoint
@@ -48,7 +49,7 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, shareCompanyCode, listCompanyCodeShares, listEventCompanyCodeShares, raiseCompanyCodeCapacity, shareEvent, listEventShares, listCompanyEventShares, listMyCompanyCodes, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, shareCompanyCode, listCompanyCodeShares, listEventCompanyCodeShares, raiseCompanyCodeCapacity, extendCompanyCodeExpiry, shareEvent, listEventShares, listCompanyEventShares, listMyCompanyCodes, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                      livez,
 		ReadyzEndpoint:                     readyz,
@@ -71,6 +72,7 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, createReg
 		ListCompanyCodeSharesEndpoint:      listCompanyCodeShares,
 		ListEventCompanyCodeSharesEndpoint: listEventCompanyCodeShares,
 		RaiseCompanyCodeCapacityEndpoint:   raiseCompanyCodeCapacity,
+		ExtendCompanyCodeExpiryEndpoint:    extendCompanyCodeExpiry,
 		ShareEventEndpoint:                 shareEvent,
 		ListEventSharesEndpoint:            listEventShares,
 		ListCompanyEventSharesEndpoint:     listCompanyEventShares,
@@ -348,7 +350,7 @@ func (c *Client) ResolveEvent(ctx context.Context, p *ResolveEventPayload) (res 
 //   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
 //   - "InternalServerError" (type *InternalServerError): Unexpected error
 //   - "BadRequest" (type *BadRequestError): The discount, number of uses, date or another value is not valid
-//   - "Conflict" (type *ConflictError): The Idempotency-Key was used for a different request (idempotency_conflict)
+//   - "Conflict" (type *ConflictError): company_code_exists, with the existing code's uid, or idempotency_conflict
 //   - "RateLimited" (type *RateLimitedError): Too many codes issued by this caller; retry after the given delay
 //   - error: internal error
 func (c *Client) CreateCompanyCode(ctx context.Context, p *CreateCompanyCodePayload) (res *CompanyCode, err error) {
@@ -468,6 +470,27 @@ func (c *Client) ListEventCompanyCodeShares(ctx context.Context, p *ListEventCom
 func (c *Client) RaiseCompanyCodeCapacity(ctx context.Context, p *RaiseCompanyCodeCapacityPayload) (res *CompanyCode, err error) {
 	var ires any
 	ires, err = c.RaiseCompanyCodeCapacityEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*CompanyCode), nil
+}
+
+// ExtendCompanyCodeExpiry calls the "extend-company-code-expiry" endpoint of
+// the "lfx_v2_event_service" service.
+// ExtendCompanyCodeExpiry may return the following errors:
+//   - "Unauthorized" (type *UnauthorizedError): Missing or invalid token
+//   - "Forbidden" (type *ForbiddenError): The session impersonates the user (impersonation_not_allowed)
+//   - "NotFound" (type *NotFoundError): Company codes are off or not available for this event, or there is no such code
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): Cvent or the code store could not complete the call; retry
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - "BadRequest" (type *BadRequestError): The date is not valid
+//   - "Conflict" (type *ConflictError): expiry_not_later, expiry_after_event_end, company_code_exists or idempotency_conflict
+//   - "RateLimited" (type *RateLimitedError): Too many changes by this caller; retry after the given delay
+//   - error: internal error
+func (c *Client) ExtendCompanyCodeExpiry(ctx context.Context, p *ExtendCompanyCodeExpiryPayload) (res *CompanyCode, err error) {
+	var ires any
+	ires, err = c.ExtendCompanyCodeExpiryEndpoint(ctx, p)
 	if err != nil {
 		return
 	}

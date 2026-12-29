@@ -114,6 +114,11 @@ func RaiseCompanyCodeCapacityLfxV2EventServicePath(eventUID string, uid string) 
 	return fmt.Sprintf("/events/%v/company-codes/%v/capacity", eventUID, uid)
 }
 
+// ExtendCompanyCodeExpiryLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service extend-company-code-expiry HTTP endpoint.
+func ExtendCompanyCodeExpiryLfxV2EventServicePath(eventUID string, uid string) string {
+	return fmt.Sprintf("/events/%v/company-codes/%v/expiry", eventUID, uid)
+}
+
 // ShareEventLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service share-event HTTP endpoint.
 func ShareEventLfxV2EventServicePath(eventUID string, companyUID string) string {
 	return fmt.Sprintf("/events/%v/companies/%v/shares", eventUID, companyUID)

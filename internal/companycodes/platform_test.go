@@ -291,7 +291,9 @@ func TestARemappedEventsCodesAreCountedOnTheirOwnCventEvent(t *testing.T) {
 	f.codes.cvent = counted
 	for i, id := range []string{openID, closedID} {
 		f.codes.platform = remapped(id)
-		f.create(t, requestFor("lfMoved", []string{"k1", "k2"}[i]))
+		req := requestFor("lfMoved", []string{"k1", "k2"}[i])
+		req.CompanyUID = []string{company, other}[i]
+		f.create(t, req)
 	}
 
 	require.NoError(t, f.codes.Count(context.Background()))

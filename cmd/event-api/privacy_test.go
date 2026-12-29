@@ -1534,12 +1534,15 @@ func (h *harness) companyCodes(t *testing.T) {
 			canary(d.Code)
 			writeJSON(w, answer, map[string]string{"code": d.Code, "message": d.Code})
 		})
+		// Another company each: a create of unknown outcome holds its company.
+		body["company_uid"] = fmt.Sprintf("0014100000Te%dAAA", answer)
 		status, _ := create(fmt.Sprintf("failed-%d", answer))
 		assert.NotEqual(t, http.StatusCreated, status)
 		assert.Equal(t, 1, h.cvent.hits(hook))
 		h.cvent.unhook(hook)
 	}
 
+	body["company_uid"] = company
 	status, made := create("code-1")
 	require.Equal(t, http.StatusCreated, status)
 	code, _ := made["code"].(string)

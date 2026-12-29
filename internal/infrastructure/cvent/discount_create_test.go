@@ -274,3 +274,77 @@ func TestRaiseDiscountCapacityDoesNotRestoreWhatCventCleared(t *testing.T) {
 	assert.NotContains(t, got, "note")
 	assert.NotContains(t, got, "effectiveTo")
 }
+
+func TestExtendDiscountExpiryChangesOnlyTheLastDay(t *testing.T) {
+	logs := captureLogs(t)
+	var got map[string]any
+	current := existingDiscount(5)
+	current["effectiveTo"] = "2027-03-31"
+	c, fake, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		if r.Method == http.MethodGet {
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{current}})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &got)
+		writeJSON(w, http.StatusOK, current)
+	})
+	d := newDiscount()
+	d.Capacity, d.EffectiveTo = 2, "2027-06-30"
+
+	active, err := c.ExtendDiscountExpiry(context.Background(), itemID, d)
+
+	require.NoError(t, err)
+	require.NotNil(t, active)
+	assert.False(t, *active)
+	assert.Equal(t, []string{"GET /ea/events/" + eventID + "/discounts",
+		"PUT /ea/events/" + eventID + "/discounts/" + itemID}, fake.calls)
+	assert.Equal(t, map[string]any{
+		"type": "DISCOUNT_CODE", "code": newCodeValue, "name": "Renamed in Cvent", "note": "note", "active": false,
+		"method":   map[string]any{"type": "BY_PERCENTAGE", "value": float64(100)},
+		"capacity": map[string]any{"total": float64(5)}, "audienceType": "PRIMARY", "effectiveFrom": "2027-01-01",
+		"effectiveTo": "2027-06-30", "stackable": false, "autoApply": false, "applyToAllAgendaItems": false,
+		"includeGuestsTowardsCapacity": true,
+	}, got)
+	assert.NotContains(t, logs.String(), "CANARY")
+}
+
+func TestExtendDiscountExpiryNeverShortens(t *testing.T) {
+	for name, to := range map[string]any{"already there": "2027-03-31", "later": "2027-12-31", "no last day": nil} {
+		c, fake, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+			current := existingDiscount(5)
+			current["effectiveTo"] = to
+			writeJSON(w, http.StatusOK, map[string]any{"data": []any{current}})
+		})
+		_, err := c.ExtendDiscountExpiry(context.Background(), itemID, newDiscount())
+		require.NoError(t, err, name)
+		assert.Equal(t, 1, fake.callCount(), "%s: nothing is written", name)
+	}
+}
+
+func TestExtendDiscountExpiryFailures(t *testing.T) {
+	unreadable := existingDiscount(5)
+	unreadable["effectiveTo"] = "soon"
+	older := existingDiscount(5)
+	older["effectiveTo"] = "2027-01-31"
+	for name, tc := range map[string]struct {
+		listed []any
+		status int
+		want   Reason
+	}{
+		"not listed":   {[]any{}, 0, ReasonNotFound},
+		"unreadable":   {[]any{unreadable}, 0, ReasonBadResponse},
+		"refused":      {[]any{older}, http.StatusBadRequest, ReasonRejected},
+		"server error": {[]any{older}, http.StatusInternalServerError, ReasonOutcomeUnknown},
+	} {
+		c, _, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+			if r.Method == http.MethodGet {
+				writeJSON(w, http.StatusOK, map[string]any{"data": tc.listed})
+				return
+			}
+			writeJSON(w, tc.status, map[string]any{})
+		})
+		_, err := c.ExtendDiscountExpiry(context.Background(), itemID, newDiscount())
+		assert.Equal(t, tc.want, reason(t, err), name)
+	}
+}

@@ -1147,6 +1147,81 @@ func BuildRaiseCompanyCodeCapacityPayload(lfxV2EventServiceRaiseCompanyCodeCapac
 	return v, nil
 }
 
+// BuildExtendCompanyCodeExpiryPayload builds the payload for the
+// lfx_v2_event_service extend-company-code-expiry endpoint from CLI flags.
+func BuildExtendCompanyCodeExpiryPayload(lfxV2EventServiceExtendCompanyCodeExpiryBody *string, lfxV2EventServiceExtendCompanyCodeExpiryEventUID *string, lfxV2EventServiceExtendCompanyCodeExpiryUID *string, lfxV2EventServiceExtendCompanyCodeExpiryBearerToken *string, lfxV2EventServiceExtendCompanyCodeExpiryIdempotencyKey *string) (*lfxv2eventservice.ExtendCompanyCodeExpiryPayload, error) {
+	var err error
+	var body ExtendCompanyCodeExpiryRequestBody
+	{
+		if lfxV2EventServiceExtendCompanyCodeExpiryBody == nil {
+			return nil, fmt.Errorf("missing required flag --body")
+		}
+		err = json.Unmarshal([]byte(*lfxV2EventServiceExtendCompanyCodeExpiryBody), &body)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON for body, \nerror: %s, \nexample of valid JSON:\n%s", err, "'{\n      \"expires_on\": \"2027-03-31\"\n   }'")
+		}
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", body.ExpiresOn, goa.FormatDate))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var eventUID string
+	{
+		if lfxV2EventServiceExtendCompanyCodeExpiryEventUID == nil {
+			return nil, fmt.Errorf("missing required flag --event-uid")
+		}
+		eventUID = *lfxV2EventServiceExtendCompanyCodeExpiryEventUID
+		if utf8.RuneCountInString(eventUID) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("event_uid", eventUID, utf8.RuneCountInString(eventUID), 1, true))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	var uid string
+	{
+		if lfxV2EventServiceExtendCompanyCodeExpiryUID == nil {
+			return nil, fmt.Errorf("missing required flag --uid")
+		}
+		uid = *lfxV2EventServiceExtendCompanyCodeExpiryUID
+		err = goa.MergeErrors(err, goa.ValidateFormat("uid", uid, goa.FormatUUID))
+		if err != nil {
+			return nil, err
+		}
+	}
+	var bearerToken *string
+	{
+		if lfxV2EventServiceExtendCompanyCodeExpiryBearerToken != nil {
+			bearerToken = lfxV2EventServiceExtendCompanyCodeExpiryBearerToken
+		}
+	}
+	var idempotencyKey string
+	{
+		if lfxV2EventServiceExtendCompanyCodeExpiryIdempotencyKey == nil {
+			return nil, fmt.Errorf("missing required flag --idempotency-key")
+		}
+		idempotencyKey = *lfxV2EventServiceExtendCompanyCodeExpiryIdempotencyKey
+		if utf8.RuneCountInString(idempotencyKey) < 1 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 1, true))
+		}
+		if utf8.RuneCountInString(idempotencyKey) > 255 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("idempotency_key", idempotencyKey, utf8.RuneCountInString(idempotencyKey), 255, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &lfxv2eventservice.ExtendCompanyCodeExpiryPayload{
+		ExpiresOn: body.ExpiresOn,
+	}
+	v.EventUID = eventUID
+	v.UID = uid
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v, nil
+}
+
 // BuildShareEventPayload builds the payload for the lfx_v2_event_service
 // share-event endpoint from CLI flags.
 func BuildShareEventPayload(lfxV2EventServiceShareEventBody *string, lfxV2EventServiceShareEventEventUID *string, lfxV2EventServiceShareEventCompanyUID *string, lfxV2EventServiceShareEventBearerToken *string, lfxV2EventServiceShareEventIdempotencyKey *string) (*lfxv2eventservice.ShareEventPayload, error) {

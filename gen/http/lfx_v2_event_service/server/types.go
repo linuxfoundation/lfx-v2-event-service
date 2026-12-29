@@ -141,6 +141,13 @@ type RaiseCompanyCodeCapacityRequestBody struct {
 	Capacity *int `form:"capacity,omitempty" json:"capacity,omitempty" xml:"capacity,omitempty"`
 }
 
+// ExtendCompanyCodeExpiryRequestBody is the type of the "lfx_v2_event_service"
+// service "extend-company-code-expiry" endpoint HTTP request body.
+type ExtendCompanyCodeExpiryRequestBody struct {
+	// The new last day the code works
+	ExpiresOn *string `form:"expires_on,omitempty" json:"expires_on,omitempty" xml:"expires_on,omitempty"`
+}
+
 // ShareEventRequestBody is the type of the "lfx_v2_event_service" service
 // "share-event" endpoint HTTP request body.
 type ShareEventRequestBody struct {
@@ -522,6 +529,8 @@ type CreateCompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ListCompanyCodesResponseBody is the type of the "lfx_v2_event_service"
@@ -574,6 +583,8 @@ type GetCompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ShareCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -644,6 +655,56 @@ type RaiseCompanyCodeCapacityResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body.
+type ExtendCompanyCodeExpiryResponseBody struct {
+	// Record UID
+	UID string `form:"uid" json:"uid" xml:"uid"`
+	// LFX event UID
+	EventUID string `form:"event_uid" json:"event_uid" xml:"event_uid"`
+	// Event slug
+	EventSlug string `form:"event_slug" json:"event_slug" xml:"event_slug"`
+	// Event name
+	EventName string `form:"event_name" json:"event_name" xml:"event_name"`
+	// The company's b2b_org uid
+	CompanyUID string `form:"company_uid" json:"company_uid" xml:"company_uid"`
+	// Company name
+	CompanyName string `form:"company_name" json:"company_name" xml:"company_name"`
+	// percent or amount
+	Method string `form:"method" json:"method" xml:"method"`
+	// The percentage, or the amount in major units
+	Value float64 `form:"value" json:"value" xml:"value"`
+	// ISO 4217 currency of an amount; empty for a percentage
+	Currency string `form:"currency" json:"currency" xml:"currency"`
+	// How many uses the code has
+	Capacity int `form:"capacity" json:"capacity" xml:"capacity"`
+	// Order lines that carry the code, counted every few minutes
+	Used int `form:"used" json:"used" xml:"used"`
+	// The last day the code works
+	ExpiresOn string `form:"expires_on" json:"expires_on" xml:"expires_on"`
+	// Whether Cvent shows the code active and it has not expired
+	Active bool `form:"active" json:"active" xml:"active"`
+	// The end of the code, to tell codes apart
+	CodeHint string `form:"code_hint" json:"code_hint" xml:"code_hint"`
+	// When it was issued
+	CreatedAt string `form:"created_at" json:"created_at" xml:"created_at"`
+	// When it last changed
+	UpdatedAt string `form:"updated_at" json:"updated_at" xml:"updated_at"`
+	// The discount code. Do not log it or send it to analytics.
+	Code string `form:"code" json:"code" xml:"code"`
+	// How many addresses the code was shared with
+	SharedCount int `form:"shared_count" json:"shared_count" xml:"shared_count"`
+	// Who issued it; only the issuer routes (create and list) say
+	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
+	// Uses can be added to it; only the issuer routes say
+	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // ShareEventResponseBody is the type of the "lfx_v2_event_service" service
@@ -773,6 +834,8 @@ type CreateRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateRegistrationForbiddenResponseBody is the type of the
@@ -884,6 +947,8 @@ type CreateRegistrationOnBehalfConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateRegistrationOnBehalfForbiddenResponseBody is the type of the
@@ -995,6 +1060,8 @@ type CheckRegistrationDiscountConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CheckRegistrationDiscountForbiddenResponseBody is the type of the
@@ -1140,6 +1207,8 @@ type CancelRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CancelRegistrationForbiddenResponseBody is the type of the
@@ -1225,6 +1294,8 @@ type GetRegistrationEditFormConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // GetRegistrationEditFormForbiddenResponseBody is the type of the
@@ -1310,6 +1381,8 @@ type EditRegistrationConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // EditRegistrationForbiddenResponseBody is the type of the
@@ -1572,6 +1645,8 @@ type CreateCompanyCodeConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // CreateCompanyCodeForbiddenResponseBody is the type of the
@@ -1757,6 +1832,8 @@ type ShareCompanyCodeConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // ShareCompanyCodeForbiddenResponseBody is the type of the
@@ -1942,6 +2019,8 @@ type RaiseCompanyCodeCapacityConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // RaiseCompanyCodeCapacityForbiddenResponseBody is the type of the
@@ -2004,6 +2083,93 @@ type RaiseCompanyCodeCapacityUpstreamUnavailableResponseBody struct {
 	Message string `form:"message" json:"message" xml:"message"`
 }
 
+// ExtendCompanyCodeExpiryBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "BadRequest" error.
+type ExtendCompanyCodeExpiryBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryConflictResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Conflict" error.
+type ExtendCompanyCodeExpiryConflictResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+	// Why native registration is unavailable, for registration_unavailable
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty" xml:"reason,omitempty"`
+	// Operator-configured Cvent registration page, for registration_unavailable,
+	// cancel_in_cvent and edit_in_cvent when one is configured
+	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
+}
+
+// ExtendCompanyCodeExpiryForbiddenResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Forbidden" error.
+type ExtendCompanyCodeExpiryForbiddenResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "InternalServerError" error.
+type ExtendCompanyCodeExpiryInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryNotFoundResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "NotFound" error.
+type ExtendCompanyCodeExpiryNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryRateLimitedResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "RateLimited" error.
+type ExtendCompanyCodeExpiryRateLimitedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryUnauthorizedResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "Unauthorized" error.
+type ExtendCompanyCodeExpiryUnauthorizedResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
+// ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "extend-company-code-expiry" endpoint HTTP
+// response body for the "UpstreamUnavailable" error.
+type ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code string `form:"code" json:"code" xml:"code"`
+	// Error message
+	Message string `form:"message" json:"message" xml:"message"`
+}
+
 // ShareEventBadRequestResponseBody is the type of the "lfx_v2_event_service"
 // service "share-event" endpoint HTTP response body for the "BadRequest" error.
 type ShareEventBadRequestResponseBody struct {
@@ -2025,6 +2191,8 @@ type ShareEventConflictResponseBody struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string `form:"fallback_url,omitempty" json:"fallback_url,omitempty" xml:"fallback_url,omitempty"`
+	// The company's existing code, for company_code_exists
+	UID *string `form:"uid,omitempty" json:"uid,omitempty" xml:"uid,omitempty"`
 }
 
 // ShareEventForbiddenResponseBody is the type of the "lfx_v2_event_service"
@@ -2556,6 +2724,8 @@ type CompanyCodeResponseBody struct {
 	IssuedBy *CompanyCodeIssuerResponseBody `form:"issued_by,omitempty" json:"issued_by,omitempty" xml:"issued_by,omitempty"`
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool `form:"adds_uses,omitempty" json:"adds_uses,omitempty" xml:"adds_uses,omitempty"`
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool `form:"extends_expiry,omitempty" json:"extends_expiry,omitempty" xml:"extends_expiry,omitempty"`
 }
 
 // CompanyCodeRefusalResponseBody is used to define fields on response body
@@ -2950,25 +3120,26 @@ func NewResolveEventResponseBody(res *lfxv2eventservice.EventIdentity) *ResolveE
 // service.
 func NewCreateCompanyCodeResponseBody(res *lfxv2eventservice.CompanyCode) *CreateCompanyCodeResponseBody {
 	body := &CreateCompanyCodeResponseBody{
-		UID:         res.UID,
-		EventUID:    res.EventUID,
-		EventSlug:   res.EventSlug,
-		EventName:   res.EventName,
-		CompanyUID:  res.CompanyUID,
-		CompanyName: res.CompanyName,
-		Method:      res.Method,
-		Value:       res.Value,
-		Currency:    res.Currency,
-		Capacity:    res.Capacity,
-		Used:        res.Used,
-		ExpiresOn:   res.ExpiresOn,
-		Active:      res.Active,
-		CodeHint:    res.CodeHint,
-		CreatedAt:   res.CreatedAt,
-		UpdatedAt:   res.UpdatedAt,
-		Code:        res.Code,
-		SharedCount: res.SharedCount,
-		AddsUses:    res.AddsUses,
+		UID:           res.UID,
+		EventUID:      res.EventUID,
+		EventSlug:     res.EventSlug,
+		EventName:     res.EventName,
+		CompanyUID:    res.CompanyUID,
+		CompanyName:   res.CompanyName,
+		Method:        res.Method,
+		Value:         res.Value,
+		Currency:      res.Currency,
+		Capacity:      res.Capacity,
+		Used:          res.Used,
+		ExpiresOn:     res.ExpiresOn,
+		Active:        res.Active,
+		CodeHint:      res.CodeHint,
+		CreatedAt:     res.CreatedAt,
+		UpdatedAt:     res.UpdatedAt,
+		Code:          res.Code,
+		SharedCount:   res.SharedCount,
+		AddsUses:      res.AddsUses,
+		ExtendsExpiry: res.ExtendsExpiry,
 	}
 	if res.IssuedBy != nil {
 		body.IssuedBy = marshalLfxv2eventserviceCompanyCodeIssuerToCompanyCodeIssuerResponseBody(res.IssuedBy)
@@ -3000,25 +3171,26 @@ func NewListCompanyCodesResponseBody(res *lfxv2eventservice.CompanyCodeList) *Li
 // of the "get-company-code" endpoint of the "lfx_v2_event_service" service.
 func NewGetCompanyCodeResponseBody(res *lfxv2eventservice.CompanyCode) *GetCompanyCodeResponseBody {
 	body := &GetCompanyCodeResponseBody{
-		UID:         res.UID,
-		EventUID:    res.EventUID,
-		EventSlug:   res.EventSlug,
-		EventName:   res.EventName,
-		CompanyUID:  res.CompanyUID,
-		CompanyName: res.CompanyName,
-		Method:      res.Method,
-		Value:       res.Value,
-		Currency:    res.Currency,
-		Capacity:    res.Capacity,
-		Used:        res.Used,
-		ExpiresOn:   res.ExpiresOn,
-		Active:      res.Active,
-		CodeHint:    res.CodeHint,
-		CreatedAt:   res.CreatedAt,
-		UpdatedAt:   res.UpdatedAt,
-		Code:        res.Code,
-		SharedCount: res.SharedCount,
-		AddsUses:    res.AddsUses,
+		UID:           res.UID,
+		EventUID:      res.EventUID,
+		EventSlug:     res.EventSlug,
+		EventName:     res.EventName,
+		CompanyUID:    res.CompanyUID,
+		CompanyName:   res.CompanyName,
+		Method:        res.Method,
+		Value:         res.Value,
+		Currency:      res.Currency,
+		Capacity:      res.Capacity,
+		Used:          res.Used,
+		ExpiresOn:     res.ExpiresOn,
+		Active:        res.Active,
+		CodeHint:      res.CodeHint,
+		CreatedAt:     res.CreatedAt,
+		UpdatedAt:     res.UpdatedAt,
+		Code:          res.Code,
+		SharedCount:   res.SharedCount,
+		AddsUses:      res.AddsUses,
+		ExtendsExpiry: res.ExtendsExpiry,
 	}
 	if res.IssuedBy != nil {
 		body.IssuedBy = marshalLfxv2eventserviceCompanyCodeIssuerToCompanyCodeIssuerResponseBody(res.IssuedBy)
@@ -3099,25 +3271,58 @@ func NewListEventCompanyCodeSharesResponseBody(res *lfxv2eventservice.CompanyCod
 // "lfx_v2_event_service" service.
 func NewRaiseCompanyCodeCapacityResponseBody(res *lfxv2eventservice.CompanyCode) *RaiseCompanyCodeCapacityResponseBody {
 	body := &RaiseCompanyCodeCapacityResponseBody{
-		UID:         res.UID,
-		EventUID:    res.EventUID,
-		EventSlug:   res.EventSlug,
-		EventName:   res.EventName,
-		CompanyUID:  res.CompanyUID,
-		CompanyName: res.CompanyName,
-		Method:      res.Method,
-		Value:       res.Value,
-		Currency:    res.Currency,
-		Capacity:    res.Capacity,
-		Used:        res.Used,
-		ExpiresOn:   res.ExpiresOn,
-		Active:      res.Active,
-		CodeHint:    res.CodeHint,
-		CreatedAt:   res.CreatedAt,
-		UpdatedAt:   res.UpdatedAt,
-		Code:        res.Code,
-		SharedCount: res.SharedCount,
-		AddsUses:    res.AddsUses,
+		UID:           res.UID,
+		EventUID:      res.EventUID,
+		EventSlug:     res.EventSlug,
+		EventName:     res.EventName,
+		CompanyUID:    res.CompanyUID,
+		CompanyName:   res.CompanyName,
+		Method:        res.Method,
+		Value:         res.Value,
+		Currency:      res.Currency,
+		Capacity:      res.Capacity,
+		Used:          res.Used,
+		ExpiresOn:     res.ExpiresOn,
+		Active:        res.Active,
+		CodeHint:      res.CodeHint,
+		CreatedAt:     res.CreatedAt,
+		UpdatedAt:     res.UpdatedAt,
+		Code:          res.Code,
+		SharedCount:   res.SharedCount,
+		AddsUses:      res.AddsUses,
+		ExtendsExpiry: res.ExtendsExpiry,
+	}
+	if res.IssuedBy != nil {
+		body.IssuedBy = marshalLfxv2eventserviceCompanyCodeIssuerToCompanyCodeIssuerResponseBody(res.IssuedBy)
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryResponseBody builds the HTTP response body from
+// the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryResponseBody(res *lfxv2eventservice.CompanyCode) *ExtendCompanyCodeExpiryResponseBody {
+	body := &ExtendCompanyCodeExpiryResponseBody{
+		UID:           res.UID,
+		EventUID:      res.EventUID,
+		EventSlug:     res.EventSlug,
+		EventName:     res.EventName,
+		CompanyUID:    res.CompanyUID,
+		CompanyName:   res.CompanyName,
+		Method:        res.Method,
+		Value:         res.Value,
+		Currency:      res.Currency,
+		Capacity:      res.Capacity,
+		Used:          res.Used,
+		ExpiresOn:     res.ExpiresOn,
+		Active:        res.Active,
+		CodeHint:      res.CodeHint,
+		CreatedAt:     res.CreatedAt,
+		UpdatedAt:     res.UpdatedAt,
+		Code:          res.Code,
+		SharedCount:   res.SharedCount,
+		AddsUses:      res.AddsUses,
+		ExtendsExpiry: res.ExtendsExpiry,
 	}
 	if res.IssuedBy != nil {
 		body.IssuedBy = marshalLfxv2eventserviceCompanyCodeIssuerToCompanyCodeIssuerResponseBody(res.IssuedBy)
@@ -3309,6 +3514,7 @@ func NewCreateRegistrationConflictResponseBody(res *lfxv2eventservice.ConflictEr
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -3415,6 +3621,7 @@ func NewCreateRegistrationOnBehalfConflictResponseBody(res *lfxv2eventservice.Co
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -3521,6 +3728,7 @@ func NewCheckRegistrationDiscountConflictResponseBody(res *lfxv2eventservice.Con
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -3677,6 +3885,7 @@ func NewCancelRegistrationConflictResponseBody(res *lfxv2eventservice.ConflictEr
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -3767,6 +3976,7 @@ func NewGetRegistrationEditFormConflictResponseBody(res *lfxv2eventservice.Confl
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -3857,6 +4067,7 @@ func NewEditRegistrationConflictResponseBody(res *lfxv2eventservice.ConflictErro
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -4133,6 +4344,7 @@ func NewCreateCompanyCodeConflictResponseBody(res *lfxv2eventservice.ConflictErr
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -4333,6 +4545,7 @@ func NewShareCompanyCodeConflictResponseBody(res *lfxv2eventservice.ConflictErro
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -4533,6 +4746,7 @@ func NewRaiseCompanyCodeCapacityConflictResponseBody(res *lfxv2eventservice.Conf
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -4603,6 +4817,97 @@ func NewRaiseCompanyCodeCapacityUpstreamUnavailableResponseBody(res *lfxv2events
 	return body
 }
 
+// NewExtendCompanyCodeExpiryBadRequestResponseBody builds the HTTP response
+// body from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *ExtendCompanyCodeExpiryBadRequestResponseBody {
+	body := &ExtendCompanyCodeExpiryBadRequestResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryConflictResponseBody builds the HTTP response body
+// from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryConflictResponseBody(res *lfxv2eventservice.ConflictError) *ExtendCompanyCodeExpiryConflictResponseBody {
+	body := &ExtendCompanyCodeExpiryConflictResponseBody{
+		Code:        res.Code,
+		Message:     res.Message,
+		Reason:      res.Reason,
+		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryForbiddenResponseBody builds the HTTP response
+// body from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryForbiddenResponseBody(res *lfxv2eventservice.ForbiddenError) *ExtendCompanyCodeExpiryForbiddenResponseBody {
+	body := &ExtendCompanyCodeExpiryForbiddenResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryInternalServerErrorResponseBody builds the HTTP
+// response body from the result of the "extend-company-code-expiry" endpoint
+// of the "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryInternalServerErrorResponseBody(res *lfxv2eventservice.InternalServerError) *ExtendCompanyCodeExpiryInternalServerErrorResponseBody {
+	body := &ExtendCompanyCodeExpiryInternalServerErrorResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryNotFoundResponseBody builds the HTTP response body
+// from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryNotFoundResponseBody(res *lfxv2eventservice.NotFoundError) *ExtendCompanyCodeExpiryNotFoundResponseBody {
+	body := &ExtendCompanyCodeExpiryNotFoundResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryRateLimitedResponseBody builds the HTTP response
+// body from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryRateLimitedResponseBody(res *lfxv2eventservice.RateLimitedError) *ExtendCompanyCodeExpiryRateLimitedResponseBody {
+	body := &ExtendCompanyCodeExpiryRateLimitedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryUnauthorizedResponseBody builds the HTTP response
+// body from the result of the "extend-company-code-expiry" endpoint of the
+// "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryUnauthorizedResponseBody(res *lfxv2eventservice.UnauthorizedError) *ExtendCompanyCodeExpiryUnauthorizedResponseBody {
+	body := &ExtendCompanyCodeExpiryUnauthorizedResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
+// NewExtendCompanyCodeExpiryUpstreamUnavailableResponseBody builds the HTTP
+// response body from the result of the "extend-company-code-expiry" endpoint
+// of the "lfx_v2_event_service" service.
+func NewExtendCompanyCodeExpiryUpstreamUnavailableResponseBody(res *lfxv2eventservice.UpstreamUnavailableError) *ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody {
+	body := &ExtendCompanyCodeExpiryUpstreamUnavailableResponseBody{
+		Code:    res.Code,
+		Message: res.Message,
+	}
+	return body
+}
+
 // NewShareEventBadRequestResponseBody builds the HTTP response body from the
 // result of the "share-event" endpoint of the "lfx_v2_event_service" service.
 func NewShareEventBadRequestResponseBody(res *lfxv2eventservice.BadRequestError) *ShareEventBadRequestResponseBody {
@@ -4621,6 +4926,7 @@ func NewShareEventConflictResponseBody(res *lfxv2eventservice.ConflictError) *Sh
 		Message:     res.Message,
 		Reason:      res.Reason,
 		FallbackURL: res.FallbackURL,
+		UID:         res.UID,
 	}
 	return body
 }
@@ -5295,6 +5601,20 @@ func NewRaiseCompanyCodeCapacityPayload(body *RaiseCompanyCodeCapacityRequestBod
 	return v
 }
 
+// NewExtendCompanyCodeExpiryPayload builds a lfx_v2_event_service service
+// extend-company-code-expiry endpoint payload.
+func NewExtendCompanyCodeExpiryPayload(body *ExtendCompanyCodeExpiryRequestBody, eventUID string, uid string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.ExtendCompanyCodeExpiryPayload {
+	v := &lfxv2eventservice.ExtendCompanyCodeExpiryPayload{
+		ExpiresOn: *body.ExpiresOn,
+	}
+	v.EventUID = eventUID
+	v.UID = uid
+	v.BearerToken = bearerToken
+	v.IdempotencyKey = idempotencyKey
+
+	return v
+}
+
 // NewShareEventPayload builds a lfx_v2_event_service service share-event
 // endpoint payload.
 func NewShareEventPayload(body *ShareEventRequestBody, eventUID string, companyUID string, bearerToken *string, idempotencyKey string) *lfxv2eventservice.ShareEventPayload {
@@ -5679,6 +5999,18 @@ func ValidateRaiseCompanyCodeCapacityRequestBody(body *RaiseCompanyCodeCapacityR
 		if *body.Capacity > 32767 {
 			err = goa.MergeErrors(err, goa.InvalidRangeError("body.capacity", *body.Capacity, 32767, false))
 		}
+	}
+	return
+}
+
+// ValidateExtendCompanyCodeExpiryRequestBody runs the validations defined on
+// ExtendCompanyCodeExpiryRequestBody
+func ValidateExtendCompanyCodeExpiryRequestBody(body *ExtendCompanyCodeExpiryRequestBody) (err error) {
+	if body.ExpiresOn == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("expires_on", "body"))
+	}
+	if body.ExpiresOn != nil {
+		err = goa.MergeErrors(err, goa.ValidateFormat("body.expires_on", *body.ExpiresOn, goa.FormatDate))
 	}
 	return
 }

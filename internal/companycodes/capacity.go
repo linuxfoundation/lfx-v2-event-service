@@ -129,26 +129,10 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 	discount.Capacity = req.Capacity
 	if err := c.cvent.RaiseDiscountCapacity(ctx, r.DiscountID, discount); err != nil {
 		logCvent(ctx, "company code capacity not raised", uid, err)
-		if cvent.IsReason(err, cvent.ReasonRejected) || cvent.IsReason(err, cvent.ReasonInvalidInput) {
-			return nil, ErrInvalid
-		}
-		if cvent.IsReason(err, cvent.ReasonNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, ErrUnavailable
+		return nil, updateError(err)
 	}
-	// Cvent does not say that its update keeps the admission item links, and
-	// linking again is harmless.
-	for _, item := range r.AdmissionItemIDs {
-		if err := c.cvent.LinkDiscountItem(ctx, r.CventEventID, r.DiscountID, item); err != nil {
-			logCvent(ctx, "company code admission item not linked", uid, err)
-			// Cvent has the new capacity. A link it refuses for good, such as
-			// one to a removed item, must not leave the record behind.
-			if !cvent.IsReason(err, cvent.ReasonRejected) && !cvent.IsReason(err, cvent.ReasonInvalidInput) &&
-				!cvent.IsReason(err, cvent.ReasonNotFound) {
-				return nil, ErrUnavailable
-			}
-		}
+	if err := c.relink(ctx, r); err != nil {
+		return nil, err
 	}
 	r, err = c.store.update(ctx, key, func(current *record) bool {
 		if current.Capacity >= req.Capacity {
@@ -169,6 +153,34 @@ func (c *Codes) RaiseCapacity(ctx context.Context, req CapacityRequest) (*Code, 
 	}
 	slog.InfoContext(ctx, "company code capacity raised", "code_uid", uid, "event_uid", r.EventUID)
 	return c.open(r)
+}
+
+// updateError is what a refused or failed discount update means to the caller.
+func updateError(err error) error {
+	switch {
+	case cvent.IsReason(err, cvent.ReasonRejected), cvent.IsReason(err, cvent.ReasonInvalidInput):
+		return ErrInvalid
+	case cvent.IsReason(err, cvent.ReasonNotFound):
+		return ErrNotFound
+	}
+	return ErrUnavailable
+}
+
+// relink links a code's admission items again after an update: Cvent does not
+// say that its update keeps them, and linking again is harmless. Cvent has the
+// change by then, so a link it refuses for good, such as one to a removed
+// item, does not leave the record behind.
+func (c *Codes) relink(ctx context.Context, r *record) error {
+	for _, item := range r.AdmissionItemIDs {
+		if err := c.cvent.LinkDiscountItem(ctx, r.CventEventID, r.DiscountID, item); err != nil {
+			logCvent(ctx, "company code admission item not linked", r.UID, err)
+			if !cvent.IsReason(err, cvent.ReasonRejected) && !cvent.IsReason(err, cvent.ReasonInvalidInput) &&
+				!cvent.IsReason(err, cvent.ReasonNotFound) {
+				return ErrUnavailable
+			}
+		}
+	}
+	return nil
 }
 
 // checkStillIssued refuses to write to an event, not configured, that codes

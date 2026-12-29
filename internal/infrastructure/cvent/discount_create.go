@@ -226,14 +226,76 @@ var writableDiscountFields = []string{"type", "code", "name", "note", "method", 
 // there. The update is sent once; on ReasonOutcomeUnknown the caller calls
 // again, which reads what Cvent has before writing.
 func (c *Client) RaiseDiscountCapacity(ctx context.Context, discountID string, d NewDiscount) error {
+	_, err := c.updateDiscount(ctx, discountID, d, func(current map[string]json.RawMessage, body map[string]any) (bool, bool) {
+		total, ok := capacityTotal(current)
+		if !ok {
+			return false, false
+		}
+		// -1 is Cvent's unlimited.
+		return total >= 0 && total < d.Capacity, true
+	}, func(body map[string]any) { body["capacity"] = map[string]any{"total": d.Capacity} })
+	return err
+}
+
+// ExtendDiscountExpiry moves a discount code's last day to d.EffectiveTo. It
+// never moves it earlier: a code that already works that long, or has no last
+// day, is left. Only the date changes: the capacity and every other field are
+// sent as Cvent has them. It reports whether Cvent says the code is active,
+// nil when it does not say.
+//
+// As RaiseDiscountCapacity, the update is sent once; on ReasonOutcomeUnknown
+// the caller calls again, which reads what Cvent has before writing.
+func (c *Client) ExtendDiscountExpiry(ctx context.Context, discountID string, d NewDiscount) (*bool, error) {
+	var total int
+	return c.updateDiscount(ctx, discountID, d, func(current map[string]json.RawMessage, _ map[string]any) (bool, bool) {
+		var ok bool
+		if total, ok = capacityTotal(current); !ok {
+			return false, false
+		}
+		raw, listed := current["effectiveTo"]
+		if !listed || string(raw) == "null" {
+			return false, true
+		}
+		var to string
+		if json.Unmarshal(raw, &to) != nil {
+			return false, false
+		}
+		if _, err := time.Parse(time.DateOnly, to); err != nil {
+			return false, false
+		}
+		return to < d.EffectiveTo, true
+	}, func(body map[string]any) {
+		body["capacity"], body["effectiveTo"] = map[string]any{"total": total}, d.EffectiveTo
+	})
+}
+
+// capacityTotal reads a listed discount's capacity.
+func capacityTotal(current map[string]json.RawMessage) (int, bool) {
+	var capacity struct {
+		Total *int `json:"total"`
+	}
+	if json.Unmarshal(current["capacity"], &capacity) != nil || capacity.Total == nil {
+		return 0, false
+	}
+	return *capacity.Total, true
+}
+
+// updateDiscount replaces a discount code with what Cvent says of it now over
+// what the service creates it with, d. check says whether to write, and false
+// second when the entry cannot be read; apply sets what changes. It returns
+// the active flag Cvent listed.
+func (c *Client) updateDiscount(ctx context.Context, discountID string, d NewDiscount,
+	check func(current map[string]json.RawMessage, body map[string]any) (write, readable bool),
+	apply func(body map[string]any),
+) (*bool, error) {
 	body, ok := discountBody(d)
 	if !ok || !IsID(discountID) {
-		return fail(ReasonInvalidInput, 0)
+		return nil, fail(ReasonInvalidInput, 0)
 	}
 	path := "/events/" + url.PathEscape(d.EventID) + "/discounts"
 	items, err := c.list(ctx, path, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, item := range items {
 		var current map[string]json.RawMessage
@@ -242,17 +304,20 @@ func (c *Client) RaiseDiscountCapacity(ctx context.Context, discountID string, d
 			continue
 		}
 		var kind string
-		var capacity struct {
-			Total *int `json:"total"`
+		write, readable := false, false
+		if json.Unmarshal(current["type"], &kind) == nil && kind == "DISCOUNT_CODE" {
+			write, readable = check(current, body)
 		}
-		if json.Unmarshal(current["type"], &kind) != nil || kind != "DISCOUNT_CODE" ||
-			json.Unmarshal(current["capacity"], &capacity) != nil || capacity.Total == nil {
+		if !readable {
 			slog.WarnContext(ctx, "cvent discount not readable", "shape", jsonShape(item))
-			return fail(ReasonBadResponse, 0)
+			return nil, fail(ReasonBadResponse, 0)
 		}
-		// -1 is Cvent's unlimited.
-		if *capacity.Total < 0 || *capacity.Total >= d.Capacity {
-			return nil
+		var active *bool
+		if raw, listed := current["active"]; listed {
+			_ = json.Unmarshal(raw, &active)
+		}
+		if !write {
+			return active, nil
 		}
 		for _, field := range writableDiscountFields {
 			switch value, ok := current[field]; {
@@ -264,9 +329,10 @@ func (c *Client) RaiseDiscountCapacity(ctx context.Context, discountID string, d
 				body[field] = value
 			}
 		}
-		return c.write(ctx, http.MethodPut, path+"/"+url.PathEscape(discountID), body, nil)
+		apply(body)
+		return active, c.write(ctx, http.MethodPut, path+"/"+url.PathEscape(discountID), body, nil)
 	}
-	return fail(ReasonNotFound, 0)
+	return nil, fail(ReasonNotFound, 0)
 }
 
 // within reports whether s is set, has no control character and is at most

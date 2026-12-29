@@ -60,6 +60,8 @@ type fakeCvent struct {
 	raised    []cvent.NewDiscount
 	raiseErr  error
 	onRaise   func()
+	extended  []cvent.NewDiscount
+	extendErr error
 	// lost makes a create with an unknown outcome still land.
 	landed   bool
 	linkErr  error
@@ -89,6 +91,11 @@ func (f *fakeCvent) RaiseDiscountCapacity(_ context.Context, _ string, d cvent.N
 		f.onRaise()
 	}
 	return f.raiseErr
+}
+
+func (f *fakeCvent) ExtendDiscountExpiry(_ context.Context, _ string, d cvent.NewDiscount) (*bool, error) {
+	f.extended = append(f.extended, d)
+	return nil, f.extendErr
 }
 
 func (f *fakeCvent) LinkDiscountItem(_ context.Context, _, _, item string) error {
@@ -217,6 +224,7 @@ func TestCreatePercentAndAmountCodes(t *testing.T) {
 	assert.Empty(t, f.cvent.linked)
 
 	req := request("k2")
+	req.CompanyUID = other
 	req.Method, req.Value, req.AdmissionItemIDs = MethodAmount, 25.5, []string{itemA}
 	amount := f.create(t, req)
 	assert.Equal(t, "USD", amount.Currency)

@@ -160,6 +160,12 @@ type Service interface {
 	// codes. The capacity only goes up, and never below what is used or held.
 	// Replaying the same Idempotency-Key raises nothing twice.
 	RaiseCompanyCodeCapacity(context.Context, *RaiseCompanyCodeCapacityPayload) (res *CompanyCode, err error)
+	// Move the last day of a company's code later (#173), an expired code's
+	// included: in Cvent and then in its record. Only when company codes are on.
+	// Heimdall admits only who may issue codes. The date only moves later, never
+	// past the event's last day. Replaying the same Idempotency-Key changes
+	// nothing twice.
+	ExtendCompanyCodeExpiry(context.Context, *ExtendCompanyCodeExpiryPayload) (res *CompanyCode, err error)
 	// Email an event's registration link, without a code, to addresses on the
 	// company's domains (#170). Only when company codes are on. Heimdall admits
 	// only the company's writers. The same Idempotency-Key and request send
@@ -219,7 +225,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [28]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "raise-company-code-capacity", "share-event", "list-event-shares", "list-company-event-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [29]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "raise-company-code-capacity", "extend-company-code-expiry", "share-event", "list-event-shares", "list-company-event-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -338,6 +344,8 @@ type CompanyCode struct {
 	IssuedBy *CompanyCodeIssuer
 	// Uses can be added to it; only the issuer routes say
 	AddsUses *bool
+	// Its last day can be moved later; only the issuer routes say
+	ExtendsExpiry *bool
 }
 
 type CompanyCodeDiscount struct {
@@ -421,6 +429,8 @@ type ConflictError struct {
 	// Operator-configured Cvent registration page, for registration_unavailable,
 	// cancel_in_cvent and edit_in_cvent when one is configured
 	FallbackURL *string
+	// The company's existing code, for company_code_exists
+	UID *string
 }
 
 // Contact details for the person's Cvent contact. Cvent's limits, in
@@ -669,6 +679,21 @@ type EventSettings struct {
 	RegistrationLookup bool
 	// The event's details, when the service has read them
 	Details *EventDetails
+}
+
+// ExtendCompanyCodeExpiryPayload is the payload type of the
+// lfx_v2_event_service service extend-company-code-expiry method.
+type ExtendCompanyCodeExpiryPayload struct {
+	// JWT token issued by Heimdall
+	BearerToken *string
+	// Makes a repeated request change nothing twice
+	IdempotencyKey string
+	// LFX event UID
+	EventUID string
+	// Company code record UID
+	UID string
+	// The new last day the code works
+	ExpiresOn string
 }
 
 type ForbiddenError struct {

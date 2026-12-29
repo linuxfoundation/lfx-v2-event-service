@@ -38,6 +38,7 @@ type Endpoints struct {
 	ListCompanyCodeShares      goa.Endpoint
 	ListEventCompanyCodeShares goa.Endpoint
 	RaiseCompanyCodeCapacity   goa.Endpoint
+	ExtendCompanyCodeExpiry    goa.Endpoint
 	ShareEvent                 goa.Endpoint
 	ListEventShares            goa.Endpoint
 	ListCompanyEventShares     goa.Endpoint
@@ -92,6 +93,7 @@ func NewEndpoints(s Service) *Endpoints {
 		ListCompanyCodeShares:      NewListCompanyCodeSharesEndpoint(s, a.JWTAuth),
 		ListEventCompanyCodeShares: NewListEventCompanyCodeSharesEndpoint(s, a.JWTAuth),
 		RaiseCompanyCodeCapacity:   NewRaiseCompanyCodeCapacityEndpoint(s, a.JWTAuth),
+		ExtendCompanyCodeExpiry:    NewExtendCompanyCodeExpiryEndpoint(s, a.JWTAuth),
 		ShareEvent:                 NewShareEventEndpoint(s, a.JWTAuth),
 		ListEventShares:            NewListEventSharesEndpoint(s, a.JWTAuth),
 		ListCompanyEventShares:     NewListCompanyEventSharesEndpoint(s, a.JWTAuth),
@@ -126,6 +128,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.ListCompanyCodeShares = m(e.ListCompanyCodeShares)
 	e.ListEventCompanyCodeShares = m(e.ListEventCompanyCodeShares)
 	e.RaiseCompanyCodeCapacity = m(e.RaiseCompanyCodeCapacity)
+	e.ExtendCompanyCodeExpiry = m(e.ExtendCompanyCodeExpiry)
 	e.ShareEvent = m(e.ShareEvent)
 	e.ListEventShares = m(e.ListEventShares)
 	e.ListCompanyEventShares = m(e.ListCompanyEventShares)
@@ -587,6 +590,29 @@ func NewRaiseCompanyCodeCapacityEndpoint(s Service, authJWTFn security.AuthJWTFu
 			return nil, err
 		}
 		return s.RaiseCompanyCodeCapacity(ctx, p)
+	}
+}
+
+// NewExtendCompanyCodeExpiryEndpoint returns an endpoint function that calls
+// the method "extend-company-code-expiry" of service "lfx_v2_event_service".
+func NewExtendCompanyCodeExpiryEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*ExtendCompanyCodeExpiryPayload)
+		var err error
+		sc := security.JWTScheme{
+			Name:           "jwt",
+			Scopes:         []string{},
+			RequiredScopes: []string{},
+		}
+		var token string
+		if p.BearerToken != nil {
+			token = string(*p.BearerToken)
+		}
+		ctx, err = authJWTFn(ctx, token, &sc)
+		if err != nil {
+			return nil, err
+		}
+		return s.ExtendCompanyCodeExpiry(ctx, p)
 	}
 }
 
