@@ -204,6 +204,7 @@ func (c *Codes) recordsOf(key string) (string, string, error) {
 		return eventUID, cventID, nil
 	}
 	if _, configured := c.events.ServedAs(key); configured {
+		slog.Info("company codes not found", "event_uid", key, "reason", "configured event has no Cvent event")
 		return "", "", err
 	}
 	return key, "", nil
@@ -499,7 +500,6 @@ func (c *Codes) settled(r *record) (*Code, error) {
 func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 	eventUID, cventID, err := c.recordsOf(eventKey)
 	if err != nil {
-		logNotFound(ctx, "event configured without a Cvent event", eventKey, "")
 		return nil, err
 	}
 	records, err := c.store.records(ctx, recordPrefix+c.store.eventKey(eventUID)+".")
@@ -507,23 +507,22 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 		return nil, unavailable(ctx, "company codes not listed", "", err)
 	}
 	out := []*Code{}
-	unopened := 0
+	ready := 0
 	for _, r := range records {
 		if r.State != stateReady {
 			continue
 		}
+		ready++
 		code, err := c.open(r)
 		if err != nil {
-			// open has logged it; it is left out, and the rest are listed.
-			unopened++
 			continue
 		}
 		out = append(out, code)
 	}
-	// An event codes are not issued for is answered only while it has some,
-	// whether or not they can be opened.
-	if cventID == "" && len(out) == 0 && unopened == 0 {
-		logNotFound(ctx, "codes are not issued for the event and it has none", eventKey, "")
+	// An event codes are not issued for is answered only while it has some.
+	// One that cannot be opened is still one it has.
+	if cventID == "" && ready == 0 {
+		slog.InfoContext(ctx, "company codes not found", "event_uid", eventUID, "reason", "codes are not issued for the event and it has none")
 		return nil, ErrNotAvailable
 	}
 	slices.SortFunc(out, func(a, b *Code) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -534,12 +533,10 @@ func (c *Codes) List(ctx context.Context, eventKey string) ([]*Code, error) {
 func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, error) {
 	eventUID, _, err := c.recordsOf(eventKey)
 	if err != nil {
-		logNotFound(ctx, "event configured without a Cvent event", eventKey, "")
 		return nil, err
 	}
 	if !cvent.IsID(uid) {
-		// uid is not logged: it is whatever the caller sent.
-		logNotFound(ctx, "the code uid is not an ID", eventKey, "")
+		slog.InfoContext(ctx, "company code not found", "event_uid", eventUID, "reason", "code uid is not valid")
 		return nil, ErrNotFound
 	}
 	r, _, err := c.store.get(ctx, c.store.recordKey(eventUID, strings.ToLower(uid)))
@@ -549,22 +546,17 @@ func (c *Codes) Get(ctx context.Context, eventKey, company, uid string) (*Code, 
 	reason := ""
 	switch {
 	case r == nil:
-		reason = "the event has no such code"
+		reason = "no record"
 	case r.State != stateReady:
-		reason = "the code is not ready"
+		reason = "record is not ready"
 	case r.CompanyUID != company:
-		reason = "the code is another company's"
+		reason = "record is another company's"
 	}
 	if reason != "" {
-		logNotFound(ctx, reason, eventKey, uid)
+		slog.InfoContext(ctx, "company code not found", "event_uid", eventUID, "code_uid", strings.ToLower(uid), "reason", reason)
 		return nil, ErrNotFound
 	}
 	return c.open(r)
-}
-
-// logNotFound says why a read of an event's codes answers 404.
-func logNotFound(ctx context.Context, reason, eventKey, uid string) {
-	slog.InfoContext(ctx, "company codes not found", "reason", reason, "event_uid", eventKey, "code_uid", uid)
 }
 
 // open returns the record with its code.
