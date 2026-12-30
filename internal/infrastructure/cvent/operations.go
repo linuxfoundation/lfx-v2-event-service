@@ -32,11 +32,20 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 		End      string `json:"end"`
 		Status   string `json:"status"`
 		Timezone string `json:"timezone"`
-		Venues   []struct {
+		// Description and CloseAfter are named as in Cvent's published
+		// Events API schema; either may be absent.
+		Description string `json:"description"`
+		CloseAfter  string `json:"closeAfter"`
+		Venues      []struct {
 			Name    string `json:"name"`
 			Address struct {
-				Address1 string `json:"address1"`
-				City     string `json:"city"`
+				Address1    string `json:"address1"`
+				Address2    string `json:"address2"`
+				City        string `json:"city"`
+				RegionCode  string `json:"regionCode"`
+				PostalCode  string `json:"postalCode"`
+				Country     string `json:"country"`
+				CountryCode string `json:"countryCode"`
 			} `json:"address"`
 		} `json:"venues"`
 		Links map[string]struct {
@@ -50,11 +59,17 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 		return nil, fail(ReasonBadResponse, 0)
 	}
 	e := &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status,
-		Timezone: raw.Timezone}
+		Timezone: raw.Timezone, Description: raw.Description, RegistrationCloses: raw.CloseAfter,
+		SummaryURL: raw.Links["summary"].Href}
 	e.LinkCode = eventLinkCode(raw.Links)
 	if len(raw.Venues) > 0 {
 		v := raw.Venues[0]
-		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1}
+		country := v.Address.Country
+		if country == "" {
+			country = v.Address.CountryCode
+		}
+		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1, Address2: v.Address.Address2,
+			RegionCode: v.Address.RegionCode, PostalCode: v.Address.PostalCode, Country: country}
 	}
 	return e, nil
 }

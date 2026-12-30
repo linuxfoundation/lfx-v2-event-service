@@ -667,6 +667,30 @@ func BuildResolveEventPayload(lfxV2EventServiceResolveEventCventEventID *string,
 	return v, nil
 }
 
+// BuildGetPublicEventPayload builds the payload for the lfx_v2_event_service
+// get-public-event endpoint from CLI flags.
+func BuildGetPublicEventPayload(lfxV2EventServiceGetPublicEventSlug *string) (*lfxv2eventservice.GetPublicEventPayload, error) {
+	var err error
+	var slug string
+	{
+		if lfxV2EventServiceGetPublicEventSlug == nil {
+			return nil, fmt.Errorf("missing required flag --slug")
+		}
+		slug = *lfxV2EventServiceGetPublicEventSlug
+		err = goa.MergeErrors(err, goa.ValidatePattern("slug", slug, "^[A-Za-z0-9_-]+$"))
+		if utf8.RuneCountInString(slug) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("slug", slug, utf8.RuneCountInString(slug), 200, false))
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	v := &lfxv2eventservice.GetPublicEventPayload{}
+	v.Slug = slug
+
+	return v, nil
+}
+
 // BuildCreateCompanyCodePayload builds the payload for the
 // lfx_v2_event_service create-company-code endpoint from CLI flags.
 func BuildCreateCompanyCodePayload(lfxV2EventServiceCreateCompanyCodeBody *string, lfxV2EventServiceCreateCompanyCodeEventUID *string, lfxV2EventServiceCreateCompanyCodeBearerToken *string, lfxV2EventServiceCreateCompanyCodeIdempotencyKey *string) (*lfxv2eventservice.CreateCompanyCodePayload, error) {

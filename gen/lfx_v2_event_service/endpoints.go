@@ -31,6 +31,7 @@ type Endpoints struct {
 	ListEvents                 goa.Endpoint
 	GetEventSettings           goa.Endpoint
 	ResolveEvent               goa.Endpoint
+	GetPublicEvent             goa.Endpoint
 	CreateCompanyCode          goa.Endpoint
 	ListCompanyCodes           goa.Endpoint
 	GetCompanyCode             goa.Endpoint
@@ -86,6 +87,7 @@ func NewEndpoints(s Service) *Endpoints {
 		ListEvents:                 NewListEventsEndpoint(s, a.JWTAuth),
 		GetEventSettings:           NewGetEventSettingsEndpoint(s, a.JWTAuth),
 		ResolveEvent:               NewResolveEventEndpoint(s, a.JWTAuth),
+		GetPublicEvent:             NewGetPublicEventEndpoint(s),
 		CreateCompanyCode:          NewCreateCompanyCodeEndpoint(s, a.JWTAuth),
 		ListCompanyCodes:           NewListCompanyCodesEndpoint(s, a.JWTAuth),
 		GetCompanyCode:             NewGetCompanyCodeEndpoint(s, a.JWTAuth),
@@ -121,6 +123,7 @@ func (e *Endpoints) Use(m func(goa.Endpoint) goa.Endpoint) {
 	e.ListEvents = m(e.ListEvents)
 	e.GetEventSettings = m(e.GetEventSettings)
 	e.ResolveEvent = m(e.ResolveEvent)
+	e.GetPublicEvent = m(e.GetPublicEvent)
 	e.CreateCompanyCode = m(e.CreateCompanyCode)
 	e.ListCompanyCodes = m(e.ListCompanyCodes)
 	e.GetCompanyCode = m(e.GetCompanyCode)
@@ -428,6 +431,15 @@ func NewResolveEventEndpoint(s Service, authJWTFn security.AuthJWTFunc) goa.Endp
 			return nil, err
 		}
 		return s.ResolveEvent(ctx, p)
+	}
+}
+
+// NewGetPublicEventEndpoint returns an endpoint function that calls the method
+// "get-public-event" of service "lfx_v2_event_service".
+func NewGetPublicEventEndpoint(s Service) goa.Endpoint {
+	return func(ctx context.Context, req any) (any, error) {
+		p := req.(*GetPublicEventPayload)
+		return s.GetPublicEvent(ctx, p)
 	}
 }
 

@@ -2784,6 +2784,149 @@ func DecodeResolveEventResponse(decoder func(*http.Response) goahttp.Decoder, re
 	}
 }
 
+// BuildGetPublicEventRequest instantiates a HTTP request object with method
+// and path set to call the "lfx_v2_event_service" service "get-public-event"
+// endpoint
+func (c *Client) BuildGetPublicEventRequest(ctx context.Context, v any) (*http.Request, error) {
+	var (
+		slug string
+	)
+	{
+		p, ok := v.(*lfxv2eventservice.GetPublicEventPayload)
+		if !ok {
+			return nil, goahttp.ErrInvalidType("lfx_v2_event_service", "get-public-event", "*lfxv2eventservice.GetPublicEventPayload", v)
+		}
+		slug = p.Slug
+	}
+
+	rawPath := fmt.Sprintf("/events/%v/public", url.PathEscape(fmt.Sprint(slug)))
+	u := &url.URL{Scheme: c.scheme, Host: c.host, Path: GetPublicEventLfxV2EventServicePath(slug), RawPath: rawPath}
+	if prefix := path.Join("/", c.BasePath); prefix != "/" {
+		u.Path = prefix + u.Path
+		u.RawPath = (&url.URL{Path: prefix}).EscapedPath() + u.RawPath
+	}
+	req, err := http.NewRequest("GET", u.String(), nil)
+	if err != nil {
+		return nil, goahttp.ErrInvalidURL("lfx_v2_event_service", "get-public-event", u.String(), err)
+	}
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
+
+	return req, nil
+}
+
+// DecodeGetPublicEventResponse returns a decoder for responses returned by the
+// lfx_v2_event_service get-public-event endpoint. restoreBody controls whether
+// the response body should be restored after having been read.
+// DecodeGetPublicEventResponse may return the following errors:
+//   - "BadRequest" (type *lfxv2eventservice.BadRequestError): http.StatusBadRequest
+//   - "InternalServerError" (type *lfxv2eventservice.InternalServerError): http.StatusInternalServerError
+//   - "NotFound" (type *lfxv2eventservice.NotFoundError): http.StatusNotFound
+//   - "UpstreamUnavailable" (type *lfxv2eventservice.UpstreamUnavailableError): http.StatusServiceUnavailable
+//   - error: internal error
+func DecodeGetPublicEventResponse(decoder func(*http.Response) goahttp.Decoder, restoreBody bool) func(*http.Response) (any, error) {
+	return func(resp *http.Response) (result any, decodeErr error) {
+		responseBody := resp.Body
+		if restoreBody {
+			b, readErr := io.ReadAll(responseBody)
+			closeErr := responseBody.Close()
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			defer func() {
+				resp.Body = io.NopCloser(bytes.NewBuffer(b))
+			}()
+		} else {
+			defer func() {
+				if err := responseBody.Close(); err != nil {
+					decodeErr = errors.Join(decodeErr, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err))
+				}
+			}()
+		}
+		switch resp.StatusCode {
+		case http.StatusOK:
+			var (
+				body GetPublicEventResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			err = ValidateGetPublicEventResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-public-event", err)
+			}
+			res := NewGetPublicEventPublicEventOK(&body)
+			return res, nil
+		case http.StatusBadRequest:
+			var (
+				body GetPublicEventBadRequestResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			err = ValidateGetPublicEventBadRequestResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-public-event", err)
+			}
+			return nil, NewGetPublicEventBadRequest(&body)
+		case http.StatusInternalServerError:
+			var (
+				body GetPublicEventInternalServerErrorResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			err = ValidateGetPublicEventInternalServerErrorResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-public-event", err)
+			}
+			return nil, NewGetPublicEventInternalServerError(&body)
+		case http.StatusNotFound:
+			var (
+				body GetPublicEventNotFoundResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			err = ValidateGetPublicEventNotFoundResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-public-event", err)
+			}
+			return nil, NewGetPublicEventNotFound(&body)
+		case http.StatusServiceUnavailable:
+			var (
+				body GetPublicEventUpstreamUnavailableResponseBody
+				err  error
+			)
+			err = decoder(resp).Decode(&body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			err = ValidateGetPublicEventUpstreamUnavailableResponseBody(&body)
+			if err != nil {
+				return nil, goahttp.ErrValidationError("lfx_v2_event_service", "get-public-event", err)
+			}
+			return nil, NewGetPublicEventUpstreamUnavailable(&body)
+		default:
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, goahttp.ErrDecodingError("lfx_v2_event_service", "get-public-event", err)
+			}
+			return nil, goahttp.ErrInvalidResponse("lfx_v2_event_service", "get-public-event", resp.StatusCode, string(body))
+		}
+	}
+}
+
 // BuildCreateCompanyCodeRequest instantiates a HTTP request object with method
 // and path set to call the "lfx_v2_event_service" service
 // "create-company-code" endpoint
@@ -6016,6 +6159,19 @@ func unmarshalEventDetailsResponseBodyToLfxv2eventserviceEventDetails(v *EventDe
 		VenueName: v.VenueName,
 		VenueCity: v.VenueCity,
 		Status:    v.Status,
+	}
+
+	return res
+}
+
+// unmarshalPublicEventHostResponseBodyToLfxv2eventservicePublicEventHost
+// builds a value of type *lfxv2eventservice.PublicEventHost from a value of
+// type *PublicEventHostResponseBody.
+func unmarshalPublicEventHostResponseBodyToLfxv2eventservicePublicEventHost(v *PublicEventHostResponseBody) *lfxv2eventservice.PublicEventHost {
+	res := &lfxv2eventservice.PublicEventHost{
+		Name:    *v.Name,
+		LogoURL: v.LogoURL,
+		Parent:  v.Parent,
 	}
 
 	return res

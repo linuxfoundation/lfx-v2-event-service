@@ -23,6 +23,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/member"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/nats"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/project"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
@@ -219,6 +220,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	if backgroundClient != nil {
 		resolver.ListWith(backgroundClient)
 		resolver.ReadDetailsWith(backgroundClient)
+		resolver.ReadPublicWith(backgroundClient, project.NewReader(natsClient.Conn()))
 	}
 	// The platform's event table names the LFX event ID of a Cvent event
 	// not served here, so the client can link to its LFX page. Such an
@@ -241,6 +243,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	svcImpl.WithEventResolver(resolver)
 	svcImpl.WithEventDetails(resolver)
+	svcImpl.WithPublicEvents(resolver)
 	if lookup != nil {
 		svcImpl.WithRegistrations(lookup)
 		switch {

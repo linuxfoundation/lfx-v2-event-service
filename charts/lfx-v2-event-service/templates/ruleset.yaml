@@ -477,6 +477,25 @@ spec:
             values:
               aud: {{ .Values.app.audience }}
     {{- end }}
+    # What anyone may read about an open event, signed in or not. The service
+    # answers only enabled, unrestricted, Active events, from its cache, with
+    # nothing about people, registrations or codes, so there is no relation to
+    # check and no user to look up.
+    - id: "rule:lfx:lfx-v2-event-service:public-event:get"
+      match:
+        methods:
+          - GET
+        routes:
+          - path: /events/:slug/public
+      allow_encoded_slashes: "off"
+      execute:
+        - authenticator: oidc
+        - authenticator: anonymous_authenticator
+        - authorizer: allow_all
+        - finalizer: create_jwt
+          config:
+            values:
+              aud: {{ .Values.app.audience }}
     # Which registration features the service offers for an event. It reads
     # the service's configuration only and says nothing about the caller, so
     # any signed-in user may read it. No OpenFGA relation applies.

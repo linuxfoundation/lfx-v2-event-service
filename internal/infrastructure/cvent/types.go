@@ -33,6 +33,12 @@ type Event struct {
 	// Venue is the event's first venue, when Cvent lists one. Virtual events
 	// have none.
 	Venue Venue
+	// Description is the planner's description, which may hold HTML.
+	Description string
+	// RegistrationCloses is when Cvent closes registration, ISO 8601.
+	RegistrationCloses string
+	// SummaryURL is the event's Cvent summary page.
+	SummaryURL string
 }
 
 // EventStatusActive is the only event status observed for an event that takes
@@ -56,9 +62,15 @@ type EventListing struct {
 
 // Venue is where an event takes place.
 type Venue struct {
-	Name     string
-	City     string
-	Address1 string
+	Name       string
+	City       string
+	Address1   string
+	Address2   string
+	RegionCode string
+	PostalCode string
+	// Country is Cvent's country name, or the ISO 3166 code when it gives
+	// no name.
+	Country string
 }
 
 // RegistrationType is a kind of registrant on an event. Every event has a

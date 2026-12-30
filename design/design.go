@@ -796,6 +796,34 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 		})
 	})
 
+	dsl.Method("get-public-event", func() {
+		dsl.Description("What anyone may read about an open event this service serves: configured, enabled, not " +
+			"restricted and Active in Cvent. It needs no signed-in user and holds nothing about people, " +
+			"registrations or codes. It is answered from content read from Cvent in the background, about every " +
+			"15 minutes, so a request never calls Cvent.")
+		dsl.Payload(func() {
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
+				dsl.MaxLength(200)
+				dsl.Pattern("^[A-Za-z0-9_-]+$")
+				dsl.Example("test-one-page-form-2027")
+			})
+			dsl.Required("slug")
+		})
+		dsl.Result(PublicEvent)
+		dsl.Error("BadRequest", BadRequestError, "The slug is malformed")
+		dsl.Error("NotFound", NotFoundError, "No open event is served under the slug")
+		dsl.Error("UpstreamUnavailable", UpstreamUnavailableError, "The event has not been read from Cvent yet; retry later")
+		dsl.Error("InternalServerError", InternalServerError, "Unexpected error")
+		dsl.HTTP(func() {
+			dsl.GET("/events/{slug}/public")
+			dsl.Response(dsl.StatusOK)
+			dsl.Response("BadRequest", dsl.StatusBadRequest)
+			dsl.Response("NotFound", dsl.StatusNotFound)
+			dsl.Response("UpstreamUnavailable", dsl.StatusServiceUnavailable)
+			dsl.Response("InternalServerError", dsl.StatusInternalServerError)
+		})
+	})
+
 	dsl.Method("create-company-code", func() {
 		dsl.Description("Issue a Cvent discount code to a company (#145). Only when company codes are on; " +
 			"404 otherwise. Heimdall admits only who may issue codes. The service generates the code, creates " +
@@ -1453,6 +1481,36 @@ var EventDetails = dsl.Type("EventDetails", func() {
 	dsl.Attribute("venue_name", dsl.String, "Name of the event's first venue")
 	dsl.Attribute("venue_city", dsl.String, "City of the event's first venue")
 	dsl.Attribute("status", dsl.String, "Cvent event status", func() { dsl.Example("Active") })
+})
+
+// PublicEventHost is the public project an event belongs to.
+var PublicEventHost = dsl.Type("PublicEventHost", func() {
+	dsl.Attribute("name", dsl.String, "Project name")
+	dsl.Attribute("logo_url", dsl.String, "Project logo, an https URL")
+	dsl.Attribute("parent", dsl.String, "Parent project name, only when the parent is public too")
+	dsl.Required("name")
+})
+
+// PublicEvent is what anyone may read about an open event.
+var PublicEvent = dsl.Type("PublicEvent", func() {
+	dsl.Description("An open event's public content. A field Cvent does not give is absent.")
+	dsl.Attribute("slug", dsl.String, "The slug asked for", func() { dsl.Example("test-one-page-form-2027") })
+	dsl.Attribute("name", dsl.String, "Event name")
+	dsl.Attribute("start", dsl.String, "Event start, ISO 8601")
+	dsl.Attribute("end", dsl.String, "Event end, ISO 8601")
+	dsl.Attribute("timezone", dsl.String, "Event time zone as Cvent returns it")
+	dsl.Attribute("city", dsl.String, "City of the event's first venue")
+	dsl.Attribute("country", dsl.String, "Country of the event's first venue")
+	dsl.Attribute("venue_name", dsl.String, "Name of the event's first venue")
+	dsl.Attribute("venue_address", dsl.String, "Address of the event's first venue, when it has a street")
+	dsl.Attribute("description", dsl.String, "Event description as plain text, lines separated by newlines")
+	dsl.Attribute("host", PublicEventHost, "The event's project, only when it is public")
+	dsl.Attribute("price_from", dsl.Float64, "Lowest price of the public tickets open now, in major units; 0 is free. "+
+		"Absent when not certain.")
+	dsl.Attribute("currency", dsl.String, "ISO 4217 currency of price_from")
+	dsl.Attribute("registration_closes", dsl.String, "When Cvent closes registration, ISO 8601")
+	dsl.Attribute("website_url", dsl.String, "The event's Cvent summary page")
+	dsl.Required("slug", "name")
 })
 
 // ListedEvent is one event of a project's event list.

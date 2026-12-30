@@ -71,6 +71,10 @@ type Client struct {
 	// resolve-event endpoint.
 	ResolveEventDoer goahttp.Doer
 
+	// GetPublicEvent Doer is the HTTP client used to make requests to the
+	// get-public-event endpoint.
+	GetPublicEventDoer goahttp.Doer
+
 	// CreateCompanyCode Doer is the HTTP client used to make requests to the
 	// create-company-code endpoint.
 	CreateCompanyCodeDoer goahttp.Doer
@@ -173,6 +177,7 @@ func NewClient(
 		ListEventsDoer:                 doer,
 		GetEventSettingsDoer:           doer,
 		ResolveEventDoer:               doer,
+		GetPublicEventDoer:             doer,
 		CreateCompanyCodeDoer:          doer,
 		ListCompanyCodesDoer:           doer,
 		GetCompanyCodeDoer:             doer,
@@ -517,6 +522,25 @@ func (c *Client) ResolveEvent() goa.Endpoint {
 		resp, err := c.ResolveEventDoer.Do(req)
 		if err != nil {
 			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "resolve-event", err)
+		}
+		return decodeResponse(resp)
+	}
+}
+
+// GetPublicEvent returns an endpoint that makes HTTP requests to the
+// lfx_v2_event_service service get-public-event server.
+func (c *Client) GetPublicEvent() goa.Endpoint {
+	var (
+		decodeResponse = DecodeGetPublicEventResponse(c.decoder, c.RestoreResponseBody)
+	)
+	return func(ctx context.Context, v any) (any, error) {
+		req, err := c.BuildGetPublicEventRequest(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.GetPublicEventDoer.Do(req)
+		if err != nil {
+			return nil, goahttp.ErrRequestError("lfx_v2_event_service", "get-public-event", err)
 		}
 		return decodeResponse(resp)
 	}

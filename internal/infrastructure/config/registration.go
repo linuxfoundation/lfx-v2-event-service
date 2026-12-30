@@ -639,6 +639,22 @@ func (r *Registrations) ServedAs(key string) (string, bool) {
 	return key, true
 }
 
+// Open returns the settings of the event a key is served under, when that
+// event is open to the public: configured, enabled, not restricted and with a
+// Cvent event. An alias is judged by the event it names.
+func (r *Registrations) Open(key string) (string, EventRegistration, bool) {
+	uid, ok := r.ServedAs(key)
+	if !ok {
+		return "", EventRegistration{}, false
+	}
+	event, ok := r.events[uid]
+	if !ok || !event.Enabled || event.Restricted || event.CventEventID == "" {
+		return "", EventRegistration{}, false
+	}
+	event.Tickets = slices.Clone(event.Tickets)
+	return uid, event, true
+}
+
 // CventEventID returns the Cvent event of a configured event, whether or not
 // native registration is on for it, so attempts already recorded can still be
 // reconciled after it is switched off.

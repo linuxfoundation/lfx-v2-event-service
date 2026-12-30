@@ -132,6 +132,12 @@ type Service interface {
 	// impersonated session may use it, and it is not rate-limited, since its Cvent
 	// reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
+	// What anyone may read about an open event this service serves: configured,
+	// enabled, not restricted and Active in Cvent. It needs no signed-in user and
+	// holds nothing about people, registrations or codes. It is answered from
+	// content read from Cvent in the background, about every 15 minutes, so a
+	// request never calls Cvent.
+	GetPublicEvent(context.Context, *GetPublicEventPayload) (res *PublicEvent, err error)
 	// Issue a Cvent discount code to a company (#145). Only when company codes are
 	// on; 404 otherwise. Heimdall admits only who may issue codes. The service
 	// generates the code, creates it in Cvent, never stackable or applied
@@ -225,7 +231,7 @@ const ServiceName = "lfx_v2_event_service"
 // MethodNames lists the service method names as defined in the design. These
 // are the same values that are set in the endpoint request contexts under the
 // MethodKey key.
-var MethodNames = [29]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "raise-company-code-capacity", "extend-company-code-expiry", "share-event", "list-event-shares", "list-company-event-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
+var MethodNames = [30]string{"livez", "readyz", "get-registration-form", "create-registration", "create-registration-on-behalf", "check-registration-discount", "get-registration-status", "cancel-registration", "get-registration-edit-form", "edit-registration", "get-my-registration", "list-events", "get-event-settings", "resolve-event", "get-public-event", "create-company-code", "list-company-codes", "get-company-code", "share-company-code", "list-company-code-shares", "list-event-company-code-shares", "raise-company-code-capacity", "extend-company-code-expiry", "share-event", "list-event-shares", "list-company-event-shares", "list-my-company-codes", "validate-cvent-webhook", "receive-cvent-webhook", "receive-cvent-webhook-routed"}
 
 // AcceptedRegistration is the result type of the lfx_v2_event_service service
 // get-my-registration method.
@@ -784,6 +790,13 @@ type GetMyRegistrationPayload struct {
 	EventUID string
 }
 
+// GetPublicEventPayload is the payload type of the lfx_v2_event_service
+// service get-public-event method.
+type GetPublicEventPayload struct {
+	// A key the service is configured with, such as the event's slug
+	Slug string
+}
+
 // GetRegistrationEditFormPayload is the payload type of the
 // lfx_v2_event_service service get-registration-edit-form method.
 type GetRegistrationEditFormPayload struct {
@@ -940,6 +953,51 @@ type PayloadTooLargeError struct {
 	Code string
 	// Error message
 	Message string
+}
+
+// PublicEvent is the result type of the lfx_v2_event_service service
+// get-public-event method.
+type PublicEvent struct {
+	// The slug asked for
+	Slug string
+	// Event name
+	Name string
+	// Event start, ISO 8601
+	Start *string
+	// Event end, ISO 8601
+	End *string
+	// Event time zone as Cvent returns it
+	Timezone *string
+	// City of the event's first venue
+	City *string
+	// Country of the event's first venue
+	Country *string
+	// Name of the event's first venue
+	VenueName *string
+	// Address of the event's first venue, when it has a street
+	VenueAddress *string
+	// Event description as plain text, lines separated by newlines
+	Description *string
+	// The event's project, only when it is public
+	Host *PublicEventHost
+	// Lowest price of the public tickets open now, in major units; 0 is free.
+	// Absent when not certain.
+	PriceFrom *float64
+	// ISO 4217 currency of price_from
+	Currency *string
+	// When Cvent closes registration, ISO 8601
+	RegistrationCloses *string
+	// The event's Cvent summary page
+	WebsiteURL *string
+}
+
+type PublicEventHost struct {
+	// Project name
+	Name string
+	// Project logo, an https URL
+	LogoURL *string
+	// Parent project name, only when the parent is public too
+	Parent *string
 }
 
 // RaiseCompanyCodeCapacityPayload is the payload type of the

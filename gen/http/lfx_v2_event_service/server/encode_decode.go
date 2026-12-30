@@ -2055,6 +2055,111 @@ func EncodeResolveEventError(encoder func(context.Context, http.ResponseWriter) 
 	}
 }
 
+// EncodeGetPublicEventResponse returns an encoder for responses returned by
+// the lfx_v2_event_service get-public-event endpoint.
+func EncodeGetPublicEventResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
+	return func(ctx context.Context, w http.ResponseWriter, v any) error {
+		res, _ := v.(*lfxv2eventservice.PublicEvent)
+		enc := encoder(ctx, w)
+		body := NewGetPublicEventResponseBody(res)
+		w.WriteHeader(http.StatusOK)
+		return enc.Encode(body)
+	}
+}
+
+// DecodeGetPublicEventRequest returns a decoder for requests sent to the
+// lfx_v2_event_service get-public-event endpoint.
+func DecodeGetPublicEventRequest(mux goahttp.Muxer, decoder func(*http.Request) goahttp.Decoder) func(*http.Request) (*lfxv2eventservice.GetPublicEventPayload, error) {
+	return func(r *http.Request) (*lfxv2eventservice.GetPublicEventPayload, error) {
+		var payload *lfxv2eventservice.GetPublicEventPayload
+		var (
+			slug string
+			err  error
+
+			params = mux.Vars(r)
+		)
+		slug = params["slug"]
+		err = goa.MergeErrors(err, goa.ValidatePattern("slug", slug, "^[A-Za-z0-9_-]+$"))
+		if utf8.RuneCountInString(slug) > 200 {
+			err = goa.MergeErrors(err, goa.InvalidLengthError("slug", slug, utf8.RuneCountInString(slug), 200, false))
+		}
+		if err != nil {
+			return payload, err
+		}
+		payload = NewGetPublicEventPayload(slug)
+
+		return payload, nil
+	}
+}
+
+// EncodeGetPublicEventError returns an encoder for errors returned by the
+// get-public-event lfx_v2_event_service endpoint.
+func EncodeGetPublicEventError(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder, formatter func(ctx context.Context, err error) goahttp.Statuser) func(context.Context, http.ResponseWriter, error) error {
+	encodeError := goahttp.ErrorEncoder(encoder, formatter)
+	return func(ctx context.Context, w http.ResponseWriter, v error) error {
+		var en goa.GoaErrorNamer
+		if !errors.As(v, &en) {
+			return encodeError(ctx, w, v)
+		}
+		switch en.GoaErrorName() {
+		case "BadRequest":
+			var res *lfxv2eventservice.BadRequestError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewGetPublicEventBadRequestResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusBadRequest)
+			return enc.Encode(body)
+		case "InternalServerError":
+			var res *lfxv2eventservice.InternalServerError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewGetPublicEventInternalServerErrorResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusInternalServerError)
+			return enc.Encode(body)
+		case "NotFound":
+			var res *lfxv2eventservice.NotFoundError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewGetPublicEventNotFoundResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusNotFound)
+			return enc.Encode(body)
+		case "UpstreamUnavailable":
+			var res *lfxv2eventservice.UpstreamUnavailableError
+			errors.As(v, &res)
+			enc := encoder(ctx, w)
+			var body any
+			if formatter != nil {
+				body = formatter(ctx, res)
+			} else {
+				body = NewGetPublicEventUpstreamUnavailableResponseBody(res)
+			}
+			w.Header().Set("goa-error", res.GoaErrorName())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return enc.Encode(body)
+		default:
+			return encodeError(ctx, w, v)
+		}
+	}
+}
+
 // EncodeCreateCompanyCodeResponse returns an encoder for responses returned by
 // the lfx_v2_event_service create-company-code endpoint.
 func EncodeCreateCompanyCodeResponse(encoder func(context.Context, http.ResponseWriter) goahttp.Encoder) func(context.Context, http.ResponseWriter, any) error {
@@ -4517,6 +4622,19 @@ func marshalLfxv2eventserviceEventDetailsToEventDetailsResponseBody(v *lfxv2even
 		VenueName: v.VenueName,
 		VenueCity: v.VenueCity,
 		Status:    v.Status,
+	}
+
+	return res
+}
+
+// marshalLfxv2eventservicePublicEventHostToPublicEventHostResponseBody builds
+// a value of type *PublicEventHostResponseBody from a value of type
+// *lfxv2eventservice.PublicEventHost.
+func marshalLfxv2eventservicePublicEventHostToPublicEventHostResponseBody(v *lfxv2eventservice.PublicEventHost) *PublicEventHostResponseBody {
+	res := &PublicEventHostResponseBody{
+		Name:    v.Name,
+		LogoURL: v.LogoURL,
+		Parent:  v.Parent,
 	}
 
 	return res

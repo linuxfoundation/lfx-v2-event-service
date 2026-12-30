@@ -2306,6 +2306,87 @@ paths:
                                 message: An unexpected error occurred.
             security:
                 - jwt_header_Authorization: []
+    /events/{slug}/public:
+        get:
+            tags:
+                - lfx_v2_event_service
+            summary: get-public-event lfx_v2_event_service
+            description: 'What anyone may read about an open event this service serves: configured, enabled, not restricted and Active in Cvent. It needs no signed-in user and holds nothing about people, registrations or codes. It is answered from content read from Cvent in the background, about every 15 minutes, so a request never calls Cvent.'
+            operationId: lfx_v2_event_service#get-public-event
+            parameters:
+                - name: slug
+                  in: path
+                  description: A key the service is configured with, such as the event's slug
+                  required: true
+                  schema:
+                    type: string
+                    description: A key the service is configured with, such as the event's slug
+                    example: test-one-page-form-2027
+                    pattern: ^[A-Za-z0-9_-]+$
+                    maxLength: 200
+                  example: test-one-page-form-2027
+            responses:
+                "200":
+                    description: OK response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PublicEvent'
+                            example:
+                                city: Autem quia distinctio earum.
+                                country: Mollitia eveniet et nisi non qui.
+                                currency: Cum sed.
+                                description: Nihil labore corrupti aut aut rerum.
+                                end: Omnis recusandae iste dolores temporibus ea voluptatum.
+                                host:
+                                    logo_url: Et iste perferendis ullam nihil cupiditate.
+                                    name: Harum autem corrupti mollitia eum.
+                                    parent: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
+                                name: Qui neque velit nihil sint.
+                                price_from: 0.06887599965575672
+                                registration_closes: Qui ipsa illum corporis.
+                                slug: test-one-page-form-2027
+                                start: Ex laborum odio et debitis non sint.
+                                timezone: Neque voluptas beatae quia aut qui.
+                                venue_address: Illo aspernatur dicta et non.
+                                venue_name: Exercitationem in doloribus quia repellendus recusandae.
+                                website_url: Ea sed est occaecati.
+                "400":
+                    description: 'BadRequest: The slug is malformed'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BadRequestError'
+                            example:
+                                code: invalid_request
+                                message: An answer does not match the current form.
+                "404":
+                    description: 'NotFound: No open event is served under the slug'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/NotFoundError'
+                            example:
+                                code: not_found
+                                message: The event does not offer native registration.
+                "500":
+                    description: 'InternalServerError: Unexpected error'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InternalServerError'
+                            example:
+                                code: internal_error
+                                message: An unexpected error occurred.
+                "503":
+                    description: 'UpstreamUnavailable: The event has not been read from Cvent yet; retry later'
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UpstreamUnavailableError'
+                            example:
+                                code: upstream_unavailable
+                                message: Registration data is temporarily unavailable. Try again.
     /events/company-shares/{company_uid}:
         get:
             tags:
@@ -5220,6 +5301,112 @@ components:
             required:
                 - code
                 - message
+        PublicEvent:
+            type: object
+            properties:
+                city:
+                    type: string
+                    description: City of the event's first venue
+                    example: Autem quia distinctio earum.
+                country:
+                    type: string
+                    description: Country of the event's first venue
+                    example: Mollitia eveniet et nisi non qui.
+                currency:
+                    type: string
+                    description: ISO 4217 currency of price_from
+                    example: Cum sed.
+                description:
+                    type: string
+                    description: Event description as plain text, lines separated by newlines
+                    example: Nihil labore corrupti aut aut rerum.
+                end:
+                    type: string
+                    description: Event end, ISO 8601
+                    example: Omnis recusandae iste dolores temporibus ea voluptatum.
+                host:
+                    $ref: '#/components/schemas/PublicEventHost'
+                name:
+                    type: string
+                    description: Event name
+                    example: Qui neque velit nihil sint.
+                price_from:
+                    type: number
+                    description: Lowest price of the public tickets open now, in major units; 0 is free. Absent when not certain.
+                    example: 0.06887599965575672
+                    format: double
+                registration_closes:
+                    type: string
+                    description: When Cvent closes registration, ISO 8601
+                    example: Qui ipsa illum corporis.
+                slug:
+                    type: string
+                    description: The slug asked for
+                    example: test-one-page-form-2027
+                start:
+                    type: string
+                    description: Event start, ISO 8601
+                    example: Ex laborum odio et debitis non sint.
+                timezone:
+                    type: string
+                    description: Event time zone as Cvent returns it
+                    example: Neque voluptas beatae quia aut qui.
+                venue_address:
+                    type: string
+                    description: Address of the event's first venue, when it has a street
+                    example: Illo aspernatur dicta et non.
+                venue_name:
+                    type: string
+                    description: Name of the event's first venue
+                    example: Exercitationem in doloribus quia repellendus recusandae.
+                website_url:
+                    type: string
+                    description: The event's Cvent summary page
+                    example: Ea sed est occaecati.
+            description: An open event's public content. A field Cvent does not give is absent.
+            example:
+                city: Autem quia distinctio earum.
+                country: Mollitia eveniet et nisi non qui.
+                currency: Cum sed.
+                description: Nihil labore corrupti aut aut rerum.
+                end: Omnis recusandae iste dolores temporibus ea voluptatum.
+                host:
+                    logo_url: Et iste perferendis ullam nihil cupiditate.
+                    name: Harum autem corrupti mollitia eum.
+                    parent: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
+                name: Qui neque velit nihil sint.
+                price_from: 0.06887599965575672
+                registration_closes: Qui ipsa illum corporis.
+                slug: test-one-page-form-2027
+                start: Ex laborum odio et debitis non sint.
+                timezone: Neque voluptas beatae quia aut qui.
+                venue_address: Illo aspernatur dicta et non.
+                venue_name: Exercitationem in doloribus quia repellendus recusandae.
+                website_url: Ea sed est occaecati.
+            required:
+                - slug
+                - name
+        PublicEventHost:
+            type: object
+            properties:
+                logo_url:
+                    type: string
+                    description: Project logo, an https URL
+                    example: Et iste perferendis ullam nihil cupiditate.
+                name:
+                    type: string
+                    description: Project name
+                    example: Harum autem corrupti mollitia eum.
+                parent:
+                    type: string
+                    description: Parent project name, only when the parent is public too
+                    example: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
+            example:
+                logo_url: Et iste perferendis ullam nihil cupiditate.
+                name: Harum autem corrupti mollitia eum.
+                parent: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
+            required:
+                - name
         RaiseCompanyCodeCapacityRequestBody:
             type: object
             properties:
