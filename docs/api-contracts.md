@@ -43,7 +43,7 @@ The response holds nothing about people, registrations or company codes. Only th
 
 ### Caching and errors
 
-The content is read from Cvent in the background, about every 15 minutes; a request never calls Cvent. A failed read keeps the content read before, for at most 24 hours; after that the event answers `503`. The host is checked again even while Cvent cannot be read. A refused or unreadable Cvent response is retried after 15 minutes, any other failure after one.
+The content is read from Cvent in the background, about every 15 minutes; a request never calls Cvent. A failed read keeps the content read before, for at most 24 hours; after that the event answers `503`. The host is checked again even while Cvent cannot be read. A refused or unreadable Cvent response is retried after 15 minutes, any other failure after 2 minutes, then twice as long each time up to 15. A price that has not been read for 24 hours is omitted.
 
 A `200` is `Cache-Control: public, max-age=60`. Errors are `no-store`:
 

@@ -233,6 +233,28 @@ func TestPublicPriceFailureKeepsThePriceReadBefore(t *testing.T) {
 	*now = now.Add(linkCodeRetry)
 	r.refreshPublic(context.Background())
 	assert.Equal(t, calls, reader.calls, "a refusal is not asked again every minute")
+
+	*now = now.Add(publicMaxAge)
+	r.refreshPublic(context.Background())
+	got, err = r.Public("slug")
+	require.NoError(t, err, "the event itself is still read")
+	assert.Nil(t, got.Price, "a price not read for a day is not shown")
+}
+
+func TestPublicFailedReadsBackOff(t *testing.T) {
+	reader := fullReader()
+	reader.err = errors.New("cvent is down")
+	r, now := publicResolver(t, reader, nil, "")
+	r.refreshPublic(context.Background())
+	for _, wait := range []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, publicTTL, publicTTL} {
+		calls := reader.calls
+		*now = now.Add(wait - time.Second)
+		r.refreshPublic(context.Background())
+		assert.Equal(t, calls, reader.calls, "not due before %s", wait)
+		*now = now.Add(time.Second)
+		r.refreshPublic(context.Background())
+		assert.Equal(t, calls+1, reader.calls, "due after %s", wait)
+	}
 }
 
 func TestDescriptionIsNotKeptWithTheFormRead(t *testing.T) {

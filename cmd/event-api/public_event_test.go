@@ -59,6 +59,7 @@ func TestPublicEventResponse(t *testing.T) {
 	}})
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "public, max-age=60", rec.Header().Get("Cache-Control"))
+	assert.Contains(t, rec.Header().Values("Vary"), "Accept")
 	assert.Equal(t, []string{"city", "country", "currency", "description", "end", "host", "name", "price_from",
 		"registration_closes", "slug", "start", "timezone", "venue_address", "venue_name", "website_url"}, keys(body))
 	assert.Equal(t, []string{"logo_url", "name", "parent"}, keys(body["host"].(map[string]any)))

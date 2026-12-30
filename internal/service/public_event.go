@@ -86,6 +86,8 @@ type publicCacheWriter struct{ http.ResponseWriter }
 func (w *publicCacheWriter) WriteHeader(status int) {
 	if status == http.StatusOK {
 		w.Header().Set("Cache-Control", publicCacheControl)
+		// The encoding follows Accept, so a shared cache must too.
+		w.Header().Add("Vary", "Accept")
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

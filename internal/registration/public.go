@@ -74,6 +74,9 @@ type publicEntry struct {
 	event PublicEvent
 	// readAt is when Cvent was last read for it.
 	readAt time.Time
+	// priceReadAt is when the price was last read, which a failed price read
+	// leaves behind readAt.
+	priceReadAt time.Time
 }
 
 // ReadPublicWith reads open events' public content with reader, and their
@@ -99,12 +102,16 @@ func (r *Resolver) Public(key string) (PublicEvent, error) {
 	case !entry.open:
 		return PublicEvent{}, ErrEventNotServed
 	}
-	return entry.event, nil
+	event := entry.event
+	if r.now().Sub(entry.priceReadAt) > publicMaxAge {
+		event.Price = nil
+	}
+	return event, nil
 }
 
 // RunPublic reads every open event's public content at once, then again as it
 // falls due, until ctx ends. A failed read keeps the content read before and
-// is tried again after a minute.
+// is tried again after retryAfter.
 func (r *Resolver) RunPublic(ctx context.Context) {
 	if r.publicReader == nil {
 		return
@@ -156,7 +163,7 @@ func (r *Resolver) readPublic(ctx context.Context, uid string, configured config
 		return
 	case err != nil:
 		slog.WarnContext(ctx, "public event content not read", "cvent_event_id", cventID, log.ErrKey, err)
-		r.keepThroughFailure(ctx, uid, configured, retryAfter(err))
+		r.keepThroughFailure(ctx, uid, configured, r.retryAfter(uid, err))
 		return
 	case event.Status != cvent.EventStatusActive:
 		r.keepPublic(uid, publicEntry{}, publicTTL)
@@ -166,11 +173,16 @@ func (r *Resolver) readPublic(ctx context.Context, uid string, configured config
 	content := publicContent(event)
 	ttl := publicTTL
 	price, err := r.lowestPrice(callCtx, configured)
+	priceReadAt := r.now()
 	if err != nil {
 		slog.WarnContext(ctx, "public event price not read", "cvent_event_id", cventID, log.ErrKey, err)
-		ttl = retryAfter(err)
+		ttl = r.retryAfter(uid, err)
 		r.mu.Lock()
-		price = r.public[uid].event.Price
+		price, priceReadAt = r.public[uid].event.Price, r.public[uid].priceReadAt
+		r.mu.Unlock()
+	} else {
+		r.mu.Lock()
+		delete(r.publicWait, uid)
 		r.mu.Unlock()
 	}
 	content.Price = price
@@ -178,17 +190,22 @@ func (r *Resolver) readPublic(ctx context.Context, uid string, configured config
 	if ctx.Err() != nil {
 		return
 	}
-	r.keepPublic(uid, publicEntry{open: true, event: content}, ttl)
+	r.keepPublic(uid, publicEntry{open: true, event: content, priceReadAt: priceReadAt}, ttl)
 }
 
-// retryAfter is when a failed read is tried again. A refusal or a response
-// that cannot be read does not mend itself in a minute, and every try counts
-// against the account's Cvent quota.
-func retryAfter(err error) time.Duration {
+// retryAfter is when an event's failed read is tried again: after two
+// minutes, then twice as long each time up to publicTTL. A refusal or a
+// response that cannot be read does not mend itself in minutes, so it waits
+// publicTTL at once. Every try counts against the account's Cvent quota.
+func (r *Resolver) retryAfter(uid string, err error) time.Duration {
 	if AccessDenied(err) || cvent.IsReason(err, cvent.ReasonBadResponse) {
 		return publicTTL
 	}
-	return linkCodeRetry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wait := min(2*max(r.publicWait[uid], linkCodeRetry), publicTTL)
+	r.publicWait[uid] = wait
+	return wait
 }
 
 // host reads the event's host; nil when there is none to show.
