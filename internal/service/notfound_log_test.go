@@ -4,9 +4,7 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"testing"
@@ -18,10 +16,7 @@ import (
 )
 
 func TestAnEventNotResolvedSaysWhy(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLogs(t)
 
 	h := resolveHandler(t, failingResolver{err: registration.ErrEventNotServed})
 	for lookup, value := range map[string]string{
@@ -32,16 +27,13 @@ func TestAnEventNotResolvedSaysWhy(t *testing.T) {
 
 		assert.Equal(t, http.StatusNotFound, code, lookup)
 		assert.Contains(t, logs.String(), "no served event matches", lookup)
-		assert.Contains(t, logs.String(), `"lookup":"`+lookup+`"`)
+		assert.Contains(t, logs.String(), "lookup="+lookup+"\n")
 		assert.NotContains(t, logs.String(), value)
 	}
 }
 
 func TestCompanyCodesOffSaysWhy(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs := captureLogs(t)
 
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Principal: "issuer"})
 	_, err := NewService(fakeAuth{}, nil, nil).companyCodeCaller(ctx, "list-company-codes")
