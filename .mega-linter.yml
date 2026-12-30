@@ -25,6 +25,12 @@ DISABLE_ERRORS_LINTERS:
   - REPOSITORY_CHECKOV
   - REPOSITORY_DEVSKIM
 YAML_YAMLLINT_CONFIG_FILE: .yamllint
+# MegaLinter's osv-scanner is built with an older Go minor than go.mod names, so
+# its Go call analysis cannot load the module and fails the run whenever an
+# advisory matches, even an ignored one. Without it every match not ignored in
+# osv-scanner.toml fails. Remove once the bundled scanner can load go.mod.
+REPOSITORY_OSV_SCANNER_ARGUMENTS:
+  - --no-call-analysis=go
 # zizmor's online audits (e.g. resolving action refs/tags to the
 # pinned SHAs) query the GitHub API, which requires GITHUB_TOKEN.
 ACTION_ZIZMOR_UNSECURED_ENV_VARIABLES:
