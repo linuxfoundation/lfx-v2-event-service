@@ -79,6 +79,11 @@ func ResolveEventLfxV2EventServicePath() string {
 	return "/events/resolve"
 }
 
+// GetPublicEventLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service get-public-event HTTP endpoint.
+func GetPublicEventLfxV2EventServicePath(slug string) string {
+	return fmt.Sprintf("/events/%v/public", slug)
+}
+
 // CreateCompanyCodeLfxV2EventServicePath returns the URL path to the lfx_v2_event_service service create-company-code HTTP endpoint.
 func CreateCompanyCodeLfxV2EventServicePath(eventUID string) string {
 	return fmt.Sprintf("/events/%v/company-codes", eventUID)

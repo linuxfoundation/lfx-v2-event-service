@@ -486,6 +486,42 @@ type ResolveEventResponseBody struct {
 	Details *EventDetailsResponseBody `form:"details,omitempty" json:"details,omitempty" xml:"details,omitempty"`
 }
 
+// GetPublicEventResponseBody is the type of the "lfx_v2_event_service" service
+// "get-public-event" endpoint HTTP response body.
+type GetPublicEventResponseBody struct {
+	// The slug asked for
+	Slug *string `form:"slug,omitempty" json:"slug,omitempty" xml:"slug,omitempty"`
+	// Event name
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// Event start, ISO 8601
+	Start *string `form:"start,omitempty" json:"start,omitempty" xml:"start,omitempty"`
+	// Event end, ISO 8601
+	End *string `form:"end,omitempty" json:"end,omitempty" xml:"end,omitempty"`
+	// Event time zone as Cvent returns it
+	Timezone *string `form:"timezone,omitempty" json:"timezone,omitempty" xml:"timezone,omitempty"`
+	// City of the event's first venue
+	City *string `form:"city,omitempty" json:"city,omitempty" xml:"city,omitempty"`
+	// Country of the event's first venue
+	Country *string `form:"country,omitempty" json:"country,omitempty" xml:"country,omitempty"`
+	// Name of the event's first venue
+	VenueName *string `form:"venue_name,omitempty" json:"venue_name,omitempty" xml:"venue_name,omitempty"`
+	// Address of the event's first venue, when it has a street
+	VenueAddress *string `form:"venue_address,omitempty" json:"venue_address,omitempty" xml:"venue_address,omitempty"`
+	// Event description as plain text, lines separated by newlines
+	Description *string `form:"description,omitempty" json:"description,omitempty" xml:"description,omitempty"`
+	// The event's project, only when it is public
+	Host *PublicEventHostResponseBody `form:"host,omitempty" json:"host,omitempty" xml:"host,omitempty"`
+	// Lowest price of the public tickets open now, in major units; 0 is free.
+	// Absent when not certain.
+	PriceFrom *float64 `form:"price_from,omitempty" json:"price_from,omitempty" xml:"price_from,omitempty"`
+	// ISO 4217 currency of price_from
+	Currency *string `form:"currency,omitempty" json:"currency,omitempty" xml:"currency,omitempty"`
+	// When Cvent closes registration, ISO 8601
+	RegistrationCloses *string `form:"registration_closes,omitempty" json:"registration_closes,omitempty" xml:"registration_closes,omitempty"`
+	// The event's Cvent summary page
+	WebsiteURL *string `form:"website_url,omitempty" json:"website_url,omitempty" xml:"website_url,omitempty"`
+}
+
 // CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
 // service "create-company-code" endpoint HTTP response body.
 type CreateCompanyCodeResponseBody struct {
@@ -1622,6 +1658,46 @@ type ResolveEventUpstreamUnavailableResponseBody struct {
 	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
 }
 
+// GetPublicEventBadRequestResponseBody is the type of the
+// "lfx_v2_event_service" service "get-public-event" endpoint HTTP response
+// body for the "BadRequest" error.
+type GetPublicEventBadRequestResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetPublicEventInternalServerErrorResponseBody is the type of the
+// "lfx_v2_event_service" service "get-public-event" endpoint HTTP response
+// body for the "InternalServerError" error.
+type GetPublicEventInternalServerErrorResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetPublicEventNotFoundResponseBody is the type of the "lfx_v2_event_service"
+// service "get-public-event" endpoint HTTP response body for the "NotFound"
+// error.
+type GetPublicEventNotFoundResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
+// GetPublicEventUpstreamUnavailableResponseBody is the type of the
+// "lfx_v2_event_service" service "get-public-event" endpoint HTTP response
+// body for the "UpstreamUnavailable" error.
+type GetPublicEventUpstreamUnavailableResponseBody struct {
+	// Machine-readable error code
+	Code *string `form:"code,omitempty" json:"code,omitempty" xml:"code,omitempty"`
+	// Error message
+	Message *string `form:"message,omitempty" json:"message,omitempty" xml:"message,omitempty"`
+}
+
 // CreateCompanyCodeBadRequestResponseBody is the type of the
 // "lfx_v2_event_service" service "create-company-code" endpoint HTTP response
 // body for the "BadRequest" error.
@@ -2671,6 +2747,16 @@ type EventDetailsResponseBody struct {
 	VenueCity *string `form:"venue_city,omitempty" json:"venue_city,omitempty" xml:"venue_city,omitempty"`
 	// Cvent event status
 	Status *string `form:"status,omitempty" json:"status,omitempty" xml:"status,omitempty"`
+}
+
+// PublicEventHostResponseBody is used to define fields on response body types.
+type PublicEventHostResponseBody struct {
+	// Project name
+	Name *string `form:"name,omitempty" json:"name,omitempty" xml:"name,omitempty"`
+	// Project logo, an https URL
+	LogoURL *string `form:"logo_url,omitempty" json:"logo_url,omitempty" xml:"logo_url,omitempty"`
+	// Parent project name, only when the parent is public too
+	Parent *string `form:"parent,omitempty" json:"parent,omitempty" xml:"parent,omitempty"`
 }
 
 // CompanyCodeIssuerResponseBody is used to define fields on response body
@@ -4197,6 +4283,76 @@ func NewResolveEventUnauthorized(body *ResolveEventUnauthorizedResponseBody) *lf
 // NewResolveEventUpstreamUnavailable builds a lfx_v2_event_service service
 // resolve-event endpoint UpstreamUnavailable error.
 func NewResolveEventUpstreamUnavailable(body *ResolveEventUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
+	v := &lfxv2eventservice.UpstreamUnavailableError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetPublicEventPublicEventOK builds a "lfx_v2_event_service" service
+// "get-public-event" endpoint result from a HTTP "OK" response.
+func NewGetPublicEventPublicEventOK(body *GetPublicEventResponseBody) *lfxv2eventservice.PublicEvent {
+	v := &lfxv2eventservice.PublicEvent{
+		Slug:               *body.Slug,
+		Name:               *body.Name,
+		Start:              body.Start,
+		End:                body.End,
+		Timezone:           body.Timezone,
+		City:               body.City,
+		Country:            body.Country,
+		VenueName:          body.VenueName,
+		VenueAddress:       body.VenueAddress,
+		Description:        body.Description,
+		PriceFrom:          body.PriceFrom,
+		Currency:           body.Currency,
+		RegistrationCloses: body.RegistrationCloses,
+		WebsiteURL:         body.WebsiteURL,
+	}
+	if body.Host != nil {
+		v.Host = unmarshalPublicEventHostResponseBodyToLfxv2eventservicePublicEventHost(body.Host)
+	}
+
+	return v
+}
+
+// NewGetPublicEventBadRequest builds a lfx_v2_event_service service
+// get-public-event endpoint BadRequest error.
+func NewGetPublicEventBadRequest(body *GetPublicEventBadRequestResponseBody) *lfxv2eventservice.BadRequestError {
+	v := &lfxv2eventservice.BadRequestError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetPublicEventInternalServerError builds a lfx_v2_event_service service
+// get-public-event endpoint InternalServerError error.
+func NewGetPublicEventInternalServerError(body *GetPublicEventInternalServerErrorResponseBody) *lfxv2eventservice.InternalServerError {
+	v := &lfxv2eventservice.InternalServerError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetPublicEventNotFound builds a lfx_v2_event_service service
+// get-public-event endpoint NotFound error.
+func NewGetPublicEventNotFound(body *GetPublicEventNotFoundResponseBody) *lfxv2eventservice.NotFoundError {
+	v := &lfxv2eventservice.NotFoundError{
+		Code:    *body.Code,
+		Message: *body.Message,
+	}
+
+	return v
+}
+
+// NewGetPublicEventUpstreamUnavailable builds a lfx_v2_event_service service
+// get-public-event endpoint UpstreamUnavailable error.
+func NewGetPublicEventUpstreamUnavailable(body *GetPublicEventUpstreamUnavailableResponseBody) *lfxv2eventservice.UpstreamUnavailableError {
 	v := &lfxv2eventservice.UpstreamUnavailableError{
 		Code:    *body.Code,
 		Message: *body.Message,
@@ -5880,6 +6036,23 @@ func ValidateResolveEventResponseBody(body *ResolveEventResponseBody) (err error
 	return
 }
 
+// ValidateGetPublicEventResponseBody runs the validations defined on
+// GetPublicEventResponseBody
+func ValidateGetPublicEventResponseBody(body *GetPublicEventResponseBody) (err error) {
+	if body.Slug == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("slug", "body"))
+	}
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	if body.Host != nil {
+		if err2 := validatePublicEventHostResponseBody(body.Host, "body.host"); err2 != nil {
+			err = goa.MergeErrors(err, err2)
+		}
+	}
+	return
+}
+
 // ValidateCreateCompanyCodeResponseBody runs the validations defined on
 // CreateCompanyCodeResponseBody
 func ValidateCreateCompanyCodeResponseBody(body *CreateCompanyCodeResponseBody) (err error) {
@@ -7442,6 +7615,54 @@ func ValidateResolveEventUpstreamUnavailableResponseBody(body *ResolveEventUpstr
 	return
 }
 
+// ValidateGetPublicEventBadRequestResponseBody runs the validations defined on
+// GetPublicEventBadRequestResponseBody
+func ValidateGetPublicEventBadRequestResponseBody(body *GetPublicEventBadRequestResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetPublicEventInternalServerErrorResponseBody runs the validations
+// defined on GetPublicEventInternalServerErrorResponseBody
+func ValidateGetPublicEventInternalServerErrorResponseBody(body *GetPublicEventInternalServerErrorResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetPublicEventNotFoundResponseBody runs the validations defined on
+// GetPublicEventNotFoundResponseBody
+func ValidateGetPublicEventNotFoundResponseBody(body *GetPublicEventNotFoundResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
+// ValidateGetPublicEventUpstreamUnavailableResponseBody runs the validations
+// defined on GetPublicEventUpstreamUnavailableResponseBody
+func ValidateGetPublicEventUpstreamUnavailableResponseBody(body *GetPublicEventUpstreamUnavailableResponseBody) (err error) {
+	if body.Code == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("code", "body"))
+	}
+	if body.Message == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("message", "body"))
+	}
+	return
+}
+
 // ValidateCreateCompanyCodeBadRequestResponseBody runs the validations defined
 // on CreateCompanyCodeBadRequestResponseBody
 func ValidateCreateCompanyCodeBadRequestResponseBody(body *CreateCompanyCodeBadRequestResponseBody) (err error) {
@@ -8841,6 +9062,24 @@ func validateListedEventResponseBody(body *ListedEventResponseBody, path string)
 	}
 	if body.CompanyCodes == nil {
 		err = goa.MergeErrors(err, goa.MissingFieldError("company_codes", path))
+	}
+	return
+}
+
+// ValidatePublicEventHostResponseBody runs the validations defined on
+// PublicEventHost
+func ValidatePublicEventHostResponseBody(body *PublicEventHostResponseBody) (err error) {
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", "body"))
+	}
+	return
+}
+
+// validatePublicEventHostResponseBody checks PublicEventHost and reports
+// errors using the path supplied by its caller
+func validatePublicEventHostResponseBody(body *PublicEventHostResponseBody, path string) (err error) {
+	if body.Name == nil {
+		err = goa.MergeErrors(err, goa.MissingFieldError("name", path))
 	}
 	return
 }

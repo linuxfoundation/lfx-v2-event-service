@@ -122,3 +122,11 @@ func TestChartEventListRule(t *testing.T) {
 	assert.Contains(t, rule, "authenticator: oidc")
 	assert.Contains(t, rule, "authorizer: allow_all")
 }
+
+// The public event needs no signed-in user.
+func TestChartPublicEventRule(t *testing.T) {
+	rule := ruleFor(render(t), "GET", "/events/:slug/public")
+	require.NotEmpty(t, rule)
+	assert.Contains(t, rule, "authenticator: anonymous_authenticator")
+	assert.Contains(t, rule, "authorizer: allow_all")
+}

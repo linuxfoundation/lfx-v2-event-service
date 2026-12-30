@@ -166,6 +166,21 @@ const MemberB2BOrgLookupSubject = "lfx.member.b2b_org_lookup"
 // a person's email addresses.
 const AuthUserEmailsSubject = "lfx.auth-service.user_emails.read"
 
+// The project service's request/reply subjects that read one attribute of a
+// project by UID.
+const (
+	ProjectGetNameSubject      = "lfx.projects-api.get_name"
+	ProjectGetLogoSubject      = "lfx.projects-api.get_logo"
+	ProjectGetParentUIDSubject = "lfx.projects-api.get_parent_uid"
+)
+
+// AccessCheckSubject is fga-sync's request/reply subject that checks
+// relationships, one "object#relation@user:principal" line each.
+const AccessCheckSubject = "lfx.access_check.request"
+
+// AnonymousPrincipal is the principal of a caller who is not signed in.
+const AnonymousPrincipal = "_anonymous"
+
 // EnvCompanyCodesRegisterBaseURL is the site whose registration pages the
 // shared-code email links to; empty uses the confirmation email's site.
 const EnvCompanyCodesRegisterBaseURL = "COMPANY_CODES_REGISTER_BASE_URL"

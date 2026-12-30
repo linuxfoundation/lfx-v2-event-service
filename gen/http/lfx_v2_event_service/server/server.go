@@ -33,6 +33,7 @@ type Server struct {
 	ListEvents                 http.Handler
 	GetEventSettings           http.Handler
 	ResolveEvent               http.Handler
+	GetPublicEvent             http.Handler
 	CreateCompanyCode          http.Handler
 	ListCompanyCodes           http.Handler
 	GetCompanyCode             http.Handler
@@ -91,6 +92,7 @@ func New(
 			{"ListEvents", "GET", "/events"},
 			{"GetEventSettings", "GET", "/events/{event_uid}/settings"},
 			{"ResolveEvent", "GET", "/events/resolve"},
+			{"GetPublicEvent", "GET", "/events/{slug}/public"},
 			{"CreateCompanyCode", "POST", "/events/{event_uid}/company-codes"},
 			{"ListCompanyCodes", "GET", "/events/{event_uid}/company-codes"},
 			{"GetCompanyCode", "GET", "/events/{event_uid}/companies/{company_uid}/company-codes/{uid}"},
@@ -121,6 +123,7 @@ func New(
 		ListEvents:                 NewListEventsHandler(e.ListEvents, mux, decoder, encoder, errhandler, formatter),
 		GetEventSettings:           NewGetEventSettingsHandler(e.GetEventSettings, mux, decoder, encoder, errhandler, formatter),
 		ResolveEvent:               NewResolveEventHandler(e.ResolveEvent, mux, decoder, encoder, errhandler, formatter),
+		GetPublicEvent:             NewGetPublicEventHandler(e.GetPublicEvent, mux, decoder, encoder, errhandler, formatter),
 		CreateCompanyCode:          NewCreateCompanyCodeHandler(e.CreateCompanyCode, mux, decoder, encoder, errhandler, formatter),
 		ListCompanyCodes:           NewListCompanyCodesHandler(e.ListCompanyCodes, mux, decoder, encoder, errhandler, formatter),
 		GetCompanyCode:             NewGetCompanyCodeHandler(e.GetCompanyCode, mux, decoder, encoder, errhandler, formatter),
@@ -158,6 +161,7 @@ func (s *Server) Use(m func(http.Handler) http.Handler) {
 	s.ListEvents = m(s.ListEvents)
 	s.GetEventSettings = m(s.GetEventSettings)
 	s.ResolveEvent = m(s.ResolveEvent)
+	s.GetPublicEvent = m(s.GetPublicEvent)
 	s.CreateCompanyCode = m(s.CreateCompanyCode)
 	s.ListCompanyCodes = m(s.ListCompanyCodes)
 	s.GetCompanyCode = m(s.GetCompanyCode)
@@ -194,6 +198,7 @@ func Mount(mux goahttp.Muxer, h *Server) {
 	MountListEventsHandler(mux, h.ListEvents)
 	MountGetEventSettingsHandler(mux, h.GetEventSettings)
 	MountResolveEventHandler(mux, h.ResolveEvent)
+	MountGetPublicEventHandler(mux, h.GetPublicEvent)
 	MountCreateCompanyCodeHandler(mux, h.CreateCompanyCode)
 	MountListCompanyCodesHandler(mux, h.ListCompanyCodes)
 	MountGetCompanyCodeHandler(mux, h.GetCompanyCode)
@@ -931,6 +936,59 @@ func NewResolveEventHandler(
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
 		ctx = context.WithValue(ctx, goa.MethodKey, "resolve-event")
+		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
+		payload, err := decodeRequest(r)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		res, err := endpoint(ctx, payload)
+		if err != nil {
+			if err := encodeError(ctx, w, err); err != nil && errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+			return
+		}
+		if err := encodeResponse(ctx, w, res); err != nil {
+			if errhandler != nil {
+				errhandler(ctx, w, err)
+			}
+		}
+	})
+}
+
+// MountGetPublicEventHandler configures the mux to serve the
+// "lfx_v2_event_service" service "get-public-event" endpoint.
+func MountGetPublicEventHandler(mux goahttp.Muxer, h http.Handler) {
+	f, ok := h.(http.HandlerFunc)
+	if !ok {
+		f = func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+		}
+	}
+	mux.Handle("GET", "/events/{slug}/public", f)
+}
+
+// NewGetPublicEventHandler creates a HTTP handler which loads the HTTP request
+// and calls the "lfx_v2_event_service" service "get-public-event" endpoint.
+func NewGetPublicEventHandler(
+	endpoint goa.Endpoint,
+	mux goahttp.Muxer,
+	decoder func(*http.Request) goahttp.Decoder,
+	encoder func(context.Context, http.ResponseWriter) goahttp.Encoder,
+	errhandler func(context.Context, http.ResponseWriter, error),
+	formatter func(ctx context.Context, err error) goahttp.Statuser,
+) http.Handler {
+	var (
+		decodeRequest  = DecodeGetPublicEventRequest(mux, decoder)
+		encodeResponse = EncodeGetPublicEventResponse(encoder)
+		encodeError    = EncodeGetPublicEventError(encoder, formatter)
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), goahttp.AcceptTypeKey, r.Header.Get("Accept"))
+		ctx = context.WithValue(ctx, goa.MethodKey, "get-public-event")
 		ctx = context.WithValue(ctx, goa.ServiceKey, "lfx_v2_event_service")
 		payload, err := decodeRequest(r)
 		if err != nil {

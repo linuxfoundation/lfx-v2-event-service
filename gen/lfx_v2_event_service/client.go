@@ -30,6 +30,7 @@ type Client struct {
 	ListEventsEndpoint                 goa.Endpoint
 	GetEventSettingsEndpoint           goa.Endpoint
 	ResolveEventEndpoint               goa.Endpoint
+	GetPublicEventEndpoint             goa.Endpoint
 	CreateCompanyCodeEndpoint          goa.Endpoint
 	ListCompanyCodesEndpoint           goa.Endpoint
 	GetCompanyCodeEndpoint             goa.Endpoint
@@ -49,7 +50,7 @@ type Client struct {
 
 // NewClient initializes a "lfx_v2_event_service" service client given the
 // endpoints.
-func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, createCompanyCode, listCompanyCodes, getCompanyCode, shareCompanyCode, listCompanyCodeShares, listEventCompanyCodeShares, raiseCompanyCodeCapacity, extendCompanyCodeExpiry, shareEvent, listEventShares, listCompanyEventShares, listMyCompanyCodes, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
+func NewClient(livez, readyz, getRegistrationForm, createRegistration, createRegistrationOnBehalf, checkRegistrationDiscount, getRegistrationStatus, cancelRegistration, getRegistrationEditForm, editRegistration, getMyRegistration, listEvents, getEventSettings, resolveEvent, getPublicEvent, createCompanyCode, listCompanyCodes, getCompanyCode, shareCompanyCode, listCompanyCodeShares, listEventCompanyCodeShares, raiseCompanyCodeCapacity, extendCompanyCodeExpiry, shareEvent, listEventShares, listCompanyEventShares, listMyCompanyCodes, validateCventWebhook, receiveCventWebhook, receiveCventWebhookRouted goa.Endpoint) *Client {
 	return &Client{
 		LivezEndpoint:                      livez,
 		ReadyzEndpoint:                     readyz,
@@ -65,6 +66,7 @@ func NewClient(livez, readyz, getRegistrationForm, createRegistration, createReg
 		ListEventsEndpoint:                 listEvents,
 		GetEventSettingsEndpoint:           getEventSettings,
 		ResolveEventEndpoint:               resolveEvent,
+		GetPublicEventEndpoint:             getPublicEvent,
 		CreateCompanyCodeEndpoint:          createCompanyCode,
 		ListCompanyCodesEndpoint:           listCompanyCodes,
 		GetCompanyCodeEndpoint:             getCompanyCode,
@@ -339,6 +341,23 @@ func (c *Client) ResolveEvent(ctx context.Context, p *ResolveEventPayload) (res 
 		return
 	}
 	return ires.(*EventIdentity), nil
+}
+
+// GetPublicEvent calls the "get-public-event" endpoint of the
+// "lfx_v2_event_service" service.
+// GetPublicEvent may return the following errors:
+//   - "BadRequest" (type *BadRequestError): The slug is malformed
+//   - "NotFound" (type *NotFoundError): No open event is served under the slug
+//   - "UpstreamUnavailable" (type *UpstreamUnavailableError): The event has not been read from Cvent yet; retry later
+//   - "InternalServerError" (type *InternalServerError): Unexpected error
+//   - error: internal error
+func (c *Client) GetPublicEvent(ctx context.Context, p *GetPublicEventPayload) (res *PublicEvent, err error) {
+	var ires any
+	ires, err = c.GetPublicEventEndpoint(ctx, p)
+	if err != nil {
+		return
+	}
+	return ires.(*PublicEvent), nil
 }
 
 // CreateCompanyCode calls the "create-company-code" endpoint of the

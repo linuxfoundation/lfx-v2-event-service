@@ -92,6 +92,8 @@ type Service struct {
 	// audience says who may register for a restricted event; nil admits
 	// everyone.
 	audience Audience
+	// publicEvents is the public content of open events; nil serves none.
+	publicEvents PublicEvents
 	// formReads bounds how often one principal can make the service read Cvent.
 	formReads *principalLimiter
 	// submissions bounds how often one principal can submit a new registration.

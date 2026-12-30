@@ -120,6 +120,13 @@ type Resolver struct {
 	// detailsDue when it is read next, both by lower-case Cvent event ID.
 	details    map[string]EventDetails
 	detailsDue map[string]time.Time
+	// publicReader reads public event content in the background, hosts the
+	// events' projects; public holds each open event's content as last read,
+	// and publicDue when it is read next, both by event UID.
+	publicReader PublicReader
+	hosts        HostReader
+	public       map[string]publicEntry
+	publicDue    map[string]time.Time
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -166,7 +173,7 @@ type linkCodeRead struct {
 func NewResolver(events *config.Registrations, reader EventReader) *Resolver {
 	r := &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
 		readTimeout: formReadTimeout, now: time.Now, codes: map[string]linkCodeEntry{},
-		reads: map[string]*linkCodeRead{}, listTimeout: eventListReadTimeout,
+		reads: map[string]*linkCodeRead{}, public: map[string]publicEntry{}, publicDue: map[string]time.Time{}, listTimeout: eventListReadTimeout,
 		details: map[string]EventDetails{}, detailsDue: map[string]time.Time{}}
 	if reader != nil {
 		r.lister = reader

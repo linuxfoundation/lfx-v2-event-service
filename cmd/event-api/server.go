@@ -83,6 +83,8 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 	if cont.Resolver != nil {
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.Resolver.RunDetails(ctx) }()
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.Resolver.RunPublic(ctx) }()
 	}
 	if cont.Resolver != nil && cont.ReadEventList {
 		wg.Add(1)
@@ -140,6 +142,7 @@ func newHandler(cfg *config.Config, endpoints *svc.Endpoints) http.Handler {
 		service.ErrorFormatter,
 	)
 	server.ResolveEvent = service.StrictResolveQuery(server.ResolveEvent)
+	server.GetPublicEvent = service.PublicCache(server.GetPublicEvent)
 	svcsvr.Mount(mux, server)
 
 	var handler http.Handler = mux
