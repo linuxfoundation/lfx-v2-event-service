@@ -197,3 +197,56 @@ func TestPublicPrice(t *testing.T) {
 		})
 	}
 }
+
+// A Cvent outage does not keep a host that is no longer public, and content
+// is not served for ever.
+func TestPublicEventThroughALongOutage(t *testing.T) {
+	reader := fullReader()
+	hosts := &switchHost{ok: true}
+	r, now := publicResolver(t, reader, hosts, "")
+	r.refreshPublic(context.Background())
+	reader.err, hosts.ok = errors.New("cvent is down"), false
+	*now = now.Add(publicTTL)
+	r.refreshPublic(context.Background())
+	got, err := r.Public("slug")
+	require.NoError(t, err)
+	assert.Nil(t, got.Host)
+	assert.NotNil(t, got.Price)
+
+	*now = now.Add(publicMaxAge)
+	_, err = r.Public("slug")
+	assert.ErrorIs(t, err, ErrPublicNotRead)
+}
+
+func TestPublicPriceFailureKeepsThePriceReadBefore(t *testing.T) {
+	reader := fullReader()
+	r, now := publicResolver(t, reader, nil, "")
+	r.refreshPublic(context.Background())
+	reader.feeErr = &cvent.Error{Reason: cvent.ReasonForbidden}
+	*now = now.Add(publicTTL)
+	r.refreshPublic(context.Background())
+	got, err := r.Public("slug")
+	require.NoError(t, err)
+	assert.Equal(t, &Fee{Currency: "USD"}, got.Price)
+
+	calls := reader.calls
+	*now = now.Add(linkCodeRetry)
+	r.refreshPublic(context.Background())
+	assert.Equal(t, calls, reader.calls, "a refusal is not asked again every minute")
+}
+
+func TestDescriptionIsNotKeptWithTheFormRead(t *testing.T) {
+	event := &cvent.Event{ID: resolveA, Description: "<p>long</p>"}
+	raw, err := encodeForm(&cventData{event: event})
+	require.NoError(t, err)
+	kept, err := decodeForm(raw)
+	require.NoError(t, err)
+	assert.Empty(t, kept.event.Description)
+	assert.NotEmpty(t, event.Description, "the read itself is unchanged")
+}
+
+type switchHost struct{ ok bool }
+
+func (h *switchHost) Host(context.Context, string) (project.Host, bool) {
+	return project.Host{Name: "Test Project"}, h.ok
+}

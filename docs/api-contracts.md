@@ -8,7 +8,7 @@ What anyone may read about an open event, for the public event page ([linuxfound
 
 ### Which events answer
 
-The slug is a key the service is configured with. The event it names (for an alias, the aliased event) must be enabled, not restricted, have a Cvent event, and be `Active` in Cvent. Any other slug is `404 not_found`.
+The slug is a key the service is configured with. The event it names (for an alias, the aliased event) must be enabled, not restricted, have a Cvent event, and be `Active` in Cvent. Any other slug is `404 not_found`. The global `REGISTRATION_ENABLED` switch does not hide a public event; the service needs its background Cvent client, without which every open event answers `503`.
 
 ### Response
 
@@ -43,7 +43,7 @@ The response holds nothing about people, registrations or company codes. Only th
 
 ### Caching and errors
 
-The content is read from Cvent in the background, about every 15 minutes; a request never calls Cvent. A failed read keeps the content read before.
+The content is read from Cvent in the background, about every 15 minutes; a request never calls Cvent. A failed read keeps the content read before, for at most 24 hours; after that the event answers `503`. The host is checked again even while Cvent cannot be read. A refused or unreadable Cvent response is retried after 15 minutes, any other failure after one.
 
 A `200` is `Cache-Control: public, max-age=60`. Errors are `no-store`:
 

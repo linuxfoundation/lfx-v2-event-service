@@ -23,6 +23,9 @@ const (
 	// publicTTL is how long an event's public content is served before it is
 	// read again.
 	publicTTL = 15 * time.Minute
+	// publicMaxAge is how long content is served while it cannot be read
+	// again, so a cancellation is not missed for good.
+	publicMaxAge = 24 * time.Hour
 	// opPublicEvent labels the Cvent requests of one public content read.
 	opPublicEvent = "public_event"
 )
@@ -69,6 +72,8 @@ type PublicEvent struct {
 type publicEntry struct {
 	open  bool
 	event PublicEvent
+	// readAt is when Cvent was last read for it.
+	readAt time.Time
 }
 
 // ReadPublicWith reads open events' public content with reader, and their
@@ -89,7 +94,7 @@ func (r *Resolver) Public(key string) (PublicEvent, error) {
 	defer r.mu.Unlock()
 	entry, ok := r.public[uid]
 	switch {
-	case !ok:
+	case !ok, entry.open && r.now().Sub(entry.readAt) > publicMaxAge:
 		return PublicEvent{}, ErrPublicNotRead
 	case !entry.open:
 		return PublicEvent{}, ErrEventNotServed
@@ -151,9 +156,7 @@ func (r *Resolver) readPublic(ctx context.Context, uid string, configured config
 		return
 	case err != nil:
 		slog.WarnContext(ctx, "public event content not read", "cvent_event_id", cventID, log.ErrKey, err)
-		r.mu.Lock()
-		r.publicDue[uid] = r.now().Add(linkCodeRetry)
-		r.mu.Unlock()
+		r.keepThroughFailure(ctx, uid, configured, retryAfter(err))
 		return
 	case event.Status != cvent.EventStatusActive:
 		r.keepPublic(uid, publicEntry{}, publicTTL)
@@ -165,23 +168,63 @@ func (r *Resolver) readPublic(ctx context.Context, uid string, configured config
 	price, err := r.lowestPrice(callCtx, configured)
 	if err != nil {
 		slog.WarnContext(ctx, "public event price not read", "cvent_event_id", cventID, log.ErrKey, err)
-		ttl = linkCodeRetry
+		ttl = retryAfter(err)
+		r.mu.Lock()
+		price = r.public[uid].event.Price
+		r.mu.Unlock()
 	}
 	content.Price = price
-	if r.hosts != nil && configured.ProjectUID != nil {
-		if host, ok := r.hosts.Host(ctx, *configured.ProjectUID); ok {
-			content.Host = &host
-		}
-	}
+	content.Host = r.host(ctx, configured)
 	if ctx.Err() != nil {
 		return
 	}
 	r.keepPublic(uid, publicEntry{open: true, event: content}, ttl)
 }
 
+// retryAfter is when a failed read is tried again. A refusal or a response
+// that cannot be read does not mend itself in a minute, and every try counts
+// against the account's Cvent quota.
+func retryAfter(err error) time.Duration {
+	if AccessDenied(err) || cvent.IsReason(err, cvent.ReasonBadResponse) {
+		return publicTTL
+	}
+	return linkCodeRetry
+}
+
+// host reads the event's host; nil when there is none to show.
+func (r *Resolver) host(ctx context.Context, configured config.EventRegistration) *project.Host {
+	if r.hosts == nil || configured.ProjectUID == nil {
+		return nil
+	}
+	host, ok := r.hosts.Host(ctx, *configured.ProjectUID)
+	if !ok {
+		return nil
+	}
+	return &host
+}
+
+// keepThroughFailure keeps the content read before, checking its host again:
+// whether a project is public does not depend on Cvent.
+func (r *Resolver) keepThroughFailure(ctx context.Context, uid string, configured config.EventRegistration,
+	retry time.Duration) {
+	r.mu.Lock()
+	entry, ok := r.public[uid]
+	r.mu.Unlock()
+	if ok && entry.open {
+		entry.event.Host = r.host(ctx, configured)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ok {
+		r.public[uid] = entry
+	}
+	r.publicDue[uid] = r.now().Add(retry)
+}
+
 func (r *Resolver) keepPublic(uid string, entry publicEntry, ttl time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	entry.readAt = r.now()
 	r.public[uid] = entry
 	r.publicDue[uid] = r.now().Add(ttl)
 }

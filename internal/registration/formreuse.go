@@ -121,7 +121,11 @@ func (t *Tickets) Forget(ctx context.Context, cventEventID string) {
 func encodeForm(d *cventData) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	if err := json.NewEncoder(zw).Encode(storedForm{Event: *d.event, Types: d.types, Items: d.items, Fees: d.fees,
+	// The form does not use the description, which could make the record too
+	// large to keep.
+	event := *d.event
+	event.Description = ""
+	if err := json.NewEncoder(zw).Encode(storedForm{Event: event, Types: d.types, Items: d.items, Fees: d.fees,
 		Questions: d.questions}); err != nil {
 		return nil, err
 	}
