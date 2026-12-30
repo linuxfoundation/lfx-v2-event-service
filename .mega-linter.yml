@@ -53,3 +53,7 @@ API_SPECTRAL_FILTER_REGEX_EXCLUDE: "gen/"
 FILTER_REGEX_EXCLUDE: '(templates/.*\.yml|templates/.*\.yaml|gen/.*)'
 KUBERNETES_DIRECTORY: charts/lfx-v2-event-service/templates
 KUBERNETES_HELM_ARGUMENTS: charts/lfx-v2-event-service
+# This log is public. TruffleHog's default output includes each raw secret;
+# --github-actions prints only the detector, file and line.
+REPOSITORY_TRUFFLEHOG_ARGUMENTS:
+  - --github-actions
