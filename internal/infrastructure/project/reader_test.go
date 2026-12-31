@@ -124,3 +124,25 @@ func TestHostFieldsThatCannotBeReadAreOmitted(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestAProjectIsFoundByItsSalesforceID(t *testing.T) {
+	const uid = "451efe4e-9322-4b58-97f5-c8e57b5b99f4"
+	for name, tc := range map[string]struct {
+		sfid, reply string
+		want        bool
+	}{
+		"mapped":     {"a0941000002wBjEAAU", uid, true},
+		"not mapped": {"a0941000002wBjEAAU", "", false},
+		"error":      {"a0941000002wBjEAAU", "error: connection timeout", false},
+		"bad ID":     {"x.y", uid, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nc := &requester{replies: map[string]string{"lfx.lookup_v1_mapping project.sfid." + tc.sfid: tc.reply}}
+			got, ok := NewReader(nc).UIDForSFID(t.Context(), tc.sfid)
+			assert.Equal(t, tc.want, ok)
+			if tc.want {
+				assert.Equal(t, uid, got)
+			}
+		})
+	}
+}

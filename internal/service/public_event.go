@@ -62,6 +62,7 @@ func (s *Service) GetPublicEvent(ctx context.Context, p *svc.GetPublicEventPaylo
 		Description:        optional(event.Description),
 		RegistrationCloses: optional(event.RegistrationCloses),
 		WebsiteURL:         optional(event.WebsiteURL),
+		RegistrationURL:    optional(event.RegistrationURL),
 	}
 	if event.Price != nil {
 		amount := event.Price.Major()

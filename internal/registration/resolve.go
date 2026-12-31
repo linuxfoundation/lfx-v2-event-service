@@ -129,6 +129,12 @@ type Resolver struct {
 	public       map[string]publicEntry
 	publicDue    map[string]time.Time
 	publicWait   map[string]time.Duration
+	// pageProjects finds the projects of events no one configured, when
+	// every open event has a public page; pages holds each one's public
+	// host, by LFX event ID, and pagesRead says they were looked for once.
+	pageProjects PageProjects
+	pages        map[string]pageHost
+	pagesRead    bool
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -138,6 +144,8 @@ type eventList struct {
 	byCode map[string][]cvent.EventListing
 	// read says the list was read at least once.
 	read bool
+	// readAt is when the list was last read whole.
+	readAt time.Time
 	// next is when the list is read again.
 	next time.Time
 }
@@ -176,7 +184,7 @@ func NewResolver(events *config.Registrations, reader EventReader) *Resolver {
 	r := &Resolver{events: events, cvent: reader, metrics: newMetrics(nil), timeout: formReadTimeout,
 		readTimeout: formReadTimeout, now: time.Now, codes: map[string]linkCodeEntry{},
 		reads: map[string]*linkCodeRead{}, public: map[string]publicEntry{}, publicDue: map[string]time.Time{},
-		publicWait: map[string]time.Duration{}, listTimeout: eventListReadTimeout,
+		publicWait: map[string]time.Duration{}, pages: map[string]pageHost{}, listTimeout: eventListReadTimeout,
 		details: map[string]EventDetails{}, detailsDue: map[string]time.Time{}}
 	if reader != nil {
 		r.lister = reader
@@ -685,6 +693,7 @@ func (r *Resolver) eventList(ctx context.Context) (eventList, *eventListRead) {
 		switch {
 		case err == nil:
 			list = newEventList(events, r.now().Add(eventListTTL))
+			list.readAt = r.now()
 		case cvent.IsReason(err, cvent.ReasonBadResponse):
 			// A list Cvent answers that cannot be read whole, such as one
 			// past the page bound, would fail again at once: it waits as

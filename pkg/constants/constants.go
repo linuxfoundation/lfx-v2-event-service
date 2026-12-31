@@ -174,6 +174,10 @@ const (
 	ProjectGetParentUIDSubject = "lfx.projects-api.get_parent_uid"
 )
 
+// V1MappingSubject is lfx-v1-sync-helper's request/reply subject that answers
+// a v1 to v2 ID mapping key, such as "project.sfid.<sfid>".
+const V1MappingSubject = "lfx.lookup_v1_mapping"
+
 // AccessCheckSubject is fga-sync's request/reply subject that checks
 // relationships, one "object#relation@user:principal" line each.
 const AccessCheckSubject = "lfx.access_check.request"

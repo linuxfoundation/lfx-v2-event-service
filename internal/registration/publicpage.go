@@ -1,0 +1,188 @@
+// Copyright The Linux Foundation and each contributor to LFX.
+// SPDX-License-Identifier: MIT
+
+package registration
+
+import (
+	"context"
+	"log/slog"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/project"
+)
+
+// publicPageAfterEnd is how long after it ends an event keeps its page.
+const publicPageAfterEnd = 30 * 24 * time.Hour
+
+// PageProjects finds an event's project and what an anonymous visitor may be
+// told about it.
+type PageProjects interface {
+	HostReader
+	UIDForSFID(ctx context.Context, sfid string) (string, bool)
+}
+
+// pageHost is the public host of one event no one configured, as last checked.
+// A nil host means its project was not found public.
+type pageHost struct {
+	host *project.Host
+	sfid string
+	due  time.Time
+}
+
+// ServeEveryEvent also serves a public page for each open event of the Cvent
+// account that no one configured, when the event map gives its LFX event and
+// that event's project is public. It needs the event map and the event list
+// read in the background.
+func (r *Resolver) ServeEveryEvent(projects PageProjects) *Resolver {
+	r.pageProjects = projects
+	return r
+}
+
+// openForPublicPage says whether an event of the list may have a public page:
+// taking registrations, open to the public, with a Cvent registration page,
+// not a test event and not ended more than publicPageAfterEnd ago. What Cvent
+// does not say counts against it.
+func openForPublicPage(e cvent.EventListing, now time.Time) bool {
+	page := e.Page
+	if page == nil || e.Test || page.TestMode || e.Status != activeEventStatus {
+		return false
+	}
+	switch page.EventStatus {
+	case "Cancelled", "Deleted", "Archived":
+		return false
+	}
+	if page.SecurityLevel != "Public" && page.SecurityLevel != "Public and Private" {
+		return false
+	}
+	if page.Name == "" || strings.Contains(strings.ToLower(page.Name), "do not use") {
+		return false
+	}
+	if u, err := url.Parse(e.RegistrationURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		return false
+	}
+	end, err := time.Parse(time.RFC3339, page.EndDate)
+	return err == nil && now.Sub(end) <= publicPageAfterEnd
+}
+
+// publicPage returns the page of the event no one configured that key names,
+// its LFX event ID or the code of its Cvent web link, from memory only.
+func (r *Resolver) publicPage(key string) (PublicEvent, error) {
+	if r.pageProjects == nil {
+		return PublicEvent{}, ErrEventNotServed
+	}
+	cventID, byID := r.eventMap.CventEventID(key)
+	r.mu.Lock()
+	list, read := r.list, r.pagesRead
+	r.mu.Unlock()
+	if !read || r.now().Sub(list.readAt) > publicMaxAge {
+		return PublicEvent{}, ErrPublicNotRead
+	}
+	coded := list.byCode[key]
+	listing, ok := list.byID[cventID]
+	if !byID || !ok {
+		if len(coded) != 1 {
+			if len(coded) > 1 {
+				slog.Info("public event claimed by several events, serving none", "slug", key)
+			}
+			return PublicEvent{}, ErrEventNotServed
+		}
+		listing = coded[0]
+	} else if len(coded) > 0 && (len(coded) > 1 || !strings.EqualFold(coded[0].ID, listing.ID)) {
+		slog.Info("public event claimed by several events, serving none", "slug", key)
+		return PublicEvent{}, ErrEventNotServed
+	}
+	uid, mapped := r.eventMap.EventUID(listing.ID)
+	// Which of the events sharing a link code a registration page belongs to
+	// cannot be told.
+	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configured(listing.ID) ||
+		!openForPublicPage(listing, r.now()) {
+		return PublicEvent{}, ErrEventNotServed
+	}
+	r.mu.Lock()
+	page := r.pages[uid]
+	r.mu.Unlock()
+	sfid, _ := r.eventMap.ProjectSFID(uid)
+	if page.host == nil || page.sfid != sfid {
+		return PublicEvent{}, ErrEventNotServed
+	}
+	content := publicContent(listing.Page)
+	host := *page.host
+	content.Host, content.RegistrationURL = &host, listing.RegistrationURL
+	return content, nil
+}
+
+// refreshPages checks the project of each open event no one configured that is
+// due, one at a time, so a request never waits for one. It reads nothing until
+// both the event list and the event map are read.
+func (r *Resolver) refreshPages(ctx context.Context) {
+	if r.pageProjects == nil || !r.eventMap.read() {
+		return
+	}
+	r.mu.Lock()
+	list := r.list
+	r.mu.Unlock()
+	if !list.read {
+		return
+	}
+	pages := map[string]pageHost{}
+	served := 0
+	for _, listing := range list.byID {
+		if ctx.Err() != nil {
+			return
+		}
+		uid, ok := r.eventMap.EventUID(listing.ID)
+		if !ok || r.configured(listing.ID) || !openForPublicPage(listing, r.now()) {
+			continue
+		}
+		sfid, ok := r.eventMap.ProjectSFID(uid)
+		if !ok {
+			continue
+		}
+		r.mu.Lock()
+		page, held := r.pages[uid]
+		r.mu.Unlock()
+		if !held || page.sfid != sfid || !r.now().Before(page.due) {
+			page = r.checkPage(ctx, sfid)
+		}
+		pages[uid] = page
+		if page.host != nil {
+			served++
+		}
+	}
+	r.mu.Lock()
+	changed := !r.pagesRead || served != countPages(r.pages)
+	r.pages, r.pagesRead = pages, true
+	r.mu.Unlock()
+	if changed {
+		slog.InfoContext(ctx, "public event pages read", "listed", len(list.byID), "served", served,
+			"project_not_public", len(pages)-served)
+	}
+}
+
+// checkPage reads the public host of the project. One not found public is
+// tried again after linkCodeRetry when its ID could not be read, else after
+// publicTTL.
+func (r *Resolver) checkPage(ctx context.Context, sfid string) pageHost {
+	uid, ok := r.pageProjects.UIDForSFID(ctx, sfid)
+	if !ok {
+		return pageHost{sfid: sfid, due: r.now().Add(linkCodeRetry)}
+	}
+	page := pageHost{sfid: sfid, due: r.now().Add(publicTTL)}
+	if host, ok := r.pageProjects.Host(ctx, uid); ok {
+		page.host = &host
+	}
+	return page
+}
+
+func countPages(pages map[string]pageHost) int {
+	n := 0
+	for _, p := range pages {
+		if p.host != nil {
+			n++
+		}
+	}
+	return n
+}

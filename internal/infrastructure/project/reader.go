@@ -25,6 +25,9 @@ const requestTimeout = 5 * time.Second
 // whose lines are separated by newlines.
 var uidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
+// sfidPattern is a Salesforce ID, the only thing written into a mapping key.
+var sfidPattern = regexp.MustCompile(`^[A-Za-z0-9]{15,18}$`)
+
 // Requester sends a NATS request and waits for its reply.
 type Requester interface {
 	RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error)
@@ -66,6 +69,21 @@ func (r *Reader) Host(ctx context.Context, projectUID string) (Host, bool) {
 		host.Parent = r.attribute(ctx, constants.ProjectGetNameSubject, parent)
 	}
 	return host, true
+}
+
+// UIDForSFID returns the UID of the project with the Salesforce ID, false
+// when it has none or it cannot be read.
+func (r *Reader) UIDForSFID(ctx context.Context, sfid string) (string, bool) {
+	if !sfidPattern.MatchString(sfid) {
+		return "", false
+	}
+	reply, ok := r.request(ctx, constants.V1MappingSubject, "project.sfid."+sfid)
+	reply = strings.TrimSpace(reply)
+	// An unknown ID answers empty and a failure "error: ...".
+	if !ok || !uidPattern.MatchString(reply) {
+		return "", false
+	}
+	return reply, true
 }
 
 // public reports whether the anonymous user may view the project. The project

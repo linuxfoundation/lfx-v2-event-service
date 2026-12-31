@@ -65,6 +65,9 @@ type PublicEvent struct {
 	Price *Fee
 	// Host is nil when the event names no project an anonymous visitor may see.
 	Host *project.Host
+	// RegistrationURL is the event's Cvent registration page, set only for an
+	// event no one configured, which has no registration of its own here.
+	RegistrationURL string
 }
 
 // publicEntry is one event's content as last read; open is false when Cvent
@@ -91,7 +94,10 @@ func (r *Resolver) ReadPublicWith(reader PublicReader, hosts HostReader) *Resolv
 func (r *Resolver) Public(key string) (PublicEvent, error) {
 	uid, _, ok := r.events.Open(key)
 	if !ok {
-		return PublicEvent{}, ErrEventNotServed
+		if _, configured := r.events.ServedAs(key); configured {
+			return PublicEvent{}, ErrEventNotServed
+		}
+		return r.publicPage(key)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -113,13 +119,14 @@ func (r *Resolver) Public(key string) (PublicEvent, error) {
 // falls due, until ctx ends. A failed read keeps the content read before and
 // is tried again after retryAfter.
 func (r *Resolver) RunPublic(ctx context.Context) {
-	if r.publicReader == nil {
+	if r.publicReader == nil && r.pageProjects == nil {
 		return
 	}
 	ticker := time.NewTicker(linkCodeRetry)
 	defer ticker.Stop()
 	for {
 		r.refreshPublic(ctx)
+		r.refreshPages(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -130,6 +137,9 @@ func (r *Resolver) RunPublic(ctx context.Context) {
 
 // refreshPublic reads the events that are due, one at a time.
 func (r *Resolver) refreshPublic(ctx context.Context) {
+	if r.publicReader == nil {
+		return
+	}
 	for _, e := range r.events.CventEvents() {
 		if ctx.Err() != nil {
 			return

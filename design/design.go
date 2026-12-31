@@ -767,7 +767,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Pattern("^[A-Za-z0-9]{1,32}$")
 				dsl.Example("5czt8h")
 			})
-			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug; for an "+
+				"event it is not configured with, the LFX event ID or the code of its Cvent web link", func() {
 				dsl.MaxLength(200)
 				dsl.Example("test-one-page-form-2027")
 			})
@@ -797,10 +798,11 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 	})
 
 	dsl.Method("get-public-event", func() {
-		dsl.Description("What anyone may read about an open event this service serves: configured, enabled, not " +
-			"restricted and Active in Cvent. It needs no signed-in user and holds nothing about people, " +
-			"registrations or codes. It is answered from content read from Cvent in the background, about every " +
-			"15 minutes, so a request never calls Cvent.")
+		dsl.Description("What anyone may read about an open event: one this service serves (configured, enabled, not " +
+			"restricted and Active in Cvent), or any other open, public event of the Cvent account whose LFX " +
+			"project is public. It needs no signed-in user and holds nothing about people, registrations or " +
+			"codes. It is answered from content read in the background, about every 15 minutes, so a request " +
+			"never calls Cvent.")
 		dsl.Payload(func() {
 			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
 				dsl.MaxLength(200)
@@ -1510,6 +1512,8 @@ var PublicEvent = dsl.Type("PublicEvent", func() {
 	dsl.Attribute("currency", dsl.String, "ISO 4217 currency of price_from")
 	dsl.Attribute("registration_closes", dsl.String, "When Cvent closes registration, ISO 8601")
 	dsl.Attribute("website_url", dsl.String, "The event's Cvent summary page")
+	dsl.Attribute("registration_url", dsl.String, "The event's Cvent registration page, only for an event this "+
+		"service has no registration of its own for")
 	dsl.Required("slug", "name")
 })
 
