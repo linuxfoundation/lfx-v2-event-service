@@ -73,6 +73,10 @@ func TestPublicEventResponseOmitsAbsentFields(t *testing.T) {
 	_, body = getPublic(t, publicEvents{event: registration.PublicEvent{Name: "Event",
 		Price: &registration.Fee{Currency: "USD"}}})
 	assert.Equal(t, 0.0, body["price_from"], "free is a price")
+
+	_, body = getPublic(t, publicEvents{event: registration.PublicEvent{Name: "Event",
+		RegistrationURL: "https://register.linuxfoundation.org/d/abc"}})
+	assert.Equal(t, "https://register.linuxfoundation.org/d/abc", body["registration_url"])
 }
 
 func TestPublicEventErrors(t *testing.T) {

@@ -39,6 +39,14 @@ type Event struct {
 	RegistrationCloses string
 	// SummaryURL is the event's Cvent summary page.
 	SummaryURL string
+	// EventStatus is where the event is in time, or that it was cancelled or
+	// deleted, such as "Upcoming"; Status is its registration status.
+	EventStatus string
+	// SecurityLevel is who may register: "Public", "Private" or
+	// "Public and Private".
+	SecurityLevel string
+	// TestMode says Cvent holds the event in test mode.
+	TestMode bool
 }
 
 // EventStatusActive is the only event status observed for an event that takes
@@ -58,6 +66,9 @@ type EventListing struct {
 	// Test says the Event team marked the event a test event, with its
 	// "Test Event" custom field set to "Yes".
 	Test bool
+	// Page holds what the event's public page shows, as the list gives it;
+	// nil when the item has no title or its fields cannot be read.
+	Page *Event
 }
 
 // Venue is where an event takes place.

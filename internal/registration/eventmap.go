@@ -56,6 +56,11 @@ type EventMap struct {
 	// byEvent is byCvent the other way, for the LFX events the table gives
 	// exactly one Cvent event.
 	byEvent map[string]string
+	// projects holds each LFX event's project, by LFX event ID, for those
+	// whose rows name exactly one.
+	projects map[string]string
+	// named holds every LFX event ID the rows name, those left out included.
+	named map[string]bool
 	// readAt is when the map was last read; zero until it is.
 	readAt time.Time
 }
@@ -89,6 +94,38 @@ func (m *EventMap) CventEventID(eventUID string) (string, bool) {
 	defer m.mu.RUnlock()
 	cventID, ok := m.byEvent[eventUID]
 	return cventID, ok
+}
+
+// ProjectSFID returns the Salesforce ID of the LFX event's project: false
+// until the map is first read, and when its rows name none or several.
+func (m *EventMap) ProjectSFID(eventUID string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	sfid, ok := m.projects[eventUID]
+	return sfid, ok
+}
+
+// names says whether the table has the LFX event ID, whether or not it maps it.
+func (m *EventMap) names(eventUID string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.named[eventUID]
+}
+
+// read says whether the map was ever read.
+func (m *EventMap) read() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return !m.readAt.IsZero()
 }
 
 // Run reads the map at once, then every interval, until ctx ends. A failed
@@ -127,10 +164,15 @@ func (m *EventMap) Refresh(ctx context.Context) error {
 	}
 	byCvent, report := buildEventMap(rows)
 	byEvent := reverseEventMap(rows, byCvent)
+	projects := eventProjects(rows)
+	named := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		named[strings.TrimSpace(r.EventUID)] = true
+	}
 	m.mu.Lock()
 	first := m.readAt.IsZero()
 	changed := !maps.Equal(byCvent, m.byCvent)
-	m.byCvent, m.byEvent, m.readAt = byCvent, byEvent, m.now()
+	m.byCvent, m.byEvent, m.projects, m.named, m.readAt = byCvent, byEvent, projects, named, m.now()
 	m.mu.Unlock()
 	level := slog.LevelDebug
 	if first || changed {
@@ -171,6 +213,27 @@ func reverseEventMap(rows []snowflake.EventMapping, byCvent map[string]string) m
 		}
 	}
 	return byEvent
+}
+
+// eventProjects maps each LFX event to the project its rows name, leaving
+// out an event whose rows name several.
+func eventProjects(rows []snowflake.EventMapping) map[string]string {
+	projects := make(map[string]string, len(rows))
+	several := map[string]bool{}
+	for _, r := range rows {
+		uid, sfid := strings.TrimSpace(r.EventUID), strings.TrimSpace(r.ProjectSFID)
+		if sfid == "" {
+			continue
+		}
+		if held, ok := projects[uid]; ok && held != sfid {
+			several[uid] = true
+		}
+		projects[uid] = sfid
+	}
+	for uid := range several {
+		delete(projects, uid)
+	}
+	return projects
 }
 
 // eventMapReport counts the rows left out of the map.

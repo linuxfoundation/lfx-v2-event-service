@@ -1552,12 +1552,12 @@ paths:
             tags:
                 - lfx_v2_event_service
             summary: get-public-event lfx_v2_event_service
-            description: 'What anyone may read about an open event this service serves: configured, enabled, not restricted and Active in Cvent. It needs no signed-in user and holds nothing about people, registrations or codes. It is answered from content read from Cvent in the background, about every 15 minutes, so a request never calls Cvent.'
+            description: 'What anyone may read about an open event: one this service serves (configured, enabled, not restricted and Active in Cvent), or any other open, public event of the Cvent account whose LFX project is public. It needs no signed-in user and holds nothing about people, registrations or codes. It is answered from content read in the background, about every 15 minutes, so a request never calls Cvent.'
             operationId: lfx_v2_event_service#get-public-event
             parameters:
                 - name: slug
                   in: path
-                  description: A key the service is configured with, such as the event's slug
+                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
                   required: true
                   type: string
                   maxLength: 200
@@ -4424,6 +4424,10 @@ definitions:
                 type: string
                 description: When Cvent closes registration, ISO 8601
                 example: Qui ipsa illum corporis.
+            registration_url:
+                type: string
+                description: The event's Cvent registration page, only for an event this service has no registration of its own for
+                example: Debitis velit assumenda voluptas ut.
             slug:
                 type: string
                 description: The slug asked for
@@ -4462,6 +4466,7 @@ definitions:
             name: Qui neque velit nihil sint.
             price_from: 0.06887599965575672
             registration_closes: Qui ipsa illum corporis.
+            registration_url: Debitis velit assumenda voluptas ut.
             slug: test-one-page-form-2027
             start: Ex laborum odio et debitis non sint.
             timezone: Neque voluptas beatae quia aut qui.

@@ -520,6 +520,9 @@ type GetPublicEventResponseBody struct {
 	RegistrationCloses *string `form:"registration_closes,omitempty" json:"registration_closes,omitempty" xml:"registration_closes,omitempty"`
 	// The event's Cvent summary page
 	WebsiteURL *string `form:"website_url,omitempty" json:"website_url,omitempty" xml:"website_url,omitempty"`
+	// The event's Cvent registration page, only for an event this service has no
+	// registration of its own for
+	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
 }
 
 // CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -4309,6 +4312,7 @@ func NewGetPublicEventPublicEventOK(body *GetPublicEventResponseBody) *lfxv2even
 		Currency:           body.Currency,
 		RegistrationCloses: body.RegistrationCloses,
 		WebsiteURL:         body.WebsiteURL,
+		RegistrationURL:    body.RegistrationURL,
 	}
 	if body.Host != nil {
 		v.Host = unmarshalPublicEventHostResponseBodyToLfxv2eventservicePublicEventHost(body.Host)

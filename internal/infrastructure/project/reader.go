@@ -7,6 +7,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -24,6 +25,9 @@ const requestTimeout = 5 * time.Second
 // uidPattern is a project UID. Nothing else is written into an access check,
 // whose lines are separated by newlines.
 var uidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// sfidPattern is a Salesforce ID, the only thing written into a mapping key.
+var sfidPattern = regexp.MustCompile(`^[A-Za-z0-9]{15,18}$`)
 
 // Requester sends a NATS request and waits for its reply.
 type Requester interface {
@@ -46,45 +50,88 @@ type Reader struct {
 // NewReader returns a Reader that sends its requests on nc.
 func NewReader(nc Requester) *Reader { return &Reader{nc: nc} }
 
+// ErrNotPublic means an anonymous visitor may not see the project.
+var ErrNotPublic = errors.New("project is not public")
+
+// errNotRead means the project could not be read; the cause is logged.
+var errNotRead = errors.New("project not read")
+
 // Host returns the project's name, logo and parent name, and false unless an
 // anonymous visitor may see the project. The parent is checked separately.
 // Every failure omits what it was reading.
 func (r *Reader) Host(ctx context.Context, projectUID string) (Host, bool) {
-	if !r.public(ctx, projectUID) {
-		return Host{}, false
+	host, err := r.PublicHost(ctx, projectUID)
+	return host, err == nil
+}
+
+// PublicHost is Host telling a project that is not public, ErrNotPublic, from
+// one that cannot be read now.
+func (r *Reader) PublicHost(ctx context.Context, projectUID string) (Host, error) {
+	public, err := r.public(ctx, projectUID)
+	switch {
+	case err != nil:
+		return Host{}, err
+	case !public:
+		return Host{}, ErrNotPublic
 	}
 	host := Host{Name: r.attribute(ctx, constants.ProjectGetNameSubject, projectUID)}
 	if host.Name == "" {
-		return Host{}, false
+		return Host{}, errNotRead
 	}
 	logo := r.attribute(ctx, constants.ProjectGetLogoSubject, projectUID)
 	if u, err := url.Parse(logo); err == nil && u.Scheme == "https" && u.Host != "" {
 		host.LogoURL = logo
 	}
 	parent := r.attribute(ctx, constants.ProjectGetParentUIDSubject, projectUID)
-	if r.public(ctx, parent) {
+	if public, err := r.public(ctx, parent); err == nil && public {
 		host.Parent = r.attribute(ctx, constants.ProjectGetNameSubject, parent)
 	}
-	return host, true
+	return host, nil
+}
+
+// UIDForSFID returns the UID of the project with the Salesforce ID. It fails
+// with ErrNotPublic when there is none, and otherwise when it cannot be read
+// now.
+func (r *Reader) UIDForSFID(ctx context.Context, sfid string) (string, error) {
+	if !sfidPattern.MatchString(sfid) {
+		return "", ErrNotPublic
+	}
+	reply, ok := r.request(ctx, constants.V1MappingSubject, "project.sfid."+sfid)
+	if !ok {
+		return "", errNotRead
+	}
+	reply = strings.TrimSpace(reply)
+	// An unknown ID answers empty, a deleted one "error: mapping_tombstoned"
+	// and a failure another "error: ...".
+	switch {
+	case reply == "", reply == "error: mapping_tombstoned":
+		return "", ErrNotPublic
+	case !uidPattern.MatchString(reply):
+		return "", errNotRead
+	}
+	return reply, nil
 }
 
 // public reports whether the anonymous user may view the project. The project
 // service publishes that grant only for a project it holds as public.
-func (r *Reader) public(ctx context.Context, projectUID string) bool {
+func (r *Reader) public(ctx context.Context, projectUID string) (bool, error) {
 	if !uidPattern.MatchString(projectUID) {
-		return false
+		return false, nil
 	}
 	check := "project:" + projectUID + "#viewer@user:" + constants.AnonymousPrincipal
 	reply, ok := r.request(ctx, constants.AccessCheckSubject, check)
 	if !ok {
-		return false
+		return false, errNotRead
 	}
 	for _, line := range strings.Split(reply, "\n") {
-		if line == check+"\ttrue" {
-			return true
+		switch line {
+		case check + "\ttrue":
+			return true, nil
+		case check + "\tfalse":
+			return false, nil
 		}
 	}
-	return false
+	return false, errNotRead
 }
 
 // attribute reads one project attribute; empty when it cannot be read.

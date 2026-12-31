@@ -132,11 +132,12 @@ type Service interface {
 	// impersonated session may use it, and it is not rate-limited, since its Cvent
 	// reads do not grow with requests.
 	ResolveEvent(context.Context, *ResolveEventPayload) (res *EventIdentity, err error)
-	// What anyone may read about an open event this service serves: configured,
-	// enabled, not restricted and Active in Cvent. It needs no signed-in user and
-	// holds nothing about people, registrations or codes. It is answered from
-	// content read from Cvent in the background, about every 15 minutes, so a
-	// request never calls Cvent.
+	// What anyone may read about an open event: one this service serves
+	// (configured, enabled, not restricted and Active in Cvent), or any other
+	// open, public event of the Cvent account whose LFX project is public. It
+	// needs no signed-in user and holds nothing about people, registrations or
+	// codes. It is answered from content read in the background, about every 15
+	// minutes, so a request never calls Cvent.
 	GetPublicEvent(context.Context, *GetPublicEventPayload) (res *PublicEvent, err error)
 	// Issue a Cvent discount code to a company (#145). Only when company codes are
 	// on; 404 otherwise. Heimdall admits only who may issue codes. The service
@@ -793,7 +794,8 @@ type GetMyRegistrationPayload struct {
 // GetPublicEventPayload is the payload type of the lfx_v2_event_service
 // service get-public-event method.
 type GetPublicEventPayload struct {
-	// A key the service is configured with, such as the event's slug
+	// A key the service is configured with, such as the event's slug; for an event
+	// it is not configured with, the LFX event ID or the code of its Cvent web link
 	Slug string
 }
 
@@ -989,6 +991,9 @@ type PublicEvent struct {
 	RegistrationCloses *string
 	// The event's Cvent summary page
 	WebsiteURL *string
+	// The event's Cvent registration page, only for an event this service has no
+	// registration of its own for
+	RegistrationURL *string
 }
 
 type PublicEventHost struct {

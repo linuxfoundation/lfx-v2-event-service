@@ -13,7 +13,7 @@ import (
 // Its text never changes: Snowflake answers a statement it ran before, on a
 // table not changed since, from its result cache, without resuming the
 // warehouse, so frequent reads cost nothing while the table is unchanged.
-const eventMappingStatement = "SELECT ID, EXTERNAL_ID, IS_TEST " +
+const eventMappingStatement = "SELECT ID, EXTERNAL_ID, IS_TEST, PROJECT_ID " +
 	"FROM FIVETRAN_INGEST.SFDC_CONNECTOR_PROD_PLATFORM.EVENT " +
 	"WHERE SOURCE = 'cvent' AND NOT COALESCE(_FIVETRAN_DELETED, FALSE)"
 
@@ -26,6 +26,9 @@ type EventMapping struct {
 	CventEventID string
 	// Test says the platform marks the event a test event.
 	Test bool
+	// ProjectSFID is the Salesforce ID of the event's project, empty when the
+	// table names none.
+	ProjectSFID string
 }
 
 // Querier runs a statement.
@@ -51,11 +54,11 @@ func (t *EventTable) EventMappings(ctx context.Context) ([]EventMapping, error) 
 	}
 	out := make([]EventMapping, 0, len(rows))
 	for i, row := range rows {
-		if len(row) != 3 {
-			return nil, fmt.Errorf("snowflake: event row %d has %d columns, want 3", i, len(row))
+		if len(row) != 4 {
+			return nil, fmt.Errorf("snowflake: event row %d has %d columns, want 4", i, len(row))
 		}
 		out = append(out, EventMapping{EventUID: value(row[0]), CventEventID: value(row[1]),
-			Test: strings.EqualFold(value(row[2]), "true")})
+			Test: strings.EqualFold(value(row[2]), "true"), ProjectSFID: value(row[3])})
 	}
 	return out, nil
 }

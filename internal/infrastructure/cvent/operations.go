@@ -19,48 +19,46 @@ import (
 // call depends on is reported as ReasonBadResponse rather than guessed at;
 // in particular a price is never assumed to be free.
 
-// GetEvent reads an event.
-func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
-	if !IsID(eventID) {
-		return nil, fail(ReasonInvalidInput, 0)
-	}
-	var raw struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Code     string `json:"code"`
-		Start    string `json:"start"`
-		End      string `json:"end"`
-		Status   string `json:"status"`
-		Timezone string `json:"timezone"`
-		// Description and CloseAfter are named as in Cvent's published
-		// Events API schema; either may be absent.
-		Description string `json:"description"`
-		CloseAfter  string `json:"closeAfter"`
-		Venues      []struct {
-			Name    string `json:"name"`
-			Address struct {
-				Address1    string `json:"address1"`
-				Address2    string `json:"address2"`
-				City        string `json:"city"`
-				RegionCode  string `json:"regionCode"`
-				PostalCode  string `json:"postalCode"`
-				Country     string `json:"country"`
-				CountryCode string `json:"countryCode"`
-			} `json:"address"`
-		} `json:"venues"`
-		Links map[string]struct {
-			Href string `json:"href"`
-		} `json:"_links"`
-	}
-	if err := c.get(ctx, "/events/"+url.PathEscape(eventID), &raw); err != nil {
-		return nil, err
-	}
-	if raw.ID == "" || raw.Title == "" {
-		return nil, fail(ReasonBadResponse, 0)
-	}
+// rawEvent is an event as Cvent gives it, alone or in the event list.
+type rawEvent struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Code     string `json:"code"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	Status   string `json:"status"`
+	Timezone string `json:"timezone"`
+	// Description and CloseAfter are named as in Cvent's published
+	// Events API schema; either may be absent.
+	Description string `json:"description"`
+	CloseAfter  string `json:"closeAfter"`
+	Venues      []struct {
+		Name    string `json:"name"`
+		Address struct {
+			Address1    string `json:"address1"`
+			Address2    string `json:"address2"`
+			City        string `json:"city"`
+			RegionCode  string `json:"regionCode"`
+			PostalCode  string `json:"postalCode"`
+			Country     string `json:"country"`
+			CountryCode string `json:"countryCode"`
+		} `json:"address"`
+	} `json:"venues"`
+	// EventStatus, SecurityLevel and TestMode are named as in the same
+	// schema; an absent one is read as empty.
+	EventStatus   string `json:"eventStatus"`
+	SecurityLevel string `json:"registrationSecurityLevel"`
+	TestMode      bool   `json:"testMode"`
+	Links         map[string]struct {
+		Href string `json:"href"`
+	} `json:"_links"`
+}
+
+func (raw *rawEvent) event() *Event {
 	e := &Event{ID: raw.ID, Name: raw.Title, Code: raw.Code, StartDate: raw.Start, EndDate: raw.End, Status: raw.Status,
 		Timezone: raw.Timezone, Description: raw.Description, RegistrationCloses: raw.CloseAfter,
-		SummaryURL: raw.Links["summary"].Href}
+		SummaryURL:  raw.Links["summary"].Href,
+		EventStatus: raw.EventStatus, SecurityLevel: raw.SecurityLevel, TestMode: raw.TestMode}
 	e.LinkCode = eventLinkCode(raw.Links)
 	if len(raw.Venues) > 0 {
 		v := raw.Venues[0]
@@ -71,7 +69,22 @@ func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
 		e.Venue = Venue{Name: v.Name, City: v.Address.City, Address1: v.Address.Address1, Address2: v.Address.Address2,
 			RegionCode: v.Address.RegionCode, PostalCode: v.Address.PostalCode, Country: country}
 	}
-	return e, nil
+	return e
+}
+
+// GetEvent reads an event.
+func (c *Client) GetEvent(ctx context.Context, eventID string) (*Event, error) {
+	if !IsID(eventID) {
+		return nil, fail(ReasonInvalidInput, 0)
+	}
+	var raw rawEvent
+	if err := c.get(ctx, "/events/"+url.PathEscape(eventID), &raw); err != nil {
+		return nil, err
+	}
+	if raw.ID == "" || raw.Title == "" {
+		return nil, fail(ReasonBadResponse, 0)
+	}
+	return raw.event(), nil
 }
 
 // eventListPageSize is the page size of the event list, Cvent's largest.
@@ -122,6 +135,11 @@ func (c *Client) ListEvents(ctx context.Context) ([]EventListing, error) {
 			if strings.EqualFold(strings.TrimSpace(f.Name), testEventField) && hasYes(f.Value) {
 				e.Test = true
 			}
+		}
+		// Read apart, so a field only the page needs never fails the list.
+		var page rawEvent
+		if json.Unmarshal(item, &page) == nil && page.Title != "" {
+			e.Page = page.event()
 		}
 		events = append(events, e)
 	}

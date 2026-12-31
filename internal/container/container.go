@@ -241,6 +241,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		}
 		eventMap = resolver.MapEvents(snowflake.NewEventTable(client))
 	}
+	// Every open event of the account has a public page when its LFX event is
+	// known, from the event map, and the event list is read in the background.
+	publicPages := eventMap != nil && backgroundClient != nil
+	if publicPages {
+		resolver.ServeEveryEvent(project.NewReader(natsClient.Conn()))
+	}
 	svcImpl.WithEventResolver(resolver)
 	svcImpl.WithEventDetails(resolver)
 	svcImpl.WithPublicEvents(resolver)
@@ -266,7 +272,7 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	}
 	var codes *companycodes.Codes
 	var codePublisher *companycodes.Publisher
-	var readEventList bool
+	readEventList := publicPages
 	switch {
 	case cfg.CompanyCodes && apiRegistrar != nil:
 		// A missing bucket stops startup, like a missing state bucket.
