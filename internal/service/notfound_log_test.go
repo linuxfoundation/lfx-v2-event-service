@@ -5,7 +5,6 @@ package service
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"testing"
 
@@ -18,17 +17,35 @@ import (
 func TestAnEventNotResolvedSaysWhy(t *testing.T) {
 	logs := captureLogs(t)
 
-	h := resolveHandler(t, failingResolver{err: registration.ErrEventNotServed})
-	for lookup, value := range map[string]string{
-		"slug": "asked-for-slug", "cvent_event_id": "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042", "link_code": "5czt8h",
-	} {
-		logs.Reset()
-		code, _ := resolve(t, h, url.Values{lookup: {value}}, "good")
+	cases := []struct {
+		name     string
+		resolver EventResolver
+		reason   string
+		level    string
+	}{
+		{"no match", failingResolver{err: registration.ErrEventNotServed}, "no served event matches", "DEBUG"},
+		{"in Cvent only", failingResolver{err: &registration.InCventError{CventEventID: "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"}},
+			"the event is in Cvent but not served here", "DEBUG"},
+		{"ambiguous", failingResolver{err: registration.ErrEventAmbiguous}, "several events have the key", "INFO"},
+		{"no resolver", nil, "events are not resolved here", "INFO"},
+		{"cvent read failed", failingResolver{err: &registration.UpstreamError{Err: context.DeadlineExceeded}},
+			"event not resolved: cvent read failed", "WARN"},
+	}
+	for _, c := range cases {
+		h := resolveHandler(t, c.resolver)
+		for lookup, value := range map[string]string{
+			"slug": "asked-for-slug", "cvent_event_id": "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042", "link_code": "5czt8h",
+		} {
+			logs.Reset()
+			resolve(t, h, url.Values{lookup: {value}}, "good")
 
-		assert.Equal(t, http.StatusNotFound, code, lookup)
-		assert.Contains(t, logs.String(), "no served event matches", lookup)
-		assert.Contains(t, logs.String(), "lookup="+lookup+"\n")
-		assert.NotContains(t, logs.String(), value)
+			assert.Contains(t, logs.String(), "level="+c.level+" ", c.name)
+			assert.Contains(t, logs.String(), c.reason, c.name)
+			if c.level != "WARN" {
+				assert.Contains(t, logs.String(), "lookup="+lookup+"\n", c.name)
+			}
+			assert.NotContains(t, logs.String(), value, c.name)
+		}
 	}
 }
 

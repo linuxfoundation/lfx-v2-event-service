@@ -943,3 +943,19 @@ func TestTheBackgroundEventListKeepsTheListAndStopsItsRead(t *testing.T) {
 		t.Fatal("the loop did not stop its read")
 	}
 }
+
+func TestAKeySeveralEventsClaimIsAmbiguous(t *testing.T) {
+	h := newResolveHarness(t)
+	h.reader.setList(accountEvents(), nil)
+	ctx := context.Background()
+
+	_, err := h.r.ByCventEventID(ctx, sharedC)
+	assert.ErrorIs(t, err, ErrEventAmbiguous, "a Cvent event of configured events")
+	for name, code := range map[string]string{"two events": "f0f0f0", "a Cvent event of configured events": "c0c0c0"} {
+		_, err = h.r.ByLinkCode(ctx, code)
+		assert.ErrorIs(t, err, ErrEventAmbiguous, name)
+		assert.ErrorIs(t, err, ErrEventNotServed, "answered as not served: %s", name)
+	}
+	_, err = h.r.ByLinkCode(ctx, "zzzzzz")
+	assert.NotErrorIs(t, err, ErrEventAmbiguous)
+}

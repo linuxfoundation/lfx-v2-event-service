@@ -6,6 +6,7 @@ package registration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -18,6 +19,10 @@ import (
 
 // ErrEventNotServed means no event this service serves matches.
 var ErrEventNotServed = errors.New("event is not served")
+
+// ErrEventAmbiguous means several events claim the key, so which one was
+// meant cannot be told. It is ErrEventNotServed.
+var ErrEventAmbiguous = fmt.Errorf("several events have the key: %w", ErrEventNotServed)
 
 // InCventError means the event is one of the Cvent account's, but no event
 // this service serves: the client sends the person to its Cvent
@@ -219,7 +224,11 @@ func (r *Resolver) ByCventEventID(ctx context.Context, cventEventID string) (Ide
 	if uid, ok := r.events.EventForCvent(cventEventID); ok {
 		return r.identity(uid), nil
 	}
-	if r.cvent == nil || r.configured(cventEventID) {
+	// Configured, yet of no one event: several have it.
+	if r.configured(cventEventID) {
+		return Identity{}, ErrEventAmbiguous
+	}
+	if r.cvent == nil {
 		return Identity{}, ErrEventNotServed
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
@@ -310,7 +319,7 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 	// A clash or a match in the list as last read is answered at once,
 	// without waiting for the configured events' reads.
 	if shared(list) {
-		return Identity{}, ErrEventNotServed
+		return Identity{}, ErrEventAmbiguous
 	}
 	if listing, ok := find(list); ok {
 		return r.fromList(listing)
@@ -333,7 +342,7 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 		case <-listRead:
 			listRead = nil
 			if shared(read.list) {
-				return Identity{}, ErrEventNotServed
+				return Identity{}, ErrEventAmbiguous
 			}
 			if listing, ok := find(read.list); ok {
 				return r.fromList(listing)
@@ -341,7 +350,7 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 		case o := <-configured:
 			if o.err == nil {
 				if shared(latest()) {
-					return Identity{}, ErrEventNotServed
+					return Identity{}, ErrEventAmbiguous
 				}
 				return o.id, nil
 			}
@@ -350,7 +359,7 @@ func (r *Resolver) ByLinkCode(ctx context.Context, code string) (Identity, error
 			case found:
 				return r.fromList(listing)
 			case shared(latest()):
-				return Identity{}, ErrEventNotServed
+				return Identity{}, ErrEventAmbiguous
 			case errors.Is(o.err, ErrEventNotServed) && listErr != nil:
 				return Identity{}, &UpstreamError{Err: listErr}
 			}
@@ -523,6 +532,9 @@ func (r *Resolver) configured(cventEventID string) bool {
 func (r *Resolver) fromList(e cvent.EventListing) (Identity, error) {
 	if uid, ok := r.events.EventForCvent(e.ID); ok {
 		return r.identity(uid), nil
+	}
+	if r.configured(e.ID) {
+		return Identity{}, ErrEventAmbiguous
 	}
 	if !r.openInCvent(e) {
 		return Identity{}, ErrEventNotServed
