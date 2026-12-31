@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func TestOpenForPublicPage(t *testing.T) {
 		"cancelled":                  {func(e *cvent.EventListing) { e.Page.EventStatus = "Cancelled" }, false},
 		"deleted":                    {func(e *cvent.EventListing) { e.Page.EventStatus = "Deleted" }, false},
 		"archived":                   {func(e *cvent.EventListing) { e.Page.EventStatus = "Archived" }, false},
+		"event status unknown":       {func(e *cvent.EventListing) { e.Page.EventStatus = "" }, false},
 		"test field":                 {func(e *cvent.EventListing) { e.Test = true }, false},
 		"test mode":                  {func(e *cvent.EventListing) { e.Page.TestMode = true }, false},
 		"do not use":                 {func(e *cvent.EventListing) { e.Page.Name = "DO NOT USE - template" }, false},
@@ -68,6 +70,7 @@ func TestOpenForPublicPage(t *testing.T) {
 // pageProjects maps SFIDs to project UIDs and says which are public.
 type pageProjects struct {
 	public bool
+	err    error
 	calls  int
 }
 
@@ -76,9 +79,15 @@ func (p *pageProjects) UIDForSFID(_ context.Context, sfid string) (string, bool)
 	return publicProject, sfid == pageProject
 }
 
-func (p *pageProjects) Host(context.Context, string) (project.Host, bool) {
+func (p *pageProjects) PublicHost(context.Context, string) (project.Host, error) {
 	p.calls++
-	return project.Host{Name: "Test Project"}, p.public
+	switch {
+	case p.err != nil:
+		return project.Host{}, p.err
+	case !p.public:
+		return project.Host{}, project.ErrNotPublic
+	}
+	return project.Host{Name: "Test Project"}, nil
 }
 
 type pageHarness struct {
@@ -193,4 +202,28 @@ func TestAPublicPageFollowsTheListAndTheProject(t *testing.T) {
 	h.now = h.now.Add(publicMaxAge)
 	_, err = h.r.Public("lfPage")
 	assert.ErrorIs(t, err, ErrPublicNotRead, "a list too old to trust is not served")
+}
+
+func TestAConfiguredEventHasNoPublicPageByAnyOtherKey(t *testing.T) {
+	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")},
+		[]snowflake.EventMapping{{EventUID: "lfx-a", CventEventID: pageEvent, ProjectSFID: pageProject}})
+	h.refresh(t)
+	for _, key := range []string{"p1p1p1", "lfx-a"} {
+		_, err := h.r.Public(key)
+		assert.ErrorIs(t, err, ErrEventNotServed, "configured as lfx-a with another Cvent event: %s", key)
+	}
+}
+
+func TestAProjectThatCannotBeReadIsTriedAgainSoon(t *testing.T) {
+	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows())
+	h.projects.err = errors.New("timeout")
+	h.refresh(t)
+	_, err := h.r.Public("lfPage")
+	assert.ErrorIs(t, err, ErrPublicNotRead, "not known to be public, and not said to be absent")
+
+	h.projects.err = nil
+	h.now = h.now.Add(linkCodeRetry)
+	h.r.refreshPages(t.Context())
+	_, err = h.r.Public("lfPage")
+	assert.NoError(t, err)
 }

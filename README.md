@@ -806,15 +806,15 @@ With the flag on, the service logs a warning at startup, naming scopes and nothi
 
 **Which events.** All of:
 
-- Cvent: registration status `Active`; event status not `Cancelled`, `Deleted` or `Archived`; `registrationSecurityLevel` `Public` or `Public and Private`; a registration web link; ended no more than 30 days ago.
+- Cvent: registration status `Active`; event status `Upcoming`, `Ongoing` or `Completed`; `registrationSecurityLevel` `Public` or `Public and Private`; a registration web link; ended no more than 30 days ago.
 - Not a test event: no `Test Event` custom field of `Yes`, not in test mode, no "do not use" in its title, not `IS_TEST` in the platform table.
-- Not configured here under any key, enabled or not.
+- Not configured here, by LFX event ID, key or Cvent event, enabled or not.
 - The [event map](#event-map) gives it an LFX event, and that event's row names one project (`PROJECT_ID`).
 - The project is public: its v2 UID is read from lfx-v1-sync-helper (`lfx.lookup_v1_mapping`, `project.sfid.<id>`), then checked with fga-sync like the host of a configured event.
 
 Anything Cvent or the platform does not say counts against the event.
 
-**No added Cvent calls.** The content comes from the event list this service already reads every 15 minutes, so a request never calls Cvent, however many miss. No price is given: that would cost two reads per event. Projects are checked in the background, again every 15 minutes (one not yet mapped after 1 minute). Until the list, the map and the projects are first read, and when the list is over 24 hours old, the answer is `503`. It is on whenever the event map is on and the background Cvent client is configured, which also turns on the background event list read.
+**No added Cvent calls.** The content comes from the event list this service already reads every 15 minutes, so a request never calls Cvent, however many miss. No price is given: that would cost two reads per event. Projects are checked in the background, again every 15 minutes. A project that cannot be read answers `503` and is tried again after 1 minute. Until the list, the map and the projects are first read, and when the list is over 24 hours old, the answer is `503`. It is on whenever the event map is on and the background Cvent client is configured, which also turns on the background event list read.
 
 ## Company codes
 

@@ -794,7 +794,8 @@ type GetMyRegistrationPayload struct {
 // GetPublicEventPayload is the payload type of the lfx_v2_event_service
 // service get-public-event method.
 type GetPublicEventPayload struct {
-	// A key the service is configured with, such as the event's slug
+	// A key the service is configured with, such as the event's slug; for an event
+	// it is not configured with, the LFX event ID or the code of its Cvent web link
 	Slug string
 }
 
@@ -1193,8 +1194,7 @@ type ResolveEventPayload struct {
 	CventEventID *string
 	// Code of the event's Cvent web link
 	LinkCode *string
-	// A key the service is configured with, such as the event's slug; for an event
-	// it is not configured with, the LFX event ID or the code of its Cvent web link
+	// A key the service is configured with, such as the event's slug
 	Slug *string
 }
 

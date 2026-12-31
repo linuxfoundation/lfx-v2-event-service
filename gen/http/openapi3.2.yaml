@@ -2317,11 +2317,11 @@ paths:
             parameters:
                 - name: slug
                   in: path
-                  description: A key the service is configured with, such as the event's slug
+                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
                   required: true
                   schema:
                     type: string
-                    description: A key the service is configured with, such as the event's slug
+                    description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
                     example: test-one-page-form-2027
                     pattern: ^[A-Za-z0-9_-]+$
                     maxLength: 200
@@ -2499,11 +2499,11 @@ paths:
                   example: 5czt8h
                 - name: slug
                   in: query
-                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
+                  description: A key the service is configured with, such as the event's slug
                   allowEmptyValue: true
                   schema:
                     type: string
-                    description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
+                    description: A key the service is configured with, such as the event's slug
                     example: test-one-page-form-2027
                     maxLength: 200
                   example: test-one-page-form-2027

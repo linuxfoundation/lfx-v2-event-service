@@ -85,6 +85,8 @@ func startBackground(ctx context.Context, cont *container.Container) func() {
 		go func() { defer wg.Done(); cont.Resolver.RunDetails(ctx) }()
 		wg.Add(1)
 		go func() { defer wg.Done(); cont.Resolver.RunPublic(ctx) }()
+		wg.Add(1)
+		go func() { defer wg.Done(); cont.Resolver.RunPages(ctx) }()
 	}
 	if cont.Resolver != nil && cont.ReadEventList {
 		wg.Add(1)

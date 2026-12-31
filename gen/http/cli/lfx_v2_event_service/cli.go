@@ -239,7 +239,7 @@ func ParseEndpoint(
 	lfxV2EventServiceResolveEventFlags.Var(lfxV2EventServiceResolveEventLinkCodeFlag, "link-code", "")
 	lfxV2EventServiceResolveEventFlags.Var(lfxV2EventServiceResolveEventSlugFlag, "slug", "")
 	lfxV2EventServiceResolveEventFlags.Var(lfxV2EventServiceResolveEventBearerTokenFlag, "bearer-token", "")
-	lfxV2EventServiceGetPublicEventFlags.Var(lfxV2EventServiceGetPublicEventSlugFlag, "slug", "A key the service is configured with, such as the event's slug")
+	lfxV2EventServiceGetPublicEventFlags.Var(lfxV2EventServiceGetPublicEventSlugFlag, "slug", "A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link")
 	lfxV2EventServiceCreateCompanyCodeFlags.Var(lfxV2EventServiceCreateCompanyCodeBodyFlag, "body", "")
 	lfxV2EventServiceCreateCompanyCodeFlags.Var(lfxV2EventServiceCreateCompanyCodeEventUIDFlag, "event-uid", "LFX event UID")
 	lfxV2EventServiceCreateCompanyCodeFlags.Var(lfxV2EventServiceCreateCompanyCodeBearerTokenFlag, "bearer-token", "")
@@ -923,7 +923,7 @@ func lfxV2EventServiceGetPublicEventUsage() {
 	fmt.Fprintln(os.Stderr, `What anyone may read about an open event: one this service serves (configured, enabled, not restricted and Active in Cvent), or any other open, public event of the Cvent account whose LFX project is public. It needs no signed-in user and holds nothing about people, registrations or codes. It is answered from content read in the background, about every 15 minutes, so a request never calls Cvent.`)
 
 	// Flags list
-	fmt.Fprintln(os.Stderr, `    -slug STRING: A key the service is configured with, such as the event's slug`)
+	fmt.Fprintln(os.Stderr, `    -slug STRING: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link`)
 
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Example:")

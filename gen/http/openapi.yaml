@@ -1557,7 +1557,7 @@ paths:
             parameters:
                 - name: slug
                   in: path
-                  description: A key the service is configured with, such as the event's slug
+                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
                   required: true
                   type: string
                   maxLength: 200
@@ -1682,7 +1682,7 @@ paths:
                   pattern: ^[A-Za-z0-9]{1,32}$
                 - name: slug
                   in: query
-                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
+                  description: A key the service is configured with, such as the event's slug
                   required: false
                   type: string
                   maxLength: 200

@@ -5,6 +5,7 @@ package registration
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -20,16 +21,20 @@ const publicPageAfterEnd = 30 * 24 * time.Hour
 // PageProjects finds an event's project and what an anonymous visitor may be
 // told about it.
 type PageProjects interface {
-	HostReader
+	// PublicHost fails with project.ErrNotPublic for a project an anonymous
+	// visitor may not see, and otherwise when it cannot be read now.
+	PublicHost(ctx context.Context, projectUID string) (project.Host, error)
 	UIDForSFID(ctx context.Context, sfid string) (string, bool)
 }
 
 // pageHost is the public host of one event no one configured, as last checked.
-// A nil host means its project was not found public.
+// A nil host means its project is not public, or unread that it could not be
+// read, so whether it is public is not known.
 type pageHost struct {
-	host *project.Host
-	sfid string
-	due  time.Time
+	host   *project.Host
+	unread bool
+	sfid   string
+	due    time.Time
 }
 
 // ServeEveryEvent also serves a public page for each open event of the Cvent
@@ -51,7 +56,8 @@ func openForPublicPage(e cvent.EventListing, now time.Time) bool {
 		return false
 	}
 	switch page.EventStatus {
-	case "Cancelled", "Deleted", "Archived":
+	case "Upcoming", "Ongoing", "Completed":
+	default:
 		return false
 	}
 	if page.SecurityLevel != "Public" && page.SecurityLevel != "Public and Private" {
@@ -97,7 +103,7 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	uid, mapped := r.eventMap.EventUID(listing.ID)
 	// Which of the events sharing a link code a registration page belongs to
 	// cannot be told.
-	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configured(listing.ID) ||
+	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configuredEvent(uid, listing.ID) ||
 		!openForPublicPage(listing, r.now()) {
 		return PublicEvent{}, ErrEventNotServed
 	}
@@ -105,6 +111,9 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	page := r.pages[uid]
 	r.mu.Unlock()
 	sfid, _ := r.eventMap.ProjectSFID(uid)
+	if page.unread && page.sfid == sfid {
+		return PublicEvent{}, ErrPublicNotRead
+	}
 	if page.host == nil || page.sfid != sfid {
 		return PublicEvent{}, ErrEventNotServed
 	}
@@ -114,9 +123,35 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	return content, nil
 }
 
+// configuredEvent says whether the event is configured here, by its LFX event
+// ID or its Cvent event, enabled or not.
+func (r *Resolver) configuredEvent(uid, cventEventID string) bool {
+	_, ok := r.events.ServedAs(uid)
+	return ok || r.configured(cventEventID)
+}
+
+// RunPages checks the projects of the events no one configured at once, then
+// again as they fall due, until ctx ends. It runs apart from RunPublic, so a
+// slow project read delays no configured event.
+func (r *Resolver) RunPages(ctx context.Context) {
+	if r.pageProjects == nil {
+		return
+	}
+	ticker := time.NewTicker(linkCodeRetry)
+	defer ticker.Stop()
+	for {
+		r.refreshPages(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // refreshPages checks the project of each open event no one configured that is
-// due, one at a time, so a request never waits for one. It reads nothing until
-// both the event list and the event map are read.
+// due, one at a time and each project once, so a request never waits for one.
+// It reads nothing until both the event list and the event map are read.
 func (r *Resolver) refreshPages(ctx context.Context) {
 	if r.pageProjects == nil || !r.eventMap.read() {
 		return
@@ -128,13 +163,17 @@ func (r *Resolver) refreshPages(ctx context.Context) {
 		return
 	}
 	pages := map[string]pageHost{}
+	checked := map[string]pageHost{}
 	served := 0
+	r.mu.Lock()
+	before := countPages(r.pages)
+	r.mu.Unlock()
 	for _, listing := range list.byID {
 		if ctx.Err() != nil {
 			return
 		}
 		uid, ok := r.eventMap.EventUID(listing.ID)
-		if !ok || r.configured(listing.ID) || !openForPublicPage(listing, r.now()) {
+		if !ok || r.configuredEvent(uid, listing.ID) || !openForPublicPage(listing, r.now()) {
 			continue
 		}
 		sfid, ok := r.eventMap.ProjectSFID(uid)
@@ -145,34 +184,48 @@ func (r *Resolver) refreshPages(ctx context.Context) {
 		page, held := r.pages[uid]
 		r.mu.Unlock()
 		if !held || page.sfid != sfid || !r.now().Before(page.due) {
-			page = r.checkPage(ctx, sfid)
+			if page, ok = checked[sfid]; !ok {
+				page = r.checkPage(ctx, sfid)
+				checked[sfid] = page
+			}
+			// Kept at once, so a change is not held back by the events left.
+			r.mu.Lock()
+			r.pages[uid] = page
+			r.mu.Unlock()
 		}
 		pages[uid] = page
 		if page.host != nil {
 			served++
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	r.mu.Lock()
-	changed := !r.pagesRead || served != countPages(r.pages)
+	changed := !r.pagesRead || served != before
 	r.pages, r.pagesRead = pages, true
 	r.mu.Unlock()
 	if changed {
 		slog.InfoContext(ctx, "public event pages read", "listed", len(list.byID), "served", served,
-			"project_not_public", len(pages)-served)
+			"project_not_served", len(pages)-served)
 	}
 }
 
-// checkPage reads the public host of the project. One not found public is
-// tried again after linkCodeRetry when its ID could not be read, else after
-// publicTTL.
+// checkPage reads the public host of the project. One that cannot be read is
+// tried again after linkCodeRetry, any other answer after publicTTL.
 func (r *Resolver) checkPage(ctx context.Context, sfid string) pageHost {
+	page := pageHost{sfid: sfid, due: r.now().Add(publicTTL)}
 	uid, ok := r.pageProjects.UIDForSFID(ctx, sfid)
 	if !ok {
-		return pageHost{sfid: sfid, due: r.now().Add(linkCodeRetry)}
+		page.unread, page.due = true, r.now().Add(linkCodeRetry)
+		return page
 	}
-	page := pageHost{sfid: sfid, due: r.now().Add(publicTTL)}
-	if host, ok := r.pageProjects.Host(ctx, uid); ok {
+	host, err := r.pageProjects.PublicHost(ctx, uid)
+	switch {
+	case err == nil:
 		page.host = &host
+	case !errors.Is(err, project.ErrNotPublic):
+		page.unread, page.due = true, r.now().Add(linkCodeRetry)
 	}
 	return page
 }

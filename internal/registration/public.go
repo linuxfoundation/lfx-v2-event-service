@@ -119,14 +119,13 @@ func (r *Resolver) Public(key string) (PublicEvent, error) {
 // falls due, until ctx ends. A failed read keeps the content read before and
 // is tried again after retryAfter.
 func (r *Resolver) RunPublic(ctx context.Context) {
-	if r.publicReader == nil && r.pageProjects == nil {
+	if r.publicReader == nil {
 		return
 	}
 	ticker := time.NewTicker(linkCodeRetry)
 	defer ticker.Stop()
 	for {
 		r.refreshPublic(ctx)
-		r.refreshPages(ctx)
 		select {
 		case <-ctx.Done():
 			return

@@ -7,6 +7,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -49,26 +50,43 @@ type Reader struct {
 // NewReader returns a Reader that sends its requests on nc.
 func NewReader(nc Requester) *Reader { return &Reader{nc: nc} }
 
+// ErrNotPublic means an anonymous visitor may not see the project.
+var ErrNotPublic = errors.New("project is not public")
+
+// errNotRead means the project could not be read; the cause is logged.
+var errNotRead = errors.New("project not read")
+
 // Host returns the project's name, logo and parent name, and false unless an
 // anonymous visitor may see the project. The parent is checked separately.
 // Every failure omits what it was reading.
 func (r *Reader) Host(ctx context.Context, projectUID string) (Host, bool) {
-	if !r.public(ctx, projectUID) {
-		return Host{}, false
+	host, err := r.PublicHost(ctx, projectUID)
+	return host, err == nil
+}
+
+// PublicHost is Host telling a project that is not public, ErrNotPublic, from
+// one that cannot be read now.
+func (r *Reader) PublicHost(ctx context.Context, projectUID string) (Host, error) {
+	public, err := r.public(ctx, projectUID)
+	switch {
+	case err != nil:
+		return Host{}, err
+	case !public:
+		return Host{}, ErrNotPublic
 	}
 	host := Host{Name: r.attribute(ctx, constants.ProjectGetNameSubject, projectUID)}
 	if host.Name == "" {
-		return Host{}, false
+		return Host{}, errNotRead
 	}
 	logo := r.attribute(ctx, constants.ProjectGetLogoSubject, projectUID)
 	if u, err := url.Parse(logo); err == nil && u.Scheme == "https" && u.Host != "" {
 		host.LogoURL = logo
 	}
 	parent := r.attribute(ctx, constants.ProjectGetParentUIDSubject, projectUID)
-	if r.public(ctx, parent) {
+	if public, err := r.public(ctx, parent); err == nil && public {
 		host.Parent = r.attribute(ctx, constants.ProjectGetNameSubject, parent)
 	}
-	return host, true
+	return host, nil
 }
 
 // UIDForSFID returns the UID of the project with the Salesforce ID, false
@@ -88,21 +106,24 @@ func (r *Reader) UIDForSFID(ctx context.Context, sfid string) (string, bool) {
 
 // public reports whether the anonymous user may view the project. The project
 // service publishes that grant only for a project it holds as public.
-func (r *Reader) public(ctx context.Context, projectUID string) bool {
+func (r *Reader) public(ctx context.Context, projectUID string) (bool, error) {
 	if !uidPattern.MatchString(projectUID) {
-		return false
+		return false, nil
 	}
 	check := "project:" + projectUID + "#viewer@user:" + constants.AnonymousPrincipal
 	reply, ok := r.request(ctx, constants.AccessCheckSubject, check)
 	if !ok {
-		return false
+		return false, errNotRead
 	}
 	for _, line := range strings.Split(reply, "\n") {
-		if line == check+"\ttrue" {
-			return true
+		switch line {
+		case check + "\ttrue":
+			return true, nil
+		case check + "\tfalse":
+			return false, nil
 		}
 	}
-	return false
+	return false, errNotRead
 }
 
 // attribute reads one project attribute; empty when it cannot be read.

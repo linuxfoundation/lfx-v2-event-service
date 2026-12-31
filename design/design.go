@@ -767,8 +767,7 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Pattern("^[A-Za-z0-9]{1,32}$")
 				dsl.Example("5czt8h")
 			})
-			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug; for an "+
-				"event it is not configured with, the LFX event ID or the code of its Cvent web link", func() {
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
 				dsl.MaxLength(200)
 				dsl.Example("test-one-page-form-2027")
 			})
@@ -804,7 +803,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"codes. It is answered from content read in the background, about every 15 minutes, so a request " +
 			"never calls Cvent.")
 		dsl.Payload(func() {
-			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug; for an "+
+				"event it is not configured with, the LFX event ID or the code of its Cvent web link", func() {
 				dsl.MaxLength(200)
 				dsl.Pattern("^[A-Za-z0-9_-]+$")
 				dsl.Example("test-one-page-form-2027")
