@@ -6,6 +6,7 @@ package snowflake
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,4 +56,44 @@ func TestAFailedQueryFailsTheRead(t *testing.T) {
 	boom := errors.New("boom")
 	_, err := NewEventTable(&querier{err: boom}).EventMappings(t.Context())
 	assert.ErrorIs(t, err, boom)
+}
+
+// refusing refuses, with err, the statement that reads projects.
+type refusing struct {
+	err        error
+	statements []string
+}
+
+func (q *refusing) Query(_ context.Context, statement string) ([][]*string, error) {
+	q.statements = append(q.statements, statement)
+	if statement == eventMappingStatement {
+		return nil, q.err
+	}
+	return [][]*string{{str("lfA"), str("6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"), str("false")}}, nil
+}
+
+func TestARefusedProjectColumnLeavesTheMapWithoutProjects(t *testing.T) {
+	q := &refusing{err: &Error{Status: http.StatusUnprocessableEntity, Message: "invalid identifier 'PROJECT_ID'"}}
+	table := NewEventTable(q)
+	for range 2 {
+		got, err := table.EventMappings(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, []EventMapping{{EventUID: "lfA", CventEventID: "6b0e14bf-42c2-4621-a35c-9d0b3eeb8042"}}, got)
+	}
+	assert.Equal(t, []string{eventMappingStatement, eventMappingWithoutProjects, eventMappingStatement,
+		eventMappingWithoutProjects}, q.statements, "the projects are asked for again, so a fix needs no restart")
+}
+
+func TestAnyOtherFailureDoesNotDropTheProjects(t *testing.T) {
+	for name, err := range map[string]error{
+		"unavailable": &Error{Status: http.StatusServiceUnavailable},
+		"transport":   errors.New("connection reset"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := &refusing{err: err}
+			_, got := NewEventTable(q).EventMappings(t.Context())
+			assert.ErrorIs(t, got, err)
+			assert.Len(t, q.statements, 1)
+		})
+	}
 }
