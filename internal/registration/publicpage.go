@@ -77,62 +77,62 @@ func openForPublicPage(e cvent.EventListing, now time.Time) bool {
 
 // publicPage returns the page of the event no one configured that key names,
 // its LFX event ID or the code of its Cvent web link, from memory only.
-func (r *Resolver) publicPage(key string) (PublicEvent, error) {
+func (r *Resolver) publicPage(key string) (PublicEvent, string, error) {
 	if r.pageProjects == nil {
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	cventID, byID := r.eventMap.CventEventID(key)
 	r.mu.Lock()
 	list, read := r.list, r.pagesRead
 	r.mu.Unlock()
 	if !read || r.now().Sub(list.readAt) > publicMaxAge {
-		return PublicEvent{}, ErrPublicNotRead
+		return PublicEvent{}, "", ErrPublicNotRead
 	}
 	coded := list.byCode[key]
 	listing, ok := list.byID[cventID]
 	// An LFX event ID is never read as a link code, so a key the platform's
 	// table has but cannot answer for serves nothing.
 	if (!byID || !ok) && r.eventMap.names(key) {
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	if !byID || !ok {
 		if len(coded) != 1 {
 			if len(coded) > 1 {
 				slog.Info("public event claimed by several events, serving none", "slug", key)
 			}
-			return PublicEvent{}, ErrEventNotServed
+			return PublicEvent{}, "", ErrEventNotServed
 		}
 		listing = coded[0]
 	} else if len(coded) > 0 && (len(coded) > 1 || !strings.EqualFold(coded[0].ID, listing.ID)) {
 		slog.Info("public event claimed by several events, serving none", "slug", key)
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	uid, mapped := r.eventMap.EventUID(listing.ID)
 	// Which of the events sharing a link code a registration page belongs to
 	// cannot be told.
 	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configuredEvent(uid, listing) ||
 		!openForPublicPage(listing, r.now()) {
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	r.mu.Lock()
 	page := r.pages[uid]
 	r.mu.Unlock()
 	sfid, ok := r.eventMap.ProjectSFID(uid)
 	if !ok {
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	// Not checked yet, such as an event just listed or given another project,
 	// or not readable: whether it is public is not known.
 	if page.sfid != sfid || page.unread {
-		return PublicEvent{}, ErrPublicNotRead
+		return PublicEvent{}, "", ErrPublicNotRead
 	}
 	if page.host == nil {
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	content := publicContent(listing.Page)
 	host := *page.host
 	content.Host, content.RegistrationURL = &host, listing.RegistrationURL
-	return content, nil
+	return content, listing.ID, nil
 }
 
 // configuredEvent says whether the event is configured here, by its LFX event

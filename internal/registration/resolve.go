@@ -14,6 +14,7 @@ import (
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/config"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/website"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
@@ -140,6 +141,18 @@ type Resolver struct {
 	pageProjects PageProjects
 	pages        map[string]pageHost
 	pagesRead    bool
+	// website reads the events website's list, when its slugs and images are
+	// added to public pages. websiteCopy and websiteDue are RunWebsite's
+	// alone; websiteEvents holds what the website adds, by Cvent event ID,
+	// websiteSlugs the Cvent event each slug names, and websiteTried says
+	// they were matched once.
+	website       WebsiteReader
+	websiteCopy   []website.Event
+	websiteDue    time.Time
+	websiteEvents map[string]websiteEvent
+	websiteSlugs  map[string]string
+	websiteStats  matchStats
+	websiteTried  bool
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -249,13 +262,21 @@ func (r *Resolver) ByCventEventID(ctx context.Context, cventEventID string) (Ide
 }
 
 // ByKey resolves a configured key, such as an event's slug kept as an
-// alias, to the event it is served as. It reads only the configuration.
+// alias, to the event it is served as, or the event's slug on the events
+// website, answered as its link code is. It reads only what is in memory.
 func (r *Resolver) ByKey(key string) (Identity, error) {
 	uid, ok := r.events.ServedAs(key)
-	if !ok {
+	if ok {
+		return r.identity(uid), nil
+	}
+	r.mu.Lock()
+	cventID, ok := r.websiteSlugs[key]
+	listing, listed := r.list.byID[cventID]
+	r.mu.Unlock()
+	if !ok || !listed {
 		return Identity{}, ErrEventNotServed
 	}
-	return r.identity(uid), nil
+	return r.fromList(listing)
 }
 
 func (r *Resolver) identity(uid string) Identity {

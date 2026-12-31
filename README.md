@@ -127,6 +127,7 @@ stateDiagram-v2
 | Confirmation email | Every 30 s, while the email is on | Sends one LFX confirmation email per registration made here, at most once. | [Confirmation email](#confirmation-email) |
 | Event details | At start, then daily per configured event | Reads each configured event from Cvent for its name, dates, time zone, venue, status and link code. | [API](#api) |
 | Public event content | At start, then every 15 minutes per open event | Reads each open event from Cvent for its [public page](docs/api-contracts.md), with its ticket types, prices and public host. | [API contracts](docs/api-contracts.md) |
+| Events website list | At start, then every 15 minutes, while public pages are on | Reads the events website's public list, for public pages' slugs and images. | [Events website slug and images](#events-website-slug-and-images) |
 | Cvent event list | Every 15 minutes, while the event map is on | Reads the account's event list, so [public pages](#public-page-for-every-event) and company codes can tell which events that are not configured take registrations. | [Company codes](#company-codes) |
 | Contact check | Every 5 min | Resolves Cvent contact creates whose outcome was unknown. | [API](#api) |
 | Retention | After the daily scan, and once after each start | Purges registration state past its retention period. | [Registration attempt state](#registration-attempt-state) |
@@ -575,6 +576,7 @@ The service reads its configuration from environment variables; the Helm chart s
 | `CVENT_WEBHOOK_TOKEN` | unset | The token configured for the Cvent webhook, sent by Cvent in the `Authorization` header: 32 to 150 printable ASCII characters without spaces. Unset turns the webhook endpoints off. Provide it from a secret. |
 | `CVENT_WEBHOOK_STREAM` | `event-cvent-webhooks` | JetStream stream webhook work is queued in, provisioned by the chart. The service does not start without it while the token is set. |
 | `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_USER`, `SNOWFLAKE_ROLE`, `SNOWFLAKE_WAREHOUSE`, `SNOWFLAKE_PRIVATE_KEY` | unset | The read-only Snowflake user the platform's LFX to Cvent event mapping is read with ([Event map](#event-map)). Set all five or none; unset turns the map off, and so does an invalid setting, with a warning at startup that names the setting, never its value: the map is optional, so it never stops the service. The account may be given as its identifier, host or URL. The private key is an unencrypted RSA key: PEM, as is, on one line with a literal `\n` for each line break, or base64 encoded, or the base64 DER of the key: provide it from a secret (the chart refuses a plain value). It is never logged. |
+| `WEBSITE_EVENTS_URL` | the events website's list | https URL of the list [public pages take slugs and images from](#events-website-slug-and-images). Set and empty turns it off. |
 | `INDEX_PUBLISHING_ENABLED` | `false` | Publishes registrations to the LFX index and FGA (see Index and FGA publication). Needs the state bucket, the platform's OpenFGA model with `event_registration`, and an indexer that answers `lfx.indexer.index.<type>`. |
 | `REGISTRATION_FORM_REUSE` | `5m` | How long an event's form read from Cvent is reused by every replica's form opens and submissions (Go duration, `0` to `1h`), kept in the state bucket. `0` reads Cvent on every form open and submission. A Cvent refusal of an attendee write drops the kept read, so the next one reads Cvent. |
 | `REGISTRATION_DISCOUNTS_ENABLED` | `false` | Turns on discount codes (see Discount codes). Needs native registration and the Cvent scopes listed there; at startup the service warns, naming scopes only, when the Cvent app does not show them. |
@@ -802,7 +804,7 @@ With the flag on, the service logs a warning at startup, naming scopes and nothi
 
 `GET /events/{slug}/public` also answers for an open event of the Cvent account that no one configured ([linuxfoundation/lfx-self-serve#7994](https://github.com/linuxfoundation/lfx-self-serve/issues/7994)). Native registration is unchanged: it stays limited to configured events, and such an event's answer carries its Cvent `registration_url` instead.
 
-**Which key.** The LFX event ID, or the code of the event's Cvent web link (`register.linuxfoundation.org/d/<code>`). Website slugs are not known for these events. A code two events have, or a key that names two different events, serves neither.
+**Which key.** The LFX event ID, the code of the event's Cvent web link (`register.linuxfoundation.org/d/<code>`), or the event's [slug on the events website](#events-website-slug-and-images) when it has one. A code two events have, or a key that names two different events, serves neither.
 
 **Which events.** All of:
 
@@ -815,6 +817,14 @@ With the flag on, the service logs a warning at startup, naming scopes and nothi
 Anything Cvent or the platform does not say counts against the event.
 
 **No added Cvent calls.** The content comes from the event list this service already reads every 15 minutes, so a request never calls Cvent, however many miss. No price is given: that would cost two reads per event. Projects are checked in the background, again every 15 minutes. A project that cannot be read answers `503` and is tried again after 1 minute; one with no v2 mapping is not served. Until the list, the map and the projects are first read, and when the list is over 24 hours old, the answer is `503`. It is on whenever the event map is on and the background Cvent client is configured, which also turns on the background event list read.
+
+## Events website slug and images
+
+While public pages are on, each replica reads the events website's public list (`WEBSITE_EVENTS_URL`) at start and every 15 minutes ([linuxfoundation/lfx-self-serve#8000](https://github.com/linuxfoundation/lfx-self-serve/issues/8000)): one request, with a 10 second timeout, at most 5 MiB, not followed to another host. A request never reads it, and a failed read, or one with no events, keeps the copy read before.
+
+A matched event's public answer carries `cover_url` (the website's `featured_image`), `share_image_url` (`social_image_url`; each falls back to the other) and `preferred_slug` (the last segment of its `url`). Only https URLs on `events.linuxfoundation.org` are used, passed through, never fetched. Its slug is also a key: `GET /events/{slug}/public` and `GET /events/resolve` answer for it. A slug two website events share, or that is already another event's configured key, link code or LFX event ID, is not added; those keys keep naming what they named. The description stays Cvent's.
+
+**Matching.** A website event naming its Cvent event (`cvent_link_code`, else `cvent_event_id`, else a `register.linuxfoundation.org/d/<code>` link anywhere in it) matches that event or none. Otherwise the first day in the event's time zone must be the same, and then the name (lower case, without punctuation, `+`, `&` or a trailing year), or, for what is left, one name's words must all be among the other's, `the` and `maps` aside. Either way the match is one to one. Only configured events and events open for a public page are matched. `website events matched` logs how many website events matched, did not, or were ambiguous.
 
 ## Company codes
 

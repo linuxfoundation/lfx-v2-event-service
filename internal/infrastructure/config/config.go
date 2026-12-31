@@ -51,6 +51,9 @@ type Config struct {
 	// of a submission. Needs native registration and Cvent scopes the
 	// registration app may lack (README).
 	RegistrationDiscounts bool
+	// WebsiteEventsURL is the events website's list of events; empty turns
+	// it off.
+	WebsiteEventsURL string
 	// CompanyCodes turns on company codes (#145). It needs native registration.
 	CompanyCodes bool
 	// CompanyCodesBucket is the KV bucket of company code records.
@@ -264,6 +267,8 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 
+	cfg.WebsiteEventsURL = websiteEventsURL(os.LookupEnv)
+
 	portF := flag.String("p", cfg.Port, "listen port")
 	hostF := flag.String("bind", cfg.Host, "interface to bind on")
 	dbgF := flag.Bool("d", cfg.Debug, "enable debug logging")
@@ -273,6 +278,14 @@ func LoadConfig() (*Config, error) {
 	cfg.Host = *hostF
 	cfg.Debug = *dbgF
 	return cfg, nil
+}
+
+// websiteEventsURL tells an unset setting, the default, from an empty one, off.
+func websiteEventsURL(lookup func(string) (string, bool)) string {
+	if v, ok := lookup(constants.EnvWebsiteEventsURL); ok {
+		return strings.TrimSpace(v)
+	}
+	return constants.DefaultWebsiteEventsURL
 }
 
 func loadFromEnv(getenv func(string) string) (*Config, error) {

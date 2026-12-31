@@ -68,6 +68,9 @@ type PublicEvent struct {
 	// RegistrationURL is the event's Cvent registration page, set only for an
 	// event no one configured, which has no registration of its own here.
 	RegistrationURL string
+	// CoverURL, ShareImageURL and PreferredSlug come from the events
+	// website, empty when it has no such event.
+	CoverURL, ShareImageURL, PreferredSlug string
 }
 
 // publicEntry is one event's content as last read; open is false when Cvent
@@ -89,13 +92,13 @@ func (r *Resolver) ReadPublicWith(reader PublicReader, hosts HostReader) *Resolv
 	return r
 }
 
-// Public returns the public content of the open event served under key, as
-// the refresher last read it. It never calls Cvent.
-func (r *Resolver) Public(key string) (PublicEvent, error) {
-	uid, _, ok := r.events.Open(key)
+// publicByKey is Public for a configured key, an LFX event ID or a link code,
+// with the event's Cvent event ID.
+func (r *Resolver) publicByKey(key string) (PublicEvent, string, error) {
+	uid, configured, ok := r.events.Open(key)
 	if !ok {
-		if _, configured := r.events.ServedAs(key); configured {
-			return PublicEvent{}, ErrEventNotServed
+		if _, served := r.events.ServedAs(key); served {
+			return PublicEvent{}, "", ErrEventNotServed
 		}
 		return r.publicPage(key)
 	}
@@ -104,15 +107,15 @@ func (r *Resolver) Public(key string) (PublicEvent, error) {
 	entry, ok := r.public[uid]
 	switch {
 	case !ok, entry.open && r.now().Sub(entry.readAt) > publicMaxAge:
-		return PublicEvent{}, ErrPublicNotRead
+		return PublicEvent{}, "", ErrPublicNotRead
 	case !entry.open:
-		return PublicEvent{}, ErrEventNotServed
+		return PublicEvent{}, "", ErrEventNotServed
 	}
 	event := entry.event
 	if r.now().Sub(entry.priceReadAt) > publicMaxAge {
 		event.Price = nil
 	}
-	return event, nil
+	return event, configured.CventEventID, nil
 }
 
 // RunPublic reads every open event's public content at once, then again as it
