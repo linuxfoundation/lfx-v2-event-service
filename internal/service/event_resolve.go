@@ -60,7 +60,7 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 		lookup = "link_code"
 	}
 	if s.resolver == nil {
-		logNotServed(ctx, "events are not resolved here", lookup)
+		logNotServed(ctx, slog.LevelInfo, "events are not resolved here", lookup)
 		return nil, errEventNotServed()
 	}
 	var id registration.Identity
@@ -77,14 +77,17 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 	var inCvent *registration.InCventError
 	switch {
 	case errors.As(err, &inCvent):
-		logNotServed(ctx, "the event is in Cvent but not served here", lookup)
+		logNotServed(ctx, slog.LevelDebug, "the event is in Cvent but not served here", lookup)
 		return nil, &svc.EventNotServedError{Code: "not_served",
 			Message:         "The event is not served here. Register on Cvent.",
 			CventEventID:    optional(inCvent.CventEventID),
 			RegistrationURL: optional(inCvent.RegistrationURL),
 			EventUID:        optional(inCvent.EventUID)}
+	case errors.Is(err, registration.ErrEventAmbiguous):
+		logNotServed(ctx, slog.LevelInfo, "several events have the key", lookup)
+		return nil, errEventNotServed()
 	case errors.Is(err, registration.ErrEventNotServed):
-		logNotServed(ctx, "no served event matches", lookup)
+		logNotServed(ctx, slog.LevelDebug, "no served event matches", lookup)
 		return nil, errEventNotServed()
 	case errors.As(err, &upstream):
 		cventFailed(ctx, "event not resolved: cvent read failed", err)
@@ -98,8 +101,10 @@ func (s *Service) ResolveEvent(ctx context.Context, p *svc.ResolveEventPayload) 
 		Details: s.eventDetails(id.CventEventID)}, nil
 }
 
-func logNotServed(ctx context.Context, reason, lookup string) {
-	slog.InfoContext(ctx, "event not resolved", "reason", reason, "lookup", lookup)
+// logNotServed records why a lookup found no event. An expected miss is at
+// debug, since a client listing events asks about many that are not served.
+func logNotServed(ctx context.Context, level slog.Level, reason, lookup string) {
+	slog.Log(ctx, level, "event not resolved", "reason", reason, "lookup", lookup)
 }
 
 func errEventNotServed() error {

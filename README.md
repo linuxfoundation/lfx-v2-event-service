@@ -987,6 +987,19 @@ Recommended alerts:
 - a sustained rate of `cvent.rate_limited` with `cvent.limit="per_second"`: the replicas together, or other integrations on the account, exceed its per-second limit; lower `CVENT_REQUESTS_PER_SECOND`;
 - Cvent unavailable: a rise of `cvent.requests` with `http.response.status_code` `0` (no response) or `5xx`. Most such failures happen at the first read of a submission, before any attempt is recorded, so `registration.attempts` with `error_code="upstream_unavailable"` only shows failures after that point.
 
+### Logs
+
+The chart sets `LOG_LEVEL` to `info`. A resolve that finds no event is logged as `event not resolved`, with a `reason` and the `lookup` kind (`slug`, `link_code` or `cvent_event_id`), never its value:
+
+| `reason` | Level |
+| --- | --- |
+| `no served event matches` | debug: expected, since a client listing events asks about many that are not served |
+| `the event is in Cvent but not served here` | debug: expected, likewise |
+| `several events have the key` | info |
+| `events are not resolved here` | info |
+
+A Cvent read that fails is logged at warning or error.
+
 ## Privacy
 
 No answer, token, email or other personal data reaches logs, traces, metrics, error responses, the state, the webhook queue or the index; sensitive answers are sent to Cvent and kept nowhere. Logs carry trace and span IDs but neither request baggage nor copies in spans, and exported spans have the client address blanked. [docs/privacy.md](docs/privacy.md) lists the controls by sink, the retention, the chart's deployment controls, the automated checks, and what must be confirmed outside this repository and by LF privacy before production ([#16](https://github.com/linuxfoundation/lfx-v2-event-service/issues/16)).
