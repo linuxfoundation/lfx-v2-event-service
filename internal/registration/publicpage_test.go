@@ -74,9 +74,12 @@ type pageProjects struct {
 	calls  int
 }
 
-func (p *pageProjects) UIDForSFID(_ context.Context, sfid string) (string, bool) {
+func (p *pageProjects) UIDForSFID(_ context.Context, sfid string) (string, error) {
 	p.calls++
-	return publicProject, sfid == pageProject
+	if sfid != pageProject {
+		return "", project.ErrNotPublic
+	}
+	return publicProject, nil
 }
 
 func (p *pageProjects) PublicHost(context.Context, string) (project.Host, error) {
@@ -162,6 +165,9 @@ func TestPublicPageNotServed(t *testing.T) {
 		"no LFX event": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")}, nil, true, "p1p1p1"},
 		"no project": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")},
 			[]snowflake.EventMapping{{EventUID: "lfPage", CventEventID: pageEvent}}, true, "p1p1p1"},
+		"unmapped project": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")},
+			[]snowflake.EventMapping{{EventUID: "lfPage", CventEventID: pageEvent, ProjectSFID: "a0941000002wZzZAAU"}}, true,
+			"lfPage"},
 		"private project": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows(), false, "lfPage"},
 		"two events claim the code": {[]cvent.EventListing{listing(pageEvent, "p1p1p1"), listing(pageEvent2, "p1p1p1")},
 			pageRows(), true, "p1p1p1"},

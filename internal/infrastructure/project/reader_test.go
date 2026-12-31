@@ -5,6 +5,7 @@ package project
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -127,22 +128,29 @@ func ptr(s string) *string { return &s }
 
 func TestAProjectIsFoundByItsSalesforceID(t *testing.T) {
 	const uid = "451efe4e-9322-4b58-97f5-c8e57b5b99f4"
+	const sfid = "a0941000002wBjEAAU"
 	for name, tc := range map[string]struct {
 		sfid, reply string
-		want        bool
+		notPublic   bool
+		fails       bool
 	}{
-		"mapped":     {"a0941000002wBjEAAU", uid, true},
-		"not mapped": {"a0941000002wBjEAAU", "", false},
-		"error":      {"a0941000002wBjEAAU", "error: connection timeout", false},
-		"bad ID":     {"x.y", uid, false},
+		"mapped":     {sfid: sfid, reply: uid},
+		"not mapped": {sfid: sfid, reply: "", notPublic: true, fails: true},
+		"deleted":    {sfid: sfid, reply: "error: mapping_tombstoned", notPublic: true, fails: true},
+		"error":      {sfid: sfid, reply: "error: connection timeout", fails: true},
+		"bad ID":     {sfid: "x.y", reply: uid, notPublic: true, fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			nc := &requester{replies: map[string]string{"lfx.lookup_v1_mapping project.sfid." + tc.sfid: tc.reply}}
-			got, ok := NewReader(nc).UIDForSFID(t.Context(), tc.sfid)
-			assert.Equal(t, tc.want, ok)
-			if tc.want {
+			got, err := NewReader(nc).UIDForSFID(t.Context(), tc.sfid)
+			assert.Equal(t, tc.fails, err != nil, "%v", err)
+			assert.Equal(t, tc.notPublic, errors.Is(err, ErrNotPublic), "%v", err)
+			if !tc.fails {
 				assert.Equal(t, uid, got)
 			}
 		})
 	}
+	_, err := NewReader(&requester{}).UIDForSFID(t.Context(), sfid)
+	assert.Error(t, err, "no reply")
+	assert.NotErrorIs(t, err, ErrNotPublic)
 }

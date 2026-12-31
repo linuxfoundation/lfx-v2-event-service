@@ -89,19 +89,27 @@ func (r *Reader) PublicHost(ctx context.Context, projectUID string) (Host, error
 	return host, nil
 }
 
-// UIDForSFID returns the UID of the project with the Salesforce ID, false
-// when it has none or it cannot be read.
-func (r *Reader) UIDForSFID(ctx context.Context, sfid string) (string, bool) {
+// UIDForSFID returns the UID of the project with the Salesforce ID. It fails
+// with ErrNotPublic when there is none, and otherwise when it cannot be read
+// now.
+func (r *Reader) UIDForSFID(ctx context.Context, sfid string) (string, error) {
 	if !sfidPattern.MatchString(sfid) {
-		return "", false
+		return "", ErrNotPublic
 	}
 	reply, ok := r.request(ctx, constants.V1MappingSubject, "project.sfid."+sfid)
-	reply = strings.TrimSpace(reply)
-	// An unknown ID answers empty and a failure "error: ...".
-	if !ok || !uidPattern.MatchString(reply) {
-		return "", false
+	if !ok {
+		return "", errNotRead
 	}
-	return reply, true
+	reply = strings.TrimSpace(reply)
+	// An unknown ID answers empty, a deleted one "error: mapping_tombstoned"
+	// and a failure another "error: ...".
+	switch {
+	case reply == "", reply == "error: mapping_tombstoned":
+		return "", ErrNotPublic
+	case !uidPattern.MatchString(reply):
+		return "", errNotRead
+	}
+	return reply, nil
 }
 
 // public reports whether the anonymous user may view the project. The project

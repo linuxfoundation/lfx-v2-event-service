@@ -24,7 +24,9 @@ type PageProjects interface {
 	// PublicHost fails with project.ErrNotPublic for a project an anonymous
 	// visitor may not see, and otherwise when it cannot be read now.
 	PublicHost(ctx context.Context, projectUID string) (project.Host, error)
-	UIDForSFID(ctx context.Context, sfid string) (string, bool)
+	// UIDForSFID fails the same way, with project.ErrNotPublic when the
+	// Salesforce ID has no project.
+	UIDForSFID(ctx context.Context, sfid string) (string, error)
 }
 
 // pageHost is the public host of one event no one configured, as last checked.
@@ -215,12 +217,7 @@ func (r *Resolver) refreshPages(ctx context.Context) {
 // tried again after linkCodeRetry, any other answer after publicTTL.
 func (r *Resolver) checkPage(ctx context.Context, sfid string) pageHost {
 	page := pageHost{sfid: sfid, due: r.now().Add(publicTTL)}
-	uid, ok := r.pageProjects.UIDForSFID(ctx, sfid)
-	if !ok {
-		page.unread, page.due = true, r.now().Add(linkCodeRetry)
-		return page
-	}
-	host, err := r.pageProjects.PublicHost(ctx, uid)
+	host, err := r.pageHostOf(ctx, sfid)
 	switch {
 	case err == nil:
 		page.host = &host
@@ -228,6 +225,15 @@ func (r *Resolver) checkPage(ctx context.Context, sfid string) pageHost {
 		page.unread, page.due = true, r.now().Add(linkCodeRetry)
 	}
 	return page
+}
+
+// pageHostOf is the public host of the project with the Salesforce ID.
+func (r *Resolver) pageHostOf(ctx context.Context, sfid string) (project.Host, error) {
+	uid, err := r.pageProjects.UIDForSFID(ctx, sfid)
+	if err != nil {
+		return project.Host{}, err
+	}
+	return r.pageProjects.PublicHost(ctx, uid)
 }
 
 func countPages(pages map[string]pageHost) int {

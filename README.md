@@ -814,7 +814,7 @@ With the flag on, the service logs a warning at startup, naming scopes and nothi
 
 Anything Cvent or the platform does not say counts against the event.
 
-**No added Cvent calls.** The content comes from the event list this service already reads every 15 minutes, so a request never calls Cvent, however many miss. No price is given: that would cost two reads per event. Projects are checked in the background, again every 15 minutes. A project that cannot be read answers `503` and is tried again after 1 minute. Until the list, the map and the projects are first read, and when the list is over 24 hours old, the answer is `503`. It is on whenever the event map is on and the background Cvent client is configured, which also turns on the background event list read.
+**No added Cvent calls.** The content comes from the event list this service already reads every 15 minutes, so a request never calls Cvent, however many miss. No price is given: that would cost two reads per event. Projects are checked in the background, again every 15 minutes. A project that cannot be read answers `503` and is tried again after 1 minute; one with no v2 mapping is not served. Until the list, the map and the projects are first read, and when the list is over 24 hours old, the answer is `503`. It is on whenever the event map is on and the background Cvent client is configured, which also turns on the background event list read.
 
 ## Company codes
 
