@@ -523,6 +523,12 @@ type GetPublicEventResponseBody struct {
 	// The event's Cvent registration page, only for an event this service has no
 	// registration of its own for
 	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
+	// The event's banner on the events website, an https URL there
+	CoverURL *string `form:"cover_url,omitempty" json:"cover_url,omitempty" xml:"cover_url,omitempty"`
+	// The event's image for link previews on the events website, an https URL there
+	ShareImageURL *string `form:"share_image_url,omitempty" json:"share_image_url,omitempty" xml:"share_image_url,omitempty"`
+	// The event's slug on the events website, a key this event is also served under
+	PreferredSlug *string `form:"preferred_slug,omitempty" json:"preferred_slug,omitempty" xml:"preferred_slug,omitempty"`
 }
 
 // CreateCompanyCodeResponseBody is the type of the "lfx_v2_event_service"
@@ -3223,6 +3229,9 @@ func NewGetPublicEventResponseBody(res *lfxv2eventservice.PublicEvent) *GetPubli
 		RegistrationCloses: res.RegistrationCloses,
 		WebsiteURL:         res.WebsiteURL,
 		RegistrationURL:    res.RegistrationURL,
+		CoverURL:           res.CoverURL,
+		ShareImageURL:      res.ShareImageURL,
+		PreferredSlug:      res.PreferredSlug,
 	}
 	if res.Host != nil {
 		body.Host = marshalLfxv2eventservicePublicEventHostToPublicEventHostResponseBody(res.Host)

@@ -8,7 +8,7 @@ What anyone may read about an open event, for the public event page ([linuxfound
 
 ### Which events answer
 
-The slug is a key the service is configured with. The event it names (for an alias, the aliased event) must be enabled, not restricted, have a Cvent event, and be `Active` in Cvent. An event no one configured is answered too, under its LFX event ID or Cvent link code, when it is open and public ([which events](../README.md#public-page-for-every-event)); it has no `price_from`, and carries `registration_url`. Any other slug is `404 not_found`. The global `REGISTRATION_ENABLED` switch does not hide a public event; the service needs its background Cvent client, without which every open event answers `503`.
+The slug is a key the service is configured with, or the event's [slug on the events website](../README.md#events-website-slug-and-images). The event it names (for an alias, the aliased event) must be enabled, not restricted, have a Cvent event, and be `Active` in Cvent. An event no one configured is answered too, under its LFX event ID or Cvent link code, when it is open and public ([which events](../README.md#public-page-for-every-event)); it has no `price_from`, and carries `registration_url`. Any other slug is `404 not_found`. The global `REGISTRATION_ENABLED` switch does not hide a public event; the service needs its background Cvent client, without which every open event answers `503`.
 
 ### Response
 
@@ -24,6 +24,9 @@ Only `slug` and `name` are always present. A field with no value is absent, neve
 | `venue_address` | string | First venue's address in one line, only when it has a street |
 | `description` | string | Cvent `description` as plain text with newlines. No markup is kept |
 | `registration_url` | string | The Cvent registration page, only for an event this service has no registration of its own for. Register there |
+| `cover_url` | string | The event's banner on the events website |
+| `share_image_url` | string | The event's image for link previews on the events website |
+| `preferred_slug` | string | The event's slug on the events website, also served |
 | `price_from` | number | Lowest price, in major units, of the configured `public` tickets whose registration type is open. `0` is free. Absent when any of those prices is unknown or their currencies differ |
 | `currency` | string | ISO 4217, present with `price_from` |
 | `registration_closes` | ISO 8601 string | Cvent `closeAfter` |

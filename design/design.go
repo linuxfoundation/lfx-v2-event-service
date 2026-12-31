@@ -767,7 +767,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 				dsl.Pattern("^[A-Za-z0-9]{1,32}$")
 				dsl.Example("5czt8h")
 			})
-			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug", func() {
+			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug, or the "+
+				"event's slug on the events website", func() {
 				dsl.MaxLength(200)
 				dsl.Example("test-one-page-form-2027")
 			})
@@ -804,7 +805,8 @@ var _ = dsl.Service("lfx_v2_event_service", func() {
 			"never calls Cvent.")
 		dsl.Payload(func() {
 			dsl.Attribute("slug", dsl.String, "A key the service is configured with, such as the event's slug; for an "+
-				"event it is not configured with, the LFX event ID or the code of its Cvent web link", func() {
+				"event it is not configured with, the LFX event ID or the code of its Cvent web link; or the "+
+				"event's slug on the events website", func() {
 				dsl.MaxLength(200)
 				dsl.Pattern("^[A-Za-z0-9_-]+$")
 				dsl.Example("test-one-page-form-2027")
@@ -1514,6 +1516,11 @@ var PublicEvent = dsl.Type("PublicEvent", func() {
 	dsl.Attribute("website_url", dsl.String, "The event's Cvent summary page")
 	dsl.Attribute("registration_url", dsl.String, "The event's Cvent registration page, only for an event this "+
 		"service has no registration of its own for")
+	dsl.Attribute("cover_url", dsl.String, "The event's banner on the events website, an https URL there")
+	dsl.Attribute("share_image_url", dsl.String, "The event's image for link previews on the events website, "+
+		"an https URL there")
+	dsl.Attribute("preferred_slug", dsl.String, "The event's slug on the events website, a key this event is "+
+		"also served under", func() { dsl.Example("kubecon-cloudnativecon-europe") })
 	dsl.Required("slug", "name")
 })
 

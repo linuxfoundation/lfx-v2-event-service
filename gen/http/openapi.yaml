@@ -1557,7 +1557,7 @@ paths:
             parameters:
                 - name: slug
                   in: path
-                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link
+                  description: A key the service is configured with, such as the event's slug; for an event it is not configured with, the LFX event ID or the code of its Cvent web link; or the event's slug on the events website
                   required: true
                   type: string
                   maxLength: 200
@@ -1682,7 +1682,7 @@ paths:
                   pattern: ^[A-Za-z0-9]{1,32}$
                 - name: slug
                   in: query
-                  description: A key the service is configured with, such as the event's slug
+                  description: A key the service is configured with, such as the event's slug, or the event's slug on the events website
                   required: false
                   type: string
                   maxLength: 200
@@ -4397,6 +4397,10 @@ definitions:
                 type: string
                 description: Country of the event's first venue
                 example: Mollitia eveniet et nisi non qui.
+            cover_url:
+                type: string
+                description: The event's banner on the events website, an https URL there
+                example: Occaecati sit placeat sed repellat nulla commodi.
             currency:
                 type: string
                 description: ISO 4217 currency of price_from
@@ -4415,6 +4419,10 @@ definitions:
                 type: string
                 description: Event name
                 example: Qui neque velit nihil sint.
+            preferred_slug:
+                type: string
+                description: The event's slug on the events website, a key this event is also served under
+                example: kubecon-cloudnativecon-europe
             price_from:
                 type: number
                 description: Lowest price of the public tickets open now, in major units; 0 is free. Absent when not certain.
@@ -4428,6 +4436,10 @@ definitions:
                 type: string
                 description: The event's Cvent registration page, only for an event this service has no registration of its own for
                 example: Debitis velit assumenda voluptas ut.
+            share_image_url:
+                type: string
+                description: The event's image for link previews on the events website, an https URL there
+                example: Vitae iste laboriosam quasi reprehenderit aut omnis.
             slug:
                 type: string
                 description: The slug asked for
@@ -4456,6 +4468,7 @@ definitions:
         example:
             city: Autem quia distinctio earum.
             country: Mollitia eveniet et nisi non qui.
+            cover_url: Occaecati sit placeat sed repellat nulla commodi.
             currency: Cum sed.
             description: Nihil labore corrupti aut aut rerum.
             end: Omnis recusandae iste dolores temporibus ea voluptatum.
@@ -4464,9 +4477,11 @@ definitions:
                 name: Harum autem corrupti mollitia eum.
                 parent: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
             name: Qui neque velit nihil sint.
+            preferred_slug: kubecon-cloudnativecon-europe
             price_from: 0.06887599965575672
             registration_closes: Qui ipsa illum corporis.
             registration_url: Debitis velit assumenda voluptas ut.
+            share_image_url: Vitae iste laboriosam quasi reprehenderit aut omnis.
             slug: test-one-page-form-2027
             start: Ex laborum odio et debitis non sint.
             timezone: Neque voluptas beatae quia aut qui.

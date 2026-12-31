@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -25,6 +26,7 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/profile"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/project"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/snowflake"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/website"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/service"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/webhook"
@@ -246,6 +248,12 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 	publicPages := eventMap != nil && backgroundClient != nil
 	if publicPages {
 		resolver.ServeEveryEvent(project.NewReader(natsClient.Conn()))
+		switch u := cfg.WebsiteEventsURL; {
+		case strings.HasPrefix(u, "https://"):
+			resolver.ReadWebsiteWith(website.NewClient(u))
+		case u != "":
+			slog.WarnContext(ctx, "website events are off: "+constants.EnvWebsiteEventsURL+" must be an https URL")
+		}
 	}
 	svcImpl.WithEventResolver(resolver)
 	svcImpl.WithEventDetails(resolver)

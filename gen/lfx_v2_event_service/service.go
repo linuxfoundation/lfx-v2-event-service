@@ -795,7 +795,8 @@ type GetMyRegistrationPayload struct {
 // service get-public-event method.
 type GetPublicEventPayload struct {
 	// A key the service is configured with, such as the event's slug; for an event
-	// it is not configured with, the LFX event ID or the code of its Cvent web link
+	// it is not configured with, the LFX event ID or the code of its Cvent web
+	// link; or the event's slug on the events website
 	Slug string
 }
 
@@ -994,6 +995,12 @@ type PublicEvent struct {
 	// The event's Cvent registration page, only for an event this service has no
 	// registration of its own for
 	RegistrationURL *string
+	// The event's banner on the events website, an https URL there
+	CoverURL *string
+	// The event's image for link previews on the events website, an https URL there
+	ShareImageURL *string
+	// The event's slug on the events website, a key this event is also served under
+	PreferredSlug *string
 }
 
 type PublicEventHost struct {
@@ -1194,7 +1201,8 @@ type ResolveEventPayload struct {
 	CventEventID *string
 	// Code of the event's Cvent web link
 	LinkCode *string
-	// A key the service is configured with, such as the event's slug
+	// A key the service is configured with, such as the event's slug, or the
+	// event's slug on the events website
 	Slug *string
 }
 
