@@ -42,6 +42,17 @@ func TestParseKeepsOnlyWhatMayBeUsed(t *testing.T) {
 	}, events)
 }
 
+func TestOnlyALinkToLFsRegistrationHostNamesAnEvent(t *testing.T) {
+	for value, want := range map[string]string{
+		`<a href="https://register.linuxfoundation.org/d/abc123">Register</a>`: "abc123",
+		"https://example.com/?u=https://register.linuxfoundation.org/d/abc123": "",
+		"https://register.linuxfoundation.org.example.com/d/abc123":            "",
+		"https://register.linuxfoundation.org/x/abc123":                        "",
+	} {
+		assert.Equal(t, want, urlCode(value), value)
+	}
+}
+
 func TestParseRefusesWhatIsNotAFeed(t *testing.T) {
 	for _, body := range []string{``, `{}`, `[]`, `<html>`} {
 		_, err := Parse([]byte(body))

@@ -28,12 +28,15 @@ const (
 	// host is the only host slugs and images are taken from.
 	host         = "events.linuxfoundation.org"
 	maxSlugBytes = 200
+	// registerHost is where LF's Cvent registration links are.
+	registerHost = "register.linuxfoundation.org"
 )
 
 var (
 	slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
-	// registerLink finds the code of a Cvent web link in a value.
-	registerLink = regexp.MustCompile(`https://register\.linuxfoundation\.org/d/([A-Za-z0-9]{1,32})`)
+	// link finds the URLs written in a value, each read whole, so one quoted
+	// in another's query is not taken for a link of its own.
+	link = regexp.MustCompile(`https://[^\s"'<>()]+`)
 )
 
 // Event is what one item of the feed says that the service may use. A value
@@ -162,6 +165,20 @@ func slug(raw string) string {
 	return last
 }
 
+// registerCode is the code of an LF Cvent web link,
+// https://register.linuxfoundation.org/d/<code>[/<page>], or empty.
+func registerCode(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host != registerHost {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || parts[0] != "d" || !cvent.IsLinkCode(parts[1]) {
+		return ""
+	}
+	return parts[1]
+}
+
 // urlCode is the code of the Cvent registration links in item, empty when it
 // has none or they differ.
 func urlCode(item any) string {
@@ -170,9 +187,9 @@ func urlCode(item any) string {
 	walk = func(v any) {
 		switch v := v.(type) {
 		case string:
-			for _, m := range registerLink.FindAllStringSubmatch(v, -1) {
-				if cvent.IsLinkCode(m[1]) {
-					codes[m[1]] = true
+			for _, raw := range link.FindAllString(v, -1) {
+				if code := registerCode(raw); code != "" {
+					codes[code] = true
 				}
 			}
 		case []any:
