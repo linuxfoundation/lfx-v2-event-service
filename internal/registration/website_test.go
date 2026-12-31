@@ -106,6 +106,9 @@ func TestWebsiteMatching(t *testing.T) {
 		"link code that matches nothing": {
 			[]cvent.EventListing{named(pageEvent, "p1p1p1", "Open Summit", day)},
 			[]website.Event{{Name: "Open Summit", StartDate: day, Slug: "o", LinkCode: "nope"}}, map[string]string{}},
+		"links to two events": {
+			[]cvent.EventListing{named(pageEvent, "p1p1p1", "Open Summit", day)},
+			[]website.Event{{Name: "Open Summit", StartDate: day, Slug: "o", URLAmbiguous: true}}, map[string]string{}},
 		"Cvent event ID": {
 			[]cvent.EventListing{named(pageEvent, "p1p1p1", "Open Summit", day)},
 			[]website.Event{{Name: "x", Slug: "o", CventEventID: pageEvent}}, map[string]string{pageEvent: "o"}},
@@ -212,19 +215,6 @@ func TestWithoutAFeedPagesAreAsBefore(t *testing.T) {
 	assert.ErrorIs(t, err, ErrEventNotServed)
 }
 
-func TestASlugIsNotSaidToBeAbsentBeforeTheFeedIsTried(t *testing.T) {
-	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows())
-	h.r.ReadWebsiteWith(&websiteFeed{err: errors.New("down")})
-	h.refresh(t)
-	_, err := h.r.Public("open-summit")
-	assert.ErrorIs(t, err, ErrPublicNotRead)
-	h.r.refreshWebsite(t.Context())
-	_, err = h.r.Public("open-summit")
-	assert.ErrorIs(t, err, ErrEventNotServed)
-}
-
-// An LFX event the table gives two Cvent events cannot be served by its ID, so
-// it is given no slug to be sent to.
 func TestNoSlugIsGivenThatWouldNotBeServed(t *testing.T) {
 	rows := append(pageRows(), snowflake.EventMapping{EventUID: "lfPage", CventEventID: pageEvent2,
 		ProjectSFID: pageProject})
@@ -249,4 +239,50 @@ func TestAnEventWithNativeRegistrationTakesTheSlugAndImages(t *testing.T) {
 		assert.NotEmpty(t, got.CoverURL, key)
 		assert.Empty(t, got.RegistrationURL, "registration is unchanged")
 	}
+}
+
+// A code an event without a page shares is still no one event's.
+func TestASharedLinkCodeMatchesNothing(t *testing.T) {
+	main := named(pageEvent, "p1p1p1", "Open Summit", "2027-03-01")
+	past := named(pageEvent2, "p1p1p1", "Past Summit", "2026-03-01")
+	list := eventList{byID: map[string]cvent.EventListing{pageEvent: main, pageEvent2: past},
+		byCode: map[string][]cvent.EventListing{"p1p1p1": {main, past}}}
+	got, _ := matchWebsite([]website.Event{{Slug: "o", LinkCode: "p1p1p1"}}, []cvent.EventListing{main}, list)
+	assert.Empty(t, got)
+}
+
+func TestAKeyTakenSinceTheMatchIsNoLongerTheSlugs(t *testing.T) {
+	feed := &websiteFeed{events: []website.Event{site("Open Summit", "2027-03-01", "open-summit")}}
+	h := websiteHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows(), feed)
+	// Another event takes the slug as its link code before the next match.
+	h.r.mu.Lock()
+	h.r.list.byCode["open-summit"] = []cvent.EventListing{listing(pageEvent2, "open-summit")}
+	h.r.mu.Unlock()
+	_, err := h.r.Public("open-summit")
+	assert.ErrorIs(t, err, ErrEventNotServed)
+	_, err = h.r.ByKey("open-summit")
+	assert.ErrorIs(t, err, ErrEventNotServed)
+}
+
+func TestNoSlugForAnEventItsLFXIDWouldNotName(t *testing.T) {
+	feed := &websiteFeed{events: []website.Event{site("Open Summit", "2027-03-01", "open-summit")}}
+	rows := []snowflake.EventMapping{{EventUID: "lfx-a", CventEventID: pageEvent, ProjectSFID: pageProject}}
+	h := websiteHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, rows, feed)
+	_, err := h.r.Public("open-summit")
+	assert.ErrorIs(t, err, ErrEventNotServed, "lfx-a is a configured key of another event")
+}
+
+func TestAFeedNeverReadIsTriedAgainSoon(t *testing.T) {
+	feed := &websiteFeed{err: errors.New("down")}
+	h := websiteHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows(), feed)
+	_, err := h.r.Public("open-summit")
+	assert.ErrorIs(t, err, ErrPublicNotRead, "not said to be absent while the feed was never read")
+	_, err = h.r.Public("nope00")
+	assert.ErrorIs(t, err, ErrEventNotServed, "a key that is no slug is answered as before")
+
+	feed.err, feed.events = nil, []website.Event{site("Open Summit", "2027-03-01", "open-summit")}
+	h.now = h.now.Add(linkCodeRetry)
+	h.r.refreshWebsite(t.Context())
+	_, err = h.r.Public("open-summit")
+	assert.NoError(t, err)
 }

@@ -144,15 +144,15 @@ type Resolver struct {
 	// website reads the events website's list, when its slugs and images are
 	// added to public pages. websiteCopy and websiteDue are RunWebsite's
 	// alone; websiteEvents holds what the website adds, by Cvent event ID,
-	// websiteSlugs the Cvent event each slug names, and websiteTried says
-	// they were matched once.
+	// websiteSlugs the Cvent event each slug names, and websiteRead says a
+	// copy of the list was matched.
 	website       WebsiteReader
 	websiteCopy   []website.Event
 	websiteDue    time.Time
 	websiteEvents map[string]websiteEvent
 	websiteSlugs  map[string]string
 	websiteStats  matchStats
-	websiteTried  bool
+	websiteRead   bool
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
@@ -269,10 +269,8 @@ func (r *Resolver) ByKey(key string) (Identity, error) {
 	if ok {
 		return r.identity(uid), nil
 	}
-	r.mu.Lock()
-	cventID, ok := r.websiteSlugs[key]
-	listing, listed := r.list.byID[cventID]
-	r.mu.Unlock()
+	cventID, list, ok := r.aliased(key)
+	listing, listed := list.byID[cventID]
 	if !ok || !listed {
 		return Identity{}, ErrEventNotServed
 	}

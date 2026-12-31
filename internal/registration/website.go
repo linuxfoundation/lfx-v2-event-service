@@ -75,12 +75,16 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.websiteDue = r.now().Add(websiteInterval)
 		if err != nil {
 			slog.WarnContext(ctx, "website events not read: keeping those read before", log.ErrKey, err)
+			// With no copy at all, it is tried again soon.
+			if r.websiteCopy == nil {
+				r.websiteDue = r.now().Add(linkCodeRetry)
+			}
 		} else {
 			r.websiteCopy = events
 		}
-		r.websiteDue = r.now().Add(websiteInterval)
 	}
 	r.mu.Lock()
 	list := r.list
@@ -116,8 +120,8 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 		events[id] = added
 	}
 	r.mu.Lock()
-	changed := !r.websiteTried || stats != r.websiteStats
-	r.websiteEvents, r.websiteSlugs, r.websiteStats, r.websiteTried = events, slugs, stats, true
+	changed := r.websiteCopy != nil && (!r.websiteRead || stats != r.websiteStats)
+	r.websiteEvents, r.websiteSlugs, r.websiteStats, r.websiteRead = events, slugs, stats, r.websiteCopy != nil
 	r.mu.Unlock()
 	if changed {
 		slog.InfoContext(ctx, "website events matched", "events", len(r.websiteCopy), "matched", stats.matched,
@@ -143,14 +147,21 @@ func (r *Resolver) slugTaken(slug, cventID string, list eventList) bool {
 	return false
 }
 
-// reachable says whether publicBySlug can name the Cvent event by an LFX
-// event ID.
+// reachable says whether publicBySlug can name the Cvent event: a configured
+// one by the event that has it, any other by an LFX event ID that is no
+// configured event's key.
 func (r *Resolver) reachable(cventID string) bool {
 	if _, ok := r.events.EventForCvent(cventID); ok {
 		return true
 	}
+	if r.configured(cventID) {
+		return false
+	}
 	uid, ok := r.eventMap.EventUID(cventID)
 	if !ok {
+		return false
+	}
+	if _, taken := r.events.ServedAs(uid); taken {
 		return false
 	}
 	back, ok := r.eventMap.CventEventID(uid)
@@ -195,21 +206,27 @@ func matchWebsite(items []website.Event, candidates []cvent.EventListing, list e
 		}
 	}
 
+	// A code several listed events have is no one event's, whether or not
+	// each has a page.
+	coded := func(e cvent.EventListing, code string) bool { return e.LinkCode == code && len(list.byCode[code]) <= 1 }
 	pass(func(i, j int) bool {
 		item, e := items[i], candidates[j]
 		switch {
 		case item.LinkCode != "":
-			return e.LinkCode == item.LinkCode
+			return coded(e, item.LinkCode)
 		case item.CventEventID != "":
 			return strings.EqualFold(e.ID, item.CventEventID)
 		case item.URLCode != "":
-			return e.LinkCode == item.URLCode
+			return coded(e, item.URLCode)
 		}
 		return false
 	})
 	for i, item := range items {
-		if item.LinkCode != "" || item.CventEventID != "" || item.URLCode != "" {
+		if item.LinkCode != "" || item.CventEventID != "" || item.URLCode != "" || item.URLAmbiguous {
 			usedItem[i] = true
+		}
+		if item.URLAmbiguous && item.LinkCode == "" && item.CventEventID == "" {
+			ambiguous[i] = true
 		}
 	}
 
@@ -306,6 +323,19 @@ func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
 }
 
+// aliased is the Cvent event a website slug names now. The match is up to a
+// minute old, so whether the slug is another event's key is asked again.
+func (r *Resolver) aliased(slug string) (string, eventList, bool) {
+	r.mu.Lock()
+	cventID, ok := r.websiteSlugs[slug]
+	list := r.list
+	r.mu.Unlock()
+	if !ok || r.slugTaken(slug, cventID, list) || !r.reachable(cventID) {
+		return "", list, false
+	}
+	return cventID, list, true
+}
+
 // publicBySlug serves the event a website slug names, for a key nothing else
 // answers to.
 func (r *Resolver) publicBySlug(slug string) (PublicEvent, string, error) {
@@ -313,20 +343,22 @@ func (r *Resolver) publicBySlug(slug string) (PublicEvent, string, error) {
 		return PublicEvent{}, "", ErrEventNotServed
 	}
 	r.mu.Lock()
-	cventID, ok := r.websiteSlugs[slug]
-	tried := r.websiteTried
+	read := r.websiteRead
 	r.mu.Unlock()
-	switch {
-	case !tried:
+	// A link code and an LFX event ID have no hyphen, so only a key that may
+	// be a slug waits for the website.
+	if !read && strings.Contains(slug, "-") {
 		return PublicEvent{}, "", ErrPublicNotRead
-	case !ok:
+	}
+	cventID, _, ok := r.aliased(slug)
+	if !ok {
 		return PublicEvent{}, "", ErrEventNotServed
 	}
 	if uid, ok := r.events.EventForCvent(cventID); ok {
 		return r.publicByKey(uid)
 	}
 	uid, ok := r.eventMap.EventUID(cventID)
-	if !ok || r.configured(cventID) {
+	if !ok {
 		return PublicEvent{}, "", ErrEventNotServed
 	}
 	return r.publicByKey(uid)

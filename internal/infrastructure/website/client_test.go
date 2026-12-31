@@ -48,13 +48,22 @@ func TestOnlyALinkToLFsRegistrationHostNamesAnEvent(t *testing.T) {
 		"https://example.com/?u=https://register.linuxfoundation.org/d/abc123": "",
 		"https://register.linuxfoundation.org.example.com/d/abc123":            "",
 		"https://register.linuxfoundation.org/x/abc123":                        "",
+		"https://register.linuxfoundation.org/d/abc123-extra":                  "",
 	} {
-		assert.Equal(t, want, urlCode(value), value)
+		got, _ := urlCode(value)
+		assert.Equal(t, want, got, value)
 	}
 }
 
+func TestAnItemLinkingToTwoEventsIsSaidToBeAmbiguous(t *testing.T) {
+	code, ambiguous := urlCode([]any{"https://register.linuxfoundation.org/d/abc123",
+		"https://register.linuxfoundation.org/d/def456"})
+	assert.Empty(t, code)
+	assert.True(t, ambiguous)
+}
+
 func TestParseRefusesWhatIsNotAFeed(t *testing.T) {
-	for _, body := range []string{``, `{}`, `[]`, `<html>`} {
+	for _, body := range []string{``, `{}`, `[]`, `<html>`, `[null]`, `[{}]`, `[{"name":"No date"}]`} {
 		_, err := Parse([]byte(body))
 		assert.Error(t, err, body)
 	}

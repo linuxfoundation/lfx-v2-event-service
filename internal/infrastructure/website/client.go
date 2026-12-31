@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type Event struct {
 	// cvent_link_code and cvent_event_id fields, and the code of the one
 	// Cvent registration link found anywhere in the item.
 	LinkCode, CventEventID, URLCode string
+	// URLAmbiguous says the item links to several Cvent events.
+	URLAmbiguous bool
 	// FeaturedImage and SocialImage are https URLs on the website.
 	FeaturedImage, SocialImage string
 }
@@ -99,15 +102,12 @@ func (c *Client) Events(ctx context.Context) ([]Event, error) {
 	return Parse(body)
 }
 
-// Parse reads the feed, a JSON array of events. One with no events is taken
-// as a fault, so it does not replace a copy that has some.
+// Parse reads the feed, a JSON array of events. One with no event that could
+// be matched is taken as a fault, so it does not replace a copy that has some.
 func Parse(body []byte) ([]Event, error) {
 	var items []map[string]any
 	if err := json.Unmarshal(body, &items); err != nil {
 		return nil, fmt.Errorf("website events: %w", err)
-	}
-	if len(items) == 0 {
-		return nil, errors.New("website events: none")
 	}
 	events := make([]Event, 0, len(items))
 	for _, item := range items {
@@ -117,14 +117,23 @@ func Parse(body []byte) ([]Event, error) {
 		}
 		e := Event{Name: text("name"), StartDate: date(text("date_start")), Slug: slug(text("url")),
 			LinkCode: text("cvent_link_code"), CventEventID: strings.ToLower(text("cvent_event_id")),
-			URLCode: urlCode(item), FeaturedImage: image(text("featured_image")),
-			SocialImage: image(text("social_image_url"))}
+			FeaturedImage: image(text("featured_image")),
+			SocialImage:   image(text("social_image_url"))}
+		e.URLCode, e.URLAmbiguous = urlCode(item)
 		if e.StartDate == "" {
 			e.StartDate = date(text("start_date"))
 		}
 		events = append(events, e)
 	}
+	if !slices.ContainsFunc(events, Event.matchable) {
+		return nil, errors.New("website events: none")
+	}
 	return events, nil
+}
+
+// matchable says whether the event says enough to be matched.
+func (e Event) matchable() bool {
+	return e.LinkCode != "" || e.CventEventID != "" || e.URLCode != "" || (e.Name != "" && e.StartDate != "")
 }
 
 // date turns the feed's 2006/01/02 into 2006-01-02.
@@ -180,8 +189,8 @@ func registerCode(raw string) string {
 }
 
 // urlCode is the code of the Cvent registration links in item, empty when it
-// has none or they differ.
-func urlCode(item any) string {
+// has none. Links that differ name no one event, which is said.
+func urlCode(item any) (code string, ambiguous bool) {
 	codes := map[string]bool{}
 	var walk func(any)
 	walk = func(v any) {
@@ -205,8 +214,8 @@ func urlCode(item any) string {
 	walk(item)
 	if len(codes) == 1 {
 		for code := range codes {
-			return code
+			return code, false
 		}
 	}
-	return ""
+	return "", len(codes) > 1
 }
