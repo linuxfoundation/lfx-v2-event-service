@@ -220,6 +220,11 @@ func TestAConfiguredEventHasNoPublicPageByAnyOtherKey(t *testing.T) {
 		_, err := h.r.Public(key)
 		assert.ErrorIs(t, err, ErrEventNotServed, "configured as lfx-a with another Cvent event: %s", key)
 	}
+
+	h = newPageHarness(t, []cvent.EventListing{listing(pageEvent, "lfx-a")}, pageRows())
+	h.refresh(t)
+	_, err := h.r.Public("lfPage")
+	assert.ErrorIs(t, err, ErrEventNotServed, "its link code is a configured key")
 }
 
 func TestAProjectThatCannotBeReadIsTriedAgainSoon(t *testing.T) {

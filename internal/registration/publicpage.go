@@ -110,7 +110,7 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	uid, mapped := r.eventMap.EventUID(listing.ID)
 	// Which of the events sharing a link code a registration page belongs to
 	// cannot be told.
-	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configuredEvent(uid, listing.ID) ||
+	if !mapped || len(list.byCode[listing.LinkCode]) > 1 || r.configuredEvent(uid, listing) ||
 		!openForPublicPage(listing, r.now()) {
 		return PublicEvent{}, ErrEventNotServed
 	}
@@ -136,10 +136,11 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 }
 
 // configuredEvent says whether the event is configured here, by its LFX event
-// ID or its Cvent event, enabled or not.
-func (r *Resolver) configuredEvent(uid, cventEventID string) bool {
-	_, ok := r.events.ServedAs(uid)
-	return ok || r.configured(cventEventID)
+// ID, its link code or its Cvent event, enabled or not.
+func (r *Resolver) configuredEvent(uid string, listing cvent.EventListing) bool {
+	_, byID := r.events.ServedAs(uid)
+	_, byCode := r.events.ServedAs(listing.LinkCode)
+	return byID || byCode || r.configured(listing.ID)
 }
 
 // RunPages checks the projects of the events no one configured at once, then
@@ -185,7 +186,7 @@ func (r *Resolver) refreshPages(ctx context.Context) {
 			return
 		}
 		uid, ok := r.eventMap.EventUID(listing.ID)
-		if !ok || r.configuredEvent(uid, listing.ID) || !openForPublicPage(listing, r.now()) {
+		if !ok || r.configuredEvent(uid, listing) || !openForPublicPage(listing, r.now()) {
 			continue
 		}
 		sfid, ok := r.eventMap.ProjectSFID(uid)
