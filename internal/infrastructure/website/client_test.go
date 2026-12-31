@@ -63,7 +63,9 @@ func TestAnItemLinkingToTwoEventsIsSaidToBeAmbiguous(t *testing.T) {
 }
 
 func TestParseRefusesWhatIsNotAFeed(t *testing.T) {
-	for _, body := range []string{``, `{}`, `[]`, `<html>`, `[null]`, `[{}]`, `[{"name":"No date"}]`} {
+	for _, body := range []string{``, `{}`, `[]`, `<html>`, `[null]`, `[{}]`, `[{"name":"No date"}]`,
+		`[{"name":"Two","date_start":"2027/03/15","a":"https://register.linuxfoundation.org/d/abc123",
+			"b":"https://register.linuxfoundation.org/d/def456"}]`} {
 		_, err := Parse([]byte(body))
 		assert.Error(t, err, body)
 	}

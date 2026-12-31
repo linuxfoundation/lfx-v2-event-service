@@ -133,7 +133,7 @@ func Parse(body []byte) ([]Event, error) {
 
 // matchable says whether the event says enough to be matched.
 func (e Event) matchable() bool {
-	return e.LinkCode != "" || e.CventEventID != "" || e.URLCode != "" || (e.Name != "" && e.StartDate != "")
+	return e.LinkCode != "" || e.CventEventID != "" || e.URLCode != "" || (!e.URLAmbiguous && e.Name != "" && e.StartDate != "")
 }
 
 // date turns the feed's 2006/01/02 into 2006-01-02.

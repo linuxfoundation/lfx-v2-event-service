@@ -70,17 +70,19 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 	if r.website == nil {
 		return
 	}
-	if !r.now().Before(r.websiteDue) {
+	if started := r.now(); !started.Before(r.websiteDue) {
 		events, err := r.website.Events(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		r.websiteDue = r.now().Add(websiteInterval)
+		// Counted from the start, a second early, so the tick an interval
+		// on is not just too soon.
+		r.websiteDue = started.Add(websiteInterval - time.Second)
 		if err != nil {
 			slog.WarnContext(ctx, "website events not read: keeping those read before", log.ErrKey, err)
 			// With no copy at all, it is tried again soon.
 			if r.websiteCopy == nil {
-				r.websiteDue = r.now().Add(linkCodeRetry)
+				r.websiteDue = started.Add(linkCodeRetry - time.Second)
 			}
 		} else {
 			r.websiteCopy = events
@@ -318,8 +320,14 @@ func subset(a, b []string) bool {
 // addWebsite adds what the website says about the Cvent event to its page.
 func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	added := r.websiteEvents[strings.ToLower(cventID)]
+	r.mu.Unlock()
+	// The slug is given only while it still names this event.
+	if added.slug != "" {
+		if named, _, ok := r.aliased(added.slug); !ok || !strings.EqualFold(named, cventID) {
+			added.slug = ""
+		}
+	}
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
 }
 

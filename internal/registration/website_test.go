@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -262,6 +263,10 @@ func TestAKeyTakenSinceTheMatchIsNoLongerTheSlugs(t *testing.T) {
 	assert.ErrorIs(t, err, ErrEventNotServed)
 	_, err = h.r.ByKey("open-summit")
 	assert.ErrorIs(t, err, ErrEventNotServed)
+	got, err := h.r.Public("lfPage")
+	require.NoError(t, err)
+	assert.Empty(t, got.PreferredSlug, "nor named by the page it was")
+	assert.NotEmpty(t, got.CoverURL)
 }
 
 func TestNoSlugForAnEventItsLFXIDWouldNotName(t *testing.T) {
@@ -285,4 +290,28 @@ func TestAFeedNeverReadIsTriedAgainSoon(t *testing.T) {
 	h.r.refreshWebsite(t.Context())
 	_, err = h.r.Public("open-summit")
 	assert.NoError(t, err)
+}
+
+// The next read is due by the tick an interval after this one started,
+// however long it took.
+func TestASlowReadDoesNotPushTheNextOneBack(t *testing.T) {
+	feed := &websiteFeed{events: []website.Event{site("Open Summit", "2027-03-01", "open-summit")}}
+	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows())
+	h.r.ReadWebsiteWith(&slowFeed{websiteFeed: feed, took: func() { h.now = h.now.Add(5 * time.Second) }})
+	h.refresh(t)
+	start := h.now
+	h.r.refreshWebsite(t.Context())
+	h.now = start.Add(websiteInterval)
+	h.r.refreshWebsite(t.Context())
+	assert.Equal(t, 2, feed.reads)
+}
+
+type slowFeed struct {
+	*websiteFeed
+	took func()
+}
+
+func (f *slowFeed) Events(ctx context.Context) ([]website.Event, error) {
+	f.took()
+	return f.websiteFeed.Events(ctx)
 }
