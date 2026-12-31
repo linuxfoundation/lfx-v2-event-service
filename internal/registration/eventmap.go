@@ -59,6 +59,8 @@ type EventMap struct {
 	// projects holds each LFX event's project, by LFX event ID, for those
 	// whose rows name exactly one.
 	projects map[string]string
+	// named holds every LFX event ID the rows name, those left out included.
+	named map[string]bool
 	// readAt is when the map was last read; zero until it is.
 	readAt time.Time
 }
@@ -104,6 +106,16 @@ func (m *EventMap) ProjectSFID(eventUID string) (string, bool) {
 	defer m.mu.RUnlock()
 	sfid, ok := m.projects[eventUID]
 	return sfid, ok
+}
+
+// names says whether the table has the LFX event ID, whether or not it maps it.
+func (m *EventMap) names(eventUID string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.named[eventUID]
 }
 
 // read says whether the map was ever read.
@@ -153,10 +165,14 @@ func (m *EventMap) Refresh(ctx context.Context) error {
 	byCvent, report := buildEventMap(rows)
 	byEvent := reverseEventMap(rows, byCvent)
 	projects := eventProjects(rows)
+	named := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		named[strings.TrimSpace(r.EventUID)] = true
+	}
 	m.mu.Lock()
 	first := m.readAt.IsZero()
 	changed := !maps.Equal(byCvent, m.byCvent)
-	m.byCvent, m.byEvent, m.projects, m.readAt = byCvent, byEvent, projects, m.now()
+	m.byCvent, m.byEvent, m.projects, m.named, m.readAt = byCvent, byEvent, projects, named, m.now()
 	m.mu.Unlock()
 	level := slog.LevelDebug
 	if first || changed {

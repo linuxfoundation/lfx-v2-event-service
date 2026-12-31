@@ -90,6 +90,11 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	}
 	coded := list.byCode[key]
 	listing, ok := list.byID[cventID]
+	// An LFX event ID is never read as a link code, so a key the platform's
+	// table has but cannot answer for serves nothing.
+	if (!byID || !ok) && r.eventMap.names(key) {
+		return PublicEvent{}, ErrEventNotServed
+	}
 	if !byID || !ok {
 		if len(coded) != 1 {
 			if len(coded) > 1 {
@@ -112,11 +117,16 @@ func (r *Resolver) publicPage(key string) (PublicEvent, error) {
 	r.mu.Lock()
 	page := r.pages[uid]
 	r.mu.Unlock()
-	sfid, _ := r.eventMap.ProjectSFID(uid)
-	if page.unread && page.sfid == sfid {
+	sfid, ok := r.eventMap.ProjectSFID(uid)
+	if !ok {
+		return PublicEvent{}, ErrEventNotServed
+	}
+	// Not checked yet, such as an event just listed or given another project,
+	// or not readable: whether it is public is not known.
+	if page.sfid != sfid || page.unread {
 		return PublicEvent{}, ErrPublicNotRead
 	}
-	if page.host == nil || page.sfid != sfid {
+	if page.host == nil {
 		return PublicEvent{}, ErrEventNotServed
 	}
 	content := publicContent(listing.Page)

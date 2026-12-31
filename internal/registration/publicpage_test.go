@@ -168,6 +168,8 @@ func TestPublicPageNotServed(t *testing.T) {
 		"unmapped project": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")},
 			[]snowflake.EventMapping{{EventUID: "lfPage", CventEventID: pageEvent, ProjectSFID: "a0941000002wZzZAAU"}}, true,
 			"lfPage"},
+		"an LFX ID is never another event's link code": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")},
+			append(pageRows(), snowflake.EventMapping{EventUID: "p1p1p1", CventEventID: pageEvent2}), true, "p1p1p1"},
 		"private project": {[]cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows(), false, "lfPage"},
 		"two events claim the code": {[]cvent.EventListing{listing(pageEvent, "p1p1p1"), listing(pageEvent2, "p1p1p1")},
 			pageRows(), true, "p1p1p1"},
@@ -231,5 +233,21 @@ func TestAProjectThatCannotBeReadIsTriedAgainSoon(t *testing.T) {
 	h.now = h.now.Add(linkCodeRetry)
 	h.r.refreshPages(t.Context())
 	_, err = h.r.Public("lfPage")
+	assert.NoError(t, err)
+}
+
+func TestAnEventNotCheckedYetIsNotSaidToBeAbsent(t *testing.T) {
+	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows())
+	h.refresh(t)
+	h.reader.setList([]cvent.EventListing{listing(pageEvent, "p1p1p1"), listing(pageEvent2, "q2q2q2")}, nil)
+	mappedEvents(t, h.r, append(pageRows(),
+		snowflake.EventMapping{EventUID: "lfNew", CventEventID: pageEvent2, ProjectSFID: pageProject}))
+	h.now = h.now.Add(eventListTTL)
+	require.True(t, h.r.refreshEventList(t.Context()))
+
+	_, err := h.r.Public("lfNew")
+	assert.ErrorIs(t, err, ErrPublicNotRead)
+	h.r.refreshPages(t.Context())
+	_, err = h.r.Public("lfNew")
 	assert.NoError(t, err)
 }
