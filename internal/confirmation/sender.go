@@ -29,6 +29,7 @@ import (
 
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/attempts"
 	"github.com/linuxfoundation/lfx-v2-event-service/internal/infrastructure/cvent"
+	"github.com/linuxfoundation/lfx-v2-event-service/internal/registration"
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
@@ -80,12 +81,19 @@ type Config struct {
 	MyEventsURL string
 }
 
+// PublicEvents reads an event's public page, from the copy kept in the
+// background: it calls nothing.
+type PublicEvents interface {
+	Public(key string) (registration.PublicEvent, error)
+}
+
 // Sender sends the confirmation emails the store marks.
 type Sender struct {
 	store  Store
 	cvent  Cvent
 	mailer Mailer
 	cfg    Config
+	public PublicEvents
 	now    func() time.Time
 	emails metric.Int64Counter
 }
@@ -97,6 +105,12 @@ type Option func(*Sender)
 // provider.
 func WithMeterProvider(mp metric.MeterProvider) Option {
 	return func(s *Sender) { s.emails = counter(mp) }
+}
+
+// WithPublicEvents gives the emails their event's images, colour and page,
+// as its public page has them. Without it they look the same for every event.
+func WithPublicEvents(p PublicEvents) Option {
+	return func(s *Sender) { s.public = p }
 }
 
 // WithClock makes the sender read the time from now.
@@ -278,6 +292,7 @@ func (s *Sender) confirmation(ctx context.Context, c *attempts.EmailClaim) (Mess
 	}
 	d := newDetails(event, attendee, a.ConfirmationNumber, s.cfg.MyEventsURL)
 	d.OnBehalf = a.RegisteredByHash != ""
+	s.dress(&d, a.EventUID, event, true)
 	text, html, err := d.render()
 	if err != nil {
 		return Message{}, err
@@ -302,6 +317,7 @@ func (s *Sender) notice(ctx context.Context, c *attempts.EmailClaim) (Message, e
 		return Message{}, err
 	}
 	d := noticeDetails(event, attendee)
+	s.dress(&d, c.Attempt.EventUID, event, false)
 	text, html, err := d.renderNotice()
 	if err != nil {
 		return Message{}, err

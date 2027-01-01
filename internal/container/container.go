@@ -375,7 +375,8 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		if attemptStore != nil && backgroundClient != nil {
 			c := cfg.ConfirmationEmail
 			emails = confirmation.New(attemptStore, backgroundClient, confirmation.NewNATSMailer(natsClient.Conn()),
-				confirmation.Config{From: c.From, FromName: c.FromName, ReplyTo: c.ReplyTo, MyEventsURL: c.MyEventsURL})
+				confirmation.Config{From: c.From, FromName: c.FromName, ReplyTo: c.ReplyTo, MyEventsURL: c.MyEventsURL},
+				confirmation.WithPublicEvents(resolver))
 		} else {
 			slog.WarnContext(ctx, "confirmation emails are on but Cvent or the registration state is not configured: none is sent")
 		}

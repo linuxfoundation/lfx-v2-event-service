@@ -35,7 +35,7 @@ type WebsiteReader interface {
 // websiteEvent is what the website adds to one Cvent event's public page.
 type websiteEvent struct {
 	// slug is empty when the website's is already another event's key.
-	slug, cover, share, logo string
+	slug, cover, share, logo, color string
 	// description is plain text of at most maxWebsiteDescription characters.
 	description string
 }
@@ -203,7 +203,7 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 	}
 	for id, i := range matches {
 		item := r.websiteCopy[i]
-		added := websiteEvent{cover: item.FeaturedImage, share: item.SocialImage,
+		added := websiteEvent{cover: item.FeaturedImage, share: item.SocialImage, color: item.MenuColor,
 			description: capText(plainText(item.Description), maxWebsiteDescription)}
 		if added.cover == "" {
 			added.cover = added.share
@@ -419,7 +419,7 @@ func subset(a, b []string) bool {
 // addWebsite adds what the website says about the Cvent event to its page.
 func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 	r.mu.Lock()
-	added := r.websiteEvents[strings.ToLower(cventID)]
+	added, onWebsite := r.websiteEvents[strings.ToLower(cventID)]
 	r.mu.Unlock()
 	// The slug is given only while it still names this event.
 	if added.slug != "" {
@@ -428,7 +428,7 @@ func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 		}
 	}
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
-	event.LogoURL = added.logo
+	event.LogoURL, event.MenuColor, event.OnWebsite = added.logo, added.color, onWebsite
 	if description := r.websiteDescription(cventID); description != "" {
 		event.Description = description
 	}

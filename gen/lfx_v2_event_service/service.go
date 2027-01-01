@@ -997,6 +997,8 @@ type PublicEvent struct {
 	RegistrationURL *string
 	// The event's banner on the events website, an https URL there
 	CoverURL *string
+	// The event's brand colour on the events website, as #rrggbb
+	MenuColor *string
 	// The event's image for link previews on the events website, an https URL there
 	ShareImageURL *string
 	// The event's white logo on the events website, for a dark background, an

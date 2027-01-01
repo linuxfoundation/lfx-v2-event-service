@@ -54,14 +54,14 @@ func TestPublicEventResponse(t *testing.T) {
 	rec, body := getPublic(t, publicEvents{event: registration.PublicEvent{
 		Name: "Event", Start: "s", End: "e", Timezone: "UTC", City: "Oslo", Country: "Norway", VenueName: "Hall",
 		VenueAddress: "1 Main St", Description: "Hello", RegistrationCloses: "c", WebsiteURL: "https://example.com",
-		LogoURL: "https://events.linuxfoundation.org/logo-white.svg",
-		Price:   &registration.Fee{AmountMinor: 1050, Currency: "USD"},
-		Host:    &project.Host{Name: "P", LogoURL: "https://example.com/l.png", Parent: "F"},
+		LogoURL: "https://events.linuxfoundation.org/logo-white.svg", MenuColor: "#112d48",
+		Price: &registration.Fee{AmountMinor: 1050, Currency: "USD"},
+		Host:  &project.Host{Name: "P", LogoURL: "https://example.com/l.png", Parent: "F"},
 	}})
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "public, max-age=60", rec.Header().Get("Cache-Control"))
 	assert.Contains(t, rec.Header().Values("Vary"), "Accept")
-	assert.Equal(t, []string{"city", "country", "currency", "description", "end", "host", "logo_url", "name",
+	assert.Equal(t, []string{"city", "country", "currency", "description", "end", "host", "logo_url", "menu_color", "name",
 		"price_from",
 		"registration_closes", "slug", "start", "timezone", "venue_address", "venue_name", "website_url"}, keys(body))
 	assert.Equal(t, []string{"logo_url", "name", "parent"}, keys(body["host"].(map[string]any)))

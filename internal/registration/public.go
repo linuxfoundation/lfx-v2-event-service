@@ -74,6 +74,12 @@ type PublicEvent struct {
 	// LogoURL is the website's white logo of the event, empty when it has
 	// none.
 	LogoURL string
+	// MenuColor is the website's brand colour of the event, as #rrggbb,
+	// empty when it has none.
+	MenuColor string
+	// OnWebsite says the events website has the event, images or not. It is
+	// not part of the public answer.
+	OnWebsite bool
 }
 
 // publicEntry is one event's content as last read; open is false when Cvent
@@ -304,6 +310,10 @@ func (r *Resolver) lowestPrice(ctx context.Context, configured config.EventRegis
 func (f Fee) Major() float64 {
 	return float64(f.AmountMinor) / math.Pow10(isoMinorDigits[f.Currency])
 }
+
+// PublicContent is the public content of a Cvent event, for a caller that has
+// read the event itself and must show its venue as the public page does.
+func PublicContent(e *cvent.Event) PublicEvent { return publicContent(e) }
 
 // publicContent copies the public fields of a Cvent event.
 func publicContent(e *cvent.Event) PublicEvent {

@@ -1517,6 +1517,9 @@ var PublicEvent = dsl.Type("PublicEvent", func() {
 	dsl.Attribute("registration_url", dsl.String, "The event's Cvent registration page, only for an event this "+
 		"service has no registration of its own for")
 	dsl.Attribute("cover_url", dsl.String, "The event's banner on the events website, an https URL there")
+	dsl.Attribute("menu_color", dsl.String, "The event's brand colour on the events website, as #rrggbb", func() {
+		dsl.Example("#112d48")
+	})
 	dsl.Attribute("share_image_url", dsl.String, "The event's image for link previews on the events website, "+
 		"an https URL there")
 	dsl.Attribute("logo_url", dsl.String, "The event's white logo on the events website, for a dark background, "+

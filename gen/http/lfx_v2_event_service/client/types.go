@@ -525,6 +525,8 @@ type GetPublicEventResponseBody struct {
 	RegistrationURL *string `form:"registration_url,omitempty" json:"registration_url,omitempty" xml:"registration_url,omitempty"`
 	// The event's banner on the events website, an https URL there
 	CoverURL *string `form:"cover_url,omitempty" json:"cover_url,omitempty" xml:"cover_url,omitempty"`
+	// The event's brand colour on the events website, as #rrggbb
+	MenuColor *string `form:"menu_color,omitempty" json:"menu_color,omitempty" xml:"menu_color,omitempty"`
 	// The event's image for link previews on the events website, an https URL there
 	ShareImageURL *string `form:"share_image_url,omitempty" json:"share_image_url,omitempty" xml:"share_image_url,omitempty"`
 	// The event's white logo on the events website, for a dark background, an
@@ -4323,6 +4325,7 @@ func NewGetPublicEventPublicEventOK(body *GetPublicEventResponseBody) *lfxv2even
 		WebsiteURL:         body.WebsiteURL,
 		RegistrationURL:    body.RegistrationURL,
 		CoverURL:           body.CoverURL,
+		MenuColor:          body.MenuColor,
 		ShareImageURL:      body.ShareImageURL,
 		LogoURL:            body.LogoURL,
 		PreferredSlug:      body.PreferredSlug,

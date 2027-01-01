@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +97,7 @@ func (h *harness) notices(t *testing.T) []string {
 	return uids
 }
 
-func TestTheSelfRegistrationEmailIsUnchanged(t *testing.T) {
+func TestTheSelfRegistrationEmail(t *testing.T) {
 	h := newHarness(t)
 	h.confirmed(t)
 
@@ -107,9 +106,7 @@ func TestTheSelfRegistrationEmailIsUnchanged(t *testing.T) {
 
 	require.Len(t, h.mailer.sent(), 1, "one email")
 	m := h.mailer.sent()[0]
-	want, err := os.ReadFile("testdata/self.golden")
-	require.NoError(t, err)
-	assert.Equal(t, string(want), "Subject: "+m.Subject+"\n--- text\n"+m.Text+"--- html\n"+m.HTML)
+	golden(t, "self", m)
 	assert.Empty(t, h.notices(t))
 }
 

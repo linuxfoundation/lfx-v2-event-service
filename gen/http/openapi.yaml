@@ -4419,6 +4419,10 @@ definitions:
                 type: string
                 description: The event's white logo on the events website, for a dark background, an https URL there
                 example: Explicabo voluptatum eum ab.
+            menu_color:
+                type: string
+                description: 'The event''s brand colour on the events website, as #rrggbb'
+                example: '#112d48'
             name:
                 type: string
                 description: Event name
@@ -4481,6 +4485,7 @@ definitions:
                 name: Harum autem corrupti mollitia eum.
                 parent: Voluptatibus consequatur aspernatur sequi explicabo eligendi.
             logo_url: Explicabo voluptatum eum ab.
+            menu_color: '#112d48'
             name: Qui neque velit nihil sint.
             preferred_slug: kubecon-cloudnativecon-europe
             price_from: 0.06887599965575672

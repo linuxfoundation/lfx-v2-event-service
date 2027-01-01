@@ -25,6 +25,7 @@ Only `slug` and `name` are always present. A field with no value is absent, neve
 | `description` | string | The events website's `description` of the matched event, at most 2,000 characters (longer is cut at a word and ends in `…`); else, or while `WEBSITE_DESCRIPTIONS_ENABLED` is `false`, Cvent `description`. Plain text with newlines; no markup is kept |
 | `registration_url` | string | The Cvent registration page, only for an event this service has no registration of its own for. Register there |
 | `cover_url` | string | The event's banner on the events website |
+| `menu_color` | string | The event's brand colour on the events website, as `#rrggbb` |
 | `share_image_url` | string | The event's image for link previews on the events website |
 | `logo_url` | string | The event's white logo on the events website, for a dark background. Absent when the website has none, or logos are switched off (`WEBSITE_EVENT_LOGOS_ENABLED`) |
 | `preferred_slug` | string | The event's slug on the events website, also served |

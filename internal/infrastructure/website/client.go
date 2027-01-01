@@ -34,7 +34,8 @@ const (
 )
 
 var (
-	slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	slugPattern  = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+	colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 	// link finds the URLs written in a value, each read whole, so one quoted
 	// in another's query is not taken for a link of its own.
 	link = regexp.MustCompile(`https://[^\s"'<>()]+`)
@@ -62,6 +63,8 @@ type Event struct {
 	// WhiteLogo is the event's logo for dark backgrounds, an https URL on
 	// the website.
 	WhiteLogo string
+	// MenuColor is the event's brand colour, as #rrggbb.
+	MenuColor string
 }
 
 // Client reads the feed.
@@ -123,9 +126,10 @@ func Parse(body []byte) ([]Event, error) {
 		}
 		e := Event{Name: text("name"), Description: text("description"), StartDate: date(text("date_start")), Slug: slug(text("url")),
 			LinkCode: text("cvent_link_code"), CventEventID: strings.ToLower(text("cvent_event_id")),
-			FeaturedImage: image(text("featured_image")),
-			SocialImage:   image(text("social_image_url")),
-			WhiteLogo:     image(text("white_logo"))}
+			FeaturedImage: Image(text("featured_image")),
+			SocialImage:   Image(text("social_image_url")),
+			WhiteLogo:     Image(text("white_logo")),
+			MenuColor:     hexColor(text("menu_color"))}
 		e.URLCode, e.URLAmbiguous = urlCode(item)
 		if e.StartDate == "" {
 			e.StartDate = date(text("start_date"))
@@ -161,11 +165,21 @@ func onWebsite(raw string) *url.URL {
 	return u
 }
 
-func image(raw string) string {
+// Image is raw when it is an image the service may use, an https URL on the
+// website's host, and empty when not. It is the one check of that host.
+func Image(raw string) string {
 	if onWebsite(raw) == nil {
 		return ""
 	}
 	return raw
+}
+
+// hexColor is raw when it is a #RRGGBB colour, and empty when not.
+func hexColor(raw string) string {
+	if !colorPattern.MatchString(raw) {
+		return ""
+	}
+	return strings.ToLower(raw)
 }
 
 func slug(raw string) string {
