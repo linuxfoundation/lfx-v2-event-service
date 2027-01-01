@@ -153,6 +153,10 @@ type Resolver struct {
 	websiteSlugs  map[string]string
 	websiteStats  matchStats
 	websiteRead   bool
+	// noWebsiteDescriptions keeps Cvent's description; descriptions is the
+	// count of sources last logged, RunWebsite's alone.
+	noWebsiteDescriptions bool
+	descriptions          descriptionStats
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
