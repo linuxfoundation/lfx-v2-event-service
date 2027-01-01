@@ -157,6 +157,7 @@ func websiteHarness(t *testing.T, events []cvent.EventListing, rows []snowflake.
 
 func TestAMatchedEventIsServedUnderItsWebsiteSlug(t *testing.T) {
 	feed := &websiteFeed{events: []website.Event{site("Open Summit", "2027-03-01", "open-summit")}}
+	feed.events[0].MenuColor = "#112d48"
 	h := websiteHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows(), feed)
 
 	for _, key := range []string{"open-summit", "lfPage", "p1p1p1"} {
@@ -166,6 +167,7 @@ func TestAMatchedEventIsServedUnderItsWebsiteSlug(t *testing.T) {
 		assert.Equal(t, "https://events.linuxfoundation.org/open-summit.png", got.CoverURL, key)
 		assert.Equal(t, got.CoverURL, got.ShareImageURL, "each falls back to the other")
 		assert.Equal(t, "https://events.linuxfoundation.org/open-summit-white.svg", got.LogoURL, key)
+		assert.Equal(t, "#112d48", got.MenuColor, key)
 	}
 	_, err := h.r.ByKey("open-summit")
 	var inCvent *InCventError

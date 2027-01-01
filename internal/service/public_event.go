@@ -66,6 +66,7 @@ func (s *Service) GetPublicEvent(ctx context.Context, p *svc.GetPublicEventPaylo
 		CoverURL:           optional(event.CoverURL),
 		ShareImageURL:      optional(event.ShareImageURL),
 		LogoURL:            optional(event.LogoURL),
+		MenuColor:          optional(event.MenuColor),
 		PreferredSlug:      optional(event.PreferredSlug),
 	}
 	if event.Price != nil {

@@ -1,0 +1,37 @@
+Subject: You registered someone for Open Source Summit
+--- text
+Hello,
+
+You registered Janecanary for Open Source Summit. We've emailed them their confirmation.
+
+Dates: Tuesday, February 2, 2027 – Thursday, February 4, 2027
+Venue: Convention Center, 1 Main St, Denver
+Ticket: Attendee
+
+You are receiving this email because you registered someone for this event on LFX.
+--- html
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0; padding: 0; background-color: #eff0f2;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #eff0f2;">
+<tr><td align="center" style="padding: 0;">
+<table role="presentation" width="700" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 700px; background-color: #ffffff; font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.5; color: #000000;">
+<tr><td align="center" background="https://events.linuxfoundation.org/wp-content/uploads/cover.jpg" bgcolor="#112d48" style="padding: 32px 20px; background-color: #112d48; background-image: url('https://events.linuxfoundation.org/wp-content/uploads/cover.jpg'); background-size: cover; background-position: center; color: #ffffff;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="padding: 16px 28px; border-radius: 10px; color: #ffffff; background-color: #000000; background-color: rgba(0, 0, 0, 0.65);">
+<img src="https://events.linuxfoundation.org/wp-content/uploads/logo-white.svg" alt="Open Source Summit" width="260" style="display: block; width: 260px; max-width: 100%; height: auto; border: 0; color: #ffffff; font-size: 22px; font-weight: bold;">
+</td></tr></table>
+</td></tr>
+<tr><td style="padding: 20px 20px 0;">
+<p style="margin: 0 0 12px;">Hello,</p>
+<p style="margin: 0;">You registered Janecanary for <strong>Open Source Summit</strong>. We've emailed them their confirmation.</p>
+</td></tr>
+<tr><td style="padding: 16px 20px;"><div style="font-size: 18px; font-weight: bold;">Open Source Summit</div><strong>Dates:</strong> Tuesday, February 2, 2027 – Thursday, February 4, 2027<br><strong>Venue:</strong> Convention Center, 1 Main St, Denver<br>
+</td></tr>
+<tr><td style="padding: 0 20px 16px;"><strong>Ticket:</strong> Attendee</td></tr>
+<tr><td style="padding: 16px 20px 24px; border-top: 1px solid #eff0f2; font-size: 12px; color: #666666;">You are receiving this email because you registered someone for this event on LFX.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
