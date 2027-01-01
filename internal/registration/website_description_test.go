@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +89,26 @@ func TestDescriptionSourcesAreCounted(t *testing.T) {
 	assert.Equal(t, descriptionStats{website: 1}, describedHarness(t, "c", "w").r.countDescriptions())
 	assert.Equal(t, descriptionStats{cvent: 1}, describedHarness(t, "c", "").r.countDescriptions())
 	assert.Equal(t, descriptionStats{empty: 1}, describedHarness(t, "", "").r.countDescriptions())
+}
+
+func TestAPageNoLongerServedIsNotCounted(t *testing.T) {
+	// Two listed events take the link code, so neither has a page, though the
+	// host read before is still held.
+	h := describedHarness(t, "c", "w")
+	h.r.mu.Lock()
+	h.r.list.byCode["p1p1p1"] = []cvent.EventListing{listing(pageEvent, "p1p1p1"), listing(pageEvent2, "p1p1p1")}
+	h.r.mu.Unlock()
+	assert.Equal(t, descriptionStats{}, h.r.countDescriptions(), "shared link code")
+
+	h = describedHarness(t, "c", "w")
+	h.now = h.now.Add(publicMaxAge + time.Second)
+	assert.Equal(t, descriptionStats{}, h.r.countDescriptions(), "event list too old")
+
+	r, now := publicResolver(t, fullReader(), hostReader{ok: true}, "")
+	r.refreshPublic(context.Background())
+	assert.Equal(t, descriptionStats{cvent: 1}, r.countDescriptions())
+	*now = now.Add(publicMaxAge + time.Second)
+	assert.Equal(t, descriptionStats{}, r.countDescriptions(), "content too old")
 }
 
 func TestALongWebsiteDescriptionIsCutAtAWord(t *testing.T) {

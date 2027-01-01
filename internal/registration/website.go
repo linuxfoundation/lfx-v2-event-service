@@ -62,36 +62,29 @@ type descriptionStats struct{ website, cvent, empty int }
 // countDescriptions counts the events with a public page by where its
 // description is from.
 func (r *Resolver) countDescriptions() descriptionStats {
-	// The Cvent description of each served event, by its Cvent event ID.
-	served := map[string]string{}
-	var unconfigured []string
-	r.mu.Lock()
+	var keys []string
 	for _, e := range r.events.CventEvents() {
 		// Aliases are not counted again.
-		uid, configured, ok := r.events.Open(e.EventUID)
-		if entry := r.public[uid]; ok && uid == e.EventUID && entry.open {
-			served[configured.CventEventID] = entry.event.Description
+		if uid, _, ok := r.events.Open(e.EventUID); ok && uid == e.EventUID {
+			keys = append(keys, uid)
 		}
 	}
-	for uid, page := range r.pages {
-		if page.host != nil {
-			unconfigured = append(unconfigured, uid)
-		}
-	}
-	list := r.list
+	r.mu.Lock()
+	keys = slices.AppendSeq(keys, maps.Keys(r.pages))
 	r.mu.Unlock()
-	for _, uid := range unconfigured {
-		cventID, ok := r.eventMap.CventEventID(uid)
-		if listing := list.byID[cventID]; ok && listing.Page != nil {
-			served[cventID] = plainText(listing.Page.Description)
-		}
-	}
 	var stats descriptionStats
-	for cventID, fromCvent := range served {
+	counted := map[string]bool{}
+	for _, key := range keys {
+		// Only what a request for the event would be answered with counts.
+		event, cventID, err := r.publicByKey(key)
+		if err != nil || counted[strings.ToLower(cventID)] {
+			continue
+		}
+		counted[strings.ToLower(cventID)] = true
 		switch {
 		case r.websiteDescription(cventID) != "":
 			stats.website++
-		case fromCvent != "":
+		case event.Description != "":
 			stats.cvent++
 		default:
 			stats.empty++
