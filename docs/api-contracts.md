@@ -22,7 +22,7 @@ Only `slug` and `name` are always present. A field with no value is absent, neve
 | `timezone` | string | Cvent `timezone` |
 | `venue_name`, `city`, `country` | string | First venue; `country` is its name, or its ISO 3166 code when Cvent gives no name |
 | `venue_address` | string | First venue's address in one line, only when it has a street |
-| `description` | string | Cvent `description` as plain text with newlines. No markup is kept |
+| `description` | string | The events website's `description` of the matched event, at most 2,000 characters (longer is cut at a word and ends in `…`); else, or while `WEBSITE_DESCRIPTIONS_ENABLED` is `false`, Cvent `description`. Plain text with newlines; no markup is kept |
 | `registration_url` | string | The Cvent registration page, only for an event this service has no registration of its own for. Register there |
 | `cover_url` | string | The event's banner on the events website |
 | `share_image_url` | string | The event's image for link previews on the events website |

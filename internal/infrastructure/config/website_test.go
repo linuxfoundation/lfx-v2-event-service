@@ -28,6 +28,26 @@ func TestWebsiteEventsURL(t *testing.T) {
 	}
 }
 
+func TestWebsiteDescriptionsAreOnUnlessTurnedOff(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		cfg, err := loadFromEnv(func(key string) string {
+			if key == constants.EnvWebsiteDescriptionsEnabled {
+				return value
+			}
+			return ""
+		})
+		require.NoError(t, err, value)
+		assert.Equal(t, want, cfg.WebsiteDescriptions, value)
+	}
+	_, err := loadFromEnv(func(key string) string {
+		if key == constants.EnvWebsiteDescriptionsEnabled {
+			return "sometimes"
+		}
+		return ""
+	})
+	assert.ErrorContains(t, err, constants.EnvWebsiteDescriptionsEnabled)
+}
+
 func TestWebsiteEventLogosAreOnUnlessSwitchedOff(t *testing.T) {
 	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
 		cfg, err := loadFromEnv(func(key string) string {

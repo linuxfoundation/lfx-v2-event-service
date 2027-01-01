@@ -44,6 +44,9 @@ var (
 // the feed does not give, or gives in a form not to be trusted, is empty.
 type Event struct {
 	Name string
+	// Description is the event's summary as the feed writes it, which may
+	// hold HTML.
+	Description string
 	// StartDate is the event's first day, as 2006-01-02.
 	StartDate string
 	// Slug is the last segment of the event's page on the website.
@@ -118,7 +121,7 @@ func Parse(body []byte) ([]Event, error) {
 			s, _ := item[key].(string)
 			return strings.TrimSpace(s)
 		}
-		e := Event{Name: text("name"), StartDate: date(text("date_start")), Slug: slug(text("url")),
+		e := Event{Name: text("name"), Description: text("description"), StartDate: date(text("date_start")), Slug: slug(text("url")),
 			LinkCode: text("cvent_link_code"), CventEventID: strings.ToLower(text("cvent_event_id")),
 			FeaturedImage: image(text("featured_image")),
 			SocialImage:   image(text("social_image_url")),

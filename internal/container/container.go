@@ -254,6 +254,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 			if !cfg.WebsiteEventLogos {
 				resolver.HideWebsiteLogos()
 			}
+			if !cfg.WebsiteDescriptions {
+				resolver.WithoutWebsiteDescriptions()
+			}
 		case u != "":
 			slog.WarnContext(ctx, "website events are off: "+constants.EnvWebsiteEventsURL+" must be an https URL")
 		}
