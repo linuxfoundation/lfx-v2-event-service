@@ -54,6 +54,9 @@ type Config struct {
 	// WebsiteEventsURL is the events website's list of events; empty turns
 	// it off.
 	WebsiteEventsURL string
+	// WebsiteDescriptions gives public pages the events website's
+	// description rather than Cvent's. It is on unless turned off.
+	WebsiteDescriptions bool
 	// CompanyCodes turns on company codes (#145). It needs native registration.
 	CompanyCodes bool
 	// CompanyCodesBucket is the KV bucket of company code records.
@@ -388,6 +391,9 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
 	cfg.RegistrationDiscounts = boolean(constants.EnvRegistrationDiscountsEnabled)
 	cfg.CompanyCodes = boolean(constants.EnvCompanyCodesEnabled)
+	// On unless turned off.
+	cfg.WebsiteDescriptions = getenv(constants.EnvWebsiteDescriptionsEnabled) == "" ||
+		boolean(constants.EnvWebsiteDescriptionsEnabled)
 	cfg.CompanyCodesBucket = env(constants.EnvCompanyCodesBucket, constants.DefaultCompanyCodesBucket)
 	cfg.FormReuse = constants.DefaultRegistrationFormReuse
 	if v := getenv(constants.EnvRegistrationFormReuse); v != "" {

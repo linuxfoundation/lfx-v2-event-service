@@ -192,6 +192,10 @@ const EnvCompanyCodesRegisterBaseURL = "COMPANY_CODES_REGISTER_BASE_URL"
 // EnvWebsiteEventsURL is the events website's list of events, whose slugs and
 // images public pages take. Unset means DefaultWebsiteEventsURL, set and empty
 // turns it off.
+// EnvWebsiteDescriptionsEnabled, set to false, keeps Cvent's description on
+// public pages instead of the events website's.
+const EnvWebsiteDescriptionsEnabled = "WEBSITE_DESCRIPTIONS_ENABLED"
+
 const (
 	EnvWebsiteEventsURL     = "WEBSITE_EVENTS_URL"
 	DefaultWebsiteEventsURL = "https://events.linuxfoundation.org/wp-json/lfevents/v1/events"

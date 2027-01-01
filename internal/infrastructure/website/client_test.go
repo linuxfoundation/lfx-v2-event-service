@@ -15,7 +15,7 @@ import (
 )
 
 const feed = `[
- {"name":"KubeCon + CloudNativeCon Europe","date_start":"2027/03/15",
+ {"name":"KubeCon + CloudNativeCon Europe","date_start":"2027/03/15","description":" <p>Meet &amp; build.</p> ",
   "url":"https://events.linuxfoundation.org/kubecon-cloudnativecon-europe/",
   "featured_image":"https://events.linuxfoundation.org/wp-content/uploads/k.png",
   "social_image_url":"https://events.linuxfoundation.org/wp-content/uploads/k-social.png"},
@@ -34,6 +34,7 @@ func TestParseKeepsOnlyWhatMayBeUsed(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []Event{
 		{Name: "KubeCon + CloudNativeCon Europe", StartDate: "2027-03-15", Slug: "kubecon-cloudnativecon-europe",
+			Description:   "<p>Meet &amp; build.</p>",
 			FeaturedImage: "https://events.linuxfoundation.org/wp-content/uploads/k.png",
 			SocialImage:   "https://events.linuxfoundation.org/wp-content/uploads/k-social.png"},
 		{Name: "Elsewhere", StartDate: "2027-04-01"},

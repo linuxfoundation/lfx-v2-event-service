@@ -251,6 +251,9 @@ func NewContainer(ctx context.Context, cfg *config.Config) (*Container, error) {
 		switch u := cfg.WebsiteEventsURL; {
 		case strings.HasPrefix(u, "https://"):
 			resolver.ReadWebsiteWith(website.NewClient(u))
+			if !cfg.WebsiteDescriptions {
+				resolver.WithoutWebsiteDescriptions()
+			}
 		case u != "":
 			slog.WarnContext(ctx, "website events are off: "+constants.EnvWebsiteEventsURL+" must be an https URL")
 		}

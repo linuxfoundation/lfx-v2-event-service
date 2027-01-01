@@ -21,6 +21,9 @@ import (
 	"github.com/linuxfoundation/lfx-v2-event-service/pkg/log"
 )
 
+// maxWebsiteDescription is the most characters of a website description.
+const maxWebsiteDescription = 2000
+
 // websiteInterval is how often the events website's list is read.
 const websiteInterval = 15 * time.Minute
 
@@ -33,16 +36,108 @@ type WebsiteReader interface {
 type websiteEvent struct {
 	// slug is empty when the website's is already another event's key.
 	slug, cover, share string
+	// description is plain text of at most maxWebsiteDescription characters.
+	description string
 }
 
 // matchStats counts the website's events by how they matched.
 type matchStats struct{ matched, unmatched, ambiguous int }
 
-// ReadWebsiteWith gives public pages the slug and images of the events
-// website, read with reader in the background (lfx-self-serve#8000).
+// ReadWebsiteWith gives public pages the slug, images and description of the
+// events website, read with reader in the background (lfx-self-serve#8000).
 func (r *Resolver) ReadWebsiteWith(reader WebsiteReader) *Resolver {
 	r.website = reader
 	return r
+}
+
+// WithoutWebsiteDescriptions keeps Cvent's description on public pages.
+func (r *Resolver) WithoutWebsiteDescriptions() *Resolver {
+	r.noWebsiteDescriptions = true
+	return r
+}
+
+// descriptionStats counts served events by where their description is from.
+type descriptionStats struct{ website, cvent, empty int }
+
+// countDescriptions counts the events with a public page by where its
+// description is from.
+func (r *Resolver) countDescriptions() descriptionStats {
+	// The Cvent description of each served event, by its Cvent event ID.
+	served := map[string]string{}
+	var unconfigured []string
+	r.mu.Lock()
+	for _, e := range r.events.CventEvents() {
+		// Aliases are not counted again.
+		uid, configured, ok := r.events.Open(e.EventUID)
+		if entry := r.public[uid]; ok && uid == e.EventUID && entry.open {
+			served[configured.CventEventID] = entry.event.Description
+		}
+	}
+	for uid, page := range r.pages {
+		if page.host != nil {
+			unconfigured = append(unconfigured, uid)
+		}
+	}
+	list := r.list
+	r.mu.Unlock()
+	for _, uid := range unconfigured {
+		cventID, ok := r.eventMap.CventEventID(uid)
+		if listing := list.byID[cventID]; ok && listing.Page != nil {
+			served[cventID] = plainText(listing.Page.Description)
+		}
+	}
+	var stats descriptionStats
+	for cventID, fromCvent := range served {
+		switch {
+		case r.websiteDescription(cventID) != "":
+			stats.website++
+		case fromCvent != "":
+			stats.cvent++
+		default:
+			stats.empty++
+		}
+	}
+	return stats
+}
+
+// logDescriptions logs the counts when they change. No text or name is logged.
+func (r *Resolver) logDescriptions(ctx context.Context) {
+	stats := r.countDescriptions()
+	if stats == r.descriptions {
+		return
+	}
+	r.descriptions = stats
+	slog.InfoContext(ctx, "public event descriptions", "from_website", stats.website,
+		"from_cvent", stats.cvent, "empty", stats.empty)
+}
+
+// websiteDescription is the website's description of the Cvent event, empty
+// when it has none or website descriptions are off.
+func (r *Resolver) websiteDescription(cventID string) string {
+	if r.noWebsiteDescriptions {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.websiteEvents[strings.ToLower(cventID)].description
+}
+
+// capText cuts s to at most limit characters, at a word boundary where there
+// is one, and marks the cut with an ellipsis.
+func capText(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	// The ellipsis takes the last character.
+	end := limit - 1
+	for end > 0 && !unicode.IsSpace(runes[end]) {
+		end--
+	}
+	if end == 0 {
+		end = limit - 1
+	}
+	return strings.TrimRightFunc(string(runes[:end]), unicode.IsSpace) + "…"
 }
 
 // RunWebsite reads the website's list every websiteInterval and matches it
@@ -109,7 +204,8 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 	}
 	for id, i := range matches {
 		item := r.websiteCopy[i]
-		added := websiteEvent{cover: item.FeaturedImage, share: item.SocialImage}
+		added := websiteEvent{cover: item.FeaturedImage, share: item.SocialImage,
+			description: capText(plainText(item.Description), maxWebsiteDescription)}
 		if added.cover == "" {
 			added.cover = added.share
 		}
@@ -129,6 +225,7 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 		slog.InfoContext(ctx, "website events matched", "events", len(r.websiteCopy), "matched", stats.matched,
 			"unmatched", stats.unmatched, "ambiguous", stats.ambiguous, "slugs", len(slugs))
 	}
+	r.logDescriptions(ctx)
 }
 
 // slugTaken says whether a website slug is already another event's key: a
@@ -329,6 +426,9 @@ func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 		}
 	}
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
+	if description := r.websiteDescription(cventID); description != "" {
+		event.Description = description
+	}
 }
 
 // aliased is the Cvent event a website slug names now. The match is up to a
