@@ -26,6 +26,7 @@ Only `slug` and `name` are always present. A field with no value is absent, neve
 | `registration_url` | string | The Cvent registration page, only for an event this service has no registration of its own for. Register there |
 | `cover_url` | string | The event's banner on the events website |
 | `share_image_url` | string | The event's image for link previews on the events website |
+| `logo_url` | string | The event's white logo on the events website, for a dark background. Absent when the website has none, or logos are switched off (`WEBSITE_EVENT_LOGOS_ENABLED`) |
 | `preferred_slug` | string | The event's slug on the events website, also served |
 | `price_from` | number | Lowest price, in major units, of the configured `public` tickets whose registration type is open. `0` is free. Absent when any of those prices is unknown or their currencies differ |
 | `currency` | string | ISO 4217, present with `price_from` |

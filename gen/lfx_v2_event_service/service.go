@@ -999,6 +999,9 @@ type PublicEvent struct {
 	CoverURL *string
 	// The event's image for link previews on the events website, an https URL there
 	ShareImageURL *string
+	// The event's white logo on the events website, for a dark background, an
+	// https URL there
+	LogoURL *string
 	// The event's slug on the events website, a key this event is also served under
 	PreferredSlug *string
 }

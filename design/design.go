@@ -1519,6 +1519,8 @@ var PublicEvent = dsl.Type("PublicEvent", func() {
 	dsl.Attribute("cover_url", dsl.String, "The event's banner on the events website, an https URL there")
 	dsl.Attribute("share_image_url", dsl.String, "The event's image for link previews on the events website, "+
 		"an https URL there")
+	dsl.Attribute("logo_url", dsl.String, "The event's white logo on the events website, for a dark background, "+
+		"an https URL there")
 	dsl.Attribute("preferred_slug", dsl.String, "The event's slug on the events website, a key this event is "+
 		"also served under", func() { dsl.Example("kubecon-cloudnativecon-europe") })
 	dsl.Required("slug", "name")

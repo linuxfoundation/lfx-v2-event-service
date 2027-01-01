@@ -71,6 +71,9 @@ type PublicEvent struct {
 	// CoverURL, ShareImageURL and PreferredSlug come from the events
 	// website, empty when it has no such event.
 	CoverURL, ShareImageURL, PreferredSlug string
+	// LogoURL is the website's white logo of the event, empty when it has
+	// none.
+	LogoURL string
 }
 
 // publicEntry is one event's content as last read; open is false when Cvent

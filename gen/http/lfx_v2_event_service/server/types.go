@@ -527,6 +527,9 @@ type GetPublicEventResponseBody struct {
 	CoverURL *string `form:"cover_url,omitempty" json:"cover_url,omitempty" xml:"cover_url,omitempty"`
 	// The event's image for link previews on the events website, an https URL there
 	ShareImageURL *string `form:"share_image_url,omitempty" json:"share_image_url,omitempty" xml:"share_image_url,omitempty"`
+	// The event's white logo on the events website, for a dark background, an
+	// https URL there
+	LogoURL *string `form:"logo_url,omitempty" json:"logo_url,omitempty" xml:"logo_url,omitempty"`
 	// The event's slug on the events website, a key this event is also served under
 	PreferredSlug *string `form:"preferred_slug,omitempty" json:"preferred_slug,omitempty" xml:"preferred_slug,omitempty"`
 }
@@ -3231,6 +3234,7 @@ func NewGetPublicEventResponseBody(res *lfxv2eventservice.PublicEvent) *GetPubli
 		RegistrationURL:    res.RegistrationURL,
 		CoverURL:           res.CoverURL,
 		ShareImageURL:      res.ShareImageURL,
+		LogoURL:            res.LogoURL,
 		PreferredSlug:      res.PreferredSlug,
 	}
 	if res.Host != nil {

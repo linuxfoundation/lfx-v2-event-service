@@ -54,6 +54,8 @@ type Config struct {
 	// WebsiteEventsURL is the events website's list of events; empty turns
 	// it off.
 	WebsiteEventsURL string
+	// WebsiteEventLogos adds the website's event logos to public pages.
+	WebsiteEventLogos bool
 	// WebsiteDescriptions gives public pages the events website's
 	// description rather than Cvent's. It is on unless turned off.
 	WebsiteDescriptions bool
@@ -387,6 +389,8 @@ func loadFromEnv(getenv func(string) string) (*Config, error) {
 	}
 
 	cfg.IndexPublishing = boolean(constants.EnvIndexPublishingEnabled)
+	cfg.WebsiteEventLogos = getenv(constants.EnvWebsiteEventLogosEnabled) == "" ||
+		boolean(constants.EnvWebsiteEventLogosEnabled)
 	cfg.RegistrationCancel = boolean(constants.EnvRegistrationCancelEnabled)
 	cfg.RegistrationEdit = boolean(constants.EnvRegistrationEditEnabled)
 	cfg.RegistrationDiscounts = boolean(constants.EnvRegistrationDiscountsEnabled)

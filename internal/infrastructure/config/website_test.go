@@ -47,3 +47,16 @@ func TestWebsiteDescriptionsAreOnUnlessTurnedOff(t *testing.T) {
 	})
 	assert.ErrorContains(t, err, constants.EnvWebsiteDescriptionsEnabled)
 }
+
+func TestWebsiteEventLogosAreOnUnlessSwitchedOff(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "true": true, "false": false} {
+		cfg, err := loadFromEnv(func(key string) string {
+			if key == constants.EnvWebsiteEventLogosEnabled {
+				return value
+			}
+			return ""
+		})
+		require.NoError(t, err, value)
+		assert.Equal(t, want, cfg.WebsiteEventLogos, value)
+	}
+}

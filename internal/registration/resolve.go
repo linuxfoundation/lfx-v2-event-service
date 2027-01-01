@@ -157,6 +157,7 @@ type Resolver struct {
 	// count of sources last logged, RunWebsite's alone.
 	noWebsiteDescriptions bool
 	descriptions          descriptionStats
+	websiteNoLogos        bool
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and

@@ -59,6 +59,9 @@ type Event struct {
 	URLAmbiguous bool
 	// FeaturedImage and SocialImage are https URLs on the website.
 	FeaturedImage, SocialImage string
+	// WhiteLogo is the event's logo for dark backgrounds, an https URL on
+	// the website.
+	WhiteLogo string
 }
 
 // Client reads the feed.
@@ -121,7 +124,8 @@ func Parse(body []byte) ([]Event, error) {
 		e := Event{Name: text("name"), Description: text("description"), StartDate: date(text("date_start")), Slug: slug(text("url")),
 			LinkCode: text("cvent_link_code"), CventEventID: strings.ToLower(text("cvent_event_id")),
 			FeaturedImage: image(text("featured_image")),
-			SocialImage:   image(text("social_image_url"))}
+			SocialImage:   image(text("social_image_url")),
+			WhiteLogo:     image(text("white_logo"))}
 		e.URLCode, e.URLAmbiguous = urlCode(item)
 		if e.StartDate == "" {
 			e.StartDate = date(text("start_date"))
