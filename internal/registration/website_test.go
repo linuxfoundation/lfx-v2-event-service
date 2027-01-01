@@ -37,7 +37,8 @@ func named(id, code, name, start string) cvent.EventListing {
 
 func site(name, date, slug string) website.Event {
 	return website.Event{Name: name, StartDate: date, Slug: slug,
-		FeaturedImage: "https://events.linuxfoundation.org/" + slug + ".png"}
+		FeaturedImage: "https://events.linuxfoundation.org/" + slug + ".png",
+		WhiteLogo:     "https://events.linuxfoundation.org/" + slug + "-white.svg"}
 }
 
 const (
@@ -164,11 +165,24 @@ func TestAMatchedEventIsServedUnderItsWebsiteSlug(t *testing.T) {
 		assert.Equal(t, "open-summit", got.PreferredSlug, key)
 		assert.Equal(t, "https://events.linuxfoundation.org/open-summit.png", got.CoverURL, key)
 		assert.Equal(t, got.CoverURL, got.ShareImageURL, "each falls back to the other")
+		assert.Equal(t, "https://events.linuxfoundation.org/open-summit-white.svg", got.LogoURL, key)
 	}
 	_, err := h.r.ByKey("open-summit")
 	var inCvent *InCventError
 	require.ErrorAs(t, err, &inCvent, "resolves as its link code does")
 	assert.Equal(t, "lfPage", inCvent.EventUID)
+}
+
+func TestHiddenWebsiteLogosLeaveTheRestAsIs(t *testing.T) {
+	h := newPageHarness(t, []cvent.EventListing{listing(pageEvent, "p1p1p1")}, pageRows())
+	h.r.ReadWebsiteWith(&websiteFeed{events: []website.Event{site("Open Summit", "2027-03-01", "open-summit")}}).
+		HideWebsiteLogos()
+	h.refresh(t)
+	h.r.refreshWebsite(t.Context())
+	got, err := h.r.Public("lfPage")
+	require.NoError(t, err)
+	assert.Empty(t, got.LogoURL)
+	assert.NotEmpty(t, got.CoverURL)
 }
 
 func TestAConfiguredEventResolvesByItsWebsiteSlug(t *testing.T) {
@@ -211,7 +225,7 @@ func TestWithoutAFeedPagesAreAsBefore(t *testing.T) {
 	h.r.refreshWebsite(t.Context())
 	got, err := h.r.Public("lfPage")
 	require.NoError(t, err)
-	assert.Empty(t, got.PreferredSlug+got.CoverURL+got.ShareImageURL)
+	assert.Empty(t, got.PreferredSlug+got.CoverURL+got.ShareImageURL+got.LogoURL)
 	_, err = h.r.Public("open-summit")
 	assert.ErrorIs(t, err, ErrEventNotServed)
 }

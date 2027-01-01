@@ -32,7 +32,7 @@ type WebsiteReader interface {
 // websiteEvent is what the website adds to one Cvent event's public page.
 type websiteEvent struct {
 	// slug is empty when the website's is already another event's key.
-	slug, cover, share string
+	slug, cover, share, logo string
 }
 
 // matchStats counts the website's events by how they matched.
@@ -42,6 +42,12 @@ type matchStats struct{ matched, unmatched, ambiguous int }
 // website, read with reader in the background (lfx-self-serve#8000).
 func (r *Resolver) ReadWebsiteWith(reader WebsiteReader) *Resolver {
 	r.website = reader
+	return r
+}
+
+// HideWebsiteLogos keeps the website's event logos off public pages.
+func (r *Resolver) HideWebsiteLogos() *Resolver {
+	r.websiteNoLogos = true
 	return r
 }
 
@@ -115,6 +121,9 @@ func (r *Resolver) refreshWebsite(ctx context.Context) {
 		}
 		if added.share == "" {
 			added.share = added.cover
+		}
+		if !r.websiteNoLogos {
+			added.logo = item.WhiteLogo
 		}
 		if item.Slug != "" && shared[item.Slug] == 1 && !r.slugTaken(item.Slug, id, list) && r.reachable(id) {
 			added.slug, slugs[item.Slug] = item.Slug, id
@@ -329,6 +338,7 @@ func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 		}
 	}
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
+	event.LogoURL = added.logo
 }
 
 // aliased is the Cvent event a website slug names now. The match is up to a

@@ -189,6 +189,10 @@ const AnonymousPrincipal = "_anonymous"
 // shared-code email links to; empty uses the confirmation email's site.
 const EnvCompanyCodesRegisterBaseURL = "COMPANY_CODES_REGISTER_BASE_URL"
 
+// EnvWebsiteEventLogosEnabled puts the events website's event logos on public
+// pages. On unless set false.
+const EnvWebsiteEventLogosEnabled = "WEBSITE_EVENT_LOGOS_ENABLED"
+
 // EnvWebsiteEventsURL is the events website's list of events, whose slugs and
 // images public pages take. Unset means DefaultWebsiteEventsURL, set and empty
 // turns it off.

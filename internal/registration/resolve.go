@@ -146,13 +146,14 @@ type Resolver struct {
 	// alone; websiteEvents holds what the website adds, by Cvent event ID,
 	// websiteSlugs the Cvent event each slug names, and websiteRead says a
 	// copy of the list was matched.
-	website       WebsiteReader
-	websiteCopy   []website.Event
-	websiteDue    time.Time
-	websiteEvents map[string]websiteEvent
-	websiteSlugs  map[string]string
-	websiteStats  matchStats
-	websiteRead   bool
+	website        WebsiteReader
+	websiteNoLogos bool
+	websiteCopy    []website.Event
+	websiteDue     time.Time
+	websiteEvents  map[string]websiteEvent
+	websiteSlugs   map[string]string
+	websiteStats   matchStats
+	websiteRead    bool
 }
 
 // eventList is the Cvent account's event list, by lower-case event ID and
