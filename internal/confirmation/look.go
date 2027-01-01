@@ -33,7 +33,7 @@ func (s *Sender) dress(d *details, key string, event *cvent.Event, ticket bool) 
 		return
 	}
 	d.CoverURL, d.LogoURL = website.Image(page.CoverURL), website.Image(page.LogoURL)
-	d.Matched = d.CoverURL != "" || d.LogoURL != ""
+	d.Matched = page.OnWebsite
 	if whiteContrast(page.MenuColor) >= minContrast {
 		d.HeaderColor = page.MenuColor
 	}

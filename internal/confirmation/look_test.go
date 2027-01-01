@@ -30,7 +30,7 @@ func (p fakePublic) Public(string) (registration.PublicEvent, error) { return p.
 
 func matched() registration.PublicEvent {
 	return registration.PublicEvent{Name: "Open Source Summit", CoverURL: cover, LogoURL: logo,
-		MenuColor: "#112d48", PreferredSlug: "open-source-summit"}
+		MenuColor: "#112d48", PreferredSlug: "open-source-summit", OnWebsite: true}
 }
 
 // looking sends the confirmation and the registrar's notice of an event whose
@@ -85,6 +85,13 @@ func TestAnEventWithNoLogoIsNamedInWords(t *testing.T) {
 	assert.NotContains(t, m.HTML, "<img")
 	assert.NotContains(t, m.HTML, "THE LINUX FOUNDATION")
 	golden(t, "matched_no_logo", m)
+}
+
+func TestAnEventTheWebsiteHasWithNoImagesIsNamedInWords(t *testing.T) {
+	m, _ := looking(t, fakePublic{event: registration.PublicEvent{Name: "Open Source Summit", OnWebsite: true}}, nil)
+
+	assert.NotContains(t, m.HTML, "THE LINUX FOUNDATION")
+	assert.Contains(t, m.HTML, `font-weight: bold;">Open Source Summit</div>`)
 }
 
 func TestAnEventTheWebsiteDoesNotHaveKeepsTheLFHeader(t *testing.T) {

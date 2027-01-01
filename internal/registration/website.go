@@ -419,7 +419,7 @@ func subset(a, b []string) bool {
 // addWebsite adds what the website says about the Cvent event to its page.
 func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 	r.mu.Lock()
-	added := r.websiteEvents[strings.ToLower(cventID)]
+	added, onWebsite := r.websiteEvents[strings.ToLower(cventID)]
 	r.mu.Unlock()
 	// The slug is given only while it still names this event.
 	if added.slug != "" {
@@ -428,7 +428,7 @@ func (r *Resolver) addWebsite(event *PublicEvent, cventID string) {
 		}
 	}
 	event.PreferredSlug, event.CoverURL, event.ShareImageURL = added.slug, added.cover, added.share
-	event.LogoURL, event.MenuColor = added.logo, added.color
+	event.LogoURL, event.MenuColor, event.OnWebsite = added.logo, added.color, onWebsite
 	if description := r.websiteDescription(cventID); description != "" {
 		event.Description = description
 	}

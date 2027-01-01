@@ -77,6 +77,9 @@ type PublicEvent struct {
 	// MenuColor is the website's brand colour of the event, as #rrggbb,
 	// empty when it has none.
 	MenuColor string
+	// OnWebsite says the events website has the event, images or not. It is
+	// not part of the public answer.
+	OnWebsite bool
 }
 
 // publicEntry is one event's content as last read; open is false when Cvent

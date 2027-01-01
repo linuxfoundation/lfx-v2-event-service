@@ -168,6 +168,7 @@ func TestAMatchedEventIsServedUnderItsWebsiteSlug(t *testing.T) {
 		assert.Equal(t, got.CoverURL, got.ShareImageURL, "each falls back to the other")
 		assert.Equal(t, "https://events.linuxfoundation.org/open-summit-white.svg", got.LogoURL, key)
 		assert.Equal(t, "#112d48", got.MenuColor, key)
+		assert.True(t, got.OnWebsite, key)
 	}
 	_, err := h.r.ByKey("open-summit")
 	var inCvent *InCventError
